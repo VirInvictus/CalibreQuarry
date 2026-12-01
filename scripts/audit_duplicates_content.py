@@ -161,8 +161,19 @@ def epub_text(path: Path) -> str:
         except KeyError, zipfile.BadZipFile:
             docs = []
         if not docs:
+            # Issue #77's sibling: .xml documents valid EPUBs carry as
+            # spine content are content too, with the packaging XMLs
+            # (META-INF/, .opf, .ncx) excluded so they never read as
+            # prose.
             docs = sorted(
-                n for n in names if n.lower().endswith((".xhtml", ".html", ".htm"))
+                n
+                for n in names
+                if n.lower().endswith((".xhtml", ".html", ".htm"))
+                or (
+                    n.lower().endswith(".xml")
+                    and not n.lower().startswith("meta-inf/")
+                    and not n.lower().endswith((".opf", ".ncx"))
+                )
             )
         parts = []
         for name in docs:

@@ -1,5 +1,50 @@
 # CalibreQuarry Patch Notes
 
+# 3.96.4 (2026-11-30)
+
+### The companion-scripts pass: the DRM corpse verdict clears after a real heal, EPUB .xml spine documents read, and the scripts' CLI rough edges smooth out
+
+- **A healed PDF stops reading `DRM_RESIDUE` forever** (issue #71). The
+  residue verdict fired on handler bytes alone, so the 2026-11-24 wave's
+  healed files kept sending every future phase 1 to re-heal an
+  already-healed book and gave the phase-3 watchlist a permanent false
+  entry. audit_drm now checks reachability: a handler object nothing in
+  the file references is the inert corpse of a past decryption or heal,
+  and the verdict is `CLEAN` with the leftover named in the row's kind
+  and detail, which both the text rows and the `--csv` columns carry. A
+  handler something still points
+  at, or a bare signature no object wrapper explains, keeps the residue
+  verdict and its heal advice; reachability can only downgrade a corpse
+  the raw bytes prove unreferenced. Verified live on the two filed
+  reproducer copies: both audit CLEAN. The phase-1-import skill's
+  residue paragraph notes the new semantics.
+- **EPUB `.xml` spine documents are read** (issue #77). Valid EPUBs
+  legitimately name XHTML spine documents `.xml` declared
+  `application/xhtml+xml` (the filed Border Cookbook build: 339 of
+  them); the old suffix-only filter read nothing and called the healthy
+  book `UNREADABLE` with a null copyright year. audit_isbns and
+  audit_duplicates_content both extend content matching to non-packaging
+  `.xml` outside `META-INF/`, `.opf` and `.ncx`, so the packaging XMLs
+  still never read as prose and the OPF's own values stay out of the
+  check.
+- **The companion scripts' `--db` and `--id` flags take the shapes the
+  rest of the toolchain takes** (issue #75). `audit_isbns.py` and
+  `fetch_library_codes.py` pass `--db` raw to sqlite, so the library
+  DIRECTORY (the shape `cquarry --db` and reconcile accept) died with a
+  disk-I/O error; the shared `db_util` gains the resolver
+  (`resolve_db_path`), `connect_ro` resolves through it, and
+  fetch_library_codes' read side moves to `connect_ro`, gaining the
+  locked-database snapshot fallback its siblings already had. The three
+  scripts' `--id` flags are repeatable now: the single-string argparse
+  default silently dropped every earlier flag but the last, so
+  `--id 12311 --id 12312` processed one book in silence; the
+  comma-separated spelling still works (audit_isbns and
+  fetch_library_codes shared the trap reconcile was filed with).
+- 21 new or updated tests; the fixes verified live against the filed
+  reproducer fixture (the Border Cookbook EPUB now yields 68 KB of text
+  with its copyright line) and the real library directory through the
+  new resolver.
+
 # 3.96.3 (2026-11-30)
 
 ### The run-verb seams pass: the phase1 manifest stops discarding evidence, the cover ladder renders the CropBox, and the scripts dir survives the library cwd

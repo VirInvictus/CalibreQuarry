@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import shutil
 import sqlite3
@@ -483,6 +484,72 @@ class TestEpubExtraction(unittest.TestCase):
             path = pathlib.Path(tmp) / "broken.epub"
             path.write_bytes(b"not a zip")
             self.assertIsNone(isbns.epub_text(str(path)))
+
+    def test_xml_spine_documents_are_read(self):
+        # Issue #77: valid EPUBs legitimately name their spine documents
+        # .xml (the Border Cookbook build: 339 XHTML documents declared
+        # application/xhtml+xml, every filename .xml). The old suffix
+        # filter read nothing and the verdict came back UNREADABLE with a
+        # null copyright year on a healthy book. Packaging XMLs stay
+        # excluded, so the OPF's own values still cannot make the check
+        # circular.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._epub(
+                tmp,
+                "b.epub",
+                {
+                    "META-INF/container.xml": '<?xml version="1.0"?>'
+                    "<container><rootfile full-path='OPS/content.opf'/></container>",
+                    "OPS/content.opf": "<dc:identifier>urn:isbn:9780141439518"
+                    "</dc:identifier>",
+                    "OPS/front01.xml": "<p>Copyright 1995. "
+                    "ISBN: <b>978-0-201-18399-3</b></p>",
+                    "OPS/toc.xml": "<nav>contents</nav>",
+                },
+            )
+            text = isbns.epub_text(path)
+            self.assertIsNotNone(text)
+            self.assertEqual(isbns.printed_isbns(text), ["9780201183993"])
+
+    def test_xml_only_epub_verdict_is_not_unreadable(self):
+        # The issue's filed symptom, one rung up: book_text on an EPUB
+        # whose every readable document is .xml used to yield
+        # (None, "epub"), which the verdict maps to UNREADABLE.
+        with tempfile.TemporaryDirectory() as tmp:
+            self._epub(
+                tmp,
+                "book.epub",
+                {
+                    "OPS/front01.xml": "<p>Copyright 1995 by the authors</p>",
+                },
+            )
+            text, fmt = isbns.book_text(tmp)
+            self.assertEqual(fmt, "epub")
+            self.assertIsNotNone(text)
+
+
+class TestFindDb(unittest.TestCase):
+    """Issue #75: --db accepts the library DIRECTORY (the shape `cquarry
+    --db` and reconcile_file_metadata.py already accept); the raw sqlite
+    connect used to die with a disk-I/O error on it."""
+
+    def test_explicit_library_dir_resolves_metadata_db(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = pathlib.Path(tmp) / "my library"
+            lib.mkdir()
+            (lib / "metadata.db").write_bytes(b"")
+            self.assertEqual(isbns.find_db(str(lib)), str(lib / "metadata.db"))
+
+    def test_explicit_db_file_passes_through_even_when_missing(self):
+        self.assertEqual(isbns.find_db("/nope/explicit.db"), "/nope/explicit.db")
+
+    def test_env_library_dir_resolves_metadata_db(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "metadata.db").write_bytes(b"")
+            with mock.patch.dict(os.environ, {"CALIBRE_LIBRARY_PATH": tmp}):
+                self.assertEqual(
+                    isbns.find_db(None), str(pathlib.Path(tmp) / "metadata.db")
+                )
 
 
 class TestMidBookCopyrightPage(unittest.TestCase):

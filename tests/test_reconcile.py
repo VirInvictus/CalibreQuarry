@@ -136,6 +136,20 @@ class TestParsing(unittest.TestCase):
         self.assertEqual(rfm.parse_id_list("1, 2 3"), {1, 2, 3})
         self.assertIsNone(rfm.parse_id_list("6688,foo"))
 
+    def test_ids_from_flags_accumulates_repeated_flags(self):
+        # Issue #75: `--id 12311 --id 12312` used to leave only 12312 (the
+        # argparse default overwrote the earlier flag), so reconcile
+        # processed one book in silence. The append action joins the
+        # flags; the old comma-separated spelling keeps working.
+        self.assertEqual(rfm.ids_from_flags(["12311", "12312"]), {12311, 12312})
+        self.assertEqual(rfm.ids_from_flags(["6688,6690"]), {6688, 6690})
+        self.assertEqual(rfm.ids_from_flags(["6688", "6690, 6691"]), {6688, 6690, 6691})
+        self.assertIsNone(rfm.ids_from_flags(["6688", "foo"]))
+        self.assertIsNone(rfm.ids_from_flags(None))
+        # A wrapper's empty variable (`--id ""`) reads as no filter, the
+        # pre-append reading of the empty string (review finding).
+        self.assertIsNone(rfm.ids_from_flags([""]))
+
     def test_is_repairable_pdf_error(self):
         # A broken cross-reference table is qpdf-repairable; unrelated failures
         # (e.g. permissions) are not, so --repair-pdf should leave them alone.

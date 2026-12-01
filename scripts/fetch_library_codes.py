@@ -90,6 +90,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 
 from cquarry.write import WritableCalibreDB
+from db_util import cleanup_tmp, connect_ro, resolve_db_path
 
 try:
     from version_guard import announce
@@ -448,10 +449,14 @@ def fetch_codes(
 # --------------------------------------------------------------------------
 def find_db(explicit: str | None) -> str:
     if explicit:
-        return explicit
-    local = os.path.join(os.getcwd(), "metadata.db")
-    if os.path.exists(local):
-        return local
+        # An explicit --db takes the library-directory shape too (issue
+        # #75); a path nothing resolves passes through unchanged so
+        # sqlite's own error names it.
+        p = resolve_db_path(explicit)
+        return str(p) if p else explicit
+    p = resolve_db_path(os.getcwd())
+    if p:
+        return str(p)
     print(
         "setup error: no metadata.db here; run from the library dir or pass --db",
         file=sys.stderr,
@@ -459,10 +464,21 @@ def find_db(explicit: str | None) -> str:
     sys.exit(2)
 
 
+def ids_from_flags(tokens: list[str] | None) -> set[int] | None:
+    """The --id flags' ids: repeated flags accumulate (issue #75 -- the
+    single-string argparse default silently dropped every flag but the
+    last), and the old comma-separated spelling keeps working. Blank
+    tokens only (`--id ""` from a wrapper's empty variable) mean no
+    filter; ValueError's caller keeps its own setup error."""
+    if not tokens or not any(t.strip() for t in tokens):
+        return None
+    return {int(x) for tok in tokens for x in tok.split(",") if x.strip()}
+
+
 def load_targets(
-    db_path: str, ids: list[int] | None, prefixes: list[str] | None
+    db_path: str, ids: set[int] | None, prefixes: list[str] | None
 ) -> list[dict]:
-    con = sqlite3.connect(f"file:{urllib.parse.quote(db_path)}?mode=ro", uri=True)
+    con, tmp_copy = connect_ro(db_path)
     try:
         rows = con.execute(
             """
@@ -490,6 +506,7 @@ def load_targets(
             bookauthors.setdefault(bid, []).append(aname)
     finally:
         con.close()
+        cleanup_tmp(tmp_copy)
 
     wanted = set(ids) if ids else None
     out = []
@@ -764,7 +781,11 @@ def main() -> int:
     ap.add_argument(
         "--seed", type=int, default=None, help="seed for --sample (reproducible)"
     )
-    ap.add_argument("--id", help="comma-separated book ids to restrict to")
+    ap.add_argument(
+        "--id",
+        action="append",
+        help="comma-separated book ids to restrict to (repeatable)",
+    )
     ap.add_argument(
         "--tag",
         metavar="PREFIX",
@@ -817,7 +838,7 @@ def main() -> int:
     ids = None
     if args.id:
         try:
-            ids = [int(x) for x in args.id.split(",") if x.strip()]
+            ids = ids_from_flags(args.id)
         except ValueError:
             print("setup error: --id takes comma-separated integers", file=sys.stderr)
             return 2

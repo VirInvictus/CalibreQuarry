@@ -251,10 +251,13 @@ class PdfTests(unittest.TestCase):
         v = drm.classify_pdf(p)
         self.assertEqual(v.status, drm.DRM)
 
-    def test_xref_stream_decrypted_is_residue(self):
-        # The same shape after a pypdf-style full decrypt that left the
-        # handler dict unreferenced: no /Encrypt in the live xref
-        # stream's dict -> residue, not a lock.
+    def test_xref_stream_decrypted_unreferenced_corpse_is_clean(self):
+        # The same shape after a pypdf-style full decrypt: the handler
+        # dict survives wrapped as a real object, the live xref stream's
+        # dict carries no /Encrypt -- and (issue #71) no reference
+        # reaches the dict, so the corpse is inert and the verdict is
+        # CLEAN with the leftover named. The pre-#71 verdict here was
+        # DRM_RESIDUE, which re-flagged every healed file forever.
         body = (
             b"%PDF-1.7\n"
             b"5 0 obj<< /Filter /EBX_HANDLER >>endobj\n"
@@ -267,7 +270,9 @@ class PdfTests(unittest.TestCase):
         body = body.replace(b"startxref\n118", b"startxref\n%d" % off)
         p = self._pdf("xrefstream2.pdf", body)
         v = drm.classify_pdf(p)
-        self.assertEqual(v.status, drm.DRM_RESIDUE)
+        self.assertEqual(v.status, drm.CLEAN)
+        self.assertEqual(v.kind, "Adobe ADEPT")
+        self.assertIn("unreferenced", v.detail)
 
     def test_damaged_startxref_falls_back_to_the_window(self):
         # A garbage startxref (offset outside the file) defeats the
@@ -325,6 +330,65 @@ class PdfTests(unittest.TestCase):
         # no DRM handler and no /Encrypt: clean regardless of qpdf availability.
         p = self._pdf("clean.pdf", b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF")
         self.assertEqual(drm.classify_pdf(p).status, drm.CLEAN)
+
+    def test_unreferenced_handler_object_downgrades_to_clean(self):
+        # Issue #71's post-heal class (the 2026-11-24 wave's Beyond the
+        # North Wind and Pok Pok Noodles): the heal's rewrite dropped the
+        # lock and the trailer /Encrypt with it, but the orphaned handler
+        # dict -- a real `N 0 obj` body -- survived with ZERO references
+        # from anywhere in the file. The old verdict kept every healed
+        # file in DRM_RESIDUE forever, sending each future phase 1 to
+        # re-heal an already-healed file and giving the phase-3 watchlist
+        # a permanent false entry. An unreferenced corpse is inert: the
+        # verdict is CLEAN and names the leftover.
+        body = (
+            b"%PDF-1.6\n"
+            b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+            b"2824 0 obj<</ADEPT_ID(urn:uuid:x)/EBX_HANDLER(urn:uuid:y)>>endobj\n"
+            b"trailer<</Size 3/Root 1 0 R>>\n%%EOF"
+        )
+        p = self._pdf("healed.pdf", body)
+        v = drm.classify_pdf(p)
+        self.assertEqual(v.status, drm.CLEAN)
+        self.assertEqual(v.kind, "Adobe ADEPT")
+        self.assertIn("unreferenced", v.detail)
+
+    def test_referenced_handler_object_stays_residue(self):
+        # A handler dict another object still points at is NOT proven
+        # inert: the residue verdict and its heal advice stay. The bare
+        # signature shapes (no `N 0 obj` wrapper at all) keep the
+        # conservative verdict too -- reachability can only downgrade a
+        # corpse the file itself proves unreferenced.
+        body = (
+            b"%PDF-1.6\n"
+            b"1 0 obj<</Type/Catalog/Pages 2 0 R/Metadata 2824 0 R>>endobj\n"
+            b"2824 0 obj<</Filter/EBX_HANDLER>>endobj\n"
+            b"trailer<</Size 3/Root 1 0 R>>\n%%EOF"
+        )
+        p = self._pdf("bound_corpse.pdf", body)
+        v = drm.classify_pdf(p)
+        self.assertEqual(v.status, drm.DRM_RESIDUE)
+        self.assertIn("qpdf --replace-input", v.detail)
+
+    def test_leftover_note_prints_in_text_mode(self):
+        # Review finding on the #71 fix: the run gates upstream of
+        # _print_row never passed a CLEAN verdict, so the downgrade's
+        # leftover note was dead code in exactly the output a human
+        # reads.
+        import io
+        from contextlib import redirect_stdout
+
+        body = (
+            b"%PDF-1.6\n"
+            b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+            b"2824 0 obj<</ADEPT_ID(urn:uuid:x)/EBX_HANDLER(urn:uuid:y)>>endobj\n"
+            b"trailer<</Size 3/Root 1 0 R>>\n%%EOF"
+        )
+        self._pdf("healed.pdf", body)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            drm.run_directory(pathlib.Path(self.tmp), None)
+        self.assertIn("leftover handler", buf.getvalue())
 
 
 class MobiTests(unittest.TestCase):

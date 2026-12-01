@@ -560,6 +560,107 @@ class TestFetchLibraryCodesFindDb(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
         self.assertIn("metadata.db", buf.getvalue())
 
+    def test_db_arg_library_dir_resolves_metadata_db(self):
+        # Issue #75: --db accepts the library DIRECTORY (the shape
+        # `cquarry --db` and reconcile_file_metadata.py accept); the raw
+        # sqlite connect used to die with a disk-I/O error on it.
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = os.path.join(tmp, "my library")
+            os.makedirs(lib)
+            with open(os.path.join(lib, "metadata.db"), "wb") as f:
+                f.write(b"")
+            self.assertEqual(
+                fetch_library_codes.find_db(lib), os.path.join(lib, "metadata.db")
+            )
+
+
+class TestFetchIdsFromFlags(unittest.TestCase):
+    """Issue #75's second half, fetch's copy: repeated --id flags used to
+    leave only the LAST one (the argparse default overwrote the earlier
+    flags), so `--id 12311 --id 12312` processed one book in silence."""
+
+    def test_repeated_flags_accumulate(self):
+        self.assertEqual(
+            fetch_library_codes.ids_from_flags(["12311", "12312"]), {12311, 12312}
+        )
+
+    def test_comma_form_still_parses(self):
+        self.assertEqual(
+            fetch_library_codes.ids_from_flags(["6688,6690"]), {6688, 6690}
+        )
+
+    def test_bad_token_raises_for_the_setup_error(self):
+        with self.assertRaises(ValueError):
+            fetch_library_codes.ids_from_flags(["6688", "foo"])
+
+    def test_no_flags_is_none(self):
+        self.assertIsNone(fetch_library_codes.ids_from_flags(None))
+
+    def test_blank_token_means_no_filter(self):
+        # Review finding on the #75 fix: a wrapper passing `--id "$ids"`
+        # with an empty variable used to arrive truthy-but-empty and
+        # filter the run to zero books in silence; the blank token reads
+        # as no filter, the pre-append reading of the empty string.
+        self.assertIsNone(fetch_library_codes.ids_from_flags([""]))
+
+
+db_util = _load("db_util")
+
+
+class TestDbUtilResolveDbPath(unittest.TestCase):
+    """Issue #75: the shared read-only connect helper accepts the library
+    DIRECTORY (the shape every other tool accepts) and resolves
+    <dir>/metadata.db; the db_util-backed scripts' find_db doors share
+    this resolver (reconcile and validate_metadata keep their own local
+    copies of the same shape)."""
+
+    def test_dir_resolves_metadata_db(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = pathlib.Path(tmp) / "my library"
+            lib.mkdir()
+            (lib / "metadata.db").write_bytes(b"")
+            self.assertEqual(db_util.resolve_db_path(str(lib)), lib / "metadata.db")
+
+    def test_db_suffix_file_resolves_as_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = pathlib.Path(tmp) / "explicit.db"
+            db.write_bytes(b"")
+            self.assertEqual(db_util.resolve_db_path(str(db)), db)
+
+    def test_missing_explicit_path_is_none(self):
+        self.assertIsNone(db_util.resolve_db_path("/nope/missing.db"))
+
+    def test_none_resolves_the_cwd_library(self):
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "metadata.db").write_bytes(b"")
+            os.chdir(tmp)
+            try:
+                self.assertEqual(
+                    db_util.resolve_db_path(None),
+                    pathlib.Path(tmp) / "metadata.db",
+                )
+            finally:
+                os.chdir(cwd)
+
+    def test_connect_ro_accepts_a_library_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = pathlib.Path(tmp) / "lib"
+            lib.mkdir()
+            con = sqlite3.connect(lib / "metadata.db")
+            con.execute("CREATE TABLE books (id INTEGER)")
+            con.commit()
+            con.close()
+            ro, tmp_copy = db_util.connect_ro(str(lib))
+            try:
+                self.assertEqual(
+                    ro.execute("SELECT count(*) FROM books").fetchone()[0], 0
+                )
+                self.assertIsNone(tmp_copy)
+            finally:
+                ro.close()
+                db_util.cleanup_tmp(tmp_copy)
+
 
 class TestFetchLibraryCodesGuard(unittest.TestCase):
     """calibre_running matches process NAMES only, never command lines.

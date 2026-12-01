@@ -65,6 +65,27 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 
 ## Programmer-facing contract notes (3.94.0 onward, the plugin system host)
 
+- **The companion-script seam notes (3.96.4, the issue sweep).**
+  audit_drm's residue verdict splits on reachability: `_handler_object_referenced()`
+  (256 MiB scan cap) finds the `N 0 obj` body carrying the handler
+  signature and returns False only when no `N 0 R` pointer to it exists
+  anywhere -- the inert post-heal corpse reads `CLEAN` with the leftover
+  named (kind+detail render for CLEAN-with-kind rows too); a referenced
+  dict, a wrapper-less bare signature, or an oversize file keeps
+  `DRM_RESIDUE` (issue #71). EPUB content matching accepts non-packaging
+  `.xml` outside `META-INF/`, `.opf`, `.ncx` in BOTH audit_isbns
+  (`_is_epub_content_doc`) and audit_duplicates_content's fallback
+  (issue #77). `db_util.resolve_db_path()` is the shared resolver for the
+  db_util-backed scripts (dir -> `<dir>/metadata.db`, `.db` suffix as
+  itself, None -> cwd, missing -> None so callers keep their own
+  missing-path behavior; reconcile and validate_metadata keep their own
+  local copies of the same shape);
+  `connect_ro` resolves through it, and fetch_library_codes' read side
+  rides `connect_ro` (locked-DB snapshot fallback gained). The three
+  scripts' `--id` flags are `action="append"` behind per-script
+  `ids_from_flags` (reconcile delegates to `parse_id_list` on the
+  joined tokens; fetch's returns a set and raises for the setup error;
+  issue #75).
 - **The run-verb seam notes (3.96.3, the issue sweep).** `_scripts_dir()`'s
   fallback is `Path.cwd() / "scripts"`, absolute: the verbs hand
   `cwd=library_dir` to their subprocesses, and a bare relative path would

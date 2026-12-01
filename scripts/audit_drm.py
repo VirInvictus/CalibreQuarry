@@ -328,6 +328,53 @@ def _qpdf_classify_standard(path: Path) -> Verdict | None:
     )
 
 
+_REACH_MAX_BYTES = 256 * (1 << 20)
+
+
+def _handler_object_referenced(path: Path, sig: bytes) -> bool | None:
+    """Whether the PDF object whose body carries the handler signature is
+    reachable from an indirect reference (issue #71). False: no
+    ``N 0 R`` pointer to it exists anywhere -- the dict is the inert
+    corpse of a past decryption or heal, and the verdict may say so.
+    True: something still points at it. None: the signature lives
+    outside any ``N 0 obj`` body (a stream's payload, a stray string), or
+    the file is too big to scan -- the conservative answer that keeps the
+    residue verdict. The proof is byte-level: a reference compressed
+    inside an object stream is invisible here, so this can only downgrade
+    a corpse the raw bytes prove unreferenced, never wave through a live
+    one (a live lock still short-circuits on the trailer /Encrypt read
+    before this runs)."""
+    try:
+        if path.stat().st_size > _REACH_MAX_BYTES:
+            return None
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    nums: list[bytes] = []
+    for sm in re.finditer(re.escape(sig), raw):
+        head = raw.rfind(b" 0 obj", 0, sm.start())
+        if head == -1:
+            continue
+        i = head - 1
+        while i >= 0 and raw[i : i + 1].isdigit():
+            i -= 1
+        num = raw[i + 1 : head]
+        if not num or num in nums:
+            continue
+        body_end = raw.find(b"endobj", head, head + (1 << 20))
+        if body_end == -1 or sm.start() > body_end:
+            # The signature sits past this object's end (a later object
+            # or the trailer): not this object's body.
+            continue
+        nums.append(num)
+    if not nums:
+        return None
+    for num in nums:
+        if re.search(rb"(?<!\d)" + re.escape(num) + rb"\s+0\s+R", raw):
+            return True
+    return False
+
+
 def classify_pdf(path: Path) -> Verdict:
     sig = _scan_pdf_signatures(path)
     if sig is not None:
@@ -351,6 +398,22 @@ def classify_pdf(path: Path) -> Verdict:
         # verdict names the one-shot heal instead of claiming CLEAN.
         if _pdf_has_encrypt_dict(path):
             return Verdict(DRM, handler, f"security handler signature {name!r}")
+        refs = _handler_object_referenced(path, sig)
+        if refs is False:
+            # Issue #71's post-heal class (the 2026-11-24 wave): the
+            # heal's rewrite dropped the lock and the trailer /Encrypt
+            # with it, and the handler dict it left behind is now an
+            # UNREFERENCED corpse -- zero `N 0 R` pointers from anywhere
+            # in the file. The old verdict kept every healed file in
+            # DRM_RESIDUE forever, sending each future phase 1 to re-heal
+            # an already-healed file and giving the phase-3 watchlist a
+            # permanent false entry. The report still names the leftover.
+            return Verdict(
+                CLEAN,
+                handler,
+                f"leftover handler {name!r} (unreferenced corpse of a past "
+                "decryption or heal: no lock, nothing to do)",
+            )
         return Verdict(
             DRM_RESIDUE,
             handler,
@@ -529,11 +592,18 @@ def _print_row(label: str, verdict: Verdict) -> None:
     c = _color(verdict.status)
     kind = (
         f" [{verdict.kind}]"
-        if verdict.kind and verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR)
+        if verdict.kind
+        and verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR)
+        # The issue-#71 downgrade: a CLEAN row that names its leftover
+        # handler keeps the note visible in text mode too.
+        or (verdict.kind and verdict.status == CLEAN)
         else ""
     )
     ui.tqdm.write(f"  {c}{verdict.status:<12}{RESET}{kind} {label}")
-    if verdict.detail and verdict.status in (DRM, DRM_RESIDUE, ERROR):
+    if verdict.detail and (
+        verdict.status in (DRM, DRM_RESIDUE, ERROR)
+        or (verdict.status == CLEAN and verdict.kind)
+    ):
         ui.tqdm.write(f"      {verdict.detail}")
 
 
@@ -591,7 +661,9 @@ def run_directory(directory: Path, csv_path: Path | None) -> int:
             benign += 1
         elif verdict.status == ERROR:
             errors += 1
-        if verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR):
+        if verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR) or (
+            verdict.status == CLEAN and verdict.kind
+        ):
             _print_row(path.name, verdict)
     if csv_path:
         _write_csv(csv_path, csv_rows)
@@ -653,7 +725,9 @@ def run_library(csv_path: Path | None) -> int:
             benign += 1
         elif verdict.status == ERROR:
             errors += 1
-        if verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR):
+        if verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR) or (
+            verdict.status == CLEAN and verdict.kind
+        ):
             _print_row(f"#{book_id} [{fmt}] {title}", verdict)
     if csv_path:
         _write_csv(csv_path, csv_rows)

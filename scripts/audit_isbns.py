@@ -123,7 +123,7 @@ import unicodedata
 import zipfile
 from urllib.parse import quote
 
-from db_util import cleanup_tmp, connect_ro
+from db_util import cleanup_tmp, connect_ro, resolve_db_path
 
 try:
     from version_guard import announce
@@ -194,6 +194,23 @@ YEAR_GAP_TOLERANCE = 2
 
 TAG_RE = re.compile(r"<[^>]+>")
 XHTML_SUFFIXES = (".xhtml", ".html", ".htm")
+
+
+def _is_epub_content_doc(name: str) -> bool:
+    """A prose-bearing EPUB archive member (issue #77): the XHTML
+    suffixes, plus .xml documents valid EPUBs legitimately carry as spine
+    content (declared application/xhtml+xml; the Border Cookbook build
+    names all 339 of them .xml). The packaging XMLs stay excluded so the
+    OPF's own values can never make the check circular."""
+    low = name.lower()
+    if low.endswith(XHTML_SUFFIXES):
+        return True
+    return (
+        low.endswith(".xml")
+        and not low.startswith("meta-inf/")
+        and not low.endswith((".opf", ".ncx"))
+    )
+
 
 # Front matter holds the copyright page; back matter holds RPG credits pages.
 EPUB_HEAD_DOCS = 8
@@ -320,7 +337,7 @@ def _scan(text: str) -> tuple[set[str], set[str]]:
 def epub_text(path: str, full: bool = False) -> str | None:
     try:
         with zipfile.ZipFile(path) as z:
-            names = [n for n in z.namelist() if n.lower().endswith(XHTML_SUFFIXES)]
+            names = [n for n in z.namelist() if _is_epub_content_doc(n)]
             if not names:
                 return None
             names.sort()
@@ -489,11 +506,17 @@ def db_uri_ro(path: str) -> str:
 
 def find_db(explicit: str | None) -> str:
     if explicit:
-        return explicit
+        # An explicit --db takes the library-directory shape too (issue
+        # #75); a path nothing resolves passes through unchanged so
+        # sqlite's own error names it.
+        p = resolve_db_path(explicit)
+        return str(p) if p else explicit
     env = os.environ.get("CALIBRE_LIBRARY_PATH")
     if env:
-        return os.path.join(env, "metadata.db")
-    return os.path.join(os.getcwd(), "metadata.db")
+        p = resolve_db_path(env)
+        return str(p) if p else os.path.join(env, "metadata.db")
+    p = resolve_db_path(os.getcwd())
+    return str(p) if p else os.path.join(os.getcwd(), "metadata.db")
 
 
 def tag_matches(tags: list[str], prefixes: list[str]) -> bool:
@@ -520,7 +543,7 @@ def display_tag(tags: list[str], prefixes: list[str] | None) -> str:
 
 
 def load_targets(
-    db_path: str, ids: list[int] | None, prefixes: list[str] | None
+    db_path: str, ids: set[int] | None, prefixes: list[str] | None
 ) -> list[dict]:
     con, tmp = connect_ro(db_path)
     try:
@@ -643,7 +666,11 @@ def main() -> int:
         help="comma-separated tag prefixes, anchored-hierarchical "
         "(e.g. 'NonFic' covers NonFic and every NonFic.* leaf)",
     )
-    ap.add_argument("--id", help="comma-separated book ids to restrict to")
+    ap.add_argument(
+        "--id",
+        action="append",
+        help="comma-separated book ids to restrict to (repeatable)",
+    )
     ap.add_argument("--sample", type=int, metavar="N", help="random sample of N books")
     ap.add_argument(
         "--seed", type=int, default=None, help="seed for --sample (reproducible)"
@@ -678,7 +705,7 @@ def main() -> int:
     ids = None
     if args.id:
         try:
-            ids = [int(x) for x in args.id.split(",") if x.strip()]
+            ids = {int(x) for tok in args.id for x in tok.split(",") if x.strip()}
         except ValueError:
             print(
                 ui.error("setup error: --id takes comma-separated integers"), file=prose

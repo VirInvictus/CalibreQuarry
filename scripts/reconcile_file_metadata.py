@@ -915,9 +915,21 @@ def parse_id_list(arg: str) -> set[int] | None:
         return None
 
 
+def ids_from_flags(tokens: list[str] | None) -> set[int] | None:
+    """The --id flags' ids: repeated flags accumulate (issue #75 -- the
+    single-string argparse default silently dropped every flag but the
+    last, so `--id 12311 --id 12312` processed one book in silence), and
+    the old comma-separated spelling keeps working. Blank tokens only
+    (`--id ""` from a wrapper's empty variable) mean no filter, the
+    pre-append reading of the empty string."""
+    if not tokens or not any(t.strip() for t in tokens):
+        return None
+    return parse_id_list(" ".join(tokens))
+
+
 def select_ids(cur, args) -> list[int]:
     if args.id:
-        wanted = parse_id_list(args.id) or set()
+        wanted = ids_from_flags(args.id) or set()
         return [
             r[0]
             for r in cur.execute("SELECT id FROM books ORDER BY id")
@@ -952,7 +964,11 @@ def main() -> int:
     parser.add_argument(
         "--format", help="restrict to one format (epub, pdf, mobi, azw3, djvu)"
     )
-    parser.add_argument("--id", help="comma-separated book ids to check")
+    parser.add_argument(
+        "--id",
+        action="append",
+        help="comma-separated book ids to check (repeatable)",
+    )
     parser.add_argument(
         "--sample", type=int, help="check a random N books (quick look)"
     )
@@ -991,7 +1007,7 @@ def main() -> int:
         print(refusal, file=sys.stderr)
         return 2
 
-    if args.id and parse_id_list(args.id) is None:
+    if args.id and ids_from_flags(args.id) is None:
         print(
             f"ERROR: --id expects comma-separated numeric book ids, got {args.id!r}.",
             file=sys.stderr,
