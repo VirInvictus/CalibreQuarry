@@ -70,7 +70,7 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   never touches `opf:scheme`: the attribute is illegal on EPUB 3
   `dc:identifier` (EPUBCheck RSC-005). Satisfiers migrate in place to
   the prefix spellings (`_epub3_identifier_text`: `urn:isbn:` for isbn,
-  `scheme:value` otherwise — the two forms calibre 9.18's reader parses
+  `scheme:value` otherwise (the two forms calibre 9.18's reader parses
   back, probe-verified 2026-11-30; refines-based `identifier-type` is
   EPUB-valid but INVISIBLE to calibre and would have broken the
   read-back arbiter), insertions carry no attribute, the slot is
@@ -79,12 +79,12 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   fall through to the remover), and writer-scheme extras outside the
   slot are REMOVED on EPUB 3 (prefix-spelling them would surface them).
   EPUB 2 behavior is byte-unchanged. `_identifier_parts` derives the
-  scheme from the value prefix ONLY when `epub3` is passed — on EPUB 2
+  scheme from the value prefix ONLY when `epub3` is passed; on EPUB 2
   the prefix parse would satisfy entries the attr-form surgery exists
   to rewrite (issue #78). One reader-construction boundary worth the
   line: calibre's EPUB 3 reader runs check_isbn on isbn values in ANY
   spelling (probe: the attr form too), so a check-digit-invalid DB isbn
-  on an EPUB 3 book never reads back raw — a pre-existing EPUB 3
+  on an EPUB 3 book never reads back raw, a pre-existing EPUB 3
   condition this pass neither causes nor worsens (the EPUB 2 attr form
   reads back raw).
 - **The companion-script seam notes (3.96.4, the issue sweep).**
