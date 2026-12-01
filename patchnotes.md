@@ -1,5 +1,60 @@
 # CalibreQuarry Patch Notes
 
+# 3.97.0 (2026-11-30)
+
+### Adopt cquarry 1.29.5: the read/write/batch fix wave (issue #79)
+
+The #66/#52/#49/#42/#35/#14 adoption precedent: cquarry v1.29.3,
+v1.29.4, and v1.29.5 (PyPI live, verified) close the eight bugs from
+its 2026-11-30 issue-sweep audit wave (#16-#23), none requires code
+changes here, and the floor bump is how the fixes reach the workflow.
+The floor moves to `cquarry >= 1.29.5` (pyproject + spec Dependencies
+line + the 2.1 prose sentence and per-bump bullet), `uv.lock` relocked
+in the same pass, and the full suite verified green against 1.29.5
+before the bump landed.
+
+- **Piped-stored comma authors answer on every read surface
+  (cquarry 1.29.3, #20-#23).** `authors:="Last, First"` search,
+  `get_categories` nodes, facet counts, link-map keys,
+  `find_candidate_duplicates`, `get_entity_book_ids`, and
+  `precedent_tags` all see the piped rows now; the hydrated rows stay
+  raw piped, so every existing `unpipe_author` display site is
+  unaffected. This frontend consumes two shapes directly: the search
+  every surface routes through the engine, and the run tier's
+  `precedent_tags` call (run.py `_precedent_tags`, the phase-3
+  tag-by-precedent suggestion). Pinned at both seams by
+  `TestPipedAuthorReadSurfaces` (version-gated, skipped below 1.29.5):
+  the quoted search finding and its negative, the raw-piped hydration,
+  and the wrapper answering on both the stored piped spelling it is
+  handed and the display comma form the fix added.
+- **Derived `#<series>_index` cache fixes and three N+1 loops removed
+  (cquarry 1.29.3).** A real `<label>_index` column no longer gets
+  clobbered by the derived cache, index searches stop re-running a
+  full-table JOIN per book, and `get_custom_columns` is cached while
+  comments bulk-load (`get_book(include_comments=True)` and
+  `get_book_dossier` comment reads stay lazy per book). Engine-pinned;
+  this repo's read surfaces pass through.
+- **`get_all_link_maps_for_book` returns per-value links
+  (cquarry 1.29.3, #22).** The one observable return-shape change in
+  the wave. No call site exists in this repo (verified zero usage);
+  recorded for completeness.
+- **Trash restores, entity resolution, author re-cases
+  (cquarry 1.29.4, #17/#19).** Trash restores stop promoting
+  editors/translators to authors (namespaced `opf:role` now parsed);
+  entity resolution is exact-spelling first, so the `IntegrityError`
+  on tables holding legacy case-variant rows is gone; author re-cases
+  store the piped create shape (observable for anything reading
+  `authors.name` raw). This repo's write verbs and the run pipeline's
+  trash routing ride both fixes pass-through.
+- **Batch filesystem work is causal-ordered, setters are SAVEPOINTed
+  (cquarry 1.29.5 proper, #16/#18).** One FIFO queue for deferred
+  filesystem work means covers no longer land in ghost directories and
+  trashed books no longer strand on disk; per-setter SAVEPOINTs inside
+  `batch()` mean a caught setter failure commits nothing partial while
+  the rest of the pass still commits. The run pipeline's
+  one-batch-per-pass rail (writeops `run_write_batch`, the phase-2/3
+  commits) is the consumer.
+
 # 3.96.5 (2026-11-30)
 
 ### The EPUB 3 identifier pass: reconciled EPUBs stay EPUBCheck-clean because the surgery spells identifiers the EPUB 3 way

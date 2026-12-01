@@ -65,6 +65,27 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 
 ## Programmer-facing contract notes (3.94.0 onward, the plugin system host)
 
+- **The floor is `>=1.29.5`, and the piped-author read fixes are engine
+  behavior this repo pins at two seams (3.97.0, issue #79).** cquarry
+  1.29.3 (its issue-sweep audit wave, #20-#23) makes piped-stored comma
+  authors answer on every read surface while hydrated rows stay raw
+  piped. This frontend consumes the quoted `authors:=` search (every
+  search surface routes through the engine) and the run tier's
+  `precedent_tags` wrapper (run.py `_precedent_tags`); the adoption is
+  the floor bump (pyproject + spec Dependencies line + the 2.1 prose
+  sentence and per-bump bullet, `uv.lock` relocked) plus the
+  version-gated seam pin `TestPipedAuthorReadSurfaces` over the fixture
+  schema: the quoted search finding and its negative, the raw-piped
+  hydration the `unpipe_author` display sites ride, and the wrapper
+  answering on both the stored piped spelling it is handed and the
+  display comma form the fix added. The 1.29.4 write-side fixes
+  (trash-restore `opf:role` parsing, exact-spelling entity resolution,
+  piped create-shape re-cases) and the 1.29.5 batch fixes (the
+  causal-ordered FIFO for deferred filesystem work, per-setter
+  SAVEPOINTs inside `batch()`) ride this repo's write verbs and the
+  one-batch-per-pass rail pass-through; `get_all_link_maps_for_book`'s
+  per-value return shape has zero call sites here (recorded in the
+  spec bullet). Below 1.29.5 the pin skips.
 - **The EPUB 3 identifier spellings (3.96.5, the issue sweep).** On a
   `version="3"` package (`_is_epub3_package`) the identifier surgery
   never touches `opf:scheme`: the attribute is illegal on EPUB 3
