@@ -1338,15 +1338,22 @@ class TestEpubIdentifierNormalization(unittest.TestCase):
 
     def read_like_calibre(self, opf_text):
         """The Identifiers line ebook-meta would surface, derived the way
-        calibre's OPF reader does: scheme'd types (calibre/uuid never
-        surface), an isbn element's urn:isbn: prefix stripped, and a
-        scheme-less element visible only in the urn:isbn: form."""
+        calibre 9.18's OPF reader reads them (probe-verified 2026-11-30
+        for issue #78): scheme'd types (calibre/uuid never surface), an
+        isbn element's urn:isbn: prefix stripped, and -- on a version="3"
+        package only, where the reader parses them -- a scheme-less
+        element visible when its text carries a scheme prefix (the
+        urn:isbn: form or any token:value colon form; a bare value
+        surfaces nothing). The EPUB 2 reader parses no colon prefixes
+        from scheme-less elements, so the gate matches it."""
+        epub3 = re.search(r'version\s*=\s*"3', opf_text) is not None
         out = []
         for span in self.idents_in(opf_text):
             opening = span[: span.index(">") + 1]
             m = re.search(r"([\w.-]*:)?scheme\s*=\s*\"([^\"]*)\"", opening)
             body = re.search(r">(.*)</dc:identifier\s*>", span, re.DOTALL)
             text = body.group(1) if body else ""
+            typ = val = None
             if m:
                 typ = m.group(2).lower()
                 if typ in ("calibre", "uuid"):
@@ -1354,10 +1361,16 @@ class TestEpubIdentifierNormalization(unittest.TestCase):
                 val = text
                 if typ == "isbn" and val.lower().startswith("urn:isbn:"):
                     val = val[len("urn:isbn:") :]
-            elif text.lower().startswith("urn:isbn:"):
-                typ, val = "isbn", text[len("urn:isbn:") :]
             else:
-                continue
+                low = text.lower()
+                urn_m = re.fullmatch(r"urn:([^:]+):(.+)", low)
+                colon_m = re.fullmatch(r"([a-z][\w-]*):(.+)", low) if epub3 else None
+                if urn_m:
+                    typ, val = urn_m.group(1), urn_m.group(2)
+                elif colon_m:
+                    typ, val = colon_m.group(1), colon_m.group(2)
+                else:
+                    continue
             out.append(f"{typ}:{val}")
         return ", ".join(out)
 
@@ -1635,6 +1648,98 @@ class TestEpubIdentifierNormalization(unittest.TestCase):
         self.assertIn("4057664648839", out)
         self.assertIn("urn:uuid:fileonly", out)
 
+    # Issue #78's shape: an EPUB 3 package wearing the opf:scheme
+    # attributes the embed-era surgery used to write -- EPUBCheck
+    # RSC-005s every one of them (4 errors per book across Batch 29's
+    # 20 EPUB 3 books). On version="3" packages the surgery must spell
+    # identifiers as value prefixes instead.
+    EPUB3_OPF = (
+        "<?xml version='1.0' encoding='utf-8'?>\n"
+        '<package xmlns="http://www.idpf.org/2007/opf" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:opf="http://www.idpf.org/2007/opf" version="3.0" '
+        'unique-identifier="pub-id">\n'
+        "  <metadata>\n"
+        "    <dc:title>EPUB3 Book</dc:title>\n"
+        "    <dc:language>en</dc:language>\n"
+        '    <dc:identifier id="pub-id" opf:scheme="calibre">'
+        f"{UUID}</dc:identifier>\n"
+        '    <dc:identifier opf:scheme="isbn">9780000000002</dc:identifier>\n'
+        '    <dc:identifier opf:scheme="ddc">641.5/636</dc:identifier>\n'
+        "  </metadata>\n"
+        "  <manifest>\n"
+        '    <item id="cover-image" href="cover.jpg" media-type="image/jpeg"/>\n'
+        "  </manifest>\n"
+        "</package>\n"
+    )
+    EPUB3_DB = {"isbn": "9780000000002", "ddc": "641.5/636"}
+
+    def test_epub3_attr_form_migrates_to_prefix_forms(self):
+        out = epd.canonical_dc_identifiers(self.EPUB3_OPF, self.EPUB3_DB, self.UUID)
+        self.assertIsNotNone(out)
+        # No scheme attribute survives anywhere in the surgery's output:
+        # every one is illegal on an EPUB 3 dc:identifier (RSC-005).
+        self.assertNotIn("opf:scheme", out)
+        # The slot: scheme-less, the book uuid, id and position kept.
+        self.assertIn(f'<dc:identifier id="pub-id">{self.UUID}</dc:identifier>', out)
+        # The database entries: the prefix spellings calibre's reader
+        # parses back (probe-verified; the urn:isbn: form is the spec's).
+        self.assertIn("<dc:identifier>urn:isbn:9780000000002</dc:identifier>", out)
+        self.assertIn("<dc:identifier>ddc:641.5/636</dc:identifier>", out)
+        self.assertEqual(
+            self.read_like_calibre(out), "isbn:9780000000002, ddc:641.5/636"
+        )
+        # Converged: the next pass is byte-identical.
+        self.assertEqual(
+            epd.canonical_dc_identifiers(out, self.EPUB3_DB, self.UUID), out
+        )
+
+    def test_epub3_insertions_are_prefix_form_too(self):
+        opf = self.EPUB3_OPF.replace(
+            '    <dc:identifier opf:scheme="ddc">641.5/636</dc:identifier>\n', ""
+        )
+        out = epd.canonical_dc_identifiers(opf, self.EPUB3_DB, self.UUID)
+        self.assertIsNotNone(out)
+        self.assertNotIn("opf:scheme", out)
+        self.assertIn("<dc:identifier>ddc:641.5/636</dc:identifier>", out)
+        self.assertEqual(
+            epd.canonical_dc_identifiers(out, self.EPUB3_DB, self.UUID), out
+        )
+
+    def test_epub2_still_writes_scheme_attributes(self):
+        # The EPUB 3 change must not touch the EPUB 2 contract: the
+        # attr-form surgery is EPUB 2-valid and is what calibre's own
+        # EPUB2 writer speaks.
+        out = epd.canonical_dc_identifiers(self.REOPEN_OPF, self.DB_IDS, self.UUID)
+        self.assertIsNotNone(out)
+        self.assertIn(
+            '<dc:identifier id="BookId" opf:scheme="calibre">'
+            f"{self.UUID}</dc:identifier>",
+            out,
+        )
+        self.assertIn(
+            '<dc:identifier opf:scheme="ISBN">9780000000002</dc:identifier>', out
+        )
+
+    def test_epub3_writer_scheme_extras_are_removed(self):
+        # A non-slot calibre-typed element cannot keep its attribute on
+        # EPUB 3, and prefix-spelling it would make it visible to the
+        # read seam (the writer's schemes are invisible by design). The
+        # uuid survives in the slot; the extra goes, once, and the pass
+        # converges.
+        opf = self.EPUB3_OPF.replace(
+            '    <dc:identifier opf:scheme="isbn">9780000000002</dc:identifier>\n',
+            '    <dc:identifier opf:scheme="isbn">9780000000002</dc:identifier>\n'
+            '    <dc:identifier opf:scheme="calibre">'
+            "d6f9ab80-884b-45b1-8774-157904d9849a</dc:identifier>\n",
+        )
+        out = epd.canonical_dc_identifiers(opf, self.EPUB3_DB, self.UUID)
+        self.assertIsNotNone(out)
+        self.assertNotIn("d6f9ab80", out)
+        self.assertEqual(
+            epd.canonical_dc_identifiers(out, self.EPUB3_DB, self.UUID), out
+        )
+
     def test_already_canonical_file_is_byte_identical(self):
         once = epd.canonical_dc_identifiers(self.REOPEN_OPF, self.DB_IDS, self.UUID)
         self.assertEqual(
@@ -1698,23 +1803,23 @@ class TestEpubIdentifierNormalization(unittest.TestCase):
         self.assertIn('<metadata xmlns:opf="http://www.idpf.org/2007/opf">', out)
 
     def test_default_ns_epub3_converges(self):
-        # The live class end to end: the scheme-less producer slot is
-        # rewritten under a SYNTHESIZED opf binding declared on the
-        # <metadata> opening tag, and the missing entry inserts after it.
-        # Both halves of this shape refused in 3.63.3 and stayed drifted
-        # on 13 real books across repeated applies.
+        # The live class end to end. It refused outright in 3.63.3; since
+        # 3.63.5 the surgery synthesized the OPF binding it needed for the
+        # attr-form elements; since 3.96.4's issue-#78 contract an EPUB 3
+        # package takes the prefix spellings, which need NO OPF prefix at
+        # all: the slot goes scheme-less, the entries insert as value
+        # prefixes, and nothing is synthesized.
         out = epd.canonical_dc_identifiers(self.DEFAULT_NS_OPF, self.DB_IDS, self.UUID)
         self.assertIsNotNone(out)
-        self.assertIn('<metadata xmlns:opf="http://www.idpf.org/2007/opf">', out)
+        self.assertNotIn("opf:scheme", out)
+        self.assertNotIn('xmlns:opf="http://www.idpf.org/2007/opf">', out)
         spans = self.idents_in(out)
         self.assertEqual(len(spans), 2)
         self.assertIn(
-            '<dc:identifier id="pub-id" opf:scheme="calibre">'
-            f"{self.UUID}</dc:identifier>",
-            spans[0],
+            f'<dc:identifier id="pub-id">{self.UUID}</dc:identifier>', spans[0]
         )
         self.assertEqual(
-            spans[1], '<dc:identifier opf:scheme="isbn">9780000000002</dc:identifier>'
+            spans[1], "<dc:identifier>urn:isbn:9780000000002</dc:identifier>"
         )
         fm = file_meta(identifiers=self.read_like_calibre(out))
         self.assertNotIn(
@@ -1723,19 +1828,30 @@ class TestEpubIdentifierNormalization(unittest.TestCase):
         )
         self.assertEqual(epd.canonical_dc_identifiers(out, self.DB_IDS, self.UUID), out)
 
-    def test_slot_rewrite_alone_synthesizes(self):
-        # The issue's sharper edge: a file whose only needed change is the
-        # slot rewrite (no insertions at all) still needs the OPF prefix
-        # for the scheme attribute it adds, and gets the synthesized
-        # binding; 3.63.3 refused the whole pass here.
-        out = epd.canonical_dc_identifiers(self.DEFAULT_NS_OPF, {}, self.UUID)
+    def test_default_ns_epub2_still_synthesizes(self):
+        # The EPUB 2 twin of the issue-#16 shape: the slot rewrite still
+        # needs the OPF prefix for the scheme attribute it adds, and the
+        # synthesized binding on <metadata> keeps the pass alive there
+        # (the 3.63.5 contract, preserved under the EPUB 3 switch).
+        opf = self.DEFAULT_NS_OPF.replace('version="3.0"', 'version="2.0"')
+        out = epd.canonical_dc_identifiers(opf, self.DB_IDS, self.UUID)
         self.assertIsNotNone(out)
-        self.assertIn('xmlns:opf="http://www.idpf.org/2007/opf"', out)
+        self.assertIn('<metadata xmlns:opf="http://www.idpf.org/2007/opf">', out)
         self.assertIn(
             '<dc:identifier id="pub-id" opf:scheme="calibre">'
             f"{self.UUID}</dc:identifier>",
             out,
         )
+
+    def test_epub3_slot_rewrite_alone_needs_no_prefix(self):
+        # The EPUB 3 sharpening of the old synthesis edge: a file whose
+        # only needed change is the slot rewrite names no OPF prefix at
+        # all -- the EPUB 3 slot form is scheme-less, so there is nothing
+        # to synthesize.
+        out = epd.canonical_dc_identifiers(self.DEFAULT_NS_OPF, {}, self.UUID)
+        self.assertIsNotNone(out)
+        self.assertNotIn("opf:scheme", out)
+        self.assertIn(f'<dc:identifier id="pub-id">{self.UUID}</dc:identifier>', out)
         self.assertEqual(self.read_like_calibre(out), "")
 
     def test_removal_only_needs_no_bindings(self):
@@ -2380,6 +2496,110 @@ class TestEpubIdentifierReadBackLive(unittest.TestCase):
                 "identifiers",
                 rfm.diff_fields(db_record(identifiers=cls.DB_IDS), fm, "EPUB"),
             )
+
+    def test_epub3_prefix_form_reads_back_as_the_database_set(self):
+        # Issue #78's class judged by the real reader (probe-verified
+        # 2026-11-30 against calibre 9.18): on a version="3.0" package
+        # the prefix spellings parse, the scheme-less slot reads as
+        # nothing, and the file reads back as exactly the database set.
+        cls = TestEpubIdentifierNormalization
+        with tempfile.TemporaryDirectory() as tmp:
+            path = cls()._build_epub(tmp, cls.DEFAULT_NS_OPF)
+            self.assertTrue(epd.normalize_epub_identifiers(path, cls.DB_IDS, cls.UUID))
+            fm = rfm.read_ebook_meta(path)
+            self.assertIsNotNone(fm)
+            self.assertEqual(
+                rfm.parse_identifiers(fm.get("identifiers")),
+                cls.DB_IDS,
+            )
+            self.assertNotIn(
+                "identifiers",
+                rfm.diff_fields(db_record(identifiers=cls.DB_IDS), fm, "EPUB"),
+            )
+
+
+@unittest.skipUnless(shutil.which("epubcheck"), "epubcheck not on PATH")
+class TestEpub3EpubCheckLive(unittest.TestCase):
+    """Issue #78 judged by the real checker: the pre-fix shape (the
+    embed-era opf:scheme attributes on a version="3.0" package) fails
+    EPUBCheck RSC-005, and the normalized file passes clean. The fixture
+    is a complete EPUB 3 (nav, dcterms:modified) so the only pre-fix
+    errors are the RSC-005s the surgery owns. CI (no epubcheck) skips
+    this."""
+
+    OPF = (
+        "<?xml version='1.0' encoding='utf-8'?>\n"
+        '<package xmlns="http://www.idpf.org/2007/opf" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:opf="http://www.idpf.org/2007/opf" version="3.0" '
+        'unique-identifier="pub-id" xml:lang="en">\n'
+        "  <metadata>\n"
+        "    <dc:title>Epub3 Check Book</dc:title>\n"
+        "    <dc:language>en</dc:language>\n"
+        '    <dc:identifier id="pub-id" opf:scheme="calibre">'
+        f"{TestEpubIdentifierNormalization.UUID}</dc:identifier>\n"
+        '    <dc:identifier opf:scheme="isbn">9780000000002</dc:identifier>\n'
+        '    <dc:identifier opf:scheme="lcc">bf637.s4 g63 2007</dc:identifier>\n'
+        '    <meta property="dcterms:modified">2026-11-30T00:00:00Z</meta>\n'
+        "  </metadata>\n"
+        "  <manifest>\n"
+        '    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml"'
+        ' properties="nav"/>\n'
+        '    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>\n'
+        "  </manifest>\n"
+        "  <spine>\n"
+        '    <itemref idref="nav"/>\n'
+        '    <itemref idref="ch1"/>\n'
+        "  </spine>\n"
+        "</package>\n"
+    )
+    NAV = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml"'
+        ' xmlns:epub="http://www.idpf.org/2007/ops"><head><title>nav</title></head>\n'
+        '<body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">One</a></li>'
+        "</ol></nav></body></html>\n"
+    )
+    CH1 = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head>'
+        "<body><p>hello</p></body></html>\n"
+    )
+
+    def _build(self, root):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+            z.writestr(
+                "META-INF/container.xml",
+                TestEpubIdentifierNormalization.CONTAINER_XML,
+            )
+            z.writestr("OEBPS/content.opf", self.OPF)
+            z.writestr("OEBPS/nav.xhtml", self.NAV)
+            z.writestr("OEBPS/ch1.xhtml", self.CH1)
+        path = pathlib.Path(root) / "book.epub"
+        path.write_bytes(buf.getvalue())
+        return path
+
+    def test_normalized_epub3_passes_epubcheck(self):
+        cls = TestEpubIdentifierNormalization
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._build(tmp)
+            pre = subprocess.run(
+                ["epubcheck", str(path)],
+                capture_output=True,
+                text=True,
+                errors="replace",
+            )
+            self.assertIn("RSC-005", pre.stdout + pre.stderr)
+            self.assertTrue(epd.normalize_epub_identifiers(path, cls.DB_IDS, cls.UUID))
+            post = subprocess.run(
+                ["epubcheck", str(path)],
+                capture_output=True,
+                text=True,
+                errors="replace",
+            )
+            self.assertEqual(post.returncode, 0, post.stdout + post.stderr)
 
 
 if __name__ == "__main__":

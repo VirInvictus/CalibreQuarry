@@ -36,7 +36,13 @@ file + os.replace):
   under the writer's own calibre scheme) so the package reference never
   dangles — the writer-scheme keep for calibre/uuid elements never shields
   the package slot itself, whose value must be the book uuid (issue #31's
-  foreign uuid-typed slot). A default-namespace EPUB3 package — EPUB 3's alternate form,
+  foreign uuid-typed slot). On an EPUB 3 package (version="3") the
+  opf:scheme attribute is ILLEGAL on dc:identifier — EPUBCheck RSC-005s
+  every one — so the pass spells identifiers as VALUE PREFIXES instead:
+  the spec's urn:isbn: form for isbn, scheme:value for every other type
+  (the two spellings calibre's reader parses back there, probe-verified
+  2026-11-30), and the package slot goes scheme-less bare uuid
+  (issue #78). A default-namespace EPUB3 package — EPUB 3's alternate form,
   the OPF namespace bound as the default on <package> and dc bound there
   too, no OPF-prefix binding anywhere — is handled in place: when the
   surgery must name the OPF namespace it synthesizes the binding as a
@@ -266,14 +272,23 @@ def _opening_tag(span_text: str) -> str:
     return span_text[: span_text.index(">") + 1]
 
 
-def _identifier_parts(span_text: str) -> tuple[str | None, str, str | None]:
+def _identifier_parts(
+    span_text: str, epub3: bool = False
+) -> tuple[str | None, str, str | None]:
     """(scheme, value, id) for one dc:identifier span, read the way calibre's
     OPF reader reads them: any attribute whose name ends with 'scheme' names
     the type (calibre/uuid included; the caller decides what those mean), the
     element text is the value, and an isbn element's urn:isbn: value prefix
     is spelling, not content. A scheme-less element comes back with scheme
     None and its raw text — the reader derives an isbn only from the
-    urn:isbn: form there, which the caller checks itself."""
+    urn:isbn: form there, which the caller checks itself. On an EPUB 3
+    package (issue #78) the scheme-less text may carry the type as a
+    PREFIX instead — the urn:isbn: form or any token:value colon form,
+    the spellings calibre's reader parses back there — and the prefix
+    derives the scheme the attribute would name. The gate matters: on
+    EPUB 2 the attribute is legal and canonical, and a prefix-derived
+    scheme would satisfy entries the attr-form surgery exists to
+    rewrite."""
     opening = _opening_tag(span_text)
     scheme = None
     scheme_m = _SCHEME_ATTR.search(opening)
@@ -285,21 +300,105 @@ def _identifier_parts(span_text: str) -> tuple[str | None, str, str | None]:
         r"<dc:identifier\b[^>]*>(.*)</dc:identifier\s*>", span_text, re.DOTALL
     )
     value = _norm_ident(body.group(1)) if body else ""
+    if scheme is None and epub3 and value:
+        urn_m = re.fullmatch(r"urn:([^:]+):(.+)", value)
+        if urn_m:
+            scheme, value = _norm_ident(urn_m.group(1)), urn_m.group(2)
+        else:
+            colon_m = re.fullmatch(r"([a-z][\w-]*):(.+)", value)
+            if colon_m:
+                scheme, value = _norm_ident(colon_m.group(1)), colon_m.group(2)
     if scheme == "isbn" and value.startswith(_URN_ISBN_PREFIX):
         value = value[len(_URN_ISBN_PREFIX) :]
     return scheme, value, span_id
 
 
+def _is_epub3_package(opf_text: str) -> bool:
+    """True when the package declares an EPUB 3 version (version="3.x").
+    opf:scheme attributes are illegal on dc:identifier elements there
+    (EPUBCheck RSC-005, issue #78), so the surgery spells identifiers as
+    value prefixes instead of attributes."""
+    return (
+        re.search(r"<package\b[^>]*\bversion\s*=\s*[\"']3", opf_text, re.IGNORECASE)
+        is not None
+    )
+
+
+def _slot_is_canonical(
+    epub3: bool, span_text: str, scheme: str | None, value: str, slot_uuid: str
+) -> bool:
+    """Whether the package slot already holds the book uuid in the
+    package's own canonical form: EPUB 2 spells it calibre:<uuid> through
+    the scheme attribute; EPUB 3's attribute is illegal (issue #78), so
+    the canonical slot is scheme-less bare uuid text."""
+    if not epub3:
+        return scheme == "calibre" and value == slot_uuid
+    return (
+        scheme is None
+        and value == slot_uuid
+        and _SCHEME_ATTR.search(_opening_tag(span_text)) is None
+    )
+
+
+def _epub3_identifier_text(scheme: str, value: str) -> str:
+    """The EPUB 3 spelling of one identifier: the scheme rides the VALUE
+    as a prefix. The two forms calibre's reader parses back on a
+    version="3" package (probe-verified 2026-11-30 against calibre
+    9.18): the spec's urn:isbn: form for isbn, and scheme:value for
+    every other type; bare values read as nothing."""
+    if scheme == "isbn":
+        return _URN_ISBN_PREFIX + value
+    return f"{scheme}:{value}"
+
+
+def _epub3_element_needs_migration(span_text: str, scheme: str, value: str) -> bool:
+    """True when a satisfying element still wears the EPUB 2 shape (a
+    scheme attribute, or text that is not the prefix spelling): the EPUB 3
+    canonical form is the prefix spelling, and the pass migrates in place
+    rather than leaving RSC-005s behind."""
+    if _SCHEME_ATTR.search(_opening_tag(span_text)):
+        return True
+    body = re.fullmatch(
+        r"<dc:identifier\b[^>]*>(.*)</dc:identifier\s*>", span_text, re.DOTALL
+    )
+    text = _norm_ident(body.group(1)) if body else ""
+    return text != _epub3_identifier_text(scheme, value)
+
+
+def _migrate_identifier_element(span_text: str, scheme: str, value: str) -> str:
+    """One element's EPUB 3 canonical form: the opening tag keeps its id
+    attribute and drops any scheme attribute (illegal on EPUB 3,
+    RSC-005), and the body becomes the prefix spelling calibre's reader
+    parses back. A self-closing span gains a body."""
+    opening = _opening_tag(span_text)
+    scheme_m = _SCHEME_ATTR.search(opening)
+    if scheme_m:
+        opening = opening[: scheme_m.start()] + opening[scheme_m.end() :]
+    opening = opening.replace("/>", ">")
+    # Collapse the whitespace the strip can leave behind (a scheme attr
+    # that precedes other attributes), so the migrated form is the
+    # byte-clean shape the next pass keeps verbatim.
+    opening = re.sub(r"\s+", " ", opening)
+    opening = re.sub(r"\s+>", ">", opening)
+    body = xml_escape(_epub3_identifier_text(scheme, value))
+    closing_m = re.search(r"</dc:identifier\s*>\s*$", span_text)
+    if closing_m is None:
+        return opening + body + "</dc:identifier>"
+    return opening + body + span_text[closing_m.start() :]
+
+
 def _rewrite_package_identifier(
-    span_text: str, uuid: str, opf_prefix: str | None
+    span_text: str, uuid: str, opf_prefix: str | None, epub3: bool = False
 ) -> str | None:
     """The stale package unique-identifier element, rewritten in place: the
     element name, its id attribute, and its position stay; the scheme value
     becomes `calibre` (the writer's own scheme, invisible to the read seam)
-    and the text the book uuid. Returns None when the rewrite cannot be
-    named (no uuid, or a scheme attribute must be added and the caller
-    passed no prefix — with the synthesis above the caller, that refuses
-    only shapes this module never produces)."""
+    and the text the book uuid. On an EPUB 3 package the scheme attribute
+    is illegal (issue #78), so the uuid rides bare — equally invisible to
+    the read seam, and equally EPUB-valid. Returns None when the rewrite
+    cannot be named (no uuid, or a scheme attribute must be added and the
+    caller passed no prefix — with the synthesis above the caller, that
+    refuses only shapes this module never produces)."""
     if not uuid:
         return None
     opening_end = span_text.index(">")
@@ -308,6 +407,16 @@ def _rewrite_package_identifier(
         # a self-closing span: drop the slash so the rewritten element can
         # carry text
         opening = opening[:-1].rstrip()
+    if epub3:
+        scheme_m = _SCHEME_ATTR.search(opening)
+        if scheme_m:
+            opening = opening[: scheme_m.start()] + opening[scheme_m.end() :]
+        opening = re.sub(r"\s+", " ", opening)
+        opening = opening.replace("/>", ">").rstrip()
+        closing_m = re.search(r"</dc:identifier\s*>\s*$", span_text)
+        if closing_m is None:  # a self-closing span gains its body
+            return opening + ">" + xml_escape(uuid) + "</dc:identifier>"
+        return opening + ">" + xml_escape(uuid) + span_text[closing_m.start() :]
     scheme_m = _SCHEME_ATTR.search(opening)
     if scheme_m:
         opening = (
@@ -370,6 +479,14 @@ def canonical_dc_identifiers(
     the whole surgery and discovered by the next pass, so a converged file
     stays byte-identical (issue #16's default-namespace EPUB3 class). The
     read-back re-diff stays the arbiter.
+    On an EPUB 3 package (version="3") none of that machinery is needed:
+    the opf:scheme attribute is illegal there (EPUBCheck RSC-005),
+    so every identifier the surgery touches comes out in the EPUB 3
+    spellings — the satisfiers migrate to value prefixes in place, the
+    insertions carry no attribute, the slot holds the uuid bare, and the
+    writer's own scheme'd extras (calibre/uuid-typed elements outside the
+    slot) go, once, since prefix-spelling them would surface them to the
+    read seam (issue #78).
     Surgery is confined to the metadata block."""
     block_m = _METADATA_BLOCK.search(opf_text)
     if block_m is None:
@@ -385,11 +502,12 @@ def canonical_dc_identifiers(
     unique_m = _UNIQUE_IDENTIFIER.search(opf_text)
     unique_id = unique_m.group(1)[1:-1] if unique_m else None
     spans = list(_DC_IDENTIFIER_SPAN.finditer(block))
+    epub3 = _is_epub3_package(opf_text)
     satisfied: set[str] = set()
     actions: list[tuple[re.Match, str]] = []
     changed = False
     for span in spans:
-        scheme, value, span_id = _identifier_parts(span.group(0))
+        scheme, value, span_id = _identifier_parts(span.group(0), epub3)
         is_pkg = unique_id is not None and span_id is not None and span_id == unique_id
         if (
             scheme is not None
@@ -402,10 +520,27 @@ def canonical_dc_identifiers(
             # must go. Every scheme'd shape counts, calibre/uuid-typed
             # database rows included: they are invisible to the read seam,
             # but treating them as unsatisfiable grew the file by one
-            # inserted duplicate on every pass.
+            # inserted duplicate on every pass. On EPUB 3 a satisfier
+            # still wearing the attr form migrates to the prefix spelling
+            # instead (issue #78: the attribute is RSC-005 there).
             satisfied.add(scheme)
+            if epub3 and _epub3_element_needs_migration(span.group(0), scheme, value):
+                actions.append((span, "migrate"))
+                changed = True
+            else:
+                actions.append((span, "keep"))
+        elif is_pkg and _slot_is_canonical(
+            epub3, span.group(0), scheme, value, slot_uuid
+        ):
+            # The canonical slot keeps. Its EPUB 2 twin (calibre:<uuid>)
+            # would keep through the writer-scheme branch below anyway;
+            # the EPUB 3 form is scheme-less, so without this branch it
+            # would fall through to the remover and un-carriage the uuid
+            # on the very next pass.
             actions.append((span, "keep"))
-        elif is_pkg and (scheme != "calibre" or value != slot_uuid):
+        elif is_pkg and not _slot_is_canonical(
+            epub3, span.group(0), scheme, value, slot_uuid
+        ):
             # Stale or junk content in the package slot, checked before the
             # writer-scheme keep below: the slot's one job is to carry the
             # book uuid under the writer's own invisible scheme, so a slot
@@ -430,13 +565,31 @@ def canonical_dc_identifiers(
             else:
                 actions.append((span, "keep"))
         elif scheme in _WRITER_SCHEMES:
-            actions.append((span, "keep"))
+            # EPUB 3: the attribute cannot survive there, and prefix-
+            # spelling a writer scheme would surface it to the read seam
+            # (the uuid lives in the slot). The extra goes, once, and the
+            # pass converges (issue #78).
+            if epub3:
+                actions.append((span, "remove"))
+                changed = True
+            else:
+                actions.append((span, "keep"))
         elif (
             scheme is not None
             and scheme in FILE_ONLY_IDENTIFIERS
             and scheme not in target
         ):
-            actions.append((span, "keep"))
+            if epub3 and not value:
+                # An empty-valued extra cannot spell a prefix (it would
+                # migrate to a bare "uri:" and only clean up on the next
+                # pass); it goes now, once (review finding, 3.96.5).
+                actions.append((span, "remove"))
+                changed = True
+            elif epub3 and _epub3_element_needs_migration(span.group(0), scheme, value):
+                actions.append((span, "migrate"))
+                changed = True
+            else:
+                actions.append((span, "keep"))
         else:
             actions.append((span, "remove"))
             changed = True
@@ -456,9 +609,15 @@ def canonical_dc_identifiers(
     # the missing OPF binding as a declaration on the <metadata> opening
     # tag instead, in scope for the whole surgery. Removals that name no
     # new element add no declaration: the byte-exact no-churn contract.
-    needs_opf_prefix = bool(missing) or any(
-        action == "rewrite" and _SCHEME_ATTR.search(_opening_tag(span.group(0))) is None
-        for span, action in actions
+    needs_opf_prefix = (
+        False
+        if epub3
+        else bool(missing)
+        or any(
+            action == "rewrite"
+            and _SCHEME_ATTR.search(_opening_tag(span.group(0))) is None
+            for span, action in actions
+        )
     )
     prefix = _opf_prefix_of(opf_text)
     synthetic: list[str] = []
@@ -480,9 +639,16 @@ def canonical_dc_identifiers(
             pos = span.end()
             continue
         if action == "rewrite":
-            new_span = _rewrite_package_identifier(span.group(0), uuid, prefix)
+            new_span = _rewrite_package_identifier(span.group(0), uuid, prefix, epub3)
             if new_span is None:
                 return None
+            out.append(block[pos : span.start()])
+            out.append(new_span)
+            pos = span.end()
+            continue
+        if action == "migrate":
+            s2, v2, _ = _identifier_parts(span.group(0), epub3)
+            new_span = _migrate_identifier_element(span.group(0), s2, v2)
             out.append(block[pos : span.start()])
             out.append(new_span)
             pos = span.end()
@@ -521,11 +687,20 @@ def canonical_dc_identifiers(
     indent = new_block[line_start : anchor.start()]
     if indent.strip():  # anchor shares a line with something else
         indent = ""
-    insertions = "".join(
-        f'\n{indent}<dc:identifier {prefix}:scheme="{xml_escape(k)}">'
-        f"{xml_escape(target[k])}</dc:identifier>"
-        for k in missing
-    )
+    if epub3:
+        # The EPUB 3 spelling needs no OPF prefix at all: the scheme
+        # rides the value (issue #78).
+        insertions = "".join(
+            f"\n{indent}<dc:identifier>"
+            f"{xml_escape(_epub3_identifier_text(k, target[k]))}</dc:identifier>"
+            for k in missing
+        )
+    else:
+        insertions = "".join(
+            f'\n{indent}<dc:identifier {prefix}:scheme="{xml_escape(k)}">'
+            f"{xml_escape(target[k])}</dc:identifier>"
+            for k in missing
+        )
     return (
         opf_text[: block_m.start()]
         + new_block[: anchor.end()]

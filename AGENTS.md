@@ -65,6 +65,28 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 
 ## Programmer-facing contract notes (3.94.0 onward, the plugin system host)
 
+- **The EPUB 3 identifier spellings (3.96.5, the issue sweep).** On a
+  `version="3"` package (`_is_epub3_package`) the identifier surgery
+  never touches `opf:scheme`: the attribute is illegal on EPUB 3
+  `dc:identifier` (EPUBCheck RSC-005). Satisfiers migrate in place to
+  the prefix spellings (`_epub3_identifier_text`: `urn:isbn:` for isbn,
+  `scheme:value` otherwise — the two forms calibre 9.18's reader parses
+  back, probe-verified 2026-11-30; refines-based `identifier-type` is
+  EPUB-valid but INVISIBLE to calibre and would have broken the
+  read-back arbiter), insertions carry no attribute, the slot is
+  scheme-less bare uuid (`_slot_is_canonical`'s EPUB 3 face; the
+  canonical-slot keep exists because a scheme-less slot would otherwise
+  fall through to the remover), and writer-scheme extras outside the
+  slot are REMOVED on EPUB 3 (prefix-spelling them would surface them).
+  EPUB 2 behavior is byte-unchanged. `_identifier_parts` derives the
+  scheme from the value prefix ONLY when `epub3` is passed — on EPUB 2
+  the prefix parse would satisfy entries the attr-form surgery exists
+  to rewrite (issue #78). One reader-construction boundary worth the
+  line: calibre's EPUB 3 reader runs check_isbn on isbn values in ANY
+  spelling (probe: the attr form too), so a check-digit-invalid DB isbn
+  on an EPUB 3 book never reads back raw — a pre-existing EPUB 3
+  condition this pass neither causes nor worsens (the EPUB 2 attr form
+  reads back raw).
 - **The companion-script seam notes (3.96.4, the issue sweep).**
   audit_drm's residue verdict splits on reachability: `_handler_object_referenced()`
   (256 MiB scan cap) finds the `N 0 obj` body carrying the handler

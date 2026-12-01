@@ -1,5 +1,38 @@
 # CalibreQuarry Patch Notes
 
+# 3.96.5 (2026-11-30)
+
+### The EPUB 3 identifier pass: reconciled EPUBs stay EPUBCheck-clean because the surgery spells identifiers the EPUB 3 way
+
+- **`opf:scheme` attributes no longer land on EPUB 3 packages** (issue
+  #78). The embed-era identifier surgery wrote and maintained
+  `opf:scheme="..."` attributes on `dc:identifier` elements in every
+  package, and on a `version="3"` package EPUBCheck fails every one of
+  them RSC-005 -- Batch 29's twenty EPUB 3 books went from zero errors
+  to four errors each the morning after a clean reconcile. The pass now
+  detects the package version and spells identifiers the EPUB 3 way:
+  the scheme rides the VALUE as a prefix (`urn:isbn:` for ISBN, the
+  spec's form; `scheme:value` for every other type), the package
+  slot holds the book uuid bare, and the attr form stays for EPUB 2,
+  where it is valid and is what calibre's own writer speaks.
+- **The EPUB 3 spellings keep the convergence arbiter working.** The
+  representation was chosen by probing calibre 9.18's real reader:
+  refines-based `identifier-type` metas are EPUB-valid but completely
+  invisible to it (they would have broken the read-back diff forever),
+  while the prefix forms parse back for every type -- so the read-back
+  re-diff converges exactly as before, and the second pass is
+  byte-identical. The writer's own scheme'd extras (calibre/uuid-typed
+  elements outside the slot) are removed on EPUB 3 rather than made
+  visible.
+- **Verified live on the filed reproducer**: the Bad Manners fixture
+  (book #12328) goes from 4 RSC-005 errors to EPUBCheck-clean with 0
+  errors, ebook-meta reads back exactly the database's identifier set,
+  and a second pass is byte-identical. New live test classes pin both
+  behaviors (epubcheck and ebook-meta skip on CI, which has neither);
+  the sandbox tests pin the migration, insertions, slot forms, and the
+  untouched EPUB 2 contract, and the issue-#16 default-namespace class
+  now exercises the prefix spellings end to end.
+
 # 3.96.4 (2026-11-30)
 
 ### The companion-scripts pass: the DRM corpse verdict clears after a real heal, EPUB .xml spine documents read, and the scripts' CLI rough edges smooth out
