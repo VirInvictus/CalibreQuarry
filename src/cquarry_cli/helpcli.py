@@ -677,7 +677,7 @@ def overview(parser) -> str:
     lines.append("")
     lines.append("deep dives:")
     lines.append(
-        "  cquarry --help read|write|set|run|examples|all|json  (-h works too)"
+        "  cquarry --help read|write|set|run|plugin|examples|all|json  (-h works too)"
     )
     lines.append("  cquarry --version")
     lines.append("  cquarry run --help VERB        e.g. run --help phase2")
@@ -887,7 +887,29 @@ def topic_all(parser) -> str:
         lines.extend(_wrapped_flag_block(group._group_actions))
         lines.append("")
     lines.append(run_overview())
+    lines.append("")
+    # The plugin subcommand's own flag space (issue #102 part 4: `plugin`
+    # was in TOPICS but its flags never reached the complete reference).
+    plugin_p = _subcommand(parser, "plugin")
+    plugin_choices = next(
+        a for a in plugin_p._actions if a.dest == "plugin_command"
+    ).choices
+    for verb_name in sorted(plugin_choices):
+        lines.append(f"plugin {verb_name}:")
+        for group in plugin_choices[verb_name]._action_groups:
+            if group._group_actions:
+                lines.extend(_wrapped_flag_block(group._group_actions))
+        lines.append("")
+    lines.append(topic_plugin())
     return "\n".join(lines)
+
+
+def _subcommand(parser, name: str):
+    """The named subparser off the top-level `sub` positionals."""
+    for action in parser._actions:
+        if action.dest == "subcommand" and name in getattr(action, "choices", {}):
+            return action.choices[name]
+    raise ValueError(f"no {name!r} subcommand on the parser")
 
 
 def topic_plugin() -> str:
@@ -916,11 +938,15 @@ def topic_plugin() -> str:
         "",
         "  cquarry plugin update <name...> | update --all",
         "      fetch each source, name the commit delta, hash-compare per",
-        "      plugin: unchanged = no-op line; changed read-only = update in",
-        "      place; changed write-capable = re-verify and re-approve (the",
-        "      old payload stays installed otherwise). Plugins newly appearing",
-        "      in a known source are reported, never auto-installed. One dead",
-        "      source never blocks the rest; exit 1 names the failures.",
+        "      plugin: unchanged = no-op line; changed read-only = floor-",
+        "      gated update in place; changed write-capable = re-verify and",
+        "      re-approve. Every gate runs before anything lands: a source",
+        "      with any failed gate rolls its tree back whole (the old",
+        "      payload stays installed, the commit is not recorded, and a",
+        "      re-run re-gates instead of printing up-to-date). Plugins",
+        "      newly appearing in a known source are reported, never",
+        "      auto-installed. One dead source never blocks the rest;",
+        "      exit 1 names the failures.",
         "",
         "  cquarry plugin verify <name> [--spec FILE]",
         "      the test run against a scratch library: the manifest's [verify]",
@@ -928,11 +954,14 @@ def topic_plugin() -> str:
         "      approval prompt follows for write-capable plugins (--yes for",
         "      scripts). Read-only plugins install without the prompt.",
         "",
-        "  cquarry plugin run [--apply] [--library DB] <name> [verb] [args...]",
+        "  cquarry plugin run [--apply] [--library DB] [--backup-dir DIR]",
+        "                          <name> [verb] [args...]",
         "      invoke a registered plugin verb (bare: list the verbs). The",
-        "      host's --apply and --library precede the plugin NAME; the tail",
-        "      is the plugin's own flag space, passed verbatim. Dry-run",
-        "      default; --apply executes writes behind the approval.",
+        "      host's --apply/--library/--backup-dir precede the plugin NAME;",
+        "      the tail is the plugin's own flag space, passed verbatim.",
+        "      Dry-run default; --apply executes writes behind the approval,",
+        "      with the mandatory out-of-tree backup and the closed-Calibre",
+        "      guard enforced host-side.",
         "",
         f"exit codes: {TOPIC_DETAILS['plugin']['exits']}",
         "",
@@ -1002,6 +1031,20 @@ def topic_json() -> str:
                 "shared": ["--" + f for f in shared_flags_for(verb)],
                 "takes_apply": verb in APPLY_VERBS,
             }
+    plugin_p = _subcommand(parser, "plugin")
+    plugin_cmd = next(a for a in plugin_p._actions if a.dest == "plugin_command")
+    plugin_groups = []
+    for group in plugin_p._action_groups:
+        if group.title:
+            plugin_groups.append(
+                {
+                    "title": group.title,
+                    "description": group.description or "",
+                    "flags": [
+                        flag_entry(a) for a in group._group_actions if a.dest != "help"
+                    ],
+                }
+            )
     payload = {
         "tool": "cquarry",
         "version": VERSION,
@@ -1014,6 +1057,10 @@ def topic_json() -> str:
         "run": {
             "verbs": verbs,
             "apply_verbs": sorted(APPLY_VERBS),
+        },
+        "plugin": {
+            "verbs": sorted(plugin_cmd.choices),
+            "groups": plugin_groups,
         },
         "topic_details": TOPIC_DETAILS,
         "help": "cquarry --help TOPIC | cquarry run --help VERB",

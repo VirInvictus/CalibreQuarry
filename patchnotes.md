@@ -1,5 +1,82 @@
 # CalibreQuarry Patch Notes
 
+# 3.98.1 (2026-12-01)
+
+### The plugin trust boundary: the plan face carries no apply, the apply rails are real, and update gates before it overwrites (issues #81, #82; #102 part 4)
+
+**The plan/write split (#81).** `PluginContext.plan` returned the SAME
+WriteGate singleton as `PluginContext.write`, exposing
+`.apply(db_path, actions)` with no capability or dry-run check, so a
+read-only plugin or a dry-run probe could mutate metadata.db through the
+planning face. The plan face is now its own `PlanGate`: every `plan_*`
+factory, no execution; `WriteGate` inherits the factories and keeps the
+one `apply`. `ctx.plan.apply(...)` is an AttributeError now, which is
+the contract the gates file always documented.
+
+**The apply rails are enforced (#81).** `WriteGate.apply` delegated
+straight to `run_write_batch` while its own docstring promised the
+closed-Calibre guard and the mandatory out-of-tree backup. `apply` now
+takes a required `backup_dir` (the context carries it), validates it
+BEFORE the probe (the setwrite order), refuses while Calibre runs
+(PermissionError, exit 1), takes the `make_backup` snapshot, and only
+then runs the batch; a bad backup directory surfaces as the ValueError
+exit 2. `plugin run` grows `--backup-dir`, required with `--apply` on a
+write-capable plugin at the host's own door (exit 2 without it; the
+approval re-gate still fires first at exit 1; SUPPRESS default, the
+--db clobber precedent, so a top-level set-mode `--backup-dir` cannot
+be eaten by the subparser's). Plugins written against the pre-3.98.1
+apply signature port to the new shape (pass the backup directory
+through the context); the cquarry-plugins POCs are unreleased and port
+in their own wave. The leaked read handle closes too:
+`PluginContext.close()` runs in a finally from `cmd_run`
+and every verify probe.
+
+**Update gates before it overwrites (#82).** `cmd_update` ran
+`gitops.sync` (fetch + reset --hard) and advanced `source["last_commit"]`
+BEFORE the floor/verify/approval gates, so declining a write-plugin
+update left the NEW code on disk under the OLD approval
+(`plugin run --apply` refuses on the payload hash), and the error's own
+advice ("the old payload stays installed") was false; a later
+`plugin update --yes` printed "up to date" forever. The gates now run
+before anything lands, floors gate the read-only branch too, the whole
+registry record refreshes (version, api_version, capabilities, dir)
+instead of just the hash, and a source with any failed gate rolls its
+tree back to the previous commit (`gitops.reset_to`) with last_commit
+unrecorded, so the message is true and a re-run re-gates from the same
+position. `gitops.clone` passes `--` before the URL so an option-like
+source cannot parse as a git flag. And the payload hash now covers the
+plugin's tracked content only: `.git/` internals were feeding the
+digest (the docstring's own words are "tracked content"), so a fetch
+that grew the object database without touching a file could re-gate an
+unchanged plugin, and a rolled-back tree could never re-match its
+install-time hash. Existing installs recorded their hashes under the
+old digest, so this host upgrade re-gates every installed write plugin
+exactly once (verify and approve again; read-only plugins pass
+through). Pinned by `TestUpdateGateBeforeOverwrite` (the real
+file:// git flow: a declined update rolls the tree back whole and --yes
+re-gates from the same position; the floor-blocked read-only update
+keeps registry, clone, and the running payload; the dash-path clone),
+`TestApplyRails` (the missing backup dir, the Calibre-running refusal
+before the backup, the ordered happy path over the scratch fixture),
+`TestNetworkSeam`, `TestContextLifecycle`, and
+`TestPluginRunBackupRail`; the pre-existing contract tests re-pinned to
+the amended shape (plan no longer IS write).
+
+**The plugin topic joins the help surfaces (#102 part 4).** `plugin`
+was in TOPICS with a detail page but omitted from the overview's
+deep-dive line, the parser epilog, `--help all` (its flags never
+reached the complete reference), and `--help json`. All four carry it
+now: the epilog and deep-dive line name the topic, `--help all` renders
+every plugin verb's flags plus the plugin page, and `--help json` gains
+an additive `plugin` section (verbs + flag groups). The sort setters
+the CLI verbs already ride joined the gate (`plan_set_author_sort`,
+`plan_set_title_sort`; quality_check's fix verb needs them), and
+`plan_set_comments` takes the book id as the int it always was. The
+network seam is wired as `PluginContext.network` (declared-and-logged,
+http/https only, the capability check at fetch time; the #87 file://
+class), and `PluginContext.library_dir` exists as spec §6 already
+documented. docs/cli-reference.md regenerated from the live `--help`.
+
 # 3.98.0 (2026-12-01)
 
 ### The floors wave: cquarry 1.31.0 + vir-tui 2.5.4, and the stored-size repair (issues #107, #106; #102 part 3)

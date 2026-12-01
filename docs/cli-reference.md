@@ -104,7 +104,7 @@ also:
 exit codes: 0 clean, 1 findings (mode-dependent) or a failed apply/live-Calibre refusal, 2 usage.
 
 deep dives:
-  cquarry --help read|write|set|run|examples|all|json  (-h works too)
+  cquarry --help read|write|set|run|plugin|examples|all|json  (-h works too)
   cquarry --version
   cquarry run --help VERB        e.g. run --help phase2
 

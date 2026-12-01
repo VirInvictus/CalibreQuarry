@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 3.98.0  
+**Version:** 3.98.1  
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.31.0), `vir-tui` (>= 2.5.4), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)  
 **License:** MIT
@@ -101,7 +101,7 @@ The path is saved to config on first successful resolution.
 
 | Mode | Flag | Description |
 |------|------|-------------|
-| Help | `--help`, `--help TOPIC` | Two-level: the bare flag prints the compact overview (mode table, scoping, topic pointers); `--help read|write|set|run|examples|all` prints the focused deep dives with flag tables generated from the live parser's groups; `run --help VERB` (or `run VERB --help`) prints a per-verb page. The pre-parse intercept answers before argparse; the grammar is untouched. Modes stay mutually exclusive (one per invocation, exit 2 otherwise). On a terminal the pages are ANSI-colored with the CPython 3.14 argparse theme, laid out on plain text and painted on the finished lines (plain when piped; `NO_COLOR`/`PYTHON_COLORS=0` suppress, `FORCE_COLOR` forces); stripped of codes the painted page is byte-identical to the plain one; `--help json` emits the whole surface (groups, flags, run verbs with claimed flags, apply-verb table) as valid-JSON-under-any-env machine output, generated from the live parser |
+| Help | `--help`, `--help TOPIC` | Two-level: the bare flag prints the compact overview (mode table, scoping, topic pointers); `--help read|write|set|run|plugin|examples|all` prints the focused deep dives with flag tables generated from the live parser's groups (the plugin page carries the verb family, its gates, and every plugin verb's flags in `--help all`); `run --help VERB` (or `run VERB --help`) prints a per-verb page. The pre-parse intercept answers before argparse; the grammar is untouched. Modes stay mutually exclusive (one per invocation, exit 2 otherwise). On a terminal the pages are ANSI-colored with the CPython 3.14 argparse theme, laid out on plain text and painted on the finished lines (plain when piped; `NO_COLOR`/`PYTHON_COLORS=0` suppress, `FORCE_COLOR` forces); stripped of codes the painted page is byte-identical to the plain one; `--help json` emits the whole surface (groups, flags, run verbs with claimed flags, apply-verb table, the plugin verb family and its flag groups) as valid-JSON-under-any-env machine output, generated from the live parser |
 | Catalog | `--catalog` | Formatted text grouped by author with ratings and series; `--format md` renders the Markdown shape (headings per author, bulleted books, bold totals) |
 | All wings | `--all-wings` | Separate catalog per virtual library (`--format md` names the files `.md`); a per-file failure drops the stale file and fails the sweep |
 | All saved searches | `--all-saved-searches` | Separate catalog per saved search (`--outdir`), each headed with the search's expression |
@@ -278,7 +278,7 @@ it are never reported as never indexed. A missing sidecar is the
   orchestration of Calibre's own headless tools: `run convert` drives
   `ebook-convert` and registers the output through cquarry, `run polish` drives
   `ebook-polish`, and the §5 companion scripts rewrite book files directly.
-- **Not a server.** It has no web interface, and the read surface has no network access. Four verbs touch the network: `run backfill` at `--apply` and `run phase2`'s post-commit download segment (both drive `fetch-ebook-metadata`, an external calibre tool, per book), `run news` at `--apply` (its `ebook-convert` recipe fetches; the anti-bot caveats are on the verb's help page), and `run cover-source` at `--apply` (only the URLs the caller supplied via `--url`; no search API); everything else runs entirely offline.
+- **Not a server.** It has no web interface, and the read surface has no network access. Four verbs touch the network: `run backfill` at `--apply` and `run phase2`'s post-commit download segment (both drive `fetch-ebook-metadata`, an external calibre tool, per book), `run news` at `--apply` (its `ebook-convert` recipe fetches; the anti-bot caveats are on the verb's help page), and `run cover-source` at `--apply` (only the URLs the caller supplied via `--url`; no search API). The fifth in-package fetch seam is the plugin host's declared `network` capability (`plugin run` on a network-capable plugin): §6's gate, every fetch http/https-only and logged, never a search surface. Everything else runs entirely offline.
 
 These guarantees apply to the `cquarry_cli` package only. The companion scripts in §5 are explicitly outside this contract.
 

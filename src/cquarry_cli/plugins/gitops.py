@@ -42,7 +42,9 @@ def _run(args: list[str], cwd: Path | None = None) -> str:
 def clone(url: str, dest: Path) -> str:
     """Clone ``url`` into ``dest`` (must not exist); returns the HEAD sha."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    _run(["clone", "--quiet", url, str(dest)])
+    # The `--` keeps a URL that begins with `-` (an option-like path) from
+    # parsing as a git option.
+    _run(["clone", "--quiet", "--", url, str(dest)])
     return _run(["rev-parse", "HEAD"], cwd=dest)
 
 
@@ -65,6 +67,14 @@ def sync(path: Path) -> str:
 
 def head_commit(path: Path) -> str:
     return _run(["rev-parse", "HEAD"], cwd=path)
+
+
+def reset_to(path: Path, commit: str) -> None:
+    """Move the clone's working tree back to ``commit`` (the update flow's
+    rollback: a declined or failed re-gate puts the OLD payload back on
+    disk, so 'the old payload stays installed' stays true). Registry
+    clones hold no local work of their own, same contract as sync."""
+    _run(["reset", "--hard", "--quiet", commit], cwd=path)
 
 
 def is_repo(path: Path) -> bool:

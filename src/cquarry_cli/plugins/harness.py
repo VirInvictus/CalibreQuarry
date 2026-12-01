@@ -33,12 +33,17 @@ def payload_hash(plugin_dir: Path) -> str:
 
     Every file's relative path and bytes feed the digest, sorted, so any
     payload change re-gates and an unchanged payload keeps its approval.
+    Git internals (``.git/``) and bytecode caches are not payload: a
+    fetch that grows the object database without touching a tracked file
+    must never re-gate the plugin, and a rolled-back tree must re-match
+    its install-time hash.
     """
     digest = hashlib.sha256()
     for path in sorted(Path(plugin_dir).rglob("*")):
         if (
             path.is_file()
             and "__pycache__" not in path.parts
+            and ".git" not in path.parts
             and path.suffix not in (".pyc", ".pyo")
         ):
             rel = path.relative_to(plugin_dir).as_posix()
@@ -151,7 +156,12 @@ def run_probe(
         db_path=str(scratch_db),
         dry_run=True,
     )
-    code = verbs.run_plugin_verb(manifest, context, argv)
+    try:
+        code = verbs.run_plugin_verb(manifest, context, argv)
+    finally:
+        # The probe never leaks the read handle (issue #81/#102: the
+        # lazily opened CalibreDB used to outlive the run).
+        context.close()
     return code, context.log_lines
 
 

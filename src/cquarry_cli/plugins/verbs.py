@@ -301,17 +301,26 @@ def cmd_update(args) -> int:
         if new_commit == source.get("last_commit"):
             print(f"source {slug}: up to date ({new_commit[:12]})")
             continue
-        source["last_commit"] = new_commit
+        # The tree now holds the NEW code. Every gate runs BEFORE the
+        # registry records anything, and a source with any failed gate
+        # rolls its tree back whole, so "the old payload stays installed"
+        # stays true and a later re-run re-gates from the same position
+        # (issue #82: the sync used to land and last_commit used to
+        # advance before the gates, stranding declined write plugins at
+        # a false "up to date").
+        old_commit = source.get("last_commit", "")
         try:
             discovered = discover(root)
         except Exception as e:
             failures.append(f"{slug}: discovery failed after fetch: {e}")
             exit_code = 1
-            registry.save()
+            gitops.reset_to(root, old_commit)
             continue
         installed_names = {
             n for n, p in registry.plugins.items() if p["source"] == slug
         }
+        updates: list[tuple[Manifest, str]] = []
+        declined = False
         for manifest in discovered.plugins:
             if manifest.name not in installed_names:
                 print(
@@ -324,47 +333,70 @@ def cmd_update(args) -> int:
             if live == old.get("payload_sha256"):
                 print(f"plugin {manifest.name}: unchanged")
                 continue
-            if not manifest.writes:
-                old["payload_sha256"] = live
-                old["version"] = manifest.version
-                old["dir"] = str(manifest.dir)
-                print(f"plugin {manifest.name}: updated to {manifest.version}")
-                continue
+            # Floors gate BOTH branches (issue #82: a changed read-only
+            # payload used to skip them entirely).
             try:
                 check_floors(manifest)
             except FloorError as e:
                 failures.append(f"{manifest.name}: {e}")
                 exit_code = 1
+                declined = True
+                continue
+            if not manifest.writes:
+                updates.append((manifest, live))
                 continue
             report, _m, _d = verify(manifest.dir)
             print(report.text(f"verify: {manifest.name} (changed; write-capable)"))
             if not report.ok:
-                failures.append(
-                    f"{manifest.name}: verify failed; the old payload stays installed"
-                )
+                failures.append(f"{manifest.name}: verify failed")
                 exit_code = 1
+                declined = True
                 continue
             ok, reason = _confirm(
                 f"approve {manifest.name} {manifest.version} (payload {live[:12]})?",
                 args.yes,
             )
             if not ok:
-                failures.append(
-                    f"{manifest.name}: not approved ({reason}); the old payload stays installed"
-                )
+                failures.append(f"{manifest.name}: not approved ({reason})")
                 exit_code = 1
+                declined = True
                 continue
-            approvals.record(
-                manifest.name, manifest.version, list(manifest.capabilities), live
+            updates.append((manifest, live))
+        if declined:
+            # Nothing records: the tree goes back to the old payload and
+            # last_commit stays, so the registry never describes files
+            # that are not on disk and a later `plugin update --yes`
+            # re-gates from the same position instead of printing
+            # "up to date".
+            gitops.reset_to(root, old_commit)
+            for held_back, _live in updates:
+                failures.append(
+                    f"{held_back.name}: held back with its source (a sibling "
+                    "plugin's gate failed; resolve it and re-run update)"
+                )
+            continue
+        for manifest, live in updates:
+            if manifest.writes:
+                approvals.record(
+                    manifest.name, manifest.version, list(manifest.capabilities), live
+                )
+            # The whole record refreshes (version, api_version,
+            # capabilities, dir), not just the hash: the registry row must
+            # describe the payload that is on disk.
+            registry.plugins[manifest.name] = _registry_payload(
+                manifest, live, slug, manifest.dir
             )
+        if updates:
             approvals.save()
-            old["payload_sha256"] = live
-            old["version"] = manifest.version
-            old["dir"] = str(manifest.dir)
-            print(
-                f"plugin {manifest.name}: updated to {manifest.version} (re-approved)"
-            )
+        # Advancing the recorded commit is safe here: no gate failed, and
+        # installed payloads are either unchanged (their files at the old
+        # commit hash the same) or freshly gated against the tree that
+        # now holds the new commit.
+        source["last_commit"] = new_commit
         registry.save()
+        for manifest, _live in updates:
+            tail = " (re-approved)" if manifest.writes else ""
+            print(f"plugin {manifest.name}: updated to {manifest.version}{tail}")
     if failures:
         for failure in failures:
             _err(failure)
@@ -484,17 +516,38 @@ def cmd_run(args) -> int:
     if db_path is None:
         _err("no calibre library found (cquarry --db PATH to name one)")
         return 2
+    backup_dir = getattr(args, "backup_dir", None)
+    if args.apply and manifest.writes and not backup_dir:
+        # Argument validation before any probe, the setwrite order.
+        return _usage(
+            "--apply on a write-capable plugin requires --backup-dir "
+            "(the mandatory out-of-tree backup rail)"
+        )
     context = PluginContext(
         plugin_name=manifest.name,
         capabilities=manifest.capabilities,
         db_path=str(db_path),
         dry_run=not args.apply,
+        backup_dir=str(backup_dir) if backup_dir else None,
     )
     try:
         code = run_plugin_verb(manifest, context, args.plugin_args)
     except PermissionError as e:
+        # The log lands even on a refusal path: a [network] fetch the
+        # gates docstring promises to record must not vanish because the
+        # verb was refused right after it.
+        for line in context.log_lines:
+            print(line, file=sys.stderr)
         _err(str(e))
         return 1
+    except ValueError as e:
+        for line in context.log_lines:
+            print(line, file=sys.stderr)
+        _err(str(e))
+        return 2
+    finally:
+        # The run never leaks the read handle (issue #81/#102).
+        context.close()
     for line in context.log_lines:
         print(line, file=sys.stderr)
     return code

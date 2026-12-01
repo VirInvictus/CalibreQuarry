@@ -65,6 +65,22 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 
 ## Programmer-facing contract notes (3.94.0 onward, the plugin system host)
 
+- **The 3.98.1 plugin trust boundary (#81, #82; #102 part 4).** The
+  plan face is `PlanGate` (no apply; `context.plan` and
+  `context.write` are different singletons now). `WriteGate.apply`
+  demands `backup_dir`: guard + `make_backup` before the batch, the
+  setwrite order (usage before probe), PermissionError exit 1 and
+  ValueError exit 2; `plugin run --apply` on a write-capable plugin
+  requires `--backup-dir` at the host door. `cmd_update` gates before
+  it overwrites: floors on BOTH branches, the whole `_registry_payload`
+  refresh (version/api_version/capabilities/dir, not just the hash),
+  and any failed gate rolls the clone back whole via `gitops.reset_to`
+  with `last_commit` unrecorded. `payload_hash` excludes `.git/`
+  (tracked content only; a fetch that grows the object database must
+  never re-gate an unchanged plugin). The plugin topic is on all four
+  help surfaces (overview line, epilog, `--help all`'s per-verb flag
+  rows, `--help json`'s additive plugin section);
+  docs/cli-reference.md's paste regenerated.
 - **The 3.98.0 floors (`cquarry >= 1.31.0`, `vir-tui >= 2.5.4`) and the
   stored-size repair seam (#107, #106; #102 part 3).** The refresh
   action takes `(book_id, fmt, name, size)` and rides

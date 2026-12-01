@@ -380,6 +380,27 @@ class TestJsonTopic(unittest.TestCase):
             run_page,
         )
 
+    def test_plugin_joins_the_help_surfaces(self):
+        # Issue #102 part 4: `plugin` was in TOPICS with a detail page but
+        # omitted from the overview's deep-dive line, the parser epilog,
+        # the complete flag reference, and the machine surface.
+        overview = helpcli.overview(build_parser())
+        self.assertIn("read|write|set|run|plugin|examples|all|json", overview)
+        all_page = helpcli.topic_all(build_parser())
+        self.assertIn("plugin add:", all_page)
+        self.assertIn("--no-install", all_page)
+        self.assertIn("plugin run:", all_page)
+        self.assertIn("--backup-dir", all_page)
+        self.assertIn("plugin - the CQ plugin system", all_page)
+        import json as jsonlib
+
+        data = jsonlib.loads(handle_help(["--help", "json"])[1])
+        self.assertEqual(
+            data["plugin"]["verbs"],
+            ["add", "install", "list", "remove", "run", "update", "verify"],
+        )
+        self.assertTrue(data["plugin"]["groups"])
+
 
 class TestOverviewSurface(unittest.TestCase):
     """Issue #57's pins: the compact top level wraps instead of

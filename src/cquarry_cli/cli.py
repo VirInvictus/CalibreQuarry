@@ -121,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
         " | cquarry run VERB [verb flags]",
         epilog=(
             "two-level help:\n"
-            "  cquarry --help read|write|set|run|examples|all\n"
+            "  cquarry --help read|write|set|run|plugin|examples|all|json\n"
             "  cquarry run --help VERB          per-verb detail"
             " (e.g. run --help phase2)\n"
             "\n"
@@ -1092,6 +1092,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--apply",
         action="store_true",
         help="allow writes (the recorded approval must match the live payload)",
+    )
+    prun_p.add_argument(
+        "--backup-dir",
+        # SUPPRESS, the --db precedent: a subparser default would clobber
+        # the top-level set-mode --backup-dir on the shared namespace.
+        default=argparse.SUPPRESS,
+        help="required with --apply on a write-capable plugin: the "
+        "mandatory out-of-tree metadata.db backup lands here (outside "
+        "the library directory)",
     )
     for flag, help_text in (
         ("--search", "target set: books matching a search expression"),

@@ -633,8 +633,12 @@ class TestWriteGateApply(unittest.TestCase):
             self.assertIsInstance(pair, tuple)
             label, action = pair
             self.assertIn("isbn", label)
-            code = _WRITE_GATE.apply(str(scratch), [pair])
+            # The apply rails (issue #81): the backup dir is part of the
+            # call now, and the backup file lands in it.
+            bak = Path(tmp) / "bak"
+            code = _WRITE_GATE.apply(str(scratch), [pair], backup_dir=str(bak))
             self.assertEqual(code, 0)
+            self.assertTrue(any(bak.glob("metadata-*.db")))
             import sqlite3
 
             conn = sqlite3.connect(scratch)
@@ -672,7 +676,9 @@ class TestWriteGateApply(unittest.TestCase):
                 )
             )
             code = _WRITE_GATE.apply(
-                str(scratch), [add, remove_fmt, rename, remove_book]
+                str(scratch),
+                [add, remove_fmt, rename, remove_book],
+                backup_dir=str(Path(tmp) / "bak"),
             )
             self.assertEqual(code, 0)
             import sqlite3
@@ -782,7 +788,19 @@ class TestConfigSeam(unittest.TestCase):
                 db_path="/tmp/nowhere.db",
                 dry_run=False,
             )
-            self.assertIs(apply_ctx.write, apply_ctx.plan)
+            # Contract 3 as amended (issue #81): planning and executing
+            # are DIFFERENT gates now. The plan face carries no apply at
+            # all, so a read-only or dry-run context cannot reach
+            # run_write_batch through it; only the write face executes,
+            # and only with the backup rail.
+            from cquarry_cli.plugins.gates import PlanGate, WriteGate
+
+            self.assertIsInstance(apply_ctx.plan, PlanGate)
+            self.assertIsInstance(apply_ctx.write, WriteGate)
+            self.assertIsNot(apply_ctx.write, apply_ctx.plan)
+            self.assertFalse(hasattr(apply_ctx.plan, "apply"))
+            self.assertTrue(hasattr(apply_ctx.write, "apply"))
+            self.assertIsInstance(apply_ctx.plan.plan_add_tags(1, ["x"]), tuple)
         finally:
             if old is None:
                 os.environ.pop("CQUARRY_PLUGIN_HOME", None)
@@ -812,6 +830,344 @@ class TestConfigSeam(unittest.TestCase):
             )
             with self.assertRaises(FloorError):
                 check_floors(load_manifest(path))
+
+
+class TestUpdateGateBeforeOverwrite(PluginHomeCase):
+    """Issue #82: the update flow used to hard-reset the cached tree and
+    advance last_commit BEFORE the floor/verify/approval gates, so a
+    declined write-plugin update left the NEW code on disk under the OLD
+    approval (plugin run --apply refused on the hash) and a later
+    `plugin update --yes` printed "up to date" forever. The gates now run
+    before anything lands, and a source with any failed gate rolls its
+    tree back whole."""
+
+    def _commit(self, repo: Path) -> None:
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v2"],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+        )
+
+    def test_declined_update_rolls_the_tree_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            url = _git_source(Path(tmp), "writer_repo", capabilities=("read", "write"))
+            repo = Path(tmp) / "writer_repo"
+            main(["plugin", "add", url, "--yes"])
+            registry = Registry.load()
+            old_payload = registry.plugins["writer_repo"]["payload_sha256"]
+            old_commit = registry.source(registry.plugins["writer_repo"]["source"])[
+                "last_commit"
+            ]
+            module_file = repo / "example_plugin.py"
+            module_file.write_text(module_file.read_text() + "\n# v2\n")
+            self._commit(repo)
+            # No --yes: the approval declines, and nothing may land.
+            self.assertEqual(main(["plugin", "update", "--all"]), 1)
+            registry = Registry.load()
+            source = registry.source(registry.plugins["writer_repo"]["source"])
+            self.assertEqual(source["last_commit"], old_commit)
+            clone_root = Path(source["path"])
+            self.assertNotIn("# v2", (clone_root / "example_plugin.py").read_text())
+            # Single-plugin sources install at the clone root itself.
+            self.assertEqual(payload_hash(clone_root), old_payload)
+            # The re-run re-gates from the same position instead of
+            # printing "up to date": with --yes it completes.
+            self.assertEqual(main(["plugin", "update", "--all", "--yes"]), 0)
+            registry = Registry.load()
+            source = registry.source(registry.plugins["writer_repo"]["source"])
+            self.assertNotEqual(source["last_commit"], old_commit)
+            self.assertEqual(len(Approvals.load().entries["writer_repo"]), 2)
+            self.assertIn("# v2", (clone_root / "example_plugin.py").read_text())
+
+    def test_floor_blocked_readonly_update_keeps_everything(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            url = _git_source(Path(tmp), "src_repo", host_floor=">=3.90.0")
+            repo = Path(tmp) / "src_repo"
+            main(["plugin", "add", url])
+            old_commit = Registry.load().source("src_repo")["last_commit"]
+            # v2 raises the calibrequarry floor past every host: the
+            # read-only branch must floor-gate now too (issue #82).
+            (repo / "cquarry-plugin.toml").write_text(
+                _manifest_text("src_repo", host_floor=">=99.0.0")
+            )
+            self._commit(repo)
+            self.assertEqual(main(["plugin", "update", "--all"]), 1)
+            registry = Registry.load()
+            self.assertEqual(registry.source("src_repo")["last_commit"], old_commit)
+            # The CLONE rolled back: its on-disk manifest is v1's, and the
+            # old payload still runs.
+            clone_root = Path(registry.source("src_repo")["path"])
+            self.assertIn(">=3.90.0", (clone_root / "cquarry-plugin.toml").read_text())
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                self.assertEqual(main(["plugin", "run", "src_repo", "hello"]), 0)
+
+    def test_clone_refuses_no_option_like_path(self) -> None:
+        # The `--` in gitops.clone keeps a dash-leading local path from
+        # parsing as a git option (issue #82's third finding).
+        with tempfile.TemporaryDirectory() as tmp:
+            weird = Path(tmp) / "-weird-repo"
+            weird.mkdir()
+            subprocess.run(
+                ["git", "init", "-q", "-b", "main"],
+                cwd=weird,
+                check=True,
+                capture_output=True,
+            )
+            (weird / "f").write_text("x\n")
+            subprocess.run(
+                ["git", "add", "-A"], cwd=weird, check=True, capture_output=True
+            )
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-qm",
+                    "one",
+                ],
+                cwd=weird,
+                check=True,
+                capture_output=True,
+            )
+            dest = Path(tmp) / "dest"
+            sha = gitops.clone(str(weird), dest)
+            self.assertEqual(len(sha), 40)
+
+
+class TestApplyRails(unittest.TestCase):
+    """Issue #81: WriteGate.apply enforces the closed-Calibre guard and
+    the mandatory out-of-tree backup; the backup directory is a required
+    argument, not an optional nicety."""
+
+    def test_missing_backup_dir_refuses_before_anything(self) -> None:
+        from cquarry_cli.plugins.gates import _WRITE_GATE
+
+        with self.assertRaises(PermissionError):
+            _WRITE_GATE.apply("/tmp/nowhere.db", [], backup_dir=None)
+
+    def test_calibre_running_refuses_before_the_backup(self) -> None:
+        from unittest.mock import patch
+
+        from cquarry_cli.plugins.gates import _WRITE_GATE
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bak = Path(tmp) / "bak"
+            with patch("cquarry_cli.setwrite._calibre_running", return_value=True):
+                with self.assertRaises(PermissionError):
+                    _WRITE_GATE.apply("/tmp/nowhere.db", [], backup_dir=str(bak))
+            # The refusal precedes the backup: no restore point was made.
+            self.assertFalse(bak.exists())
+
+    def test_apply_rails_run_in_order_and_write(self) -> None:
+        from unittest.mock import patch
+
+        from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
+        from cquarry_cli.plugins.scratch import build_scratch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = build_scratch(Path(tmp) / "lib")
+            bak = Path(tmp) / "bak"
+            probe_calls: list[bool] = []
+
+            def _probe() -> bool:
+                probe_calls.append(True)
+                return False
+
+            ctx = PluginContext(
+                plugin_name="p",
+                capabilities=("read", "write"),
+                db_path=str(scratch),
+                dry_run=False,
+                backup_dir=str(bak),
+            )
+            pair = ctx.write.plan_set_author_sort(1, "Author, Sorted")
+            with patch("cquarry_cli.setwrite._calibre_running", _probe):
+                self.assertEqual(
+                    _WRITE_GATE.apply(str(scratch), [pair], backup_dir=str(bak)), 0
+                )
+            self.assertEqual(len(probe_calls), 1)
+            self.assertTrue(any(bak.glob("metadata-*.db")))
+            import sqlite3
+
+            conn = sqlite3.connect(scratch)
+            try:
+                self.assertEqual(
+                    conn.execute(
+                        "SELECT author_sort FROM books WHERE id = 1"
+                    ).fetchone()[0],
+                    "Author, Sorted",
+                )
+            finally:
+                conn.close()
+
+
+class TestNetworkSeam(unittest.TestCase):
+    """Issue #102 part 4 (+87's scheme half): the network property is the
+    wired fetch seam, capability-gated and logged, and only http/https
+    URLs pass it."""
+
+    def _context(self, caps) -> object:
+        from cquarry_cli.plugins.gates import PluginContext
+
+        return PluginContext(plugin_name="n", capabilities=caps, dry_run=True)
+
+    def test_fetch_requires_the_capability(self) -> None:
+        ctx = self._context(("read",))
+        with self.assertRaises(PermissionError):
+            ctx.network.fetch("https://example.invalid/x")
+
+    def test_non_http_schemes_refuse_before_the_capability_check(self) -> None:
+        from unittest.mock import patch
+
+        ctx = self._context(("network",))
+        with patch("urllib.request.urlopen") as opener:
+            for url in ("file:///etc/passwd", "ftp://example.invalid/x", "/no/scheme"):
+                with self.assertRaises(PermissionError):
+                    ctx.network.fetch(url)
+        opener.assert_not_called()
+
+    def test_http_fetch_logs_and_returns_the_body(self) -> None:
+        from unittest.mock import MagicMock, patch
+
+        ctx = self._context(("network",))
+        resp = MagicMock()
+        resp.__enter__.return_value.read.return_value = b"payload"
+        with patch("urllib.request.urlopen", return_value=resp) as opener:
+            body = ctx.network.fetch("https://example.invalid/x")
+        self.assertEqual(body, "payload")
+        opener.assert_called_once()
+        self.assertEqual(len(ctx.log_lines), 1)
+        self.assertIn("[network]", ctx.log_lines[0])
+        self.assertIn("https://example.invalid/x", ctx.log_lines[0])
+
+
+class TestContextLifecycle(unittest.TestCase):
+    """Issue #81/#102 part 4: the read handle closes; library_dir exists."""
+
+    def test_close_is_idempotent_and_reopens_lazily(self) -> None:
+        from cquarry_cli.plugins.gates import PluginContext
+        from cquarry_cli.plugins.scratch import build_scratch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = build_scratch(Path(tmp) / "lib")
+            ctx = PluginContext(
+                plugin_name="c", capabilities=("read",), db_path=str(scratch)
+            )
+            _ = ctx.db
+            self.assertIsNotNone(ctx._db)
+            ctx.close()
+            self.assertIsNone(ctx._db)
+            ctx.close()
+            _ = ctx.db
+            self.assertIsNotNone(ctx._db)
+            ctx.close()
+
+    def test_library_dir_is_the_db_parent(self) -> None:
+        from cquarry_cli.plugins.gates import PluginContext
+
+        ctx = PluginContext(
+            plugin_name="c", capabilities=("read",), db_path="/tmp/lib/metadata.db"
+        )
+        self.assertEqual(ctx.library_dir.name, "lib")
+
+    def test_sort_setter_factories_run_through_the_gate(self) -> None:
+        from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
+        from cquarry_cli.plugins.scratch import build_scratch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = build_scratch(Path(tmp) / "lib")
+            ctx = PluginContext(
+                plugin_name="p",
+                capabilities=("read", "write"),
+                db_path=str(scratch),
+                dry_run=False,
+            )
+            pairs = [
+                ctx.write.plan_set_author_sort(1, "Sorted, Author"),
+                ctx.write.plan_set_title_sort(1, "sorted title"),
+            ]
+            self.assertEqual(
+                _WRITE_GATE.apply(
+                    str(scratch), pairs, backup_dir=str(Path(tmp) / "bak")
+                ),
+                0,
+            )
+            import sqlite3
+
+            conn = sqlite3.connect(scratch)
+            try:
+                row = conn.execute(
+                    "SELECT author_sort, sort FROM books WHERE id = 1"
+                ).fetchone()
+            finally:
+                conn.close()
+            self.assertEqual(row[0], "Sorted, Author")
+            self.assertEqual(row[1], "sorted title")
+
+
+class TestPluginRunBackupRail(PluginHomeCase):
+    """Issue #81's cmd_run half: --apply on a write-capable plugin
+    requires --backup-dir at the host's own door, exit 2."""
+
+    def test_apply_without_backup_dir_is_usage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            url = _git_source(Path(tmp), "writer_repo", capabilities=("read", "write"))
+            main(["plugin", "add", url, "--yes"])
+            scratch = build_scratch(self.home / "s")
+            self.assertEqual(
+                main(
+                    [
+                        "plugin",
+                        "run",
+                        "--apply",
+                        "--library",
+                        str(scratch),
+                        "writer_repo",
+                        "hello",
+                    ]
+                ),
+                2,
+            )
+
+    def test_dry_run_needs_no_backup_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            url = _git_source(Path(tmp), "writer_repo", capabilities=("read", "write"))
+            main(["plugin", "add", url, "--yes"])
+            scratch = build_scratch(self.home / "s")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                self.assertEqual(
+                    main(
+                        [
+                            "plugin",
+                            "run",
+                            "--library",
+                            str(scratch),
+                            "writer_repo",
+                            "hello",
+                        ]
+                    ),
+                    0,
+                )
+
+    def test_top_level_backup_dir_survives_the_subparser(self) -> None:
+        # The --db clobber precedent: argparse copies subparser defaults
+        # over the parent namespace, so a plain default=None on the
+        # subparser's --backup-dir would eat a top-level set-mode
+        # --backup-dir given before `plugin run` and false-refuse.
+        with tempfile.TemporaryDirectory() as tmp:
+            bak = str(Path(tmp) / "bak")
+            parser = build_parser()
+            args = parser.parse_args(
+                ["--backup-dir", bak, "plugin", "run", "writer_repo"]
+            )
+            self.assertEqual(getattr(args, "backup_dir", None), bak)
 
 
 if __name__ == "__main__":
