@@ -3240,6 +3240,14 @@ No behavior changes: this release is help text and the claim map only.
 > since 3.26.0). The entry is history-only. No retro-tag was cut (a late tag
 > push would fire publish.yml at a months-old commit); the gap is recorded
 > here instead.
+>
+> Resolution (2026-12-01, the issue sweep, Brandon's call): the catch-up
+> tag v3.52.0 is now cut at c3d51bf (message = this entry verbatim) and
+> the GitHub Release minted from the same file. The era publish workflow
+> failed exactly as the erratum predicted (the 2026-09-21 tree's suite
+> against cquarry @main fails on the post-3.52.0 author-sort flip), so
+> 3.52.0 stays absent from PyPI as it always was; the tag and the release
+> page are the deliverables.
 
 # 3.51.0 (2026-09-21)
 
