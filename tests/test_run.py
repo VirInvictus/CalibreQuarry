@@ -14,6 +14,7 @@ import glob
 import io
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -39,6 +40,7 @@ from cquarry_cli.run import (
     _precedent_tags,
     _provenance_from_filename,
     _screen_duplicates,
+    _scripts_dir,
     _stamps_from_embedded,
     _stamps_from_filename,
     approve_manifest,
@@ -234,6 +236,162 @@ class TestRunPhase1(RunCase):
         self.assertEqual(man["approved_for_import"], [good])
         entry = manifest.file_by_path(man, good)
         self.assertEqual(entry["stamps"]["authors"], ["Ann Leckie"])
+
+    def test_battery_findings_survive_into_the_manifest(self):
+        # Issue #73: the battery entry collapsed check_pdf's findings to
+        # a count, so the review pass saw "3" and never the kinds and
+        # details behind it. The list rides verbatim now, with the DPI
+        # context (avg_dpi, image_px) alongside it.
+        pdf = self._make_file("Scan Test - One.pdf")
+        findings = [
+            {
+                "kind": "text_layer",
+                "detail": "no text on any sampled page (scan?)",
+            },
+            {
+                "kind": "low_dpi",
+                "detail": "area-weighted 72.0 dpi "
+                "(below 150: soft or screen-resolution scans)",
+            },
+        ]
+        battery = {
+            pdf: {
+                "pages": 4,
+                "qpdf_check": "clean",
+                "findings": findings,
+                "avg_dpi": 72.0,
+                "image_px": 792,
+            }
+        }
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={pdf: "CLEAN"}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value=battery),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+        ):
+            rc = run_phase1(self.downloads, self.db_path)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        entry = manifest.file_by_path(man, pdf)
+        batt = entry["checks"]["pdf_battery"]
+        self.assertEqual(batt["findings"], findings)
+        self.assertEqual(batt["avg_dpi"], 72.0)
+        self.assertEqual(batt["image_px"], 792)
+
+    def test_duplicate_of_names_the_library_hit(self):
+        # Issue #74: the refusal evidence went into the duplicate
+        # decision's detail prose only; the manifest's duplicate_of field
+        # stayed null, so nothing machine-readable named the held book.
+        dup = self._make_file("already_here.epub")
+        refusals = {
+            dup: {
+                "library": [
+                    {"id": 12311, "title": "Already Here", "basis": "isbn"},
+                ],
+            }
+        }
+
+        def fake_screen(files, db_path, notes, refs):
+            refs.update(refusals)
+            return {dup}
+
+        with (
+            mock.patch(
+                "cquarry_cli.run._screen_duplicates",
+                side_effect=fake_screen,
+            ),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={dup: "CLEAN"}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+        ):
+            rc = run_phase1(self.downloads, self.db_path)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        entry = manifest.file_by_path(man, dup)
+        self.assertEqual(entry["verdict"], "duplicate_refused")
+        self.assertEqual(entry["duplicate_of"], 12311)
+
+    def test_duplicate_of_names_the_batch_sibling_without_a_library_hit(self):
+        # The within-batch refusal class names the sibling file instead:
+        # nothing exists in the library yet for an id to point at.
+        dup = self._make_file("volume_two.epub")
+        sibling = os.path.join(self.downloads, "volume_one.epub")
+        refusals = {dup: {"batch": [sibling]}}
+
+        def fake_screen(files, db_path, notes, refs):
+            refs.update(refusals)
+            return {dup}
+
+        with (
+            mock.patch(
+                "cquarry_cli.run._screen_duplicates",
+                side_effect=fake_screen,
+            ),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={dup: "CLEAN"}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+        ):
+            rc = run_phase1(self.downloads, self.db_path)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        entry = manifest.file_by_path(man, dup)
+        self.assertEqual(entry["duplicate_of"], sibling)
+
+    def test_phase1_prints_the_exact_sign_command(self):
+        # Issue #74: the summary printed "Manifest: <path>" and a generic
+        # sign instruction, but `run sign` demands --manifest; the
+        # summary now names the command that actually works.
+        good = self._make_file("Ann Leckie - Fifth Head of Data.epub")
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={good: "CLEAN"}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+        ):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = run_phase1(self.downloads, self.db_path)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        (manifest_name,) = os.listdir(manifests)
+        self.assertIn(
+            f"cquarry run sign --manifest {os.path.join(manifests, manifest_name)}",
+            out.getvalue(),
+        )
+
+    def test_sign_command_quotes_a_spaced_library_path(self):
+        # Review finding on the #74 fix: the household library lives at
+        # "docs/Calibre Library", and an unquoted path in the printed
+        # command splits at the space into a stray positional argparse
+        # rejects -- the exact failure mode #74 was filed to fix.
+        spaced_lib = os.path.join(self.temp_dir, "my library")
+        os.makedirs(spaced_lib)
+        db_path = os.path.join(spaced_lib, "metadata.db")
+        _build_library(db_path)
+        good = self._make_file("Ann Leckie - Fifth Head of Data.epub")
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={good: "CLEAN"}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+        ):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = run_phase1(self.downloads, db_path)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(spaced_lib, ".claude", "manifests")
+        (manifest_name,) = os.listdir(manifests)
+        self.assertIn(
+            "cquarry run sign --manifest "
+            + shlex.quote(os.path.join(manifests, manifest_name)),
+            out.getvalue(),
+        )
 
     def test_provenance_seeds_land_in_the_manifest(self):
         # The 09-10 box: the manifest's provenance field was writer-dead,
@@ -1330,6 +1488,82 @@ class TestRunPhase1(RunCase):
         entry = manifest.file_by_path(fresh, flagged)
         self.assertFalse(entry["lossy"]["flagged"])
         self.assertEqual(entry["repairs"], [])
+
+
+class TestScriptsDir(unittest.TestCase):
+    """Issue #72: the cwd fallback returned a RELATIVE Path("scripts"),
+    so phase3's subprocesses (cwd=library_dir) resolved it against the
+    library and died with ENOENT. The fallback is absolute now, and the
+    found path survives a cwd change after the lookup."""
+
+    @staticmethod
+    def _fake_tool_install(tmp):
+        """An installed-package layout whose parent chain has no scripts/
+        directory (the real uv-tool shape: .../lib/python3.X/site-packages/
+        cquarry_cli/run.py; three parents up is the interpreter dir)."""
+        return os.path.join(
+            tmp, "lib", "python3.14", "site-packages", "cquarry_cli", "run.py"
+        )
+
+    def test_fallback_is_absolute_and_survives_a_cwd_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = os.path.join(tmp, "scripts")
+            os.makedirs(scripts)
+            with open(
+                os.path.join(scripts, "validate_metadata.py"), "w", encoding="utf-8"
+            ) as f:
+                f.write("# marker\n")
+            fake = self._fake_tool_install(tmp)
+            original = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with mock.patch("cquarry_cli.run.__file__", fake):
+                    found = _scripts_dir()
+                # The cwd moves after the lookup, exactly like phase3's
+                # subprocesses running under cwd=library_dir.
+                os.chdir(original)
+                self.assertTrue(found.is_absolute())
+                self.assertTrue((found / "validate_metadata.py").exists())
+            finally:
+                os.chdir(original)
+
+    def test_no_scripts_anywhere_is_a_named_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._fake_tool_install(tmp)
+            original = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with mock.patch("cquarry_cli.run.__file__", fake):
+                    with self.assertRaises(FileNotFoundError):
+                        _scripts_dir()
+            finally:
+                os.chdir(original)
+
+    def test_deleted_cwd_does_not_break_the_checkout_candidate(self):
+        # Review finding on the #72 fix: Path.cwd() evaluated eagerly
+        # under a deleted cwd used to raise before the checkout candidate
+        # (which needs no cwd) was ever tried.
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = os.path.join(tmp, "lib", "python3.14")
+            os.makedirs(os.path.join(layout, "scripts"))
+            with open(
+                os.path.join(layout, "scripts", "validate_metadata.py"),
+                "w",
+                encoding="utf-8",
+            ) as f:
+                f.write("# marker\n")
+            fake = os.path.join(layout, "site-packages", "cquarry_cli", "run.py")
+            doomed = os.path.join(tmp, "doomed")
+            os.makedirs(doomed)
+            original = os.getcwd()
+            try:
+                os.chdir(doomed)
+                os.rmdir(doomed)  # cwd is now deleted
+                with mock.patch("cquarry_cli.run.__file__", fake):
+                    found = _scripts_dir()
+                self.assertEqual(str(found), os.path.join(layout, "scripts"))
+            finally:
+                os.chdir(original)
 
 
 class TestPhase1Seams(RunCase):

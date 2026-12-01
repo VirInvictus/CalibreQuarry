@@ -39,3 +39,7 @@ uv.lock
 # OS junk
 .DS_Store
 Thumbs.db
+
+# Brandon's repro-fixture copies for filed issues (real book files;
+# regression tests build synthetic fixtures, these never commit)
+testing_facility/

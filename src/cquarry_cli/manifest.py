@@ -26,7 +26,9 @@ Shape (all writers must keep this honest; :func:`validate` is the gate):
   2026-09-06 decision),
   ``verdict``, ``checks``, ``lossy`` (flagged repairs; applied only when
   the manifest is signed), ``repairs`` + ``backup_path``, ``stamps``
-  (the seed metadata phase 2 hands ``add_book``), ``duplicate_of``,
+  (the seed metadata phase 2 hands ``add_book``), ``duplicate_of``
+  (the matched library book's id, or the matched sibling's path for a
+  within-batch refusal),
   and the phase-2 ``import`` block (imported id, download outcome,
   clears, mechanical fixes, clobber watch).
 - ``decisions_needed`` entries carry a ``kind`` from a fixed taxonomy.

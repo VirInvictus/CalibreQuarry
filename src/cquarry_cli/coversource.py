@@ -14,8 +14,11 @@ the issue's order, until a rung yields cover bytes:
    `ebook-meta <file> --get-cover` extracts it read-only and the payload
    must sniff as JPEG/PNG (issue #61: three azw3 imports the ladder used
    to decline while their own files held 100-125 KB covers).
-3. **page1-render** -- PDFs: `pdftoppm -f 1 -l 1 -r 150 -png -singlefile`,
-   then the gates. A render is catalogued only when it survives BOTH:
+3. **page1-render** -- PDFs: `pdftoppm -f 1 -l 1 -r 150 -png -cropbox
+   -singlefile`, then the gates. The -cropbox renders the CropBox, not
+   the whole sheet: an oversized printer MediaBox around an inset page
+   used to come out a thumbnail cover in white margins (issue #76). A
+   render is catalogued only when it survives BOTH:
    the blank gate (stdlib PNG decode; a page whose modal quantized color
    covers 95%+ of the sampled grid is an empty or near-empty sheet or a
    sparse half-title, not cover art; a fully typeset title page still
@@ -185,6 +188,10 @@ def _render_pdf_page(
         "-r",
         str(_RENDER_DPI),
         "-png",
+        # Render the CropBox, not the full MediaBox sheet (issue #76):
+        # the flag rides the base cmd so the spread-crop's second pass
+        # shares the first render's geometry and its IHDR coordinates.
+        "-cropbox",
         "-singlefile",
     ]
     if crop is not None:

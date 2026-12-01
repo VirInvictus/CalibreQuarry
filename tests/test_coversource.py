@@ -1681,5 +1681,32 @@ class TestLiveRender(CoverSourceCase):
         self.assertIn("ilide", out)
 
 
+class TestRenderCmdGeometry(unittest.TestCase):
+    """Issue #76: pdftoppm rendered the whole MediaBox sheet, so an inset
+    CropBox (an oversized printer sheet around a small page) came out a
+    thumbnail cover in white margins. -cropbox rides the base cmd, so the
+    first render and the spread-crop second pass share the geometry and
+    their IHDR pixel coordinates stay comparable."""
+
+    def test_render_cmd_carries_cropbox_on_both_passes(self):
+        record: list = []
+        workdir = tempfile.mkdtemp(prefix="cq_cropbox_")
+        self.addCleanup(shutil.rmtree, workdir, True)
+        art = _busy_png(64)
+        with mock.patch(
+            "cquarry_cli.coversource._run_pdftoppm",
+            side_effect=CoverSourceCase._fake_render(art, record=record),
+        ):
+            payload, _ = coversource._render_pdf_page("fake.pdf", 1, workdir)
+            self.assertIsNotNone(payload)
+            coversource._render_pdf_page("fake.pdf", 1, workdir, crop=(100, 200))
+        self.assertEqual(len(record), 2)
+        for cmd in record:
+            self.assertIn("-cropbox", cmd)
+        # The crop pass keeps its window args beside the shared cropbox.
+        self.assertIn("-x", record[1])
+        self.assertIn("-W", record[1])
+
+
 if __name__ == "__main__":
     unittest.main()

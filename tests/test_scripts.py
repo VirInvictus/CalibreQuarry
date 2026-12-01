@@ -4731,6 +4731,120 @@ class TestCheckPdf(unittest.TestCase):
         self.assertEqual(report["kind"], "unknown")
         self.assertEqual(report["findings"][0]["kind"], "header")
 
+    def test_pdfimages_rows_track_max_px(self):
+        # Issue #73: the weighted-DPI parse also carries the largest
+        # embedded image's long edge in px -- the number that separates a
+        # native-resolution digital export from a genuinely soft scan.
+        rows = (
+            "page num type width height color comp bpc enc interp "
+            "object ID x-ppi y-ppi size ratio\n"
+            "--- ---\n"
+            "   1   0 image    3126  1938  rgb     3    8 jpeg   no   12  0"
+            "   72.0   72.0  189k 2.1\n"
+            "   1   1 image     120    90  gray    1    8 image  no   15  0"
+            "  300.0  300.0  3.2k 1.0\n"
+        )
+        stats = self.check_pdf._parse_pdfimages_list(rows)
+        self.assertEqual(stats["count"], 2)
+        self.assertEqual(stats["max_px"], 3126)
+        self.assertIsNotNone(stats["weighted_ppi"])
+        empty = self.check_pdf._parse_pdfimages_list("page num type\n--- ---\n")
+        self.assertEqual(empty, {"count": 0, "weighted_ppi": None, "max_px": None})
+
+    def test_digital_scale_export_is_not_flagged_low_dpi(self):
+        # Issue #73: a 4K/Retina 2-up digital export places its page
+        # images at 1 px = 1 pt, so the nominal ppi reads exactly 72.0;
+        # with a real 3126-px image that is a sharp file, not a soft
+        # scan. The battery names the digital shape instead of firing
+        # low_dpi at it.
+        import tempfile
+
+        fd, path = tempfile.mkstemp(suffix=".pdf")
+        os.write(fd, b"%PDF-1.4 fake")
+        os.close(fd)
+        self.addCleanup(os.remove, path)
+        rows = (
+            "page num type width height color comp bpc enc interp "
+            "object ID x-ppi y-ppi size ratio\n"
+            "--- ---\n"
+            "   1   0 image    3126  1938  rgb     3    8 jpeg   no   12  0"
+            "   72.0   72.0  189k 2.1\n"
+        )
+
+        def fake_run(cmd, timeout=120, **kwargs):
+            if cmd[:1] == ["pdfimages"]:
+                return mock.Mock(returncode=0, stdout=rows, stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch("subprocess.run", side_effect=fake_run):
+            report = self.check_pdf.check_file(path)
+        kinds = [f["kind"] for f in report["findings"]]
+        self.assertNotIn("low_dpi", kinds)
+        self.assertIn("digital_scale", kinds)
+        self.assertEqual(report["image_px"], 3126)
+        note = next(f for f in report["findings"] if f["kind"] == "digital_scale")
+        self.assertIn("3126", note["detail"])
+
+    def test_soft_72dpi_scan_still_flags_low_dpi(self):
+        # The suppression rule keys on absolute pixel size: a real 72-dpi
+        # scan is a few hundred px per side and still reports low_dpi
+        # exactly as before.
+        import tempfile
+
+        fd, path = tempfile.mkstemp(suffix=".pdf")
+        os.write(fd, b"%PDF-1.4 fake")
+        os.close(fd)
+        self.addCleanup(os.remove, path)
+        rows = (
+            "page num type width height color comp bpc enc interp "
+            "object ID x-ppi y-ppi size ratio\n"
+            "--- ---\n"
+            "   1   0 image     612   792  rgb     3    8 jpeg   no   12  0"
+            "   72.0   72.0  189k 2.1\n"
+        )
+
+        def fake_run(cmd, timeout=120, **kwargs):
+            if cmd[:1] == ["pdfimages"]:
+                return mock.Mock(returncode=0, stdout=rows, stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch("subprocess.run", side_effect=fake_run):
+            report = self.check_pdf.check_file(path)
+        kinds = [f["kind"] for f in report["findings"]]
+        self.assertIn("low_dpi", kinds)
+        self.assertNotIn("digital_scale", kinds)
+        self.assertEqual(report["image_px"], 792)
+
+    def test_soft_large_scan_is_not_rebranded_digital(self):
+        # Review finding on the #73 fix: a genuinely soft 120-dpi scan
+        # over a large 2-up spread crosses 2000 px on the long edge;
+        # without the 72.0-signature check it would be rebranded
+        # digital_scale and the low_dpi advisory lost.
+        import tempfile
+
+        fd, path = tempfile.mkstemp(suffix=".pdf")
+        os.write(fd, b"%PDF-1.4 fake")
+        os.close(fd)
+        self.addCleanup(os.remove, path)
+        rows = (
+            "page num type width height color comp bpc enc interp "
+            "object ID x-ppi y-ppi size ratio\n"
+            "--- ---\n"
+            "   1   0 image    2600  1700  rgb     3    8 jpeg   no   12  0"
+            "  120.0  120.0  189k 2.1\n"
+        )
+
+        def fake_run(cmd, timeout=120, **kwargs):
+            if cmd[:1] == ["pdfimages"]:
+                return mock.Mock(returncode=0, stdout=rows, stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch("subprocess.run", side_effect=fake_run):
+            report = self.check_pdf.check_file(path)
+        kinds = [f["kind"] for f in report["findings"]]
+        self.assertIn("low_dpi", kinds)
+        self.assertNotIn("digital_scale", kinds)
+
     def test_djvu_uses_djvused_page_count(self):
         import tempfile
 
@@ -5034,7 +5148,7 @@ class TestCheckPdfDepth(unittest.TestCase):
     def test_pdfimages_parse_handles_empty_and_junk(self):
         self.assertEqual(
             check_pdf._parse_pdfimages_list("no data here"),
-            {"count": 0, "weighted_ppi": None},
+            {"count": 0, "weighted_ppi": None, "max_px": None},
         )
 
 

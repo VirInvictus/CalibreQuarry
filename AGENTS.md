@@ -65,6 +65,22 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 
 ## Programmer-facing contract notes (3.94.0 onward, the plugin system host)
 
+- **The run-verb seam notes (3.96.3, the issue sweep).** `_scripts_dir()`'s
+  fallback is `Path.cwd() / "scripts"`, absolute: the verbs hand
+  `cwd=library_dir` to their subprocesses, and a bare relative path would
+  resolve against the library (issue #72). The manifest's
+  `checks.pdf_battery.findings` is the findings LIST verbatim with
+  `avg_dpi`/`image_px` context beside it (was a bare count; issue #73),
+  and check_pdf names the 1px=1pt digital-export class `digital_scale`
+  (non-structural, like low_dpi) when the weighted ppi sits at the 72.0
+  signature AND the largest embedded image reaches `_DIGITAL_MIN_PX`
+  (2000 px long edge; the conjunction keeps a soft 120-dpi big spread a
+  low_dpi). `duplicate_refused` entries carry
+  `duplicate_of` (library hit: the matched book's id; batch hit: the
+  sibling's path; issue #74), and phase1's summary prints the exact
+  `cquarry run sign --manifest <path>` command. coversource's pdftoppm
+  command carries `-cropbox` on both passes, so the spread-crop's IHDR
+  coordinates stay comparable across renders (issue #76).
 - **The plugin family dispatches BEFORE find_db, and `plugin run` binds its
   own library.** cli.py's main() routes `plugin <cmd>` right after the run
   dispatch; add/list/install/remove/update/verify are library-free, and

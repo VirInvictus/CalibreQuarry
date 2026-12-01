@@ -1,5 +1,43 @@
 # CalibreQuarry Patch Notes
 
+# 3.96.3 (2026-11-30)
+
+### The run-verb seams pass: the phase1 manifest stops discarding evidence, the cover ladder renders the CropBox, and the scripts dir survives the library cwd
+
+- **The phase-1 battery evidence survives into the manifest** (issue #73).
+  `checks.pdf_battery` carried `findings` as a bare count, so the review
+  pass saw "3" and never the kinds and details behind it; the list rides
+  verbatim now, with the DPI context alongside (`avg_dpi`, and
+  `image_px`, the largest embedded image's long edge). `check_pdf.py`
+  keeps `low_dpi` for genuinely soft scans and names the 1px=1pt
+  digital-export class `digital_scale` instead: a 4K/Retina 2-up spread
+  whose images are 3000+ px on the long edge is sharp no matter what the
+  nominal 72.0 ppi claims. Both findings stay advisory; nothing about
+  verdicts or exit codes moved.
+- **`duplicate_refused` names its match** (issue #74). The manifest's
+  `duplicate_of` field stayed null while the refusal evidence went into
+  the decision's detail prose only; it carries the matched library
+  book's id now, or the matched sibling's path for a within-batch hit.
+  The phase-1 summary also prints the exact sign command
+  (`cquarry run sign --manifest <path>`) instead of a generic
+  instruction that `run sign` then rejected for the missing flag.
+- **`run phase3` works from any directory when the verbs drive the
+  checkout scripts** (issue #72). `_scripts_dir()`'s cwd fallback
+  returned a relative `Path("scripts")`, so the verb's own
+  `cwd=library_dir` subprocesses resolved it against the library and
+  died with ENOENT for reconcile and validate. The fallback is absolute
+  now; the found path survives any later cwd change.
+- **The cover ladder renders the CropBox, not the sheet** (issue #76).
+  `pdftoppm` ran without `-cropbox`, so an inset page inside an
+  oversized printer MediaBox rendered as a thumbnail cover in white
+  margins (verified live on the filed reproducer: 3509x4967 before,
+  1204x1504 after). The flag rides the base command, so the
+  `--spread-crop` second pass shares the first render's geometry and
+  its IHDR pixel coordinates stay comparable.
+- Regression tests for all four fixes; the live-seam drill ran the real
+  instruments (poppler battery, coversource render, a full phase 1) over
+  the filed fixture and a scratch library.
+
 # 3.96.2 (2026-11-24)
 
 ### The documentation audit pass: the role-split reorg, the drift fixes, and the quarry-wall logo

@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -76,11 +77,20 @@ _FILENAME_STAMP = re.compile(r"^(?P<author>.+?)\s+-\s+(?P<title>.+?)$")
 
 
 def _scripts_dir() -> Path:
-    """The checkout's scripts/ directory (run verbs drive its tools)."""
+    """The checkout's scripts/ directory (run verbs drive its tools).
+    Both candidates are absolute: the cwd fallback is joined against
+    Path.cwd() at lookup time because the verbs pass cwd=library_dir to
+    their subprocesses, and a bare relative Path("scripts") would resolve
+    against the LIBRARY once the subprocesses start (issue #72)."""
     candidates = [
         Path(__file__).resolve().parent.parent.parent / "scripts",
-        Path("scripts"),
     ]
+    try:
+        candidates.append(Path.cwd() / "scripts")
+    except OSError:
+        # A deleted cwd: the checkout candidate above still stands, and
+        # the named end-error below survives (review finding, 3.96.3).
+        pass
     for candidate in candidates:
         if (candidate / "validate_metadata.py").exists():
             return candidate
@@ -270,6 +280,26 @@ def _provenance_from_filename(path: str) -> str:
         if pattern.search(stem):
             return source
     return _PROVENANCE_BARE_DEFAULT
+
+
+def _duplicate_of(refusals: dict[str, dict[str, object]] | None):
+    """The machine-readable duplicate anchor behind the refused file
+    (issue #74): the matched library book's id when the hit is a library
+    hit, the matched sibling's path when the hit is within-batch, and
+    None when the seam carried no breakdown (a mocked screen or a future
+    shape change) — the detail prose stays the full story either way."""
+    if not refusals:
+        return None
+    hits = refusals.get("library") or []
+    if hits:
+        try:
+            return int(hits[0].get("id"))
+        except TypeError, ValueError:
+            return None
+    batch = refusals.get("batch") or []
+    if batch:
+        return str(batch[0])
+    return None
 
 
 def _duplicate_detail(refusals: dict[str, dict[str, object]] | None) -> str:
@@ -900,11 +930,19 @@ def run_phase1(
         entry["checks"]["drm"] = drm_status
         batt = battery.get(path)
         if batt is not None:
-            entry["checks"]["pdf_battery"] = {
+            battery_entry = {
                 "pages": batt.get("pages"),
                 "qpdf_check": batt.get("qpdf_check"),
-                "findings": len(batt.get("findings", [])),
+                # The findings ride verbatim (issue #73): a bare count
+                # sent the review pass hunting through check_pdf's stdout
+                # for the kinds and details behind the number.
+                "findings": batt.get("findings", []),
             }
+            if batt.get("avg_dpi") is not None:
+                battery_entry["avg_dpi"] = batt["avg_dpi"]
+            if batt.get("image_px") is not None:
+                battery_entry["image_px"] = batt["image_px"]
+            entry["checks"]["pdf_battery"] = battery_entry
         # The screen's advisories are recorded for the review pass but never
         # set a verdict: a related pair may be a masked duplicate or two
         # products of one series, and a volume set is approve-all by design.
@@ -952,6 +990,7 @@ def run_phase1(
             continue
         if path in dup_paths:
             entry["verdict"] = "duplicate_refused"
+            entry["duplicate_of"] = _duplicate_of(screen_refusals.get(path))
             manifest.add_file(man, entry)
             manifest.add_decision(
                 man,
@@ -1026,8 +1065,9 @@ def run_phase1(
         print(f"Manifest: {manifest_path}")
         print(
             "Review, edit stamps and provenance, then SIGN the manifest "
-            '("signed": true) to authorize phase 2.'
+            '("signed": true) to authorize phase 2:'
         )
+        print(f"  cquarry run sign --manifest {shlex.quote(manifest_path)}")
     return 0
 
 

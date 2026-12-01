@@ -223,6 +223,16 @@ text layer, images. Per-file report plus `--json FILE` for the machine
 shape. Exit codes: 0 clean, 1 structural findings (the normal trouble
 outcome, report still written), 2 a file it could not read at all.
 
+The image pass reports `avg_dpi` (area-weighted) plus `image_px` (the
+largest embedded image's long edge) and keeps `low_dpi` for genuinely
+soft scans: a digital export places its page images at 1 px = 1 pt, so
+the nominal density reads exactly 72.0 ppi regardless of real resolution,
+and a file whose largest image reaches 2000 px on the long edge is named
+`digital_scale` instead (advisory, like `low_dpi`; issue #73's 4K/Retina
+2-up spreads measured 3112-3456 px). Since 3.96.3 the `run phase1`
+manifest carries the findings list verbatim (kinds and details) with the
+DPI context, not just a count.
+
 ### `comments_census.py`: description-field defect census (read-only)
 
 A standing census over the comments fields: length outliers, HTML junk,

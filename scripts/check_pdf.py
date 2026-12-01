@@ -56,6 +56,15 @@ _BATTERY_EXTS = (".pdf", ".djvu")
 # advisory.
 _STRUCTURAL_KINDS = ("header", "qpdf_errors")
 
+# A tiny nominal density can still be a sharp file: digital exports
+# place their page images at 1 px = 1 pt, so pdfimages reads exactly
+# 72.0 ppi no matter how many pixels the image carries. A file whose
+# largest embedded image reaches this many px on the long edge is named
+# digital_scale instead of low_dpi (issue #73's spreads measured
+# 3112-3456 px; a genuine 72-dpi scan tops out near a page's pt size,
+# well under half this).
+_DIGITAL_MIN_PX = 2000
+
 
 class _TimedOut:
     """_run's timeout marker (subprocess.run itself never returns a
@@ -163,14 +172,18 @@ def _text_layer_samples(path: str, pages: int | None) -> dict[str, str]:
 
 
 def _parse_pdfimages_list(stdout: str) -> dict | None:
-    """Image count and area-weighted DPI from `pdfimages -list` output.
+    """Image count, area-weighted DPI, and the largest image's long edge
+    (px) from `pdfimages -list` output.
 
     Row shape (the documented header): page num type width height color
     comp bpc enc interp object ID x-ppi y-ppi size ratio. The DPI is the
     area-weighted mean of min(x-ppi, y-ppi), so a small logo cannot
-    hide a full-page 72-dpi scan. Pure: takes the tool's stdout.
+    hide a full-page 72-dpi scan; max_px carries the absolute pixel
+    size the nominal ppi hides (the 1px=1pt digital-export class,
+    issue #73). Pure: takes the tool's stdout.
     """
     images = []
+    max_px = 0
     for line in stdout.splitlines()[2:]:
         cols = line.split()
         if len(cols) < 14 or cols[0] == "page":
@@ -184,11 +197,12 @@ def _parse_pdfimages_list(stdout: str) -> dict | None:
         if ppi <= 0 or width <= 0 or height <= 0:
             continue
         images.append({"area": width * height, "ppi": ppi})
+        max_px = max(max_px, width, height)
     if not images:
-        return {"count": 0, "weighted_ppi": None}
+        return {"count": 0, "weighted_ppi": None, "max_px": None}
     total_area = sum(i["area"] for i in images)
     weighted = sum(i["area"] * i["ppi"] for i in images) / total_area
-    return {"count": len(images), "weighted_ppi": round(weighted, 1)}
+    return {"count": len(images), "weighted_ppi": round(weighted, 1), "max_px": max_px}
 
 
 def _image_stats(path: str) -> dict | None:
@@ -279,16 +293,41 @@ def check_file(path: str) -> dict:
     stats = _image_stats(path)
     if stats is not None:
         report["image_count"] = stats["count"]
+        if stats["max_px"] is not None:
+            report["image_px"] = stats["max_px"]
         if stats["weighted_ppi"] is not None:
             report["avg_dpi"] = stats["weighted_ppi"]
             if stats["weighted_ppi"] < 150:
-                report["findings"].append(
-                    {
-                        "kind": "low_dpi",
-                        "detail": f"area-weighted {stats['weighted_ppi']} dpi "
-                        "(below 150: soft or screen-resolution scans)",
-                    }
-                )
+                if (
+                    abs(stats["weighted_ppi"] - 72.0) <= 0.5
+                    and stats["max_px"] >= _DIGITAL_MIN_PX
+                ):
+                    # The class is the 1px=1pt SIGNATURE (exactly 72.0
+                    # nominal ppi) plus a genuinely large image; max_px
+                    # alone would rebrand a soft 120-dpi scan over a
+                    # large 2-up spread as digital (review finding,
+                    # 3.96.3).
+                    # A 1px=1pt placement reads 72.0 ppi no matter how
+                    # many pixels the image carries (issue #73): with a
+                    # genuinely large image this is a native-resolution
+                    # digital export, not a soft scan. Advisory only,
+                    # like low_dpi.
+                    report["findings"].append(
+                        {
+                            "kind": "digital_scale",
+                            "detail": f"nominal {stats['weighted_ppi']} dpi at "
+                            f"1px=1pt placement, largest image {stats['max_px']} px "
+                            "(a native-resolution digital export, not a soft scan)",
+                        }
+                    )
+                else:
+                    report["findings"].append(
+                        {
+                            "kind": "low_dpi",
+                            "detail": f"area-weighted {stats['weighted_ppi']} dpi "
+                            "(below 150: soft or screen-resolution scans)",
+                        }
+                    )
     return report
 
 
