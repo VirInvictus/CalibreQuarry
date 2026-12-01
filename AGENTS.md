@@ -65,6 +65,21 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 
 ## Programmer-facing contract notes (3.94.0 onward, the plugin system host)
 
+- **The 3.98.0 floors (`cquarry >= 1.31.0`, `vir-tui >= 2.5.4`) and the
+  stored-size repair seam (#107, #106; #102 part 3).** The refresh
+  action takes `(book_id, fmt, name, size)` and rides
+  `WritableCalibreDB.set_format` -- `format_metadata` was never a
+  write-class method, the plugin stats the real file through its read
+  gate and passes on-disk name+size, and the identical-row path still
+  queues the FTS/pages follow-ups (1.29.8's issue-#29 semantics, the
+  point of a refresh); pinned by `TestRefreshFormatSizeAction` (red
+  against the unfixed tree: three AttributeErrors). Search pins:
+  quoted operands bind their operator prefixes and integer locations
+  compare exact (`TestQuotedOperatorSearch`, gated >=1.29.6); the
+  1.29.7 batch commit-integrity semantics ride the phase-2 suite per
+  the issue's own regression contract. vir-tui had zero
+  changed-symbol call sites (the #106 cascade check); the floor move
+  is the whole adoption there.
 - **The floor is `>=1.29.5`, and the piped-author read fixes are engine
   behavior this repo pins at two seams (3.97.0, issue #79).** cquarry
   1.29.3 (its issue-sweep audit wave, #20-#23) makes piped-stored comma

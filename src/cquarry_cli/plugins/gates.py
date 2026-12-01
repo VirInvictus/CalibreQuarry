@@ -201,16 +201,20 @@ class WriteGate:
         action = writeops.action_set_comments(book_id, value)
         return f"set comments on book {book_id}", action
 
-    def plan_refresh_format_size(self, book_id: int, fmt: str) -> tuple[str, object]:
-        """Re-hash a format's on-disk size into the stored row (upstream's
-        stored-size repair: format_metadata(update_db=True))."""
-
-        def _do(wdb):
-            meta = wdb.format_metadata(book_id, fmt, update_db=True, commit=True)
-            size = meta.get("size") if isinstance(meta, dict) else None
-            return 0, f"refreshed ({size} bytes)" if size else "applied"
-
-        return f"refresh stored size of {fmt} on book {book_id}", _do
+    def plan_refresh_format_size(
+        self, book_id: int, fmt: str, name: str, size: int
+    ) -> tuple[str, object]:
+        """Re-register a format row from the file's on-disk truth
+        (upstream's stored-size repair): the plugin stats the real file
+        through its read gate and passes name and size; set_format keeps
+        data truthful and queues the FTS/pages follow-ups even on an
+        identical row (cquarry >= 1.29.8). The FILE is the plugin's
+        responsibility, exactly like plan_add_format."""
+        action = writeops.action_refresh_format_size(book_id, fmt, name, size)
+        return (
+            f"refresh stored size of {fmt} on book {book_id} ({name}, {size} bytes)",
+            action,
+        )
 
     def plan_remove_book(self, book_id: int) -> tuple[str, object]:
         """Remove a book row. The gate forces the confirm flag: the layers

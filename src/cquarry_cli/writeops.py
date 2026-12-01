@@ -446,15 +446,20 @@ def action_remove_format(book_id, fmt, *, quiet=False):
     return _do
 
 
-def action_refresh_format_size(book_id, fmt, *, quiet=False):
+def action_refresh_format_size(book_id, fmt, name, size, *, quiet=False):
     def _do(wdb):
-        meta = wdb.format_metadata(book_id, fmt, update_db=True, commit=True)
-        size = meta.get("size") if isinstance(meta, dict) else None
+        # set_format is the row half of a repaired-file swap: the plugin
+        # stats the real file through its read gate and passes name and
+        # size; the identical-row path still queues the FTS/pages
+        # follow-ups (cquarry >= 1.29.8), which is the point of a refresh.
+        changed = wdb.set_format(book_id, fmt, name, size)
         if not quiet:
+            state = "Refreshed" if changed else "Already current:"
             print(
-                f"Refreshed stored size of {fmt.upper()} on book {book_id} ({size} bytes)."
+                f"{state} stored size of {fmt.upper()} on book {book_id} "
+                f"({name}.{fmt.lower()}, {size} bytes)."
             )
-        return 0, "applied"
+        return 0, "applied" if changed else "already-so"
 
     return _do
 

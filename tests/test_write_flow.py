@@ -20,6 +20,7 @@ from cquarry.db import CalibreDB
 
 from cquarry_cli import writeops
 from cquarry_cli.cli import main
+from cquarry_cli.plugins import gates
 from cquarry_cli.writeops import run_write
 from cquarry_cli.modes.audit import run_audit
 
@@ -1120,6 +1121,78 @@ class TestSetSeriesPublisherEmptyNameClears(_TempDBCase):
             )
         finally:
             con.close()
+
+
+class TestRefreshFormatSizeAction(_TempDBCase):
+    """Issue #102 (part 3): plan_refresh_format_size and its writeops
+    action called WritableCalibreDB.format_metadata, a method the write
+    class does not carry, so the stored-size repair died on
+    AttributeError at apply time and cquarry-plugins' check_fix_book_size
+    was blocked. The rewrite rides set_format, the sanctioned row half
+    of a repaired-file swap: the plugin stats the real file through its
+    read gate and passes name and size, and the identical-row path keeps
+    queueing the FTS/pages follow-ups (cquarry >= 1.29.8). Pins the
+    action's applied / already-so statuses and the gate path end to end
+    (the AttributeError regression)."""
+
+    def _seed_format(self, size):
+        con = sqlite3.connect(self.db_path)
+        try:
+            con.execute(
+                "INSERT INTO data (book, format, name, uncompressed_size) "
+                "VALUES (1, 'EPUB', 'Old Title', ?)",
+                (size,),
+            )
+            con.commit()
+        finally:
+            con.close()
+
+    def _stored_size(self):
+        con = sqlite3.connect(self.db_path)
+        try:
+            return con.execute(
+                "SELECT uncompressed_size FROM data WHERE book = 1 AND format = 'EPUB'"
+            ).fetchone()[0]
+        finally:
+            con.close()
+
+    def test_stale_row_refreshes_to_the_given_size(self):
+        self._seed_format(111)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = run_write(
+                self.db_path,
+                writeops.action_refresh_format_size(1, "EPUB", "Old Title", 4096),
+            )
+        self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
+        self.assertIn("Refreshed", out.getvalue())
+        self.assertEqual(self._stored_size(), 4096)
+
+    def test_identical_row_reports_already_so(self):
+        self._seed_format(4096)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = run_write(
+                self.db_path,
+                writeops.action_refresh_format_size(1, "EPUB", "Old Title", 4096),
+            )
+        self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
+        self.assertIn("Already current:", out.getvalue())
+
+    def test_gate_plan_applies_end_to_end(self):
+        # The exact seam the issue reported: the gate's (label, action)
+        # pair through run_write_batch, the path cquarry-plugins'
+        # stored-size repair rides.
+        self._seed_format(111)
+        gate = gates.WriteGate()
+        label, action = gate.plan_refresh_format_size(1, "EPUB", "Old Title", 4096)
+        self.assertIn("refresh stored size", label)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = writeops.run_write_batch(self.db_path, [(label, action)])
+        self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
+        self.assertEqual(self._stored_size(), 4096)
+        self.assertIn("applied: refresh stored size", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -1,5 +1,95 @@
 # CalibreQuarry Patch Notes
 
+# 3.98.0 (2026-12-01)
+
+### The floors wave: cquarry 1.31.0 + vir-tui 2.5.4, and the stored-size repair (issues #107, #106; #102 part 3)
+
+The #79/#66/#52/#49/#42/#35/#14 adoption precedent, doubled: two floor
+bumps in one release, the full suite verified green against both
+targets before the carriers moved. The floors move to
+`cquarry >= 1.31.0` and `vir-tui >= 2.5.4` (pyproject + the spec
+Dependencies line + the 2.1 prose sentence and per-bump bullet),
+`uv.lock` relocked in the same pass.
+
+**cquarry 1.29.6 through 1.31.0** (six releases shipped 2026-12-01;
+#107 named 1.29.7 and the wave continued through 1.31.0 the same day,
+so the bump adopts the day's head): search fidelity (1.29.6, cquarry
+#30/#32/#33) -- quoted operands bind to their match-kind/relational/
+count operator prefixes keeping the operator (`title:~"Foo Bar"`,
+`tags:=."Sci Fi"`, `pubdate:>"2020-01-01"` parse as single queries
+where they used to split into an implicit AND against `all:` and match
+nothing), integer locations compare as exact Python ints
+(`id:=9007199254740993` no longer matches the adjacent id above 2^53),
+absolute date overflow raises `ParseException` instead of leaking a
+raw traceback through the CLI, and empty stored VL/saved-search
+expressions follow upstream's own shapes; batch commit integrity
+(1.29.7, cquarry #24/#28) -- a rejected outer `batch()` commit
+compensates like a failed pass (rollback + queue drop + directory
+compensation: no stranded format files with no catalog row, no dead
+pass publishable through the writer-context exit) and a savepoint
+rollback discards its setter's queued fs ops (no ghost directory
+relayout against resurrected rows), the two High transaction bugs whose
+named impact was this repo's phase-2 import; write-side file safety
+(1.29.8) -- the relayout preserves a same-stem occupant beside the book
+as `<stem>.collision-<n>.<ext>` instead of deleting it, a same-size
+`set_format` now queues the FTS/pages/OPF follow-ups (the repaired-file
+class whose named consumers were bindery's install and this repo's
+polish; the identical-row `False` return keeps its documented meaning),
+and bulk imports build their duplicate-candidate map once per writer
+instead of one unindexed `data` scan per input; read parity plus the
+snapshot raw-fallback removal (1.29.9) -- highlights read their real
+`highlighted_text` key, custom highlight styles survive,
+`book_storage` caps at upstream's code-unit arithmetic, the bare-term
+sweep reaches every custom column, and a lock past the snapshot leash
+raises an actionable `OperationalError` instead of serving a mixed
+uncommitted copy; the scale wave (1.30.0) -- integrity's N+1 queries
+resolved in bulk, search regex compile-once with the ASCII fold fast
+path, `color()` honors `NO_COLOR`, series-gap and facet-count bounds;
+the deepening wave (1.31.0) -- `refresh_format_sizes`/`has_format` (the
+size sync lives on the write module per the read-only constraint),
+portable annotations FTS search, read-only entity notes over the
+`.calnotes/notes.db` sidecar, the restricted
+`conversion_options_payload` unpickler, `__class__`-tagged preference
+revival, VL-scoped renames, the housekeeping trio (`tags_older_than`,
+`find_identical_books`, `get_plugin_data_for_book`), and the minimal
+read-only composite evaluator. The adoption here is the floor plus the
+pins: `TestQuotedOperatorSearch` (version-gated at 1.29.6: the quoted
+regex operand binds, the exact 2^53 integer pair, the date overflow's
+ParseException), while the 1.29.7 batch semantics ride the existing
+phase-2 suite per the issue's own regression contract.
+
+**vir-tui 2.5.1 through 2.5.4** (issue #106, filed from that repo's
+own 2026-12-01 sweep): on the 2.5.0 floor every interactive CLI lost
+ANSI color (`vir_tui.tui_active()` counted import-time curses
+capability as an active TUI, so the formatters stripped styling in
+plain terminals, and `vir_tui.progress()` handed out ProgressBox
+instead of the tqdm re-export), and curses could write screen-control
+bytes into redirected stdout before its text fallback -- the
+`run_with_capture` path 24 tui.py call sites ride. 2.5.2 fixed the
+pager search and geometry bugs the audit pagers hit directly, 2.5.3
+hardened `confirm(danger=True)` (the tui.py call site keeps working,
+its double gate just gets stricter), 2.5.4 the prompt/progress edges.
+The cascade check found zero CQ call sites of any changed symbol and
+the two local NO_COLOR gates are truthiness-based, so the floor move
+is the whole adoption; `uv.lock` relocked beside it.
+
+**The stored-size repair works (#102, part 3)**:
+`action_refresh_format_size` and `WriteGate.plan_refresh_format_size`
+called `WritableCalibreDB.format_metadata(update_db=True)`, a method
+the write class does not carry, so the stored-size repair died on
+AttributeError at apply time and cquarry-plugins' check_fix_book_size
+was blocked. The action now takes `(book_id, fmt, name, size)` and
+rides `set_format`, the row half of a repaired-file swap: the plugin
+stats the real file through its read gate and passes name and size,
+the row keeps `data` truthful, and the identical-row path still queues
+the FTS/pages follow-ups (1.29.8's issue-#29 semantics, the point of a
+refresh). The gate delegates to the same action the CLI's own verbs
+ride, per the gate's one-seam contract. Pinned by
+`TestRefreshFormatSizeAction` (verified red against the unfixed tree:
+three AttributeErrors), covering the applied/already-so statuses and
+the gate path end to end. No CLI verb dispatched the broken action;
+the plugin path was the only consumer.
+
 # 3.97.0 (2026-11-30)
 
 ### Adopt cquarry 1.29.5: the read/write/batch fix wave (issue #79)
