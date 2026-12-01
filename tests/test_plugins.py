@@ -900,9 +900,25 @@ class TestUpdateGateBeforeOverwrite(PluginHomeCase):
             # old payload still runs.
             clone_root = Path(registry.source("src_repo")["path"])
             self.assertIn(">=3.90.0", (clone_root / "cquarry-plugin.toml").read_text())
+            # A scratch library bound explicitly: find_db must never be
+            # consulted (CI has no Calibre library to find, and the verb
+            # needs a bound database).
+            scratch = build_scratch(self.home / "run-scratch")
             buffer = io.StringIO()
             with contextlib.redirect_stdout(buffer):
-                self.assertEqual(main(["plugin", "run", "src_repo", "hello"]), 0)
+                self.assertEqual(
+                    main(
+                        [
+                            "plugin",
+                            "run",
+                            "--library",
+                            str(scratch),
+                            "src_repo",
+                            "hello",
+                        ]
+                    ),
+                    0,
+                )
 
     def test_clone_refuses_no_option_like_path(self) -> None:
         # The `--` in gitops.clone keeps a dash-leading local path from
