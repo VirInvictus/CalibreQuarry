@@ -4,8 +4,65 @@ Moved verbatim from AGENTS.md on 2026-11-24 (the 2026-11-24 docs audit: the
 live file was 2,509 lines and every agent or programmer loading the repo paid
 for all of it). Order preserved, newest first; superseded claims are corrected
 by LATER sections, so read top-down for current truth and bottom-up for
-archaeology. AGENTS.md carries the standing-contracts digest and the 3.94+
-plugin-era notes; this file carries everything older.
+archaeology. AGENTS.md carries the standing-contracts digest and the 3.96.3+
+notes; this file carries everything older.
+
+## Programmer-facing contract notes (3.94.0-3.96.2, the plugin-era
+fold, moved verbatim from AGENTS.md on 2026-12-01 at the ~10-section
+threshold)
+
+- **git sync is fetch + reset --hard FETCH_HEAD.** A bare fetch never
+  touches the working tree, so update's hash compare would read a stale
+  clone; registry clones hold no local work of their own, so gitops.sync
+  hard-resets to FETCH_HEAD and returns the new HEAD. All git ops spawn the
+  binary through the errors="replace" seam (the AST tripwire's blanket).
+- **Plugin module loads are per-plugin unique.** harness.load_plugin uses
+  spec_from_file_location under the name
+  `cquarry_plugin_<plugin>_<module>` -- never find_spec, which consults
+  sys.modules and would bind one plugin's load to another's file (the
+  cross-test ENOENT class). Entry modules are single files resolved under
+  the plugin dir.
+- **The WriteGate carries the merge-field seams (3.95.3).**
+  plan_set_authors/plan_add_tags/plan_set_languages/plan_set_rating/
+  plan_set_pubdate/plan_set_publisher/plan_set_comments -- the
+  fill/union half of a plugin merge. LANE RULE RE-PROVEN: the gates
+  were written but left uncommitted when the dependent plugin tagged;
+  commit the host BEFORE the dependent's tag.
+- **The loader loads multi-file plugins (3.96.0).** The entry module
+  gets submodule_search_locations = the plugin dir, so
+  `from . import sibling` resolves under the unique per-plugin package
+  name; single-file plugins unchanged, sys.modules protections intact.
+- **The gate has two faces: plan and write (contract 3, 3.95.2).**
+  `context.plan.X(...)` builds label/action pairs and is legal in dry
+  runs (planning is label construction); `context.write.apply(...)`
+  executes and demands the capability + a non-dry context. Plugins
+  using `plan` declare api_version 3 / floor >=3.95.2.
+- **The WriteGate plans action pairs too (3.95.1).** plan_add_format
+  (the FILE copy stays the plugin's), plan_remove_format,
+  plan_rename_entity, and plan_remove_book (confirm forced -- the
+  approval + dry-run/apply layers ARE the confirmation). The scratch
+  and canonical fixture schemas carry books_delete_trg; without it a
+  removed book's data row strands.
+- **`plugin run`'s tail is REMAINDER.** The verb tail passes verbatim
+  (argparse never hands unknown option-likes to a `nargs="*"`); the
+  host's `--apply`/`--library` precede the plugin NAME (3.94.2, the drill
+  find). The library is the subparser's OWN `--library` flag, never the
+  top-level `--db` re-declared with SUPPRESS: CI caught that clobbering
+  the parent namespace value on Python 3.14; `args.library or args.db`
+  is version-proof.
+- **The config seam is contract 2.** PluginContext.load_config/
+  save_config give each plugin an isolated config file under
+  `CQUARRY_PLUGIN_HOME/config/<name>/` (atomic, unreadable-reads-empty
+  with the path named); the plugin-API contract is 2, api_version 1
+  plugins still welcome (3.95.0, the find_duplicates exemptions seam).
+- **The WriteGate plans label pairs.** plan_identifier returns the
+  `(label, action)` tuple run_write_batch iterates (3.94.1: the gate
+  owns the label because the batch results print it; the bare-closure
+  shape was never consumable and the port's suite caught it).
+- **The scratch library is the verify fixture.** plugins/scratch.py builds
+  the canonical schema (the tests/_fixtures shape, kept in step with it and
+  documented as such; two seeded books) with no calibre binaries; verify
+  rebuilds it every run.
 
 ## Programmer-facing contract notes (3.93.0 onward, the PDF front-window widen, issue #70)
 

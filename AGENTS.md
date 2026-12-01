@@ -63,8 +63,46 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   regen duty is unchanged) and the companion-script reference to
   docs/companion-scripts.md.
 
-## Programmer-facing contract notes (3.94.0 onward, the plugin system host)
+## Programmer-facing contract notes (3.96.3 onward; the 3.94.0-3.96.2
+plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
+~10-section threshold)
 
+- **The 3.98.2 bindery integration (#83, #84, #97, #80; the PATH
+  bindery floor is 1.3.0).** `_BINDERY_MIN_VERSION` = (1, 3, 0): the
+  phase-2 re-drive's refuse gate reads the per-book `applied` field
+  and the phase-1 mirror reads the apply/apply_lossy decision split.
+  Phase 1: trouble books (bindery status problem/error) keep
+  needs_decision and carry a manual_repair decision naming the
+  audit/repair statuses, and are never auto-approved (already-refused
+  duplicate entries are skipped -- one gate per file); `_bindery_phase1`
+  exit 1 with EPUBs present anywhere under the tree (the probe walks
+  recursively, bindery's own epub-less semantics) is an
+  invocation-error RuntimeError, epub-less stays the `{}` slice. Phase
+  2: the re-drive triggers on any pending repair record on an APPROVED
+  file (structural repairs apply without consent, #97); the all-or-
+  nothing guard keys on PENDING flagged files -- an unconsented
+  pending-flagged file refuses while any trigger exists, while an
+  --apply-lossy mint's applied-flagged records (no consent decisions,
+  the flag carried the consent) import untouched. The flip pass
+  demands `applied` true with accept/partial + summary; a CLEAN
+  re-read (audit clean, no repair record at all, or an explicit
+  nochange) satisfies -- the #19 preemption and the pass's own retry;
+  an `equal` verdict REFUSES (bindery's equal branch skips the apply,
+  so the consented strip never landed). A failure SAVES the manifest
+  (flips + per-file manual_repair decisions) before exit 1 -- the
+  no-change retry deadlock is gone. Known residue, filed: the re-drive
+  is tree-wide (bindery's own sweep semantics), so a triggered pass
+  applies gate-accepted repairs to EPUBs under `completed/` and
+  `_quarantine/` from other same-tree mints, outside their own
+  manifests' consent records.
+  Phase 3: any nonzero bindery exit is mechanical trouble (1 named as
+  an invocation failure, 2 as trouble found), reconcile's 1 is
+  trouble, and the bindery-less PATH pre-check refuses before the
+  answer gates, so a refused run never prompts. `_LOSSY_REPAIR_MARKERS`
+  mirrors bindery's
+  `_LOSSY_FIX_MARKERS` one-for-one (dead_font_faces_stripped in;
+  stripped_presentational_attrs out, the recorded ruling on #80's
+  open question).
 - **The 3.98.1 plugin trust boundary (#81, #82; #102 part 4).** The
   plan face is `PlanGate` (no apply; `context.plan` and
   `context.write` are different singletons now). `WriteGate.apply`
@@ -195,58 +233,6 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   `__pycache__` and `*.pyc` excluded so a load cannot change the hash).
   install, update's write path, and `plugin run --apply` all consult it; no
   flag bypasses.
-- **git sync is fetch + reset --hard FETCH_HEAD.** A bare fetch never
-  touches the working tree, so update's hash compare would read a stale
-  clone; registry clones hold no local work of their own, so gitops.sync
-  hard-resets to FETCH_HEAD and returns the new HEAD. All git ops spawn the
-  binary through the errors="replace" seam (the AST tripwire's blanket).
-- **Plugin module loads are per-plugin unique.** harness.load_plugin uses
-  spec_from_file_location under the name
-  `cquarry_plugin_<plugin>_<module>` -- never find_spec, which consults
-  sys.modules and would bind one plugin's load to another's file (the
-  cross-test ENOENT class). Entry modules are single files resolved under
-  the plugin dir.
-- **The WriteGate carries the merge-field seams (3.95.3).**
-  plan_set_authors/plan_add_tags/plan_set_languages/plan_set_rating/
-  plan_set_pubdate/plan_set_publisher/plan_set_comments -- the
-  fill/union half of a plugin merge. LANE RULE RE-PROVEN: the gates
-  were written but left uncommitted when the dependent plugin tagged;
-  commit the host BEFORE the dependent's tag.
-- **The loader loads multi-file plugins (3.96.0).** The entry module
-  gets submodule_search_locations = the plugin dir, so
-  `from . import sibling` resolves under the unique per-plugin package
-  name; single-file plugins unchanged, sys.modules protections intact.
-- **The gate has two faces: plan and write (contract 3, 3.95.2).**
-  `context.plan.X(...)` builds label/action pairs and is legal in dry
-  runs (planning is label construction); `context.write.apply(...)`
-  executes and demands the capability + a non-dry context. Plugins
-  using `plan` declare api_version 3 / floor >=3.95.2.
-- **The WriteGate plans action pairs too (3.95.1).** plan_add_format
-  (the FILE copy stays the plugin's), plan_remove_format,
-  plan_rename_entity, and plan_remove_book (confirm forced -- the
-  approval + dry-run/apply layers ARE the confirmation). The scratch
-  and canonical fixture schemas carry books_delete_trg; without it a
-  removed book's data row strands.
-- **`plugin run`'s tail is REMAINDER.** The verb tail passes verbatim
-  (argparse never hands unknown option-likes to a `nargs="*"`); the
-  host's `--apply`/`--library` precede the plugin NAME (3.94.2, the drill
-  find). The library is the subparser's OWN `--library` flag, never the
-  top-level `--db` re-declared with SUPPRESS: CI caught that clobbering
-  the parent namespace value on Python 3.14; `args.library or args.db`
-  is version-proof.
-- **The config seam is contract 2.** PluginContext.load_config/
-  save_config give each plugin an isolated config file under
-  `CQUARRY_PLUGIN_HOME/config/<name>/` (atomic, unreadable-reads-empty
-  with the path named); the plugin-API contract is 2, api_version 1
-  plugins still welcome (3.95.0, the find_duplicates exemptions seam).
-- **The WriteGate plans label pairs.** plan_identifier returns the
-  `(label, action)` tuple run_write_batch iterates (3.94.1: the gate
-  owns the label because the batch results print it; the bare-closure
-  shape was never consumable and the port's suite caught it).
-- **The scratch library is the verify fixture.** plugins/scratch.py builds
-  the canonical schema (the tests/_fixtures shape, kept in step with it and
-  documented as such; two seeded books) with no calibre binaries; verify
-  rebuilds it every run.
 
 ## Decisions
 

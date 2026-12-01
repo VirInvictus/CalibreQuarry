@@ -534,7 +534,7 @@ def _bindery_version(bindery: str) -> tuple[int, ...] | None:
 #: PATH binary it would silently class every strip as structural (the
 #: vacuous-consent hole again), so too old is a hard error, not a
 #: downgrade.
-_BINDERY_MIN_VERSION = (0, 45, 0)
+_BINDERY_MIN_VERSION = (1, 3, 0)
 
 
 def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
@@ -543,10 +543,11 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
 
     Exit codes are bindery's library contract: 0 all-clean, 2 trouble found
     (the normal outcome over a directory holding any problem book; the
-    report is still written), 1 a broken invocation or an epub-less tree
-    (no report; the slice is simply unavailable). Any other code, or a
-    missing report behind 0/2 -- an entry point too old to know the run
-    verb -- is a hard error."""
+    report is still written), 1 an epub-less tree (no report; the slice
+    is simply unavailable) or -- with EPUBs present anywhere under the
+    tree -- a real invocation failure, which raises (issue #83). Any
+    other code, or a missing report behind 0/2 -- an entry point too
+    old to know the run verb -- is a hard error."""
     bindery = shutil.which("bindery")
     if bindery is None:
         return {}
@@ -565,6 +566,29 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
         cmd = [bindery, "run", "phase1", downloads_dir, "--json", report]
         proc = _run(cmd + (["--apply-lossy"] if apply_lossy else []), timeout=3600)
         if proc.returncode == 1:
+            # Bindery's 1 covers BOTH "no EPUBs in the tree" (a vacuous
+            # slice, the historical shape this mirror treated as
+            # unavailable) and a real invocation failure (epubcheck
+            # missing from PATH, bad arguments, an unreadable directory)
+            # -- conflating them approved every EPUB unvetted (issue
+            # #83). EPUBs present + exit 1 is a hard error now. The
+            # probe walks RECURSIVELY (bindery's own epub-less test and
+            # this repo's inventory are both recursive; a flat os.listdir
+            # re-opened the hole for every batch staged in subdirs).
+            has_epubs = False
+            if os.path.isdir(downloads_dir):
+                for root, _dirs, names in os.walk(downloads_dir):
+                    if any(n.lower().endswith(".epub") for n in names):
+                        has_epubs = True
+                        break
+            if has_epubs:
+                raise RuntimeError(
+                    "bindery run phase1 exited 1 (an invocation error: "
+                    "epubcheck missing from PATH, bad arguments, or an "
+                    "unreadable directory) with EPUBs present; fix the "
+                    "environment before vetting: "
+                    f"{proc.stderr.strip() or proc.stdout.strip()}"
+                )
             return {}
         if proc.returncode not in (0, 2):
             raise RuntimeError(f"bindery run phase1 failed: {proc.stderr.strip()}")
@@ -581,21 +605,27 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
 
 
 #: The fix keys that mark a bindery repair as LOSSY (a content strip),
-#: the set bindery's own repair gate treats specially (their gain is
-#: invisible to epubcheck): stripped_pagination, stripped_broken_tags,
-#: stripped_watermarks, dropped_marker, stub_docs_dropped. A gate-accepted
-#: repair without these is structural (alt text, invalid values, NCX
-#: fixes) and consent-free. Judged against the record's structured
-#: ``fixes`` dict (bindery-cli >= 0.45.0), never against the rendered
-#: summary string: the 2026-09-18 bindery roadmap box replaced the old
-#: string contract with data, and _BINDERY_MIN_VERSION enforces the
-#: report shape this reads.
+#: exactly bindery's own _LOSSY_FIX_MARKERS set (cli.py, the decision
+#: split of bindery 1.3.0): stripped_pagination, stripped_broken_tags,
+#: stripped_watermarks, dropped_marker, stub_docs_dropped,
+#: dead_font_faces_stripped (the v1.2.0 strip the mirror predates;
+#: issue #80). The mirror-exact ruling is recorded (Brandon, 2026-12-01,
+#: on #80's open question): stripped_presentational_attrs stays OUT --
+#: bindery deliberately excludes it and the strip's acceptance bar is
+#: no_worse, not the consent question. A gate-accepted repair without a
+#: marker is structural (alt text, invalid values, NCX fixes) and
+#: consent-free to APPLY (phase 2 drives it), consent-gated only when a
+#: marker fires. Judged against the record's structured ``fixes`` dict
+#: (bindery-cli >= 0.45.0), never against the rendered summary string,
+#: with _BINDERY_MIN_VERSION (now 1.3.0) enforcing the report shape and
+#: the per-book applied field this reads.
 _LOSSY_REPAIR_MARKERS = (
     "stripped_pagination",
     "stripped_broken_tags",
     "stripped_watermarks",
     "dropped_marker",
     "stub_docs_dropped",
+    "dead_font_faces_stripped",
 )
 
 
@@ -1009,7 +1039,41 @@ def run_phase1(
         )
 
     # EPUB slice verdicts feed the checks; clean files become approved.
+    # Bindery's own trouble rollup (status problem/error: corrupt
+    # archive, EMPTY/PARTIAL stub, foreign content, a still-fatal or
+    # rejected repair, unreadable) IS the EPUB vetting gate: such a file
+    # is never auto-approved -- it keeps needs_decision and carries a
+    # manual_repair decision naming what bindery saw (issue #83: the old
+    # loop approved every needs_decision entry on a bare "see report"
+    # check, silently green-lighting corrupt and still-fatal EPUBs).
+    trouble: dict[str, dict] = {}
+    for book in bindery_shape.get("books", []):
+        if isinstance(book, dict) and book.get("status") in ("problem", "error"):
+            trouble[os.path.abspath(str(book.get("path") or ""))] = book
     for entry in man["files"]:
+        book = trouble.get(os.path.abspath(entry["path"]))
+        # An entry with a FINAL verdict (a duplicate refusal) never
+        # imports anyway; a bindery trouble decision on top of it would
+        # be one more gate to clear for a file already refused.
+        if book is not None and entry["verdict"] != "duplicate_refused":
+            bits = []
+            audit = book.get("audit") or {}
+            repair = book.get("repair") or {}
+            if audit.get("status") and audit.get("status") != "clean":
+                bits.append(f"audit {audit['status']}")
+            if repair.get("status"):
+                bits.append(f"repair {repair['status']}")
+            manifest.add_decision(
+                man,
+                "manual_repair",
+                file=entry["path"],
+                detail=(
+                    f"bindery flagged this EPUB ({', '.join(bits) or book.get('status')}): "
+                    "fix the file or exclude it from the batch"
+                ),
+            )
+            entry["checks"]["bindery"] = "trouble (see decisions)"
+            continue
         entry["checks"]["bindery"] = "see report" if bindery_shape else "unavailable"
         if entry["verdict"] == "needs_decision":
             entry["verdict"] = "approved_for_import"
@@ -1260,58 +1324,128 @@ def run_phase2(
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
 
-    # The in-manifest lossy consent (see _mirror_bindery_decisions): the
-    # strips happen NOW, file-side, before anything is imported -- the
-    # --apply-lossy phase-1 re-run's outcome without the second manifest.
-    # Consent is all-or-nothing (bindery's re-drive applies every
-    # gate-accepted repair in the tree), so a partial resolution refuses
-    # before any file is touched. Each consumed decision is removed and
-    # the lossy records flip to applied, so a resume never re-drives a
-    # strip that already happened.
-    consents = {
+    # The file-side repair step: bindery's gate-accepted repairs apply
+    # NOW, before anything is imported. Two triggers: the in-manifest
+    # lossy consent (see _mirror_bindery_decisions) and any signed
+    # pending repair record on an approved file -- bindery 1.3.0's
+    # decision split moved gate-accepted NON-lossy repairs to an "apply"
+    # decision needing no consent, but phase 1 is read-only, so phase 2
+    # owns the application (issue #97: the old trigger keyed only on
+    # lossy consent, so a wave with only structural repairs imported
+    # unrepaired EPUBs). Consent is all-or-nothing (bindery's re-drive
+    # applies every gate-accepted repair in the tree), so lossy consent
+    # must cover every flagged file before anything runs.
+    flagged = {f["path"] for f in man["files"] if f["lossy"]["flagged"]}
+    lossy_consents = {
         d["file"]
         for d in man["decisions_needed"]
         if d["kind"] == "lossy_consent" and d.get("resolution") == "apply"
     }
-    if consents:
-        flagged = {f["path"] for f in man["files"] if f["lossy"]["flagged"]}
-        if consents != flagged:
-            print(
-                "ERROR: lossy consent is all-or-nothing: "
-                f"{len(consents)} decision(s) resolved against "
-                f"{len(flagged)} lossy-flagged file(s); resolve every "
-                "lossy_consent (or none), then re-sign.",
-                file=sys.stderr,
-            )
-            return 2
+    approved = set(man["approved_for_import"])
+    pending = {
+        f["path"]
+        for f in man["files"]
+        if f["lossy"]["repairs"]
+        and f["path"] in approved
+        and any(not r.get("applied") for r in f["lossy"]["repairs"])
+    }
+    # All-or-nothing, keyed on what can still be stripped: an
+    # --apply-lossy mint carries flagged records that are already
+    # applied and deliberately NO lossy_consent decisions (the flag
+    # carried the consent), so flagging on `flagged` alone would
+    # dead-end that documented path. What needs consent is a flagged
+    # file still PENDING: if any re-drive trigger exists while an
+    # unconsented pending flagged file exists, refuse -- the re-drive
+    # would strip it without consent (and hand-deleted decisions on a
+    # dry mint hit exactly this shape).
+    pending_flagged = {p for p in pending if p in flagged}
+    if (
+        (pending or lossy_consents)
+        and pending_flagged
+        and not pending_flagged <= lossy_consents
+    ):
+        print(
+            "ERROR: lossy consent is all-or-nothing: "
+            f"{len(pending_flagged - lossy_consents)} lossy-flagged "
+            "file(s) still pending consent while repairs are ready to "
+            "apply; resolve every lossy_consent (or none), then re-sign.",
+            file=sys.stderr,
+        )
+        return 2
+    if pending or lossy_consents:
         shape = _bindery_phase1(man["downloads_dir"], apply_lossy=True)
-        repaired = {
-            os.path.abspath(str(b.get("path") or "")): b.get("repair")
+        books_by_path = {
+            os.path.abspath(str(b.get("path") or "")): b
             for b in shape.get("books", [])
             if isinstance(b, dict)
         }
-        # Bindery's re-drive applies EVERY gate-accepted repair (the
-        # consent only gated the lossy ones), so the refuse/flip pass
-        # walks every file with a recorded repair, lossy or structural;
-        # a structural record left applied=false would lie about the
-        # file on disk.
-        recorded = {f["path"] for f in man["files"] if f["lossy"]["repairs"]}
-        for path in sorted(recorded):
-            repair = repaired.get(os.path.abspath(path))
+        # The refuse/flip pass judges the per-book record bindery's
+        # re-drive wrote: `applied` true with an accept/partial status
+        # and a summary means the strips landed (a still-fatal partial
+        # is never applied; stamping it applied would import an
+        # unrepaired file, issue #84). A book the re-drive reads CLEAN
+        # -- audit clean, no repair record at all, or an explicit
+        # nochange -- is satisfied, not refused: the preemption class
+        # (#19, a same-day sweep got there first) and this pass's own
+        # retry after a sibling failed both land here, which is what
+        # breaks the old retry deadlock. An `equal` verdict is NOT
+        # satisfied: bindery's equal branch SKIPS the apply (its bar
+        # said no change was warranted, which for the dead-font strip
+        # means the consented strip never landed), so it refuses like
+        # any other unapplied repair.
+        failed: list[str] = []
+        flip_set = pending | (lossy_consents & approved)
+        for path in sorted(flip_set):
+            book = books_by_path.get(os.path.abspath(path))
+            repair = book.get("repair") if isinstance(book, dict) else None
+            book_clean = isinstance(book, dict) and book.get("status") == "clean"
+            nochange = isinstance(repair, dict) and repair.get("status") == "nochange"
+            if book_clean and (repair is None or nochange):
+                continue
             if (
                 not isinstance(repair, dict)
+                or not repair.get("applied")
                 or repair.get("status") not in ("accept", "partial")
                 or not (repair.get("summary") or "").strip()
             ):
-                print(
-                    "ERROR: bindery could not apply the consented repairs "
-                    f"to {os.path.basename(path)}; nothing was imported.",
-                    file=sys.stderr,
-                )
-                return 1
+                failed.append(path)
+                continue
             entry = manifest.file_by_path(man, path)
             for record in entry["lossy"]["repairs"]:
                 record["applied"] = True
+        if failed:
+            # Durable before the exit: the succeeded files' strips
+            # already happened on disk, so their flips record, and each
+            # failure carries its own manual_repair decision the
+            # blockers filter enforces on the retry (the old shape
+            # returned WITHOUT saving; the retry's nochange reports then
+            # deadlocked the batch forever, issue #84).
+            for path in failed:
+                if not any(
+                    d["kind"] == "manual_repair" and d.get("file") == path
+                    for d in man["decisions_needed"]
+                ):
+                    manifest.add_decision(
+                        man,
+                        "manual_repair",
+                        file=path,
+                        detail=(
+                            "bindery could not apply the pending repair "
+                            "(still-fatal, refused, or bindery's equal "
+                            "bar skipped it): fix the file by hand or "
+                            "exclude it from the batch"
+                        ),
+                    )
+            manifest.save(man, manifest_path)
+            print(
+                "ERROR: bindery could not apply the pending repairs to "
+                f"{len(failed)} file(s) "
+                f"({', '.join(os.path.basename(p) for p in failed)}); "
+                "nothing was imported. The pass recorded what it did; "
+                "resolve the manual_repair decision(s), then re-sign.",
+                file=sys.stderr,
+            )
+            return 1
         man["decisions_needed"] = [
             d for d in man["decisions_needed"] if d["kind"] != "lossy_consent"
         ]
@@ -1552,6 +1686,21 @@ def run_phase3(
         print("ERROR: Calibre is running; close it before phase 3.", file=sys.stderr)
         return 1
 
+    if imported_ids and shutil.which("bindery") is None:
+        # The mechanical pass (bindery run phase3 + reconcile) runs later;
+        # a missing bindery used to raise FileNotFoundError AFTER the
+        # curation batch had already committed (issue #84). The check is
+        # the phase-3 gate, and it sits with the other pre-answer gates
+        # so a refused run never prompts the reviewer through the
+        # dossiers first.
+        print(
+            "ERROR: bindery is not on PATH; phase 3's mechanical pass "
+            "cannot run. Install it (uv tool install bindery-cli) and "
+            "re-run.",
+            file=sys.stderr,
+        )
+        return 1
+
     if answer_file:
         try:
             with open(answer_file, encoding="utf-8") as f:
@@ -1645,9 +1794,17 @@ def run_phase3(
             cwd=library_dir,
             timeout=3600,
         )
-        if bindery.returncode not in (0, 1):
-            # Failure detail survives --quiet: quiet suppresses
-            # decoration, never trouble.
+        # Bindery's contract: 0 clean, 2 trouble, 1 an INVOCATION error
+        # (epubcheck missing, bad args) -- the old "not in (0, 1)" read
+        # that invocation failure as a clean pass (issue #84). Failure
+        # detail survives --quiet: quiet suppresses decoration, never
+        # trouble.
+        if bindery.returncode == 1:
+            print(
+                f"bindery run phase3 failed to run: {bindery.stderr.strip()}",
+                file=sys.stderr,
+            )
+        elif bindery.returncode == 2:
             print(
                 f"bindery run phase3 reported: {bindery.stderr.strip()}",
                 file=sys.stderr,
@@ -1665,7 +1822,10 @@ def run_phase3(
             cwd=library_dir,
             timeout=3600,
         )
-        if reconcile.returncode not in (0, 1):
+        # Detail survives for ANY nonzero reconcile exit: a COMPLETED
+        # WITH ERRORS run (its 1) fails the verb below, so its captured
+        # detail must reach the console too.
+        if reconcile.returncode != 0:
             print(f"reconcile reported: {reconcile.stderr.strip()}", file=sys.stderr)
         validate = _run(
             [sys.executable, str(scripts / "validate_metadata.py"), library_dir],
@@ -1673,9 +1833,13 @@ def run_phase3(
             timeout=1800,
         )
         validator_clean = validate.returncode == 0
-        mechanical_trouble = bindery.returncode not in (0, 1) or (
-            reconcile.returncode not in (0, 1)
-        )
+        # Any nonzero bindery exit is mechanical trouble: 2 is bindery's
+        # own "trouble found", and 1 is an invocation error (epubcheck
+        # missing, bad args), not a clean pass (issue #84: the old
+        # "not in (0, 1)" read that invocation failure as success).
+        # Reconcile's own 1 means failed operations or unresolved drift
+        # (its COMPLETED WITH ERRORS contract) -- mechanical trouble too.
+        mechanical_trouble = bindery.returncode != 0 or reconcile.returncode != 0
     else:
         validator_clean = True
         mechanical_trouble = False

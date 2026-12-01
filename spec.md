@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 3.98.1  
+**Version:** 3.98.2  
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.31.0), `vir-tui` (>= 2.5.4), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)  
 **License:** MIT

@@ -1,5 +1,108 @@
 # CalibreQuarry Patch Notes
 
+# 3.98.2 (2026-12-01)
+
+### The bindery integration: trouble books stop being auto-approved, the re-drive applies what phase 1 previewed, and the mechanical pass reads bindery's real exit contract (issues #83, #84, #97, #80)
+
+The bindery floor moves to **1.3.0** (`_BINDERY_MIN_VERSION`): the
+decision split -- the `apply_lossy`/`apply` pair -- and the per-book
+`applied` field the phase-2 re-drive now refuses on; the dead-font
+marker arrived in 1.2.0. The pre-1.3.0 refusal names the upgrade as
+before, and the phase-1 seam pins re-shaped to the new floor.
+
+**Phase 1 reads bindery's verdicts (#83).** The approval loop flipped
+every `needs_decision` entry to approved on a bare "see report" check,
+so bindery's problem/error rollup (corrupt archive, EMPTY/PARTIAL
+stub, foreign content, OCR damage, a still-fatal or rejected repair,
+unreadable) imported unvetted. A trouble book now keeps
+needs_decision, carries a `manual_repair` decision naming what bindery
+saw (the audit and repair statuses), and never lands in
+approved_for_import; only clean files flip, and an entry with a final
+verdict (a duplicate refusal) skips the mirror -- one gate per file,
+never two. And `_bindery_phase1` no
+longer conflates bindery's exit 1: with EPUBs present ANYWHERE under
+the tree it is an invocation error (epubcheck missing, bad arguments)
+and a hard RuntimeError naming the stderr -- the probe walks
+recursively, bindery's own epub-less semantics, because a flat
+top-level list would re-open the hole for every batch staged in
+subdirectories; with an epub-less tree it stays the
+vacuous unavailable slice it always was. Pinned by
+`test_bindery_trouble_books_are_never_auto_approved`,
+`test_bindery_phase1_raises_when_invocation_fails_with_epubs_present`,
+and the epub-less degradation test.
+
+**Phase 2 applies what phase 1 previewed (#97, #84).** The re-drive
+trigger keyed only on resolved lossy consent, so a wave whose repairs
+were all structural (bindery 1.3.0's consent-free "apply" class)
+imported unrepaired EPUBs. The trigger now fires on any signed pending
+repair record on an approved file -- consent or not, bindery's own
+stance being that non-lossy repairs need no consent. The all-or-
+nothing guard keys on PENDING flagged files: if any re-drive trigger
+exists while an unconsented pending flagged file exists, phase 2
+refuses (the hand-deleted-decision shape, which the old guard let
+import flagged files unstripped), while an `--apply-lossy` mint --
+flagged records already applied, deliberately no consent decisions --
+imports untouched, the flag having carried the consent. The flip pass
+reads bindery's per-book `applied` field (the #84 hole: `status in
+(accept, partial)` alone stamped an unapplied still-fatal partial as
+applied and imported it); a book the re-drive reads CLEAN -- audit
+clean with no repair record at all, or an explicit nochange --
+satisfies the pass (the #19 preemption class, this pass's own retry
+after a sibling failed, and the hand-fixed file the decision's own
+advice produced), while an `equal` verdict REFUSES: bindery's equal
+branch skips the apply, so a consented strip answered equal never
+landed and the file may not import on a silently unconsumed consent.
+On a failure the manifest saves BEFORE exiting: the succeeded flips
+record durably, the failed files carry manual_repair decisions the
+blockers filter enforces on the retry, and the retry deadlock (a
+failure that saved nothing, then blanket refusals forever) is gone.
+Known residue, filed as its own issue: the re-drive is tree-wide
+(bindery's own sweep semantics), so a triggered pass applies
+gate-accepted repairs to EPUBs under `completed/` and `_quarantine/`
+from other same-tree mints, outside their own manifests' consent
+records. Pinned by
+`test_pending_structural_repairs_trigger_the_re_drive`,
+`test_unapplied_partial_repairs_refuse_record_and_stay_unimported`,
+`test_nochange_re_drive_report_satisfies_a_preempted_record`,
+`test_hand_fixed_file_reads_clean_and_satisfies_the_flip_pass`,
+`test_equal_verdict_refuses_a_consented_strip_that_never_landed`, and
+the per-file discrimination re-shape of the structural-failure pin;
+the consent-path pins re-shaped to bindery 1.3.0's applied field.
+
+**Phase 3 reads bindery's exit contract (#84).** `bindery run
+phase3`'s exit 1 is an invocation error, and the old `not in (0, 1)`
+read it as a clean pass while reconcile's own 1 (its COMPLETED WITH
+ERRORS contract: failed operations, unresolved drift) also read clean.
+Any nonzero exit from either tool is mechanical trouble now, with
+bindery's 1 named as a failure to run and its 2 as trouble found, and
+reconcile's 1 surfacing its captured detail on the console before
+failing the verb. A bindery-less PATH refuses at a pre-check that sits
+with the other pre-answer gates (a refused run never prompts the
+reviewer through the dossiers), before anything writes -- the old
+shape raised FileNotFoundError after the curation batch had committed.
+Pinned by `test_reconcile_exit_one_is_mechanical_trouble`,
+`test_missing_bindery_refuses_before_the_curation_batch`, and the
+mechanical-trouble and validator tests, now binding the hermetic which
+probe the suite runs under.
+
+**The consent scope tracks bindery exactly (#80).**
+`dead_font_faces_stripped` (bindery 1.2.0's fourth LOSSY strip) joins
+`_LOSSY_REPAIR_MARKERS`, which now mirrors bindery's own
+`_LOSSY_FIX_MARKERS` set one-for-one. The recorded mirror-exact ruling
+(Brandon, 2026-12-01, on #80's open question):
+`stripped_presentational_attrs` stays OUT -- bindery deliberately
+excludes it and the strip's acceptance bar is no_worse, not the
+consent question. Pinned by
+`test_dead_font_faces_stripped_is_a_lossy_marker` and the live-shape
+`test_dead_font_only_repair_flags_and_consents`.
+
+The phase-1 and phase-3 library skills swept in the same release: the
+decision vocabulary gains bindery's trouble mirror (a manual_repair
+decision sourced from bindery), the phase-2 pending-repair application
+is the documented path for structural repairs, the PATH bindery floor
+is 1.3.0, and the mechanical-pass exit semantics are bindery's real
+contract.
+
 # 3.98.1 (2026-12-01)
 
 ### The plugin trust boundary: the plan face carries no apply, the apply rails are real, and update gates before it overwrites (issues #81, #82; #102 part 4)

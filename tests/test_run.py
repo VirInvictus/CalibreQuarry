@@ -36,6 +36,7 @@ from cquarry_cli.run import (
     _date_only,
     _drive_stamp,
     _fetch_metadata,
+    _repair_is_lossy,
     _inventory,
     _precedent_tags,
     _provenance_from_filename,
@@ -709,6 +710,102 @@ class TestRunPhase1(RunCase):
         self.assertEqual(
             [d for d in man["decisions_needed"] if d["kind"] == "lossy_consent"], []
         )
+
+    def test_dead_font_faces_stripped_is_a_lossy_marker(self):
+        # Issue #80: bindery 1.2.0's fourth LOSSY strip was missing from
+        # the marker set, so a book whose only lossy fix is the dead-font
+        # drop never flagged, no consent fired, and phase 2 proceeded
+        # without the consent the seal binds. The set now tracks bindery's
+        # own _LOSSY_FIX_MARKERS exactly; presentational attrs stay OUT
+        # (the recorded mirror-exact ruling: bindery excludes it, its bar
+        # is no_worse, not consent).
+        self.assertTrue(_repair_is_lossy({"dead_font_faces_stripped": 2}))
+        self.assertFalse(_repair_is_lossy({"stripped_presentational_attrs": 1}))
+        self.assertFalse(_repair_is_lossy({"add-img-alt": 4}))
+
+    def test_dead_font_only_repair_flags_and_consents(self):
+        # The issue's live shape: the book's only fix is the dead-font
+        # drop, so the record must flag and the dry mint must emit the
+        # consent decision the reviewer resolves.
+        path = self._make_file("dead_font_edition.epub")
+        shape = {
+            "apply_lossy": False,
+            "books": [
+                {
+                    "path": path,
+                    "repair": {
+                        "status": "accept",
+                        "summary": "dead_font_faces_stripped:2",
+                        "fixes": {"dead_font_faces_stripped": 2},
+                        "ncx_uid_synced": False,
+                        "watermark_refusals": 0,
+                    },
+                }
+            ],
+        }
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+        ):
+            rc = run_phase1(self.downloads, self.db_path, quiet=True)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        entry = manifest.file_by_path(man, path)
+        self.assertTrue(entry["lossy"]["flagged"])
+        self.assertTrue(
+            any(
+                d["kind"] == "lossy_consent" and d["file"] == path
+                for d in man["decisions_needed"]
+            )
+        )
+
+    def test_bindery_trouble_books_are_never_auto_approved(self):
+        # Issue #83: bindery's problem/error rollup (corrupt archive,
+        # EMPTY stub, a still-fatal or rejected repair) used to be
+        # approved on a bare "see report" check. A trouble book keeps
+        # needs_decision and carries a manual_repair decision naming what
+        # bindery saw; only clean files flip to approved.
+        clean = self._make_file("healthy_edition.epub")
+        bad = self._make_file("corrupt_stub.epub", payload=b"EPUBDATA-BAD")
+        shape = {
+            "apply_lossy": False,
+            "books": [
+                {"path": clean, "status": "clean", "audit": None, "repair": None},
+                {
+                    "path": bad,
+                    "status": "problem",
+                    "audit": {"status": "PARTIAL", "verdicts": {}},
+                    "repair": {
+                        "status": "partial",
+                        "summary": "still fatal",
+                        "fixes": {},
+                    },
+                },
+            ],
+        }
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+        ):
+            rc = run_phase1(self.downloads, self.db_path, quiet=True)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        approved = [
+            f["path"] for f in man["files"] if f["verdict"] == "approved_for_import"
+        ]
+        self.assertEqual(approved, [clean])
+        decision = next(d for d in man["decisions_needed"] if d.get("file") == bad)
+        self.assertEqual(decision["kind"], "manual_repair")
+        self.assertIn("bindery flagged", decision["detail"])
+        self.assertIn("audit PARTIAL", decision["detail"])
 
     def test_mixed_repair_flags_and_names_the_lossy_classes(self):
         # One file, both classes: the record carries each repair's class
@@ -1905,7 +2002,7 @@ class TestPhase1Seams(RunCase):
     def _bindery_proc(returncode, payload=None, stderr=""):
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 0.45.0\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.3.0\n", stderr="")
             report = cmd[cmd.index("--json") + 1]
             if payload is not None:
                 with open(report, "w", encoding="utf-8") as f:
@@ -1943,7 +2040,7 @@ class TestPhase1Seams(RunCase):
 
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 0.45.0\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.3.0\n", stderr="")
             seen["report"] = cmd[cmd.index("--json") + 1]
             return real_side_effect(cmd, **kw)
 
@@ -1956,18 +2053,37 @@ class TestPhase1Seams(RunCase):
         self.assertFalse(os.path.exists(seen["report"]))  # temp file cleaned up
         self.assertNotIn(self.downloads, seen["report"])  # never litter the tree
 
-    def test_bindery_phase1_degrades_on_invocation_failure(self):
-        # rc 1 is a broken invocation or an epub-less tree: no report, and
-        # the slice is simply unavailable.
+    def test_bindery_phase1_degrades_on_an_epubless_tree(self):
+        # rc 1 over a tree with NO EPUBs is the vacuous slice: no report,
+        # and the slice is simply unavailable (the historical shape).
+        empty = os.path.join(self.downloads, "_empty")
+        os.makedirs(empty, exist_ok=True)
         proc = mock.Mock(returncode=1, stdout="", stderr="no .epub files under root")
         with (
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 0.45.0"), proc],
+                side_effect=[self._version_proc("bindery 1.3.0"), proc],
             ),
         ):
-            self.assertEqual(_bindery_phase1(self.downloads, apply_lossy=False), {})
+            self.assertEqual(_bindery_phase1(empty, apply_lossy=False), {})
+
+    def test_bindery_phase1_raises_when_invocation_fails_with_epubs_present(self):
+        # Issue #83: rc 1 also covers a real invocation failure (epubcheck
+        # missing, bad args) -- conflating it with the epub-less shape
+        # approved every EPUB unvetted. EPUBs present + rc 1 is a hard
+        # error naming the stderr, never a silent skip.
+        self._make_file("victim.edition.epub")
+        proc = mock.Mock(returncode=1, stdout="", stderr="epubcheck: not found")
+        with (
+            self._has_bindery(),
+            mock.patch(
+                "cquarry_cli.run._run",
+                side_effect=[self._version_proc("bindery 1.3.0"), proc],
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "epubcheck: not found"):
+                _bindery_phase1(self.downloads, apply_lossy=False)
 
     def test_bindery_phase1_raises_when_trouble_writes_no_report(self):
         # The pre-run-slices entry point: argparse rejects `run` with its
@@ -1977,7 +2093,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 0.45.0"), proc],
+                side_effect=[self._version_proc("bindery 1.3.0"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "no readable report"):
@@ -1989,25 +2105,28 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 0.45.0"), proc],
+                side_effect=[self._version_proc("bindery 1.3.0"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "bindery run phase1 failed"):
                 _bindery_phase1(self.downloads, apply_lossy=False)
 
     def test_bindery_phase1_refuses_a_bindery_below_the_floor(self):
-        # The structured fix records are a versioned contract (bindery-cli
-        # 0.45.0). An older PATH bindery would class every strip as
-        # structural -- the vacuous-consent hole again -- so too old is a
+        # The structured fix records are a versioned contract, now at
+        # bindery-cli 1.3.0 (the decision split + the per-book applied
+        # field the phase-2 re-drive refuses on; the 1.2.0 wave added the
+        # dead_font_faces marker). An older PATH bindery would class the
+        # dead-font strip as structural and report every book applied --
+        # the vacuous-consent and false-applied holes -- so too old is a
         # hard error naming the upgrade, never a silent downgrade.
         with (
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                return_value=self._version_proc("bindery 0.44.1\n"),
+                return_value=self._version_proc("bindery 1.2.14\n"),
             ),
         ):
-            with self.assertRaisesRegex(RuntimeError, "0.45.0") as ctx:
+            with self.assertRaisesRegex(RuntimeError, "1.3.0") as ctx:
                 _bindery_phase1(self.downloads, apply_lossy=False)
         self.assertIn("upgrade", str(ctx.exception))
 
@@ -2529,6 +2648,8 @@ class TestRunPhase2(RunCase):
     }
 
     def _apply_shape(self, *paths):
+        # `applied` is bindery 1.3.0's per-book record of what the re-drive
+        # actually wrote (issue #84's refuse gate reads it).
         return {
             "apply_lossy": True,
             "books": [
@@ -2537,6 +2658,7 @@ class TestRunPhase2(RunCase):
                     "repair": {
                         "status": "accept",
                         "summary": "stripped_watermarks:1",
+                        "applied": True,
                     },
                 }
                 for p in paths
@@ -2619,6 +2741,204 @@ class TestRunPhase2(RunCase):
         con.close()
         self.assertEqual(count, 0)
 
+    def test_unapplied_partial_repairs_refuse_record_and_stay_unimported(self):
+        # Issue #84: the re-drive refused on status alone, so bindery's
+        # never-applied still-fatal partial stamped applied=True into the
+        # records and imported the unrepaired EPUB; and the failure
+        # returned WITHOUT saving, so the retry's nochange reports
+        # deadlocked the batch forever. Now the unapplied book lands a
+        # durable manual_repair decision, nothing imports, and the record
+        # stays honest.
+        path = self._make_file("still_fatal.epub")
+        man_path = self._lossy_manifest(path, resolved=True)
+        shape = {
+            "apply_lossy": True,
+            "books": [
+                {
+                    "path": path,
+                    "repair": {
+                        "status": "partial",
+                        "summary": "still fatal after repair",
+                        "applied": False,
+                    },
+                }
+            ],
+        }
+        with mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape):
+            rc, _ = self._import(man_path)
+        self.assertEqual(rc, 1)
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 0)
+        man = manifest.load(man_path)
+        decision = next(
+            d
+            for d in man["decisions_needed"]
+            if d["kind"] == "manual_repair" and d.get("file") == path
+        )
+        self.assertIn("bindery could not apply", decision["detail"])
+        # The record stays honest: nothing stamped the unapplied strip.
+        self.assertFalse(
+            manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
+        )
+
+    def test_pending_structural_repairs_trigger_the_re_drive(self):
+        # Issue #97: bindery 1.3.0's gate-accepted NON-lossy repairs need
+        # no consent, but phase 1 is read-only, so phase 2 owns the
+        # application. The old trigger keyed only on lossy consent, and a
+        # wave with only structural repairs imported unrepaired EPUBs.
+        path = self._make_file("structural_only.epub")
+        man_path = self._manifest(path)
+        man = manifest.load(man_path)
+        entry = manifest.file_by_path(man, path)
+        entry["lossy"]["repairs"].append(
+            {
+                "tool": "bindery",
+                "summary": "add-img-alt:4",
+                "applied": False,
+                "lossy": False,
+            }
+        )
+        manifest.save(man, man_path)
+        with mock.patch(
+            "cquarry_cli.run._bindery_phase1", return_value=self._apply_shape(path)
+        ) as bindery:
+            rc, _ = self._import(man_path)
+        self.assertEqual(rc, 0)
+        self.assertTrue(bindery.call_args.kwargs["apply_lossy"])
+        man = manifest.load(man_path)
+        self.assertTrue(
+            manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
+        )
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 1)
+
+    def test_nochange_re_drive_report_satisfies_a_preempted_record(self):
+        # The #19 preemption class riding the #97 trigger: a same-day
+        # sweep already applied the repairs (the record says applied=false,
+        # the file is clean), so the re-drive reads the book CLEAN with an
+        # explicit nochange -- satisfied, not refused -- and the
+        # retry-after-a-sibling-failure shape lands here too.
+        path = self._make_file("preempted_edition.epub")
+        man_path = self._manifest(path)
+        man = manifest.load(man_path)
+        entry = manifest.file_by_path(man, path)
+        entry["lossy"]["repairs"].append(
+            {
+                "tool": "bindery",
+                "summary": "add-img-alt:4",
+                "applied": False,
+                "lossy": False,
+            }
+        )
+        manifest.save(man, man_path)
+        shape = {
+            "apply_lossy": True,
+            "books": [
+                {
+                    "path": path,
+                    "status": "clean",
+                    "repair": {
+                        "status": "nochange",
+                        "summary": "",
+                        "applied": False,
+                    },
+                }
+            ],
+        }
+        with mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape):
+            rc, _ = self._import(man_path)
+        self.assertEqual(rc, 0)
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 1)
+
+    def test_hand_fixed_file_reads_clean_and_satisfies_the_flip_pass(self):
+        # The reviewer's (b) shape: the failed decision's own advice is
+        # "fix the file by hand" -- when the hand-fix lands epubcheck-
+        # clean, the re-drive answers no repair record at all (bindery's
+        # sweep skips a 0/0/0 book) with a clean rollup, and that must
+        # SATISFY the pass, not refuse forever.
+        path = self._make_file("hand_fixed.edition.epub")
+        man_path = self._manifest(path)
+        man = manifest.load(man_path)
+        entry = manifest.file_by_path(man, path)
+        entry["lossy"]["repairs"].append(
+            {
+                "tool": "bindery",
+                "summary": "add-img-alt:4",
+                "applied": False,
+                "lossy": False,
+            }
+        )
+        manifest.save(man, man_path)
+        shape = {
+            "apply_lossy": True,
+            "books": [
+                {
+                    "path": path,
+                    "status": "clean",
+                    "audit": None,
+                    "repair": None,
+                }
+            ],
+        }
+        with mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape):
+            rc, _ = self._import(man_path)
+        self.assertEqual(rc, 0)
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 1)
+
+    def test_equal_verdict_refuses_a_consented_strip_that_never_landed(self):
+        # The reviewer's (a) shape: bindery's equal branch SKIPS the apply
+        # (its bar said no change was warranted -- the dead-font strip has
+        # no no_worse promotion), so equal is NOT satisfaction: the
+        # consented strip never landed and the file may not import on a
+        # silently unconsumed consent.
+        path = self._make_file("equal_bar.edition.epub")
+        man_path = self._manifest(path)
+        man = manifest.load(man_path)
+        entry = manifest.file_by_path(man, path)
+        entry["lossy"]["repairs"].append(
+            {
+                "tool": "bindery",
+                "summary": "dead_font_faces_stripped:2",
+                "applied": False,
+                "lossy": False,
+            }
+        )
+        manifest.save(man, man_path)
+        shape = {
+            "apply_lossy": True,
+            "books": [
+                {
+                    "path": path,
+                    "status": "clean",
+                    "repair": {
+                        "status": "equal",
+                        "summary": "",
+                        "applied": False,
+                    },
+                }
+            ],
+        }
+        with mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape):
+            rc, _ = self._import(man_path)
+        self.assertEqual(rc, 1)
+        man = manifest.load(man_path)
+        self.assertTrue(
+            any(
+                d["kind"] == "manual_repair" and d.get("file") == path
+                for d in man["decisions_needed"]
+            )
+        )
+
     def test_consent_re_drive_flips_structural_records_too(self):
         # The narrowed consent gates only lossy-flagged files, but
         # bindery's re-drive applies EVERY recorded repair; walking only
@@ -2667,6 +2987,7 @@ class TestRunPhase2(RunCase):
                         "fixes": {"stripped_watermarks": 1},
                         "ncx_uid_synced": False,
                         "watermark_refusals": 0,
+                        "applied": True,
                     },
                 },
                 {
@@ -2677,6 +2998,7 @@ class TestRunPhase2(RunCase):
                         "fixes": {"add-img-alt": 4},
                         "ncx_uid_synced": True,
                         "watermark_refusals": 0,
+                        "applied": True,
                     },
                 },
             ],
@@ -2701,7 +3023,10 @@ class TestRunPhase2(RunCase):
     def test_consent_re_drive_refuses_when_a_structural_repair_fails(self):
         # The refuse pass walks every recorded repair, not just the
         # consented lossy ones: a file the re-drive can no longer repair
-        # fails the verb before the import opens.
+        # fails the verb before the import opens. The lossy book applies
+        # cleanly (applied: true, the 1.3.0 record) while the structural
+        # one answers nothing -- the per-file discrimination the gate is
+        # for.
         lossy_path = self._make_file("watermarked_edition.epub")
         structural_path = self._make_file("confusable_classic.epub")
         man_path = self._manifest(lossy_path, structural_path)
@@ -2741,6 +3066,7 @@ class TestRunPhase2(RunCase):
                         "fixes": {"stripped_watermarks": 1},
                         "ncx_uid_synced": False,
                         "watermark_refusals": 0,
+                        "applied": True,
                     },
                 }
             ],
@@ -2752,6 +3078,18 @@ class TestRunPhase2(RunCase):
         count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
         con.close()
         self.assertEqual(count, 0)
+        man = manifest.load(man_path)
+        # Per-file: the lossy record flipped (its strip landed), the
+        # structural one carries the refusal decision.
+        self.assertTrue(
+            manifest.file_by_path(man, lossy_path)["lossy"]["repairs"][0]["applied"]
+        )
+        self.assertTrue(
+            any(
+                d["kind"] == "manual_repair" and d.get("file") == structural_path
+                for d in man["decisions_needed"]
+            )
+        )
 
     def test_silent_source_stamp_failure_rolls_the_batch_back(self):
         # The 2026-09-18/19 cc6 observations: a #source stamp that writes
@@ -3395,7 +3733,12 @@ class TestRunPhase3(RunCase):
         man_path = self._ready_manifest([10, 11])
         answers = self._answers()
         proc = mock.Mock(returncode=0, stderr="", stdout="")
-        with mock.patch("cquarry_cli.run._run", return_value=proc) as run_mock:
+        # The phase-3 gate probes PATH for bindery (issue #84); the suite
+        # hermetically patches shutil.which, so the pin restores a hit.
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch("cquarry_cli.run._run", return_value=proc) as run_mock,
+        ):
             rc = run_phase3(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 0)
         con = sqlite3.connect(self.db_path)
@@ -3438,9 +3781,12 @@ class TestRunPhase3(RunCase):
         self._rich_library()
         man_path = self._ready_manifest([10, 11])
         answers = self._answers()
-        with mock.patch(
-            "cquarry_cli.run._run",
-            return_value=mock.Mock(returncode=0, stderr="", stdout=""),
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch(
+                "cquarry_cli.run._run",
+                return_value=mock.Mock(returncode=0, stderr="", stdout=""),
+            ),
         ):
             rc = run_phase3(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 0)
@@ -3459,7 +3805,10 @@ class TestRunPhase3(RunCase):
         # headless CI, where stdin is not a tty).
         self._rich_library()
         man_path = self._ready_manifest([10])
-        with mock.patch("sys.stdin.isatty", return_value=False):
+        with (
+            mock.patch("sys.stdin.isatty", return_value=False),
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+        ):
             rc = run_phase3(man_path, self.db_path, answer_file=None)
         self.assertEqual(rc, 2)
 
@@ -3492,7 +3841,12 @@ class TestRunPhase3(RunCase):
         answers = os.path.join(self.temp_dir, "banned.json")
         with open(answers, "w") as f:
             json.dump({"10": {"fixes": {"#reading_status": "read"}}}, f)
-        with mock.patch("cquarry_cli.run.calibre_running", return_value=False):
+        with (
+            # The pre-answer environment gates (Calibre, the bindery
+            # probe) restore hits so the ANSWER gate is what refuses.
+            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+        ):
             rc = run_phase3(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 2)
         con = sqlite3.connect(self.db_path)
@@ -3513,7 +3867,10 @@ class TestRunPhase3(RunCase):
             mock.Mock(returncode=0, stderr="", stdout=""),
             mock.Mock(returncode=0, stderr="", stdout=""),
         ]
-        with mock.patch("cquarry_cli.run._run", side_effect=procs):
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch("cquarry_cli.run._run", side_effect=procs),
+        ):
             rc = run_phase3(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 1)
         records = sorted(
@@ -3528,14 +3885,75 @@ class TestRunPhase3(RunCase):
     def test_validator_failure_exits_one(self):
         self._rich_library()
         man_path = self._ready_manifest([10])
-        with mock.patch(
-            "cquarry_cli.run._run",
-            return_value=mock.Mock(returncode=1, stderr="", stdout=""),
+        # All three mechanical passes return 1; the validator's 1 is what
+        # fails the verb. (The which patch restores the bindery probe the
+        # suite hermetically blanks; without it the pre-check refuses
+        # first and the test would pass for the wrong reason.)
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch(
+                "cquarry_cli.run._run",
+                return_value=mock.Mock(returncode=1, stderr="", stdout=""),
+            ),
         ):
             rc = run_phase3(
                 man_path, self.db_path, answer_file=self._answers(), quiet=True
             )
         self.assertEqual(rc, 1)
+
+    def test_reconcile_exit_one_is_mechanical_trouble(self):
+        # Issue #84's second half: reconcile's own 1 (its COMPLETED WITH
+        # ERRORS contract: failed operations, unresolved drift) read as a
+        # clean pass under the old `not in (0, 1)`. Now it fails the verb
+        # and names itself in the durable record; its captured detail
+        # reaches the console too.
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        answers = self._answers()
+        procs = [
+            mock.Mock(returncode=0, stderr="", stdout=""),
+            mock.Mock(
+                returncode=1,
+                stderr="COMPLETED WITH ERRORS: 2 residual(s)",
+                stdout="",
+            ),
+            mock.Mock(returncode=0, stderr="", stdout=""),
+        ]
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch("cquarry_cli.run._run", side_effect=procs),
+        ):
+            rc = run_phase3(man_path, self.db_path, answer_file=answers)
+        self.assertEqual(rc, 1)
+        records = sorted(
+            n
+            for n in os.listdir(os.path.join(self.library, ".claude"))
+            if n.startswith("project_import_")
+        )
+        with open(os.path.join(self.library, ".claude", records[-1])) as f:
+            record = f.read()
+        self.assertIn("bindery/reconcile trouble: yes", record)
+
+    def test_missing_bindery_refuses_before_the_curation_batch(self):
+        # Issue #84: the old shape raised FileNotFoundError AFTER the
+        # curation batch had committed. The pre-check refuses first --
+        # nothing mechanical runs, nothing curates, and the gate sits
+        # with the pre-answer rails so the reviewer is never prompted.
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value=None),
+            mock.patch("cquarry_cli.run._run") as run_mock,
+        ):
+            rc = run_phase3(man_path, self.db_path, answer_file=self._answers())
+        self.assertEqual(rc, 1)
+        run_mock.assert_not_called()
+        con = sqlite3.connect(self.db_path)
+        curated = con.execute(
+            "SELECT COUNT(*) FROM books_tags_link WHERE book = 10"
+        ).fetchone()[0]
+        con.close()
+        self.assertEqual(curated, 0)
 
 
 class TestEmbeddedStamps(unittest.TestCase):
