@@ -808,7 +808,7 @@ class TestConfigSeam(unittest.TestCase):
                 os.environ["CQUARRY_PLUGIN_HOME"] = old
             shutil.rmtree(home, ignore_errors=True)
 
-    def test_contract_2_and_3_accepted_contract_4_refused(self) -> None:
+    def test_contracts_up_to_4_accepted_contract_5_refused(self) -> None:
         from cquarry_cli.plugins.manifest import FloorError, check_floors, load_manifest
 
         manifest = load_manifest(EXAMPLE / "cquarry-plugin.toml")
@@ -817,15 +817,16 @@ class TestConfigSeam(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             plugin = _write_plugin(Path(tmp), "future_api")
             path = plugin / "cquarry-plugin.toml"
-            path.write_text(
-                _manifest_text("future_api").replace(
-                    "api_version = 1", "api_version = 2"
+            for api in (2, 3, 4):
+                path.write_text(
+                    _manifest_text("future_api").replace(
+                        "api_version = 1", f"api_version = {api}"
+                    )
                 )
-            )
-            check_floors(load_manifest(path))  # contracts 2 and 3 stay welcome
+                check_floors(load_manifest(path))
             path.write_text(
                 _manifest_text("future_api").replace(
-                    "api_version = 1", "api_version = 4"
+                    "api_version = 1", "api_version = 5"
                 )
             )
             with self.assertRaises(FloorError):
@@ -974,7 +975,7 @@ class TestApplyRails(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             bak = Path(tmp) / "bak"
-            with patch("cquarry_cli.setwrite._calibre_running", return_value=True):
+            with patch("cquarry_cli.guards.calibre_running", return_value=True):
                 with self.assertRaises(PermissionError):
                     _WRITE_GATE.apply("/tmp/nowhere.db", [], backup_dir=str(bak))
             # The refusal precedes the backup: no restore point was made.
@@ -1003,7 +1004,7 @@ class TestApplyRails(unittest.TestCase):
                 backup_dir=str(bak),
             )
             pair = ctx.write.plan_set_author_sort(1, "Author, Sorted")
-            with patch("cquarry_cli.setwrite._calibre_running", _probe):
+            with patch("cquarry_cli.guards.calibre_running", _probe):
                 self.assertEqual(
                     _WRITE_GATE.apply(str(scratch), [pair], backup_dir=str(bak)), 0
                 )

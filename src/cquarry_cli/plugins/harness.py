@@ -150,19 +150,14 @@ def run_probe(
     from cquarry_cli.plugins import verbs
 
     argv = probe.split()
-    context = PluginContext(
+    with PluginContext(
         plugin_name=manifest.name,
         capabilities=manifest.capabilities,
         db_path=str(scratch_db),
         dry_run=True,
-    )
-    try:
+    ) as context:
         code = verbs.run_plugin_verb(manifest, context, argv)
-    finally:
-        # The probe never leaks the read handle (issue #81/#102: the
-        # lazily opened CalibreDB used to outlive the run).
-        context.close()
-    return code, context.log_lines
+        return code, context.log_lines
 
 
 def verify(
@@ -201,13 +196,13 @@ def verify(
         f"host {manifest.requires_calibrequarry}"
     )
     try:
-        context = PluginContext(
+        with PluginContext(
             plugin_name=manifest.name,
             capabilities=manifest.capabilities,
             db_path=None,
             dry_run=True,
-        )
-        _module, _register, verbs = load_plugin(manifest, context)
+        ) as context:
+            _module, _register, verbs = load_plugin(manifest, context)
     except Exception as e:
         report.bad(f"load/register refused: {e}")
         return report, manifest, digest

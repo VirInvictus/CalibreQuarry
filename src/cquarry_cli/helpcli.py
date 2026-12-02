@@ -273,67 +273,29 @@ def shared_flags_for(verb: str) -> tuple[str, ...]:
     return ("db", "format", "quiet")
 
 
-VERB_FLAGS: dict[str, tuple[str, ...]] = {
-    "phase1": (
-        "dir",
-        "bindery_report",
-        "stamp",
-        "apply_lossy",
-        "quarantine",
-    ),
-    "sign": ("manifest",),
-    "approve": ("manifest",),
-    "phase2": ("manifest", "backup_dir", "audience"),
-    "phase3": ("manifest", "answer_file"),
-    "convert": ("search", "ids", "to", "from_format", "backup_dir"),
-    "polish": ("search", "ids", "polish_ops", "backup_dir"),
-    "cover": ("search", "ids", "cover", "remove_cover", "backup_dir"),
-    "cover-source": (
-        "search",
-        "ids",
-        "url",
-        "spread_crop",
-        "timeout",
-        "backup_dir",
-    ),
-    "export": ("search", "ids", "dest", "template"),
-    "merge": ("keeper", "duplicate", "backup_dir"),
-    "flush": ("search", "ids", "chunk", "backup_dir"),
-    "backfill": ("search", "ids", "fields", "backup_dir"),
-    "trash": ("empty", "expire"),
-    "backup-metadata": ("all", "backup_dir"),
-    "restore-database": ("target", "force"),
-    "clone": ("target",),
-    "fts-index": ("enable", "fts_status"),
-    "catalog-epub": ("dest",),
-    "catalog-bibtex": ("dest",),
-    "customize": (
-        "list_plugins",
-        "add_plugin",
-        "remove_plugin",
-        "enable_plugin",
-        "disable_plugin",
-    ),
-    "debug-tools": (
-        "explode",
-        "implode",
-        "diff",
-        "kepubify",
-        "un_kepubify",
-        "inspect_mobi",
-    ),
-    "device": (
-        "device_ls",
-        "device_cat",
-        "device_df",
-        "device_books",
-        "device_mkdir",
-        "device_rm",
-        "device_touch",
-        "device_cp",
-    ),
-    "news": ("recipe", "all", "list", "dest", "timeout", "force"),
-}
+def _run_subparsers(parser) -> dict:
+    """Return ``{verb_name: subparser}`` from ``cquarry run``'s live subparsers."""
+    run_p = _subcommand(parser, "run")
+    sub_action = next(a for a in run_p._actions if a.dest == "phase")
+    return dict(sub_action.choices)
+
+
+def derive_verb_flags(parser=None) -> dict[str, tuple[str, ...]]:
+    """Derive each run verb's flag dests directly from its live subparser (#103)."""
+    if parser is None:
+        parser = _parser()
+    shared = set(SHARED_RUN_FLAGS) | {"help"}
+    return {
+        verb: tuple(a.dest for a in verb_p._actions if a.dest not in shared)
+        for verb, verb_p in _run_subparsers(parser).items()
+    }
+
+
+def __getattr__(name: str):
+    if name == "VERB_FLAGS":
+        return derive_verb_flags()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # Per-verb prose: what it does, what it needs, what it writes. The guard
 # vocabulary is the house one: dry-run plans by default; --apply needs
@@ -720,19 +682,13 @@ def run_overview() -> str:
 
 def verb_page(verb: str) -> str:
     parser = _parser()
-    run_actions = {}
-    for action in parser._actions:
-        if action.dest == "subcommand" and hasattr(action, "choices"):
-            run_p = action.choices["run"]
-            run_actions = {a.dest: a for a in run_p._actions}
-    claimed = list(VERB_FLAGS.get(verb, ()))
+    verb_p = _run_subparsers(parser)[verb]
+    shared = set(SHARED_RUN_FLAGS) | {"help"}
+    actions = [a for a in verb_p._actions if a.dest not in shared]
     lines: list[str] = [f"run {verb}", "", VERB_PROSE[verb].rstrip(), ""]
-    if claimed:
+    if actions:
         lines.append("flags:")
-        for dest in claimed:
-            action = run_actions.get(dest)
-            if action is None:
-                continue
+        for action in actions:
             token = _flag_token(action)
             detail = " ".join((action.help or "").split())
             if len(token) + 6 + len(detail) <= 88:
@@ -983,12 +939,8 @@ def topic_json() -> str:
     prose, the flags it consumes, the shared flags, and whether it takes
     --apply), run.apply_verbs, topics, usage."""
     parser = _parser()
-    run_p = next(
-        action.choices["run"]
-        for action in parser._actions
-        if action.dest == "subcommand"
-    )
-    run_actions = {action.dest: action for action in run_p._actions}
+    run_subs = _run_subparsers(parser)
+    shared = set(SHARED_RUN_FLAGS) | {"help"}
 
     def flag_entry(action):
         entry = {
@@ -1021,14 +973,13 @@ def topic_json() -> str:
     verbs = {}
     for stage, stage_verbs in RUN_STAGES:
         for verb, blurb in stage_verbs:
+            verb_p = run_subs[verb]
             verbs[verb] = {
                 "stage": stage,
                 "summary": blurb,
                 "prose": " ".join(VERB_PROSE[verb].split()),
                 "flags": [
-                    flag_entry(run_actions[dest])
-                    for dest in VERB_FLAGS[verb]
-                    if dest in run_actions
+                    flag_entry(a) for a in verb_p._actions if a.dest not in shared
                 ],
                 "shared": ["--" + f for f in shared_flags_for(verb)],
                 "takes_apply": verb in APPLY_VERBS,

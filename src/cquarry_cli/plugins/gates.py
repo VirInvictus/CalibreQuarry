@@ -18,12 +18,14 @@ load in-process. The gates make accidents hard and records complete.
 
 from __future__ import annotations
 
+import hashlib
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from cquarry_cli import writeops
+from cquarry_cli import guards, writeops
 
 
 @dataclass
@@ -51,10 +53,17 @@ class PluginContext:
 
     def close(self) -> None:
         """Release the read handle (idempotent). The run verbs call this
-        in a finally, so a run or a probe never leaks the CalibreDB."""
+        in a finally (or via ``with PluginContext(...)``), so a run or a
+        probe never leaks the CalibreDB."""
         if self._db is not None:
             self._db.close()
             self._db = None
+
+    def __enter__(self) -> "PluginContext":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
 
     # -- the read gate -------------------------------------------------
 
@@ -112,6 +121,49 @@ class PluginContext:
         from cquarry_cli.plugins.store import save_json
 
         save_json(self.config_path(), data)
+
+    def cache_dir(self) -> Path:
+        """Per-plugin persistent cache directory (created on demand)."""
+        from cquarry_cli.plugins.store import plugin_cache_dir
+
+        directory = plugin_cache_dir(self.plugin_name)
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def library_key(self) -> str:
+        """Stable identity key for the bound library (UUID first, path hash fallback)."""
+        if self.db_path is None:
+            raise RuntimeError("no library bound to this context")
+        if self.can_read:
+            uuid = self.db.get_library_uuid()
+            if uuid:
+                return str(uuid)
+        digest = hashlib.sha256(str(self.library_dir).encode("utf-8")).hexdigest()[:16]
+        return f"path-{digest}"
+
+    def open_output(self, path: str | Path | None):
+        """Open an output stream through the host's database-protecting guard."""
+        from cquarry_cli.output import open_output
+
+        target = str(path) if path is not None else None
+        return open_output(target, self.db_path)
+
+    # -- host-owned terminal UX hooks (api_version >= 4) ----------------
+
+    def progress(self, total: int, desc: str = "", *, quiet: bool = False):
+        """Session-aware progress bar backed by the host's vir-tui integration."""
+        from cquarry_cli.style import progress_bar
+
+        return progress_bar(total, desc, quiet=quiet)
+
+    def page(self, title: str, content: str) -> None:
+        """Display multi-line output via vir-tui's pager when interactive, else stdout."""
+        import vir_tui
+
+        if vir_tui.tui_active() or (sys.stdout.isatty() and sys.stdin.isatty()):
+            vir_tui.tui_page(title, content)
+        else:
+            print(content)
 
     # -- the plan seam ---------------------------------------------------
 
@@ -261,13 +313,88 @@ class PlanGate:
             action,
         )
 
-    def plan_remove_book(self, book_id: int) -> tuple[str, object]:
-        """Remove a book row. The gate forces the confirm flag: the layers
-        above it (the plugin approval, the dry-run default, the apply
-        refusal on a re-gated payload) ARE the confirmation, so no plugin
-        code ever passes one by hand."""
-        action = writeops.action_remove_book(book_id, confirm=True)
-        return f"remove book {book_id}", action
+    def plan_set_title(self, book_id: int, title: str) -> tuple[str, object]:
+        action = writeops.action_set_title(book_id, title)
+        return f"set title on book {book_id} to {title!r}", action
+
+    def plan_clear_pubdate(self, book_id: int) -> tuple[str, object]:
+        action = writeops.action_set_pubdate(book_id, None)
+        return f"clear pubdate on book {book_id}", action
+
+    def plan_clear_comments(self, book_id: int) -> tuple[str, object]:
+        action = writeops.action_clear_comments(book_id)
+        return f"clear comments on book {book_id}", action
+
+    def plan_remove_tags(self, book_id: int, tags: list[str]) -> tuple[str, object]:
+        action = writeops.action_remove_tag(book_id, tags)
+        return f"remove tags {tags} from book {book_id}", action
+
+    def plan_clear_tags(self, book_id: int) -> tuple[str, object]:
+        action = writeops.action_clear_tags(book_id)
+        return f"clear tags on book {book_id}", action
+
+    def plan_clear_rating(self, book_id: int) -> tuple[str, object]:
+        action = writeops.action_clear_rating(book_id)
+        return f"clear rating on book {book_id}", action
+
+    def plan_set_series(
+        self, book_id: int, name: str, index: float | None = None
+    ) -> tuple[str, object]:
+        action = writeops.action_set_series(book_id, name, index)
+        idx = f" #{index:g}" if index is not None else ""
+        return f"set series on book {book_id} to {name!r}{idx}", action
+
+    def plan_clear_series(self, book_id: int) -> tuple[str, object]:
+        action = writeops.action_clear_series(book_id)
+        return f"clear series on book {book_id}", action
+
+    def plan_clear_publisher(self, book_id: int) -> tuple[str, object]:
+        action = writeops.action_clear_publisher(book_id)
+        return f"clear publisher on book {book_id}", action
+
+    def plan_clear_languages(self, book_id: int) -> tuple[str, object]:
+        action = writeops.action_clear_languages(book_id)
+        return f"clear languages on book {book_id}", action
+
+    def plan_clear_identifier(self, book_id: int, id_type: str) -> tuple[str, object]:
+        action = writeops.action_clear_identifier(book_id, id_type)
+        return f"clear identifier {id_type} on book {book_id}", action
+
+    def plan_set_column(
+        self, book_id: int, label: str, value: object
+    ) -> tuple[str, object]:
+        action = writeops.action_set_column(book_id, label, value)
+        return f"set #{str(label).lstrip('#')} on book {book_id}", action
+
+    def plan_clear_column(self, book_id: int, label: str) -> tuple[str, object]:
+        action = writeops.action_clear_column(book_id, label)
+        return f"clear #{str(label).lstrip('#')} on book {book_id}", action
+
+    def plan_add_column_value(
+        self, book_id: int, label: str, value: object
+    ) -> tuple[str, object]:
+        action = writeops.action_add_column_value(book_id, label, value)
+        return f"add value to #{str(label).lstrip('#')} on book {book_id}", action
+
+    def plan_set_cover(self, book_id: int, has_cover: bool) -> tuple[str, object]:
+        action = writeops.action_set_cover(book_id, has_cover)
+        return f"set cover flag on book {book_id} to {bool(has_cover)}", action
+
+    def plan_remove_book(
+        self, book_id: int, *, delete_files: str | None = None
+    ) -> tuple[str, object]:
+        """Remove a book row (optionally moving files to ``.caltrash`` with
+        ``delete_files="trash"``). Permanent deletion is refused at the
+        plugin gate so removed book directories stay recoverable."""
+        if delete_files not in (None, "trash"):
+            raise ValueError(
+                f"plan_remove_book delete_files must be None or 'trash', got {delete_files!r}"
+            )
+        action = writeops.action_remove_book(
+            book_id, confirm=True, delete_files=delete_files
+        )
+        tail = " (files -> trash)" if delete_files == "trash" else ""
+        return f"remove book {book_id}{tail}", action
 
 
 class WriteGate(PlanGate):
@@ -288,11 +415,7 @@ class WriteGate(PlanGate):
                 "out-of-tree backup rail (pass --backup-dir; the context "
                 "carries it)"
             )
-        # The setwrite door's own probe; the #103 consolidation lane owns
-        # deduplicating the copies across the write doors.
-        from cquarry_cli.setwrite import _calibre_running
-
-        if _calibre_running():
+        if guards.calibre_running():
             raise PermissionError("Calibre is running; close it before an apply pass")
         make_backup(db_path, str(backup_dir))
         return writeops.run_write_batch(db_path, actions, quiet=quiet)

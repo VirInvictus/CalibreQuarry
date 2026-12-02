@@ -11,12 +11,12 @@ module used to carry was the frontend tier's one recorded raw-SQL
 exception until the promotion fired with the fts-index verb.
 """
 
-import json
 import os
 import sys
 
 from cquarry.db import CalibreDB
 
+from cquarry_cli.modes.common import emit_json
 from cquarry_cli.output import open_output
 from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
@@ -192,20 +192,15 @@ def run_fts_search(
         return 2
 
     if fmt == "json":
-        with open_output(output, db.db_path) as (stream, out_path):
-            json.dump(rows, stream, indent=2, ensure_ascii=False)
-            stream.write("\n")
-        if not quiet:
-            # The status rides STDERR when the JSON rode stdout: a
-            # trailer on stdout broke every pipe consumer (#102; the
-            # export.py precedent).
-            if out_path is None:
-                print(
-                    f"Exported {len(rows)} content matches to: stdout",
-                    file=sys.stderr,
-                )
-            else:
-                print(f"Exported {len(rows)} content matches to: {out_path}")
+        emit_json(
+            rows,
+            output,
+            db.db_path,
+            quiet=quiet,
+            status=f"Exported {len(rows)} content matches to: {{dest}}",
+            indent=2,
+            ensure_ascii=False,
+        )
         return 0
 
     with open_output(output, db.db_path) as (stream, out_path):

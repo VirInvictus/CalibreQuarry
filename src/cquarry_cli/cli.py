@@ -45,6 +45,7 @@ from cquarry_cli.modes.catalog import (
 from cquarry_cli.modes.detail import show_book, show_book_json
 from cquarry_cli.modes.display import (
     show_entities,
+    show_identifierless,
     show_reading_progress,
     show_recent,
     show_series,
@@ -58,7 +59,7 @@ from cquarry_cli.modes.export import (
 from cquarry_cli.modes.fts import run_fts_search, run_fts_status
 from cquarry_cli.modes.info import show_columns, show_info
 from cquarry_cli.modes.librarything import run_librarything_export
-from cquarry_cli.modes.stats import show_stats
+from cquarry_cli.modes.stats import show_format_stats, show_stats
 from cquarry_cli.modes.tags import show_tag_dump
 from cquarry_cli.modes.trash import show_trash
 from cquarry_cli.tui import interactive_menu
@@ -929,65 +930,603 @@ def build_parser() -> argparse.ArgumentParser:
         "whole pass (escape hatch for very large sets)",
     )
 
-    # --- The acquisition run verbs (Phase 17) ---
-    sub = p.add_subparsers(dest="subcommand")
+    # --- The acquisition run verbs (Phase 17) & plugin system (Phase 21) ---
+    _attach_subcommands(p)
+    return p
+
+
+def _build_run_subparser(sub) -> None:
+    """Attach ``cquarry run VERB ...`` as per-verb subparsers (#103).
+
+    Shared parent parsers carry the dual-position flags (``--db``,
+    ``--format``, ``--quiet``, ``--apply``, ``--backup-dir``, ``--search``)
+    with ``default=argparse.SUPPRESS`` so a subparser can never clobber
+    values already parsed at the top level. Splitting the 24 verbs gives
+    each verb its own help text and lets argparse reject invalid cross-verb
+    combinations (e.g. ``run trash --to EPUB``) with exit 2 before dispatch.
+    """
+    common_p = argparse.ArgumentParser(add_help=False)
+    common_p.add_argument(
+        "--db",
+        default=argparse.SUPPRESS,
+        help="Path to Calibre metadata.db (before or after `run`)",
+    )
+    common_p.add_argument(
+        "--format",
+        choices=["json"],
+        default=argparse.SUPPRESS,
+        help="emit the plan/report as JSON (before or after `run`)",
+    )
+    common_p.add_argument(
+        "--quiet",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="suppress decorative output (before or after `run`)",
+    )
+
+    apply_p = argparse.ArgumentParser(add_help=False)
+    apply_p.add_argument(
+        "--apply",
+        dest="apply",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="execute the plan (default is a dry run)",
+    )
+
+    targets_p = argparse.ArgumentParser(add_help=False)
+    targets_p.add_argument(
+        "--search",
+        default=argparse.SUPPRESS,
+        help="target set: books matching a search expression",
+    )
+    targets_p.add_argument(
+        "--ids",
+        default=None,
+        help="target set: explicit book ids (ID[,ID...])",
+    )
+
+    backup_p = argparse.ArgumentParser(add_help=False)
+    backup_p.add_argument(
+        "--backup-dir",
+        dest="backup_dir",
+        metavar="DIR",
+        default=argparse.SUPPRESS,
+        help="required at --apply (and phase2): metadata.db copied here first; outside the library",
+    )
+
     run_p = sub.add_parser(
         "run",
+        parents=[common_p],
+        allow_abbrev=False,
         help="The acquisition pathway: vet (phase1), import (phase2), curate (phase3)",
     )
-    run_p.add_argument(
-        "phase",
-        choices=(
-            "phase1",
-            "sign",
-            "approve",
-            "phase2",
-            "phase3",
-            "convert",
-            "polish",
-            "cover",
-            "cover-source",
-            "export",
-            "merge",
-            "flush",
-            "backfill",
-            "trash",
-            "backup-metadata",
-            "restore-database",
-            "clone",
-            "fts-index",
-            "catalog-epub",
-            "catalog-bibtex",
-            "customize",
-            "debug-tools",
-            "device",
-            "news",
-        ),
-        help="phase1: vet a downloads dir into a manifest; sign: seal the "
-        "reviewed manifest for phase 2; approve: re-derive the approved set "
-        "from the per-file verdicts (the sanctioned verdict-flip "
-        "propagation); phase2: import the signed manifest; phase3: curate + "
-        "mechanical pass; the Phase 19 C verbs (dry-run by default, --apply "
-        "executes): convert (ebook-convert), polish (ebook-polish), cover "
-        "(set/remove cover), cover-source (the cover ladder for coverless "
-        "books: declared EPUB cover, gated PDF page-1 render, unique "
-        "covered sibling, --url fetch), export (calibredb), merge (duplicate into "
-        "keeper), flush (embed the OPF queue), backfill (metadata source), "
-        "trash (list/empty/expire .caltrash), backup-metadata (regenerate "
-        "sidecar OPFs over the dirtied queue), restore-database (rebuild a "
-        "metadata.db from stored OPFs under --target), clone (a fresh-schema "
-        "empty copy under --target), fts-index (Calibre's extractor over "
-        "the dirtied queue; --fts-status, --enable), catalog-epub / "
-        "catalog-bibtex (calibredb's catalog plugins over --dest), "
-        "customize (calibre-customize: headless plugin install/enable/"
-        "disable/list), debug-tools (the curated calibre-debug subset: "
-        "explode/implode/diff/kepubify/un-kepubify/inspect-mobi; never "
-        "-e/--exec-file), device (the ebook-device USBMS subset: ls/df/"
-        "books/cat/mkdir/cp/rm/touch; MTP and wireless stay excluded), "
-        "news (fetch news editions through Calibre's builtin recipes; "
-        "curated free defaults, --recipe overrides, network at --apply)",
+    rsub = run_p.add_subparsers(dest="phase", required=True, metavar="VERB")
+
+    # -- acquisition pathway (no --apply; signed manifest is the gate) -----
+    # allow_abbrev=False prevents `--apply` from silently abbreviating to
+    # `--apply-lossy` on phase1 (or any other destructive prefix accident).
+    p1 = rsub.add_parser(
+        "phase1",
+        parents=[common_p],
+        allow_abbrev=False,
+        help="vet a downloads dir into a manifest",
     )
-    # --- The plugin system (Phase 21): git-sourced plugins over a registry ---
+    p1.add_argument(
+        "dir",
+        nargs="?",
+        default=None,
+        help="the downloads directory to vet",
+    )
+    p1.add_argument(
+        "--bindery-report",
+        dest="bindery_report",
+        metavar="FILE",
+        help="also write bindery's raw phase-1 JSON here",
+    )
+    p1.add_argument(
+        "--stamp",
+        action="store_true",
+        help="drive stamp_pdf on PDFs whose filename parses (file-side write; originals backed up)",
+    )
+    p1.add_argument(
+        "--apply-lossy",
+        dest="apply_lossy",
+        action="store_true",
+        help="apply bindery's gated lossy repairs (file-side write)",
+    )
+    p1.add_argument(
+        "--quarantine",
+        action="store_true",
+        help="MOVE true DRM hits into _quarantine/ (file-side write). "
+        "Without it the verdict and decision are recorded and the file stays where it is",
+    )
+
+    sign_p = rsub.add_parser(
+        "sign", parents=[common_p], help="seal the reviewed manifest for phase 2"
+    )
+    sign_p.add_argument("--manifest", metavar="FILE", help="the batch manifest")
+
+    approve_p = rsub.add_parser(
+        "approve",
+        parents=[common_p],
+        help="re-derive the approved set from the per-file verdicts",
+    )
+    approve_p.add_argument("--manifest", metavar="FILE", help="the batch manifest")
+
+    p2 = rsub.add_parser(
+        "phase2",
+        parents=[common_p, backup_p],
+        help="import the signed manifest as one batch",
+    )
+    p2.add_argument("--manifest", metavar="FILE", help="the batch manifest")
+    p2.add_argument(
+        "--audience",
+        default=None,
+        help=f"the cc9 #audience value (default: {DEFAULT_AUDIENCE})",
+    )
+
+    p3 = rsub.add_parser(
+        "phase3",
+        parents=[common_p],
+        help="curate the import, then the mechanical pass",
+    )
+    p3.add_argument("--manifest", metavar="FILE", help="the batch manifest")
+    p3.add_argument(
+        "--answer-file",
+        dest="answer_file",
+        metavar="FILE",
+        help="JSON answers {book_id: {tags, comments_html, fixes}} instead of TTY prompts",
+    )
+
+    # -- library operations (dry-run by default; --apply executes) ---------
+    conv = rsub.add_parser(
+        "convert",
+        parents=[common_p, apply_p, targets_p, backup_p],
+        help="ebook-convert targets to another format",
+    )
+    conv.add_argument(
+        "--to", dest="to", default=None, metavar="FORMAT", help="the output format"
+    )
+    conv.add_argument(
+        "--from-format",
+        dest="from_format",
+        default=None,
+        metavar="FORMAT",
+        help="the source format (default: the largest other format)",
+    )
+
+    pol = rsub.add_parser(
+        "polish",
+        parents=[common_p, apply_p, targets_p, backup_p],
+        help="ebook-polish EPUBs (smarten, subset, jacket, ...)",
+    )
+    pol.add_argument(
+        "--polish-ops",
+        dest="polish_ops",
+        default=None,
+        metavar="OP[,OP...]",
+        help="comma list of smarten,unused-css,compress-images,subset-fonts,jacket,kepubify",
+    )
+
+    cov = rsub.add_parser(
+        "cover",
+        parents=[common_p, apply_p, targets_p, backup_p],
+        help="set or remove covers",
+    )
+    cov.add_argument(
+        "--cover",
+        dest="cover",
+        default=None,
+        metavar="FILE",
+        help="image file to place on every targeted book",
+    )
+    cov.add_argument(
+        "--remove-cover",
+        dest="remove_cover",
+        action="store_true",
+        help="remove the cover instead of setting one",
+    )
+
+    csrc = rsub.add_parser(
+        "cover-source",
+        parents=[common_p, apply_p, targets_p, backup_p],
+        help="source covers for coverless books (the ladder)",
+    )
+    csrc.add_argument(
+        "--url",
+        dest="url",
+        action="append",
+        default=None,
+        metavar="ID=URL",
+        help="fetch book ID's cover from URL (repeatable; overrides the ladder for that book; "
+        "an image URL is used directly, an HTML page's og:image is extracted; network at --apply only)",
+    )
+    csrc.add_argument(
+        "--spread-crop",
+        dest="spread_crop",
+        action="store_true",
+        help="take the RIGHT HALF of a landscape render (page 1 or the page-2 fallback; "
+        "a front/back cover spread) instead of declining it; measured from the render's own pixels",
+    )
+    csrc.add_argument(
+        "--timeout",
+        dest="timeout",
+        type=int,
+        default=None,
+        metavar="SECONDS",
+        help="per-URL fetch ceiling (default 60)",
+    )
+
+    exp = rsub.add_parser(
+        "export",
+        parents=[common_p, apply_p, targets_p],
+        help="copy format files out with calibredb export",
+    )
+    exp.add_argument(
+        "--dest",
+        dest="dest",
+        default=None,
+        metavar="DIR",
+        help="destination directory (required)",
+    )
+    exp.add_argument(
+        "--template",
+        dest="template",
+        default=None,
+        metavar="TPL",
+        help="calibredb save template (default '{author_sort}/{title} {id}')",
+    )
+
+    mrg = rsub.add_parser(
+        "merge",
+        parents=[common_p, apply_p, backup_p],
+        help="fold a duplicate into a keeper book",
+    )
+    mrg.add_argument(
+        "--keeper",
+        dest="keeper",
+        default=None,
+        metavar="ID",
+        help="the book that survives",
+    )
+    mrg.add_argument(
+        "--duplicate",
+        dest="duplicate",
+        default=None,
+        metavar="ID",
+        help="the book folded into the keeper (lands in the trash)",
+    )
+
+    fls = rsub.add_parser(
+        "flush",
+        parents=[common_p, apply_p, targets_p, backup_p],
+        help="embed the OPF-dirty queue (calibredb embed_metadata)",
+    )
+    fls.add_argument(
+        "--chunk",
+        dest="chunk",
+        type=int,
+        default=None,
+        metavar="N",
+        help="embed_metadata chunk size (default 50)",
+    )
+
+    bkf = rsub.add_parser(
+        "backfill",
+        parents=[common_p, apply_p, targets_p, backup_p],
+        help="fetch title/authors/publisher/isbn from metadata sources",
+    )
+    bkf.add_argument(
+        "--fields",
+        dest="fields",
+        default=None,
+        metavar="F[,F...]",
+        help="comma list of title,authors,publisher,isbn",
+    )
+
+    trsh = rsub.add_parser(
+        "trash",
+        parents=[common_p, apply_p],
+        help="list, empty, or expire .caltrash",
+    )
+    trsh.add_argument(
+        "--empty",
+        dest="empty",
+        action="store_true",
+        help="with --apply, permanently delete EVERYTHING in .caltrash "
+        "(the dry run only lists what is there)",
+    )
+    trsh.add_argument(
+        "--expire",
+        dest="expire",
+        default=None,
+        metavar="DAYS",
+        help="with --apply, delete entries older than DAYS (without the flag: upstream's 14-day rule)",
+    )
+
+    # -- headless calibre verbs (Phase 20 parity) --------------------------
+    bmeta = rsub.add_parser(
+        "backup-metadata",
+        parents=[common_p, apply_p, backup_p],
+        help="regenerate sidecar OPFs over the dirtied queue",
+    )
+    bmeta.add_argument(
+        "--all",
+        dest="all",
+        action="store_true",
+        help="regenerate sidecar OPFs for EVERY book (the default is the dirtied queue only)",
+    )
+
+    rstd = rsub.add_parser(
+        "restore-database",
+        parents=[common_p, apply_p],
+        help="rebuild a metadata.db from stored OPFs",
+    )
+    rstd.add_argument(
+        "--target",
+        dest="target",
+        default=None,
+        metavar="DIR",
+        help="the library directory to (re)build the database in (an existing metadata.db demands --force)",
+    )
+    rstd.add_argument(
+        "--force",
+        dest="force",
+        action="store_true",
+        help="replace an existing --target/metadata.db (upstream keeps the old one as metadata_pre_restore.db)",
+    )
+
+    cln = rsub.add_parser(
+        "clone",
+        parents=[common_p, apply_p],
+        help="create a fresh-schema empty library",
+    )
+    cln.add_argument(
+        "--target",
+        dest="target",
+        default=None,
+        metavar="DIR",
+        help="the empty folder receiving the fresh schema",
+    )
+
+    ftsi = rsub.add_parser(
+        "fts-index",
+        parents=[common_p, apply_p, backup_p],
+        help="drive Calibre's full-text extractor / report status",
+    )
+    ftsi.add_argument(
+        "--enable",
+        dest="enable",
+        action="store_true",
+        help="turn FTS indexing on for this library (the default action reindexes the dirtied queue)",
+    )
+    ftsi.add_argument(
+        "--fts-status",
+        dest="fts_status",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="report Calibre's own indexing status",
+    )
+
+    cepub = rsub.add_parser(
+        "catalog-epub",
+        parents=[common_p, apply_p, targets_p],
+        help="calibredb's EPUB catalog plugin",
+    )
+    cepub.add_argument(
+        "--dest",
+        dest="dest",
+        default=None,
+        metavar="FILE",
+        help="destination .epub file (extension enforced, required)",
+    )
+
+    cbib = rsub.add_parser(
+        "catalog-bibtex",
+        parents=[common_p, apply_p, targets_p],
+        help="calibredb's BIBTEX catalog plugin",
+    )
+    cbib.add_argument(
+        "--dest",
+        dest="dest",
+        default=None,
+        metavar="FILE",
+        help="destination .bib file (extension enforced, required)",
+    )
+
+    cust = rsub.add_parser(
+        "customize",
+        parents=[common_p, apply_p],
+        help="manage Calibre plugins without the GUI",
+    )
+    cust.add_argument(
+        "--list-plugins",
+        dest="list_plugins",
+        action="store_true",
+        help="list the installed plugins (read-only)",
+    )
+    cust.add_argument(
+        "--add-plugin",
+        dest="add_plugin",
+        default=None,
+        metavar="ZIP",
+        help="install a plugin zip (dry run by default; --apply with Calibre closed)",
+    )
+    cust.add_argument(
+        "--remove-plugin",
+        dest="remove_plugin",
+        default=None,
+        metavar="NAME",
+        help="remove a custom plugin by name (builtins are unaffected)",
+    )
+    cust.add_argument(
+        "--enable-plugin",
+        dest="enable_plugin",
+        default=None,
+        metavar="NAME",
+        help="enable the named plugin",
+    )
+    cust.add_argument(
+        "--disable-plugin",
+        dest="disable_plugin",
+        default=None,
+        metavar="NAME",
+        help="disable the named plugin",
+    )
+
+    dbg = rsub.add_parser(
+        "debug-tools",
+        parents=[common_p, apply_p],
+        help="explode / implode / diff / kepubify / inspect-mobi",
+    )
+    dbg.add_argument(
+        "--explode",
+        dest="explode",
+        nargs=2,
+        metavar=("FILE", "DIR"),
+        default=None,
+        help="explode a book into editable parts (creates DIR; the file is untouched)",
+    )
+    dbg.add_argument(
+        "--implode",
+        dest="implode",
+        nargs=2,
+        metavar=("DIR", "FILE"),
+        default=None,
+        help="rebuild FILE from a previous explode's DIR",
+    )
+    dbg.add_argument(
+        "--diff",
+        dest="diff",
+        nargs=2,
+        metavar=("OLD", "NEW"),
+        default=None,
+        help="calibre's diff tool over two files",
+    )
+    dbg.add_argument(
+        "--kepubify",
+        dest="kepubify",
+        nargs="+",
+        metavar="FILE",
+        default=None,
+        help="KEPUB conversion without a full conversion (writes FILE.kepub.epub beside it)",
+    )
+    dbg.add_argument(
+        "--un-kepubify",
+        dest="un_kepubify",
+        nargs="+",
+        metavar="FILE",
+        default=None,
+        help="the reverse KEPUB conversion",
+    )
+    dbg.add_argument(
+        "--inspect-mobi",
+        dest="inspect_mobi",
+        nargs="+",
+        metavar="FILE",
+        default=None,
+        help="MOBI structure dump",
+    )
+
+    dev = rsub.add_parser(
+        "device",
+        parents=[common_p, apply_p],
+        help="list, read, and (at --apply) change files on a reader",
+    )
+    for _dflag, _dhelp in (
+        ("--device-ls", "list PATH on the connected device"),
+        ("--device-cat", "print PATH from the device"),
+    ):
+        dev.add_argument(
+            _dflag,
+            dest=_dflag[2:].replace("-", "_"),
+            nargs=1,
+            metavar="PATH",
+            default=None,
+            help=_dhelp,
+        )
+    for _dflag, _dhelp in (
+        ("--device-df", "show the device's filesystem usage"),
+        ("--device-books", "list the books on the device"),
+    ):
+        dev.add_argument(
+            _dflag,
+            dest=_dflag[2:].replace("-", "_"),
+            action="store_true",
+            help=_dhelp,
+        )
+    for _dflag, _dhelp in (
+        ("--device-mkdir", "create a folder on the device"),
+        ("--device-rm", "DELETE a file or empty folder from the device"),
+        ("--device-touch", "create an empty file on the device"),
+    ):
+        dev.add_argument(
+            _dflag,
+            dest=_dflag[2:].replace("-", "_"),
+            nargs=1,
+            metavar="PATH",
+            default=None,
+            help=_dhelp + " (dry run by default; --apply executes)",
+        )
+    dev.add_argument(
+        "--device-cp",
+        dest="device_cp",
+        nargs=2,
+        metavar=("SRC", "DST"),
+        default=None,
+        help="copy to/from the device (one side is a device path; dry run by default; --apply executes)",
+    )
+
+    nws = rsub.add_parser(
+        "news",
+        parents=[common_p, apply_p],
+        help="fetch news editions via Calibre's recipes (network at --apply)",
+    )
+    nws.add_argument(
+        "--recipe",
+        dest="recipe",
+        action="append",
+        default=None,
+        metavar="TITLE",
+        help="fetch this recipe (exact title from `run news --list`); repeatable, overrides curated defaults",
+    )
+    nws.add_argument(
+        "--all",
+        dest="all",
+        action="store_true",
+        help="fetch EVERY builtin recipe (curated free defaults need no flag)",
+    )
+    nws.add_argument(
+        "--list",
+        dest="list",
+        action="store_true",
+        help="print every builtin recipe title (one per line) and exit; --format json wraps them",
+    )
+    nws.add_argument(
+        "--dest",
+        dest="dest",
+        default=None,
+        metavar="DIR",
+        help="edition directory (default ./news/<date>)",
+    )
+    nws.add_argument(
+        "--timeout",
+        dest="timeout",
+        type=int,
+        default=None,
+        metavar="SECONDS",
+        help="per-recipe fetch ceiling (default 1200; image-heavy editions are the norm)",
+    )
+    nws.add_argument(
+        "--force",
+        dest="force",
+        action="store_true",
+        help="re-fetch editions whose output file already exists",
+    )
+
+
+def _build_plugin_subparser(sub) -> None:
+    """Attach ``cquarry plugin <cmd> ...`` subparsers."""
     plugin_p = sub.add_parser(
         "plugin",
         help="The plugin system: add/list/install/remove/update/verify/run "
@@ -1098,418 +1637,139 @@ def build_parser() -> argparse.ArgumentParser:
     prun_p.add_argument(
         "--apply",
         action="store_true",
-        # SUPPRESS, the --db/--backup-dir precedent: a subparser default
-        # would clobber the top-level set-mode --apply on the shared
-        # namespace (#109); the verb reads getattr(args, "apply", False).
         default=argparse.SUPPRESS,
         help="allow writes (the recorded approval must match the live payload)",
     )
     prun_p.add_argument(
         "--backup-dir",
-        # SUPPRESS, the --db precedent: a subparser default would clobber
-        # the top-level set-mode --backup-dir on the shared namespace.
         default=argparse.SUPPRESS,
         help="required with --apply on a write-capable plugin: the "
         "mandatory out-of-tree metadata.db backup lands here (outside "
         "the library directory)",
     )
-    for flag, help_text in (
-        ("--search", "target set: books matching a search expression"),
-        ("--ids", "target set: explicit book ids (ID[,ID...])"),
-    ):
-        run_p.add_argument(flag, default=None, help=help_text)
-    run_p.add_argument(
-        "--all",
-        dest="all",
-        action="store_true",
-        help="backup-metadata: regenerate sidecar OPFs for EVERY book "
-        "(the default is the dirtied queue only); news: fetch EVERY "
-        "builtin recipe (hours of sequential fetches and many sites "
-        "will refuse; the curated free defaults need no flag)",
-    )
-    run_p.add_argument(
-        "--recipe",
-        dest="recipe",
-        action="append",
-        default=None,
-        metavar="TITLE",
-        help="news: fetch this recipe (exact title from `run news "
-        "--list`); repeatable, overrides the curated defaults",
-    )
-    run_p.add_argument(
-        "--list",
-        dest="list",
-        action="store_true",
-        help="news: print every builtin recipe title (one per line) and "
-        "exit; --format json wraps them",
-    )
-    run_p.add_argument(
-        "--timeout",
-        dest="timeout",
-        type=int,
-        default=None,
-        metavar="SECONDS",
-        help="news: per-recipe fetch ceiling (default 1200; image-heavy "
-        "editions are the norm); cover-source: per-URL fetch ceiling "
-        "(default 60)",
-    )
-    run_p.add_argument(
-        "--url",
-        dest="url",
-        action="append",
-        default=None,
-        metavar="ID=URL",
-        help="cover-source: fetch book ID's cover from URL (repeatable; "
-        "overrides the ladder for that book; an image URL is used "
-        "directly, an HTML page's og:image is extracted; network at "
-        "--apply only)",
-    )
-    run_p.add_argument(
-        "--spread-crop",
-        dest="spread_crop",
-        action="store_true",
-        help="cover-source: take the RIGHT HALF of a landscape render "
-        "(page 1 or the page-2 fallback; a front/back cover spread) "
-        "instead of declining it; the crop is measured from the render's "
-        "own pixels",
-    )
-    run_p.add_argument(
-        "--list-plugins",
-        dest="list_plugins",
-        action="store_true",
-        help="customize: list the installed plugins (read-only)",
-    )
-    run_p.add_argument(
-        "--add-plugin",
-        dest="add_plugin",
-        default=None,
-        metavar="ZIP",
-        help="customize: install a plugin zip (dry run by default; --apply "
-        "with Calibre closed)",
-    )
-    run_p.add_argument(
-        "--remove-plugin",
-        dest="remove_plugin",
-        default=None,
-        metavar="NAME",
-        help="customize: remove a custom plugin by name (builtins are unaffected)",
-    )
-    run_p.add_argument(
-        "--enable-plugin",
-        dest="enable_plugin",
-        default=None,
-        metavar="NAME",
-        help="customize: enable the named plugin",
-    )
-    run_p.add_argument(
-        "--disable-plugin",
-        dest="disable_plugin",
-        default=None,
-        metavar="NAME",
-        help="customize: disable the named plugin",
-    )
-    run_p.add_argument(
-        "--explode",
-        dest="explode",
-        nargs=2,
-        metavar=("FILE", "DIR"),
-        default=None,
-        help="debug-tools: explode a book into editable parts (creates DIR; "
-        "the file is untouched)",
-    )
-    run_p.add_argument(
-        "--implode",
-        dest="implode",
-        nargs=2,
-        metavar=("DIR", "FILE"),
-        default=None,
-        help="debug-tools: rebuild FILE from a previous explode's DIR",
-    )
-    run_p.add_argument(
-        "--diff",
-        dest="diff",
-        nargs=2,
-        metavar=("OLD", "NEW"),
-        default=None,
-        help="debug-tools: calibre's diff tool over two files",
-    )
-    run_p.add_argument(
-        "--kepubify",
-        dest="kepubify",
-        nargs="+",
-        metavar="FILE",
-        default=None,
-        help="debug-tools: KEPUB conversion without a full conversion "
-        "(writes FILE.kepub.epub beside it)",
-    )
-    run_p.add_argument(
-        "--un-kepubify",
-        dest="un_kepubify",
-        nargs="+",
-        metavar="FILE",
-        default=None,
-        help="debug-tools: the reverse KEPUB conversion",
-    )
-    run_p.add_argument(
-        "--inspect-mobi",
-        dest="inspect_mobi",
-        nargs="+",
-        metavar="FILE",
-        default=None,
-        help="debug-tools: MOBI structure dump",
-    )
-    for _dflag, _dhelp in (
-        ("--device-ls", "list PATH on the connected device"),
-        ("--device-cat", "print PATH from the device"),
-    ):
-        run_p.add_argument(
-            _dflag,
-            dest=_dflag[2:].replace("-", "_"),
-            nargs=1,
-            metavar="PATH",
-            default=None,
-            help="device: " + _dhelp,
-        )
-    for _dflag, _dhelp in (
-        ("--device-df", "show the device's filesystem usage"),
-        ("--device-books", "list the books on the device"),
-    ):
-        run_p.add_argument(
-            _dflag,
-            dest=_dflag[2:].replace("-", "_"),
-            action="store_true",
-            help="device: " + _dhelp,
-        )
-    for _dflag, _dhelp in (
-        ("--device-mkdir", "create a folder on the device"),
-        ("--device-rm", "DELETE a file or empty folder from the device"),
-        ("--device-touch", "create an empty file on the device"),
-    ):
-        run_p.add_argument(
-            _dflag,
-            dest=_dflag[2:].replace("-", "_"),
-            nargs=1,
-            metavar="PATH",
-            default=None,
-            help="device: " + _dhelp + " (dry run by default; --apply executes)",
-        )
-    run_p.add_argument(
-        "--device-cp",
-        dest="device_cp",
-        nargs=2,
-        metavar=("SRC", "DST"),
-        default=None,
-        help="device: copy to/from the device (one side is a device path; dry run by default; --apply executes)",
-    )
-    run_p.add_argument(
-        "--enable",
-        dest="enable",
-        action="store_true",
-        help="fts-index: turn FTS indexing on for this library (the "
-        "default action reindexes the dirtied queue)",
-    )
-    run_p.add_argument(
-        "--fts-status",
-        dest="fts_status",
-        action="store_true",
-        help="fts-index: report Calibre's own indexing status",
-    )
-    run_p.add_argument(
-        "--target",
-        dest="target",
-        default=None,
-        metavar="DIR",
-        help="restore-database: the library directory to (re)build the "
-        "database in (an existing metadata.db there demands --force); "
-        "clone: the empty folder receiving the fresh schema",
-    )
-    run_p.add_argument(
-        "--force",
-        dest="force",
-        action="store_true",
-        help="restore-database: replace an existing --target/metadata.db "
-        "(upstream keeps the old one as metadata_pre_restore.db); news: "
-        "re-fetch editions whose output file already exists",
-    )
-    run_p.add_argument(
-        "--empty",
-        dest="empty",
-        action="store_true",
-        help="trash: with --apply, permanently delete EVERYTHING in "
-        ".caltrash (the dry run only lists what is there)",
-    )
-    run_p.add_argument(
-        "--expire",
-        dest="expire",
-        default=None,
-        metavar="DAYS",
-        help="trash: with --apply, delete entries older than DAYS "
-        "(without the flag: upstream's 14-day rule)",
-    )
-    run_p.add_argument(
-        "--apply",
-        dest="apply",
-        action="store_true",
-        help="execute the plan (default is a dry run)",
-    )
-    run_p.add_argument(
-        "--to",
-        dest="to",
-        default=None,
-        metavar="FORMAT",
-        help="convert: the output format",
-    )
-    run_p.add_argument(
-        "--from-format",
-        dest="from_format",
-        default=None,
-        metavar="FORMAT",
-        help="convert: the source format (default: the largest other format)",
-    )
-    run_p.add_argument(
-        "--polish-ops",
-        dest="polish_ops",
-        default=None,
-        metavar="OP[,OP...]",
-        help="polish: comma list of smarten,unused-css,compress-images,"
-        "subset-fonts,jacket,kepubify",
-    )
-    run_p.add_argument(
-        "--cover",
-        dest="cover",
-        default=None,
-        metavar="FILE",
-        help="cover: image file to place on every targeted book",
-    )
-    run_p.add_argument(
-        "--remove-cover",
-        dest="remove_cover",
-        action="store_true",
-        help="cover: remove the cover instead of setting one",
-    )
-    run_p.add_argument(
-        "--dest",
-        dest="dest",
-        default=None,
-        metavar="DIR",
-        help="export: destination directory; catalog-epub/catalog-bibtex: "
-        "the destination FILE (extension enforced: .epub / .bib) and "
-        "export: the directory, both required; news: the edition "
-        "directory (default ./news/<date>)",
-    )
-    run_p.add_argument(
-        "--template",
-        dest="template",
-        default=None,
-        metavar="TPL",
-        help="export: calibredb save template (default '{author_sort}/{title} {id}')",
-    )
-    run_p.add_argument(
-        "--keeper",
-        dest="keeper",
-        default=None,
-        metavar="ID",
-        help="merge: the book that survives",
-    )
-    run_p.add_argument(
-        "--duplicate",
-        dest="duplicate",
-        default=None,
-        metavar="ID",
-        help="merge: the book folded into the keeper (lands in the trash)",
-    )
-    run_p.add_argument(
-        "--chunk",
-        dest="chunk",
-        type=int,
-        default=None,
-        metavar="N",
-        help="flush: embed_metadata chunk size (default 50)",
-    )
-    run_p.add_argument(
-        "--fields",
-        dest="fields",
-        default=None,
-        metavar="F[,F...]",
-        help="backfill: comma list of title,authors,publisher,isbn",
-    )
-    # --db in subparser position too (SUPPRESS keeps the main parser's
-    # value when the flag is only given before `run`).
-    run_p.add_argument(
-        "--db",
-        default=argparse.SUPPRESS,
-        help="Path to Calibre metadata.db (before or after `run`)",
-    )
-    # Same dual-position treatment for the report-shape and quiet flags.
-    run_p.add_argument(
-        "--format",
-        choices=["json"],
-        default=argparse.SUPPRESS,
-        help="emit the plan/report as JSON (before or after `run`)",
-    )
-    run_p.add_argument(
-        "--quiet",
-        action="store_true",
-        default=argparse.SUPPRESS,
-        help="suppress decorative output (before or after `run`)",
-    )
-    run_p.add_argument(
-        "dir",
-        nargs="?",
-        default=None,
-        help="phase1 (required there): the downloads directory to vet",
-    )
-    run_p.add_argument(
-        "--manifest",
-        metavar="FILE",
-        help="sign/approve/phase2/phase3: the batch manifest",
-    )
-    run_p.add_argument(
-        "--backup-dir",
-        dest="backup_dir",
-        metavar="DIR",
-        default=None,
-        help="required at --apply (phase2 and every write verb): metadata.db copied here first; outside the library",
-    )
-    run_p.add_argument(
-        "--audience",
-        default=None,
-        help=f"phase2: the cc9 #audience value (default: {DEFAULT_AUDIENCE})",
-    )
-    run_p.add_argument(
-        "--answer-file",
-        dest="answer_file",
-        metavar="FILE",
-        help="phase3: JSON answers {book_id: {tags, comments_html, fixes}} "
-        "instead of TTY prompts",
-    )
-    run_p.add_argument(
-        "--bindery-report",
-        dest="bindery_report",
-        metavar="FILE",
-        help="phase1: also write bindery's raw phase-1 JSON here",
-    )
-    run_p.add_argument(
-        "--stamp",
-        action="store_true",
-        help="phase1: drive stamp_pdf on PDFs whose filename parses "
-        "(file-side write; originals backed up)",
-    )
-    run_p.add_argument(
-        "--apply-lossy",
-        dest="apply_lossy",
-        action="store_true",
-        help="phase1: apply bindery's gated lossy repairs (file-side write)",
-    )
-    run_p.add_argument(
-        "--quarantine",
-        action="store_true",
-        help="phase1: MOVE true DRM hits into _quarantine/ (file-side "
-        "write). Without it the verdict and decision are recorded and "
-        "the file stays where it is",
-    )
 
-    return p
+
+#: Per-read-mode support table for ``--format`` and ``--output`` (#103).
+#: Each entry maps ``mode_key -> (cli_flag, allowed_formats, allows_output)``.
+#: ``allows_output`` is ``True`` (always), ``False`` (never), or ``"json"``
+#: (only when ``--format json`` is active).
+_READ_MODE_IO: dict[str, tuple[str, tuple[str, ...], bool | str]] = {
+    "format_stats": ("--format-stats", (), False),
+    "export_annotations": ("--export-annotations", ("json",), True),
+    "exportlt": ("--exportlt", (), True),
+    "catalog": ("--catalog", ("md",), True),
+    "all_wings": ("--all-wings", ("md",), False),
+    "all_saved_searches": ("--all-saved-searches", ("md",), False),
+    "stats": ("--stats", (), False),
+    "analytics": ("--analytics", (), False),
+    "health": ("--health", ("json",), "json"),
+    "audit": ("--audit", ("csv",), True),
+    "recent": ("--recent", ("json",), "json"),
+    "series": ("--series", (), False),
+    "export": ("--export", ("json", "csv", "ai"), True),
+    "search": ("--search", ("json", "csv", "ai", "md"), True),
+    "fts": ("--fts", ("json",), True),
+    "fts_status": ("--fts-status", (), False),
+    "identifierless": ("--identifierless", (), False),
+    "trash": ("--trash", (), False),
+    "wings": ("--wings", (), False),
+    "tags": ("--tags", (), False),
+    "book": ("--book", ("json",), "json"),
+    "entities": ("--entities", (), False),
+    "reading_progress": ("--reading-progress", (), False),
+    "columns": ("--columns", (), False),
+    "info": ("--info", (), False),
+    "wing": ("--wing", ("md",), True),
+}
+
+
+def _active_read_mode(args) -> str | None:
+    """Identify which read mode will execute for ``args``, or None."""
+    if args.format_stats:
+        return "format_stats"
+    if args.export_annotations:
+        return "export_annotations"
+    if args.exportlt:
+        return "exportlt"
+    if args.catalog:
+        return "catalog"
+    if args.all_wings:
+        return "all_wings"
+    if args.all_saved_searches:
+        return "all_saved_searches"
+    if args.stats:
+        return "stats"
+    if args.analytics:
+        return "analytics"
+    if args.health:
+        return "health"
+    if args.audit:
+        return "audit"
+    if args.recent is not None:
+        return "recent"
+    if args.series:
+        return "series"
+    if args.export:
+        return "export"
+    if args.search is not None:
+        return "search"
+    if args.fts:
+        return "fts"
+    if args.fts_status:
+        return "fts_status"
+    if getattr(args, "identifierless", False):
+        return "identifierless"
+    if args.trash:
+        return "trash"
+    if args.wings:
+        return "wings"
+    if args.tags:
+        return "tags"
+    if args.untagged or args.book is not None:
+        return "book"
+    if args.entities:
+        return "entities"
+    if args.reading_progress:
+        return "reading_progress"
+    if args.columns:
+        return "columns"
+    if args.info:
+        return "info"
+    if args.wing:
+        return "wing"
+    return None
+
+
+def _validate_mode_io(args) -> str | None:
+    """Return an error string if ``--format`` or ``--output`` is unsupported
+    by the active read mode, else None."""
+    mode = _active_read_mode(args)
+    if mode is None:
+        return None
+    flag, allowed_formats, allows_output = _READ_MODE_IO[mode]
+    fmt = getattr(args, "format", None)
+    if fmt is not None and fmt not in allowed_formats:
+        if len(allowed_formats) == 1:
+            return f"{flag} supports --format {allowed_formats[0]} only."
+        if allowed_formats:
+            return (
+                f"Unknown format {fmt!r} for {flag} "
+                f"(supports --format {'/'.join(allowed_formats)} only)."
+            )
+        return f"{flag} does not support --format (got {fmt!r})."
+    out = getattr(args, "output", None)
+    if out is not None:
+        if allows_output is False:
+            return f"{flag} does not support --output."
+        if allows_output == "json" and fmt != "json":
+            return f"{flag} supports --output with --format json only."
+    return None
+
+
+def _attach_subcommands(p: argparse.ArgumentParser) -> None:
+    sub = p.add_subparsers(dest="subcommand")
+    _build_run_subparser(sub)
+    _build_plugin_subparser(sub)
 
 
 def _preapply_theme(argv: list[str]) -> None:
@@ -1622,6 +1882,11 @@ def main(argv: list[str] | None = None) -> int:
         if handled is not None:
             return handled
 
+        io_error = _validate_mode_io(args)
+        if io_error is not None:
+            print(f"ERROR: {io_error}", file=sys.stderr)
+            return 2
+
         with CalibreDB(db_path) as db:
             if args.restrict:
                 # One resolve point for the whole read surface: the view
@@ -1640,14 +1905,7 @@ def main(argv: list[str] | None = None) -> int:
                 db = RestrictedView(db, restrict_ids)
 
             if args.format_stats:
-                stats = db.get_format_stats()
-                total = sum(s["bytes"] for s in stats.values())
-                count_total = sum(s["count"] for s in stats.values())
-                print(f"{'Format':<10}{'Books':>8}{'Bytes':>16}")
-                for fmt, s in sorted(stats.items()):
-                    print(f"{fmt:<10}{s['count']:>8}{s['bytes']:>16,}")
-                print("-" * 34)
-                print(f"{'TOTAL':<10}{count_total:>8}{total:>16,}")
+                show_format_stats(db, quiet=args.quiet)
                 return 0
 
             if args.export_annotations:
@@ -1834,18 +2092,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
             if getattr(args, "identifierless", False):
-                from cquarry.integrity import find_identifierless
-
-                rows = find_identifierless(db)
-                if not rows:
-                    print("Every catalogued book carries at least one identifier.")
-                    return 0
-                books = {b["id"]: b for b in db.get_all_books()}
-                for book_id in rows:
-                    b = books.get(book_id)
-                    if b:
-                        print(f"[{b['id']}] {b['title']}")
-                print(f"{len(rows)} book(s) without identifiers.")
+                show_identifierless(db, quiet=args.quiet)
                 return 0
 
             if args.trash:

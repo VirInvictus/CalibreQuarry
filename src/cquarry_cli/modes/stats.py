@@ -106,3 +106,15 @@ def show_stats(db: CalibreDB, *, quiet: bool = False) -> None:
             date = (b["timestamp"] or "")[:10]
             author = normalize_author_display(b["authors"], primary_only=True)
             print(f"  [{date}] {author} \u2014 {b['title']}")
+
+
+def show_format_stats(db: CalibreDB, *, quiet: bool = False) -> None:
+    """Display per-format book counts and total stored bytes."""
+    stats = db.get_format_stats()
+    total = sum(s["bytes"] for s in stats.values())
+    count_total = sum(s["count"] for s in stats.values())
+    print(f"{'Format':<10}{'Books':>8}{'Bytes':>16}")
+    for fmt, s in sorted(stats.items()):
+        print(f"{fmt:<10}{s['count']:>8}{s['bytes']:>16,}")
+    print("-" * 34)
+    print(f"{'TOTAL':<10}{count_total:>8}{total:>16,}")

@@ -23,6 +23,7 @@ read modes never import this module (nor ``cquarry.write``).
 import sys
 from collections.abc import Callable
 
+from cquarry_cli import guards
 from cquarry_cli.dests import SINGLE_BOOK_DESTS
 
 
@@ -38,10 +39,12 @@ def parse_book_id(raw) -> int | None:
         return None
 
 
-class _ArgError(Exception):
+class _ArgError(ValueError):
     """Argument-level problem: printed by dispatch_write, exit code 2.
 
     An empty message means the error was already printed (parse_book_id).
+    Subclasses ValueError so callers like plugin gates map argument
+    refusals cleanly without catching private exception types.
     """
 
 
@@ -86,11 +89,7 @@ def run_write(db_path: str, action) -> int:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     except _sqlite3.OperationalError as e:
-        print(
-            f"ERROR: could not acquire the database write lock ({e}). "
-            "Is Calibre running? Close it first.",
-            file=sys.stderr,
-        )
+        print(guards.format_lock_error(e), file=sys.stderr)
         return 1
 
 
@@ -136,11 +135,7 @@ def run_write_batch(db_path: str, actions, *, quiet: bool = False) -> int:
         )
         return 1
     except _sqlite3.OperationalError as e:
-        print(
-            f"ERROR: could not acquire the database write lock ({e}). "
-            "Is Calibre running? Close it first.",
-            file=sys.stderr,
-        )
+        print(guards.format_lock_error(e), file=sys.stderr)
         return 1
 
 
@@ -543,10 +538,15 @@ def _remove_book_dry_run(db_path: str, book_id: int) -> int:
     return 0
 
 
-def action_remove_book(book_id, *, confirm=False, quiet=False):
+def action_remove_book(book_id, *, confirm=False, delete_files=None, quiet=False):
+    if delete_files not in (None, "trash", "permanent"):
+        raise _ArgError(
+            f"delete_files must be None, 'trash', or 'permanent', got {delete_files!r}"
+        )
+
     def _do_remove(wdb):
         # remove_book reports no changed flag; honest status unavailable.
-        wdb.remove_book(book_id)
+        wdb.remove_book(book_id, delete_files=delete_files)
         if not quiet:
             print(f"Book {book_id} removed.")
         return 0, "applied"
@@ -663,6 +663,23 @@ def op_remove_format(db_path, book_id, fmt, *, quiet=False) -> int:
 
 def op_set_cover(db_path, book_id, has_cover, *, quiet=False) -> int:
     return run_write(db_path, action_set_cover(book_id, has_cover, quiet=quiet))
+
+
+def op_rename_entity(db_path, kind, old, new, *, quiet=False) -> int:
+    try:
+        action = action_rename_entity(kind, old, new, quiet=quiet)
+    except _ArgError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    return run_write(db_path, action)
+
+
+def op_set_author_sort(db_path, book_id, value, *, quiet=False) -> int:
+    return run_write(db_path, action_set_author_sort(book_id, value, quiet=quiet))
+
+
+def op_set_title_sort(db_path, book_id, value, *, quiet=False) -> int:
+    return run_write(db_path, action_set_title_sort(book_id, value, quiet=quiet))
 
 
 def op_remove_book(db_path, book_id, *, confirm=False, quiet=False) -> int:

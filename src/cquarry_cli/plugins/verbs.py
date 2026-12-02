@@ -523,34 +523,28 @@ def cmd_run(args) -> int:
             "--apply on a write-capable plugin requires --backup-dir "
             "(the mandatory out-of-tree backup rail)"
         )
-    context = PluginContext(
+    with PluginContext(
         plugin_name=manifest.name,
         capabilities=manifest.capabilities,
         db_path=str(db_path),
         dry_run=not getattr(args, "apply", False),
         backup_dir=str(backup_dir) if backup_dir else None,
-    )
-    try:
-        code = run_plugin_verb(manifest, context, args.plugin_args)
-    except PermissionError as e:
-        # The log lands even on a refusal path: a [network] fetch the
-        # gates docstring promises to record must not vanish because the
-        # verb was refused right after it.
+    ) as context:
+        try:
+            code = run_plugin_verb(manifest, context, args.plugin_args)
+        except PermissionError as e:
+            for line in context.log_lines:
+                print(line, file=sys.stderr)
+            _err(str(e))
+            return 1
+        except ValueError as e:
+            for line in context.log_lines:
+                print(line, file=sys.stderr)
+            _err(str(e))
+            return 2
         for line in context.log_lines:
             print(line, file=sys.stderr)
-        _err(str(e))
-        return 1
-    except ValueError as e:
-        for line in context.log_lines:
-            print(line, file=sys.stderr)
-        _err(str(e))
-        return 2
-    finally:
-        # The run never leaks the read handle (issue #81/#102).
-        context.close()
-    for line in context.log_lines:
-        print(line, file=sys.stderr)
-    return code
+        return code
 
 
 def dispatch_plugin(args) -> int:

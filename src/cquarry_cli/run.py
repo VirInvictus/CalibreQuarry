@@ -45,16 +45,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from cquarry_cli import manifest
-from cquarry_cli.backups import make_backup
+from cquarry_cli import guards, manifest, opf_apply, writeops
 from cquarry_cli.coverfind import declared_epub_cover
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
 
-_PGREP_TIMEOUT = 15
-
-#: The library NON-NEGOTIABLES columns (writeops.FORBIDDEN_COLUMNS is
-#: the canonical tuple); phase 3's answer-file fixes refuse them too.
-_BANNED_ANSWER_FIELDS = ("reading_status", "status", "date_read")
+#: The library NON-NEGOTIABLES columns (single source of truth in writeops).
+_BANNED_ANSWER_FIELDS = writeops.FORBIDDEN_COLUMNS
 
 _EBOOK_EXTS = (".epub", ".pdf", ".mobi", ".azw3", ".djvu")
 
@@ -110,26 +106,8 @@ def _run(
 
 
 def calibre_running() -> bool:
-    """The anchored-name pgrep guard (fetch_library_codes.py precedent).
-
-    A timeout means assume running: refusing costs a re-run, guessing
-    wrong writes to a live database.
-    """
-    try:
-        return (
-            subprocess.run(
-                ["pgrep", "^calibre"],
-                capture_output=True,
-                timeout=_PGREP_TIMEOUT,
-            ).returncode
-            == 0
-        )
-    except subprocess.TimeoutExpired:
-        return True
-    except OSError:
-        # An unrunnable pgrep is "can't tell" too: fail closed like a
-        # timeout, never crash a write door with a traceback.
-        return True
+    """Delegate to the consolidated anchored-name pgrep guard."""
+    return guards.calibre_running()
 
 
 def _now_stamp() -> str:
@@ -1175,86 +1153,14 @@ def _fetch_metadata(isbn: str, opf_path: str) -> str:
     return "ok"
 
 
-_OPF_NS = "{http://www.idpf.org/2007/opf}"
-
-_OPF_DATE = re.compile(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})")
-
-
 def _date_only(value: str) -> str:
-    """The calendar date an OPF date carries, at day precision. Downloaded
-    metadata has no trustworthy time-of-day: the 2026-09-16 and 2026-09-21
-    waves landed pubdates stamped with the download run's own clock (42 of
-    47 books in one batch shared the same minute-band), and phase 3 had to
-    normalize every one by hand. Bare years and other exotic forms ride
-    through unchanged, failing set_pubdate exactly as before."""
-    m = _OPF_DATE.match(value)
-    if m is None:
-        return value
-    year, month, day = (int(part) for part in m.groups())
-    return f"{year:04d}-{month:02d}-{day:02d}"
+    return opf_apply.date_only(value)
 
 
 def _apply_opf(book_id: int, opf_path: str, db_path: str) -> bool:
-    """Apply a downloaded OPF through cquarry's write module (the repo's
-    no-calibredb constraint). The fields are the ones a metadata download
-    is for; anything the OPF does not carry is left as imported. One
-    batch per book; False on any failure. The pubdate is written at
-    date-only precision (_date_only)."""
-    try:
-        import xml.etree.ElementTree as ET
-
-        tree = ET.parse(opf_path)
-    except OSError, ET.ParseError:
-        return False
-
-    def local(el):
-        return el.tag.rsplit("}", 1)[-1]
-
-    def first_text(tag):
-        for el in tree.getroot().iter():
-            if local(el) == tag and (el.text or "").strip():
-                return (el.text or "").strip()
-        return None
-
-    def all_texts(tag):
-        return [
-            (el.text or "").strip()
-            for el in tree.getroot().iter()
-            if local(el) == tag and (el.text or "").strip()
-        ]
-
-    from cquarry.write import WritableCalibreDB
-
-    try:
-        with WritableCalibreDB(db_path) as wdb:
-            with wdb.batch():
-                title = first_text("title")
-                if title:
-                    wdb.update_title(book_id, title)
-                creators = all_texts("creator")
-                if creators:
-                    wdb.set_authors(book_id, creators)
-                publisher = first_text("publisher")
-                if publisher:
-                    wdb.set_publisher(book_id, publisher)
-                pubdate = first_text("date")
-                if pubdate:
-                    wdb.set_pubdate(book_id, _date_only(pubdate))
-                description = first_text("description")
-                if description:
-                    wdb.set_comments(book_id, description)
-                for el in tree.getroot().iter():
-                    if local(el) != "identifier":
-                        continue
-                    scheme = (
-                        el.get(f"{_OPF_NS}scheme") or el.get("scheme") or ""
-                    ).strip()
-                    value = (el.text or "").strip()
-                    if scheme and value:
-                        wdb.set_identifier(book_id, scheme.lower(), value)
-                return True
-    except Exception:
-        return False
+    """Apply a downloaded OPF through the shared applier."""
+    ok, _detail = opf_apply.apply_opf_metadata(db_path, book_id, opf_path)
+    return ok
 
 
 def _recover_committed_ids(man, db_path: str, files: list[str]) -> int:
@@ -1380,24 +1286,19 @@ def run_phase2(
             file=sys.stderr,
         )
         return 2
-    if calibre_running():
-        # Lock-class refusal (exit 1, like setwrite and integrate): the
-        # door used to exit 2 here while set mode exited 1, and scripts
-        # branch on the split. Usage problems exit 2; an open Calibre is
-        # not a usage problem.
-        print("ERROR: Calibre is running; close it before phase 2.", file=sys.stderr)
-        return 1
-    if not backup_dir:
-        print(
-            "ERROR: phase 2 requires --backup-dir (outside the library).",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        backup = make_backup(db_path, backup_dir)
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 2
+    rc, backup = guards.preflight_write_rails(
+        db_path,
+        backup_dir=backup_dir,
+        require_backup=True,
+        check_calibre=True,
+        calibre_probe=calibre_running,
+        context_label="phase 2",
+        missing_backup_message=(
+            "ERROR: phase 2 requires --backup-dir (outside the library)."
+        ),
+    )
+    if rc:
+        return rc
 
     # The file-side repair step: bindery's gate-accepted repairs apply
     # NOW, before anything is imported. Two triggers: the in-manifest
@@ -1845,11 +1746,15 @@ def run_phase3(
     # The same rail as phase 2 and set mode: no writable open against a
     # live Calibre. It sits before the answer gates so a refused run
     # never prompts.
-    if calibre_running():
-        # Lock-class refusal (exit 1), matching phase 2, setwrite, and
-        # integrate.
-        print("ERROR: Calibre is running; close it before phase 3.", file=sys.stderr)
-        return 1
+    rc, _ = guards.preflight_write_rails(
+        None,
+        require_backup=False,
+        check_calibre=True,
+        calibre_probe=calibre_running,
+        context_label="phase 3",
+    )
+    if rc:
+        return rc
 
     if imported_ids and shutil.which("bindery") is None:
         # The mechanical pass (bindery run phase3 + reconcile) runs later;
@@ -1956,38 +1861,92 @@ def run_phase3(
         )
         return 2
 
-    from cquarry.write import WritableCalibreDB
-
+    actions: list[tuple[str, Any]] = []
     curated = 0
-    try:
-        with WritableCalibreDB(db_path) as wdb:
-            with wdb.batch():
-                for d in dossiers:
-                    book_id = d["book"]["id"]
-                    answer = answers.get(book_id) or {}
-                    if not answer:
-                        continue
-                    if answer.get("tags") is not None:
-                        wdb.clear_tags(book_id)
-                        for tag in answer["tags"]:
-                            wdb.add_tag(book_id, tag)
-                    if answer.get("comments_html") is not None:
-                        wdb.set_comments(book_id, answer["comments_html"])
-                    for field, value in (answer.get("fixes") or {}).items():
-                        if field == "title":
-                            wdb.update_title(book_id, value)
-                        elif field == "authors":
-                            wdb.set_authors(book_id, value)
-                        elif field == "publisher":
-                            wdb.set_publisher(book_id, value or None)
-                        elif field == "pubdate":
-                            wdb.set_pubdate(book_id, value)
-                        else:
-                            wdb.set_custom_column(book_id, field, value)
-                    curated += 1
-    except Exception as e:
-        print(f"ERROR: curation batch failed and rolled back: {e}", file=sys.stderr)
-        return 1
+    for d in dossiers:
+        book_id = d["book"]["id"]
+        answer = answers.get(book_id) or {}
+        if not answer:
+            continue
+        if answer.get("tags") is not None:
+            actions.append(
+                (
+                    f"clear tags on book {book_id}",
+                    writeops.action_clear_tags(book_id, quiet=True),
+                )
+            )
+            if answer["tags"]:
+                actions.append(
+                    (
+                        f"add tags on book {book_id}",
+                        writeops.action_add_tag(
+                            book_id, list(answer["tags"]), quiet=True
+                        ),
+                    )
+                )
+        if answer.get("comments_html") is not None:
+            actions.append(
+                (
+                    f"set comments on book {book_id}",
+                    writeops.action_set_comments(
+                        book_id, answer["comments_html"], quiet=True
+                    ),
+                )
+            )
+        for field, value in (answer.get("fixes") or {}).items():
+            if field == "title":
+                actions.append(
+                    (
+                        f"set title of book {book_id}",
+                        writeops.action_set_title(book_id, value, quiet=True),
+                    )
+                )
+            elif field == "authors":
+                actions.append(
+                    (
+                        f"set authors of book {book_id}",
+                        writeops.action_set_authors(book_id, value, quiet=True),
+                    )
+                )
+            elif field == "publisher":
+                if value:
+                    actions.append(
+                        (
+                            f"set publisher of book {book_id}",
+                            writeops.action_set_publisher(book_id, value, quiet=True),
+                        )
+                    )
+                else:
+                    actions.append(
+                        (
+                            f"clear publisher of book {book_id}",
+                            writeops.action_clear_publisher(book_id, quiet=True),
+                        )
+                    )
+            elif field == "pubdate":
+                actions.append(
+                    (
+                        f"set pubdate of book {book_id}",
+                        writeops.action_set_pubdate(book_id, value, quiet=True),
+                    )
+                )
+            else:
+                actions.append(
+                    (
+                        f"set #{str(field).lstrip('#')} on book {book_id}",
+                        writeops.action_set_column(book_id, field, value, quiet=True),
+                    )
+                )
+        curated += 1
+
+    if actions:
+        try:
+            rc = writeops.run_write_batch(db_path, actions, quiet=True)
+        except Exception as e:
+            print(f"ERROR: curation batch failed and rolled back: {e}", file=sys.stderr)
+            return 1
+        if rc != 0:
+            return rc
 
     scripts = _scripts_dir()
     library_dir = os.path.dirname(db_path)
@@ -2220,7 +2179,7 @@ def dispatch_run(args) -> int:
 
     if args.phase in ("customize", "debug-tools", "device", "news"):
         # The no-library verbs: routed before any database resolution.
-        from cquarry_cli.integrate import dispatch_headless
+        from cquarry_cli.headless import dispatch_headless
 
         return dispatch_headless(args)
 

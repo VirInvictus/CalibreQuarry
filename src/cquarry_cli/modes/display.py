@@ -1,5 +1,3 @@
-import json
-
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
     calibre_rating_to_stars,
@@ -8,7 +6,7 @@ from cquarry.helpers import (
     normalize_author_display,
 )
 
-from cquarry_cli.output import open_output
+from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_DIM, C_TITLE, color
 
 
@@ -44,9 +42,9 @@ def show_recent(
         ]
         # --output works on the JSON path (#102): without it the array
         # rides stdout byte-identical to the old print.
-        with open_output(output, db.db_path) as (stream, out_path):
-            json.dump(payload, stream, indent=1, ensure_ascii=False, default=str)
-            stream.write("\n")
+        emit_json(
+            payload, output, db.db_path, quiet=quiet, indent=1, ensure_ascii=False
+        )
         return
 
     if not quiet:
@@ -207,3 +205,19 @@ def show_reading_progress(db: CalibreDB, *, quiet: bool = False) -> None:
         fmt = row.get("format") or "?"
         name = f"{author}: {title}" if author else title
         print(f"  {when}{pct} |{bar:<20}| {name}  ({who}, {fmt})")
+
+
+def show_identifierless(db: CalibreDB, *, quiet: bool = False) -> None:
+    """List books carrying no identifiers."""
+    from cquarry.integrity import find_identifierless
+
+    rows = find_identifierless(db)
+    if not rows:
+        print("Every catalogued book carries at least one identifier.")
+        return
+    books = {b["id"]: b for b in db.get_all_books()}
+    for book_id in rows:
+        b = books.get(book_id)
+        if b:
+            print(f"[{b['id']}] {b['title']}")
+    print(f"{len(rows)} book(s) without identifiers.")

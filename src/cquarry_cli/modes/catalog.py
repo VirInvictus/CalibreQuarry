@@ -11,6 +11,7 @@ from cquarry.helpers import (
     normalize_author_display,
 )
 
+from cquarry_cli.modes.common import load_custom_map, load_plugin_map
 from cquarry_cli.output import ensure_output_dir, open_output
 from cquarry_cli.style import C_HEADER, C_TITLE, color
 
@@ -74,20 +75,10 @@ def write_catalog(
         )
     )
 
-    custom_data = {}
-    if show_custom:
-        try:
-            custom_data = db.load_custom_column(show_custom)
-        except ValueError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 1
-    plugin_map: dict[int, str] = {}
-    if plugin_data:
-        plugin_map = {
-            row["book"]: row["val"]
-            for row in db.get_plugin_data(name=plugin_data)
-            if row.get("val")
-        }
+    custom_data = load_custom_map(db, show_custom)
+    if custom_data is None:
+        return 1
+    plugin_map = load_plugin_map(db, plugin_data)
 
     # The output guard refuses the database itself (the sweep's P0) and
     # stages through a temp file, so a failed catalog never truncates.

@@ -6,6 +6,7 @@ from cquarry.db import CalibreDB
 from cquarry.helpers import calibre_rating_to_stars
 
 from cquarry_cli.modes.catalog import write_catalog
+from cquarry_cli.modes.common import emit_json, load_custom_map, load_plugin_map
 from cquarry_cli.output import open_output
 from cquarry_cli.style import progress_bar
 
@@ -27,15 +28,7 @@ _CSV_FIELDS = [
 ]
 
 
-def _load_custom(db: CalibreDB, show_custom: str | None) -> dict | None:
-    """Load a custom column, or {} if none requested. None signals an error."""
-    if not show_custom:
-        return {}
-    try:
-        return db.load_custom_column(show_custom)
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return None
+_load_custom = load_custom_map
 
 
 def _custom_display(value):
@@ -270,16 +263,10 @@ def run_search_export(
         return 0
 
     books = [b for b in db.get_all_books() if b["id"] in matching_ids]
-    custom_data = _load_custom(db, show_custom)
+    custom_data = load_custom_map(db, show_custom)
     if custom_data is None:
         return 1
-    plugin_map: dict[int, str] = {}
-    if plugin_data:
-        plugin_map = {
-            row["book"]: row["val"]
-            for row in db.get_plugin_data(name=plugin_data)
-            if row.get("val")
-        }
+    plugin_map = load_plugin_map(db, plugin_data)
 
     if fmt == "md":
         # The Markdown shape is the catalog emitter over the match set:
@@ -370,9 +357,15 @@ def run_annotations_export(
         entry["annotations"].append(row)
 
     payload = list(by_book.values())
-    with open_output(output, db.db_path) as (stream, out_path):
-        json.dump(payload, stream, indent=2, default=str)
-        stream.write("\n")
+    out_path = emit_json(
+        payload,
+        output,
+        db.db_path,
+        quiet=True,
+        indent=2,
+        ensure_ascii=True,
+        default=str,
+    )
 
     total = sum(len(e["annotations"]) for e in payload)
     if not quiet:

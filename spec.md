@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 3.100.0  
+**Version:** 3.101.0  
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.32.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)  
 **License:** MIT
@@ -51,9 +51,11 @@ The floor is `cquarry >= 1.32.0`; this section names the floor plus a short per-
 
 | Module | Responsibility |
 |--------|----------------|
-| `cli.py` | Argument parsing and dispatch. |
-| `tui.py` | Curses-based interactive terminal UI. |
-| `modes/*.py` | Feature-specific implementations (e.g., `catalog.py`, `export.py`, `stats.py`). |
+| `cli.py` | Argument parsing (including per-verb `run` subparsers), read-mode `--format`/`--output` validation, and dispatch. |
+| `tui.py` | Curses-based interactive terminal UI with declarative menu dispatch. |
+| `guards.py` | Consolidated closed-Calibre probe (`pgrep ^calibre`), preflight write rails, and SQLite lock-error formatting. |
+| `headless.py` / `db_ops.py` / `opf_apply.py` | Split headless Calibre verbs, DB/trash lifecycle verbs, and shared OPF metadata applier. |
+| `modes/*.py` | Feature-specific read-mode implementations plus shared JSON/custom/plugin helpers in `modes/common.py`. |
 ### 2.2 Virtual Library (Wing) Resolution
 CalibreQuarry parses search expressions directly from the `preferences` table using the same engine that backs `--search` (`cquarry/search.py`). It supports hierarchical tag matching (`tags:Fic.Fantasy`), boolean operators, and `vl:` cross-references.
 
@@ -331,7 +333,7 @@ Write capability is the reason these live outside the package: `compress_pdf.py`
 `cquarry plugin` manages git-sourced plugins over a registry. A plugin
 declares itself in a `cquarry-plugin.toml` manifest: schema 1; a name equal
 to its directory; an X.Y.Z version; an api_version targeting this host's
-plugin-API contract (integer, currently 3); a license; capabilities a
+plugin-API contract (integer, currently 4; backwards-compatible with 1-3); a license; capabilities a
 non-empty subset of `read`/`write`/`network`; a `module:function` entry
 resolved under the plugin directory: a single file, or, since 3.96.0, a
 package root (`submodule_search_locations` is the plugin directory, so
@@ -361,8 +363,13 @@ configuration.
 - Plugin writes ride the same seams as this CLI's own verbs (the WriteGate
   over the writeops action factories and `run_write_batch`: dry-run
   default, backups, the closed-Calibre guard, FORBIDDEN_COLUMNS refused by
-  label). Reads get the opened read-only database, the library root, and
-  the engine's format-path index. Network is declared and logged. The
+  label). Contract 4 expands `PlanGate` to cover the full `writeops`
+  factory set plus `delete_files="trash"` on `plan_remove_book` (refusing
+  permanent deletion at the plugin gate). Reads get the context-managed
+  read-only database, the library root, `library_key()` (UUID first,
+  path-hash fallback), `cache_dir()`, `open_output()` (guarded against
+  overwriting `metadata.db`), host `vir-tui` `progress()`/`page()` hooks,
+  and the engine's format-path index. Network is declared and logged. The
   trust boundary is procedural, not a sandbox (Python plugins load
   in-process); the gates make accidents hard and the records complete.
 - Exit contract: 0 clean; 1 a refused gate (an unapproved or re-gated write

@@ -134,8 +134,12 @@ def check_floors(manifest: Manifest) -> None:
 #: The plugin-API contract this host speaks. It increments when the gate or
 #: entry surface changes shape; plugins declaring a higher api_version refuse
 #: above. Contract 2 adds the per-plugin config seam
-#: (PluginContext.load_config/save_config).
-_HOST_API_VERSION = 3
+#: (PluginContext.load_config/save_config). Contract 3 adds PlanGate /
+#: WriteGate separation, network logging, and sort/size factories. Contract 4
+#: adds the PluginContext context manager, cache_dir(), library_key(),
+#: open_output(), progress()/page() host UX hooks, delete_files="trash" on
+#: plan_remove_book, and the full writeops plan_* factory set (#103).
+_HOST_API_VERSION = 4
 
 
 def load_manifest(path: Path) -> Manifest:

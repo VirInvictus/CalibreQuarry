@@ -1,5 +1,49 @@
 # CalibreQuarry Patch Notes
 
+# 3.101.0 (2026-12-02)
+
+### Architectural refactoring and plugin API v4 ergonomics (issue #103)
+
+**Consolidated write-rail guards (`guards.py`).** Replaced the four duplicated
+`pgrep ^calibre` probes across `schemawrite.py`, `setwrite.py`, `integrate.py`,
+and `run.py` with one shared implementation in `src/cquarry_cli/guards.py`
+(unified 15-second timeout, `preflight_write_rails()`, and `format_lock_error()`).
+`run.py` now references `writeops.FORBIDDEN_COLUMNS` directly, and
+`plugins/gates.py` calls `guards.calibre_running()` instead of reaching into
+`setwrite.py`.
+
+**Per-verb `run` subparsers and module decomposition.** Split `cli.py`'s flat
+`run` parser into 24 per-verb subparsers over shared `SUPPRESS`-default parent
+parsers (`allow_abbrev=False` on `run` and `phase1` so `--apply` cannot
+silently abbreviate to `--apply-lossy`). Invalid cross-verb flag combinations
+(such as `run trash --to EPUB`) now exit 2 at parse time, verb-specific flags
+(`--timeout`, `--dest`, `--all`, `--force`) carry accurate per-verb help text,
+and `helpcli.py` derives `VERB_FLAGS`, per-verb help pages, and `--help json`
+directly from the live subparsers. Extracted `headless.py` (`customize`,
+`debug-tools`, `device`), `db_ops.py` (`backup-metadata`, `restore-database`,
+`clone`, `fts-index`, `trash`), `opf_apply.py` (shared OPF-to-`WritableCalibreDB`
+applier for `run phase2` and `run backfill`), `modes/stats.py:show_format_stats`,
+and `modes/display.py:show_identifierless`.
+
+**`run phase3` through `writeops` and unified `modes/` I/O.** Routed
+`run_phase3` curation writes through `writeops` action builders and
+`writeops.run_write_batch()` for uniform single-transaction rollback and
+`FORBIDDEN_COLUMNS` enforcement. Extracted `modes/common.py` (`emit_json`,
+`load_custom_map`, `load_plugin_map`) across the read modes, and added central
+per-mode `--format`/`--output` validation in `cli.py` so unsupported flags exit
+2 cleanly instead of being silently ignored.
+
+**Declarative TUI menu dispatch and plugin host `api_version = 4`.** Replaced
+positional `(section, item)` tuple branches and index chains in `tui.py` with
+declarative `_MAIN_MENU_SPECS` and `_EDIT_BOOK_SPECS` tables, exposing
+Identifierless Books, Rename Entity, Set Author Sort, Set Title Sort, and
+custom-column/plugin-data prompts in the TUI. Bumped the plugin host contract
+to `api_version = 4` (backwards-compatible with 1-3), adding `PluginContext`
+context-manager lifecycle management, `cache_dir()`, UUID-first `library_key()`,
+database-guarded `open_output()`, host `vir-tui` `progress()` and `page()`
+hooks, `delete_files="trash"` on `PlanGate.plan_remove_book()`, and the full
+`writeops` `plan_*` factory surface.
+
 # 3.100.0 (2026-12-02)
 
 ### Full `vir-tui >= 2.6.0` adoption and large-library optimizations (issue #100)

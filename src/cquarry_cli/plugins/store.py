@@ -43,8 +43,13 @@ def cache_root() -> Path:
 
 
 def plugin_config_dir(name: str) -> Path:
-    """One config directory per plugin (its exemptions, options, caches)."""
+    """One config directory per plugin (its exemptions, options)."""
     return plugin_home() / "config" / name
+
+
+def plugin_cache_dir(name: str) -> Path:
+    """One persistent data-cache directory per plugin, separate from git source clones."""
+    return plugin_home() / "plugin-cache" / name
 
 
 def load_json(path: Path, default):

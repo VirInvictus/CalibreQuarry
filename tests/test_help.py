@@ -108,11 +108,13 @@ class TestHelpPins(unittest.TestCase):
         claimed = set(SHARED_RUN_FLAGS)
         for flags in VERB_FLAGS.values():
             claimed.update(flags)
-        for action in self._run_parser()._actions:
-            if action.dest in ("help", "phase"):
-                # phase is the verb selector itself, not a claimable flag
-                continue
-            self.assertIn(action.dest, claimed, action.dest)
+        run_p = self._run_parser()
+        sub = next(a for a in run_p._actions if a.dest == "phase")
+        for verb, verb_p in sub.choices.items():
+            for action in verb_p._actions:
+                if action.dest == "help":
+                    continue
+                self.assertIn(action.dest, claimed, f"{verb}:{action.dest}")
 
     def test_every_run_choice_has_a_page_and_prose(self):
         run_p = self._run_parser()
@@ -287,6 +289,7 @@ class TestTruthedUpPages(unittest.TestCase):
                 "flush",
                 "backfill",
                 "backup-metadata",
+                "fts-index",
             },
         )
         for verb in ("flush", "convert", "backup-metadata"):

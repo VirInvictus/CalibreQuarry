@@ -18,6 +18,7 @@ from cquarry.integrity import (
     find_unrated,
 )
 
+from cquarry_cli.modes.common import emit_json
 from cquarry_cli.modes.fts import fts_staleness
 from cquarry_cli.modes.treeaudit import print_tree_summary, tree_audit
 from cquarry_cli.output import open_output
@@ -491,13 +492,9 @@ def show_health(
             "pending_opf_sync": len(dirtied),
             "pending_annotations_sync": annotations_dirtied,
         }
-        import json as _json
-
         # --output works on the JSON path (#102); stdout stays
         # byte-identical without it.
-        with open_output(output, db.db_path) as (stream, out_path):
-            _json.dump(payload, stream, indent=2)
-            stream.write("\n")
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2, ensure_ascii=True)
         return 1 if (fail_on_findings and findings) else 0
     if quiet:
         # quiet scripts still gate on the exit code when asked

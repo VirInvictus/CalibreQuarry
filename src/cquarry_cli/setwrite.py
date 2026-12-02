@@ -35,15 +35,11 @@ read modes never import it.
 """
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
-from cquarry_cli import writeops
-from cquarry_cli.backups import make_backup
+from cquarry_cli import guards, writeops
 from cquarry_cli.dests import BATCH_BOOL_DESTS, BATCH_VALUE_DESTS, SET_MODE_SOURCES
-
-_PGREP_TIMEOUT = 15
 
 # Labels no set-mode column verb may touch, however spelled (# prefix and
 # case fold away). The library NON-NEGOTIABLES outrank every convenience.
@@ -66,23 +62,7 @@ class _RollbackNeeded(Exception):
 
 
 def _calibre_running() -> bool:
-    # Anchored NAME match, never -f: command lines must not be able to trip
-    # this. The prefix covers the GUI, calibre-debug, and the calibre-parallel
-    # workers whose comm truncates. Timeout means "assume running": refusing
-    # costs a re-run, guessing wrong writes to a live database.
-    try:
-        return (
-            subprocess.run(
-                ["pgrep", "^calibre"], capture_output=True, timeout=_PGREP_TIMEOUT
-            ).returncode
-            == 0
-        )
-    except subprocess.TimeoutExpired:
-        return True
-    except OSError:
-        # An unrunnable pgrep is "can't tell" too: fail closed like a
-        # timeout, never crash a write door with a traceback.
-        return True
+    return guards.calibre_running()
 
 
 def _parse_id_list(raw: str, what: str) -> list[int]:
@@ -650,23 +630,20 @@ def dispatch_set_write(args, db_path: str) -> int | None:
                 print(f"  - {label}")
         return 0
 
-    # Argument validation first: a usage error should not depend on
-    # whether Calibre happens to be running.
-    if not args.backup_dir:
-        print(
+    rc, backup_str = guards.preflight_write_rails(
+        db_path,
+        backup_dir=args.backup_dir,
+        require_backup=True,
+        calibre_probe=_calibre_running,
+        context_label="--apply",
+        missing_backup_message=(
             "ERROR: --apply requires --backup-dir (back up metadata.db "
-            "OUTSIDE the library directory).",
-            file=sys.stderr,
-        )
-        return 2
-    if _calibre_running():
-        print("ERROR: Calibre is running; close it before --apply.", file=sys.stderr)
-        return 1
-    try:
-        backup = Path(make_backup(db_path, args.backup_dir))
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 2
+            "OUTSIDE the library directory)."
+        ),
+    )
+    if rc:
+        return rc
+    backup = Path(backup_str)
 
     import sqlite3 as _sqlite3
 
@@ -714,11 +691,7 @@ def dispatch_set_write(args, db_path: str) -> int | None:
     except _RollbackNeeded:
         committed = False
     except _sqlite3.OperationalError as e:
-        print(
-            f"ERROR: could not acquire the database write lock ({e}). "
-            "Is Calibre running? Close it first.",
-            file=sys.stderr,
-        )
+        print(guards.format_lock_error(e), file=sys.stderr)
         return 1
 
     if getattr(args, "format", None) == "json":

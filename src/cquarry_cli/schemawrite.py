@@ -12,10 +12,9 @@ the closed-Calibre guard and an out-of-tree timestamped backup, exit
 
 import re
 import sqlite3
-import subprocess
 import sys
 
-from cquarry_cli.backups import make_backup
+from cquarry_cli import guards
 from cquarry_cli.dests import (
     BATCH_BOOL_DESTS,
     BATCH_VALUE_DESTS,
@@ -24,8 +23,6 @@ from cquarry_cli.dests import (
     SINGLE_BOOK_DESTS,
 )
 from cquarry_cli.writeops import FORBIDDEN_COLUMNS
-
-_PGREP_TIMEOUT = 15
 
 #: The datatypes cquarry's create_custom_column accepts (upstream's set).
 _COLUMN_DATATYPES = (
@@ -43,19 +40,7 @@ _COLUMN_DATATYPES = (
 
 
 def _calibre_running() -> bool:
-    # Anchored NAME match; fail closed on anything that is not a clean
-    # "not running" (the integrate/setwrite shape).
-    try:
-        return (
-            subprocess.run(
-                ["pgrep", "^calibre"], capture_output=True, timeout=_PGREP_TIMEOUT
-            ).returncode
-            == 0
-        )
-    except subprocess.TimeoutExpired:
-        return True
-    except OSError:
-        return True
+    return guards.calibre_running()
 
 
 class _UsageError(Exception):
@@ -242,25 +227,19 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 )
             )
             return 0
-        if _calibre_running():
-            # Lock-class refusal (exit 1), matching setwrite and integrate.
-            print(
-                "ERROR: Calibre is running; close it before --apply.",
-                file=sys.stderr,
-            )
-            return 1
-        if not getattr(args, "backup_dir", None):
-            print(
+        rc, _backup = guards.preflight_write_rails(
+            db_path,
+            backup_dir=getattr(args, "backup_dir", None),
+            require_backup=True,
+            calibre_probe=_calibre_running,
+            context_label="--apply",
+            missing_backup_message=(
                 "ERROR: --apply requires --backup-dir (outside the library): "
-                "the saved searches live in one preferences row.",
-                file=sys.stderr,
-            )
-            return 2
-        try:
-            make_backup(db_path, args.backup_dir)
-        except ValueError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 2
+                "the saved searches live in one preferences row."
+            ),
+        )
+        if rc:
+            return rc
         from cquarry.write import WritableCalibreDB
 
         with WritableCalibreDB(db_path) as wdb:
@@ -281,9 +260,5 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     except sqlite3.OperationalError as e:
-        print(
-            f"ERROR: could not acquire the database write lock ({e}). "
-            "Is Calibre running? Close it first.",
-            file=sys.stderr,
-        )
+        print(guards.format_lock_error(e), file=sys.stderr)
         return 1

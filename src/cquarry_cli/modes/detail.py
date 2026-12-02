@@ -19,7 +19,7 @@ from cquarry.helpers import (
     normalize_author_display,
 )
 
-from cquarry_cli.output import open_output
+from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
 _ANNOT_PREVIEW = 8
@@ -256,10 +256,14 @@ def show_book_json(
         dossiers.append(d)
     # --output works on the JSON path (#102); stdout stays
     # byte-identical without it.
-    with open_output(output, db.db_path) as (stream, out_path):
-        if quiet:
-            json.dump(dossiers, stream, separators=(",", ":"), default=str)
-        else:
-            json.dump(dossiers, stream, indent=1, default=str)
-        stream.write("\n")
+    emit_json(
+        dossiers,
+        output,
+        db.db_path,
+        quiet=quiet,
+        indent=None if quiet else 1,
+        separators=(",", ":") if quiet else None,
+        ensure_ascii=True,
+        default=str,
+    )
     return ok
