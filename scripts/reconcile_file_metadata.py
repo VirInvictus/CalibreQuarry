@@ -219,13 +219,12 @@ except ImportError:  # a repo checkout run without the package importable
 _CQUARRY_CLI_FLOOR = (3, 75, 0)
 _CQUARRY_CLI_VERSION = imported_version("cquarry_cli")
 
-USE_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-RED = "\033[31m" if USE_COLOR else ""
-YELLOW = "\033[33m" if USE_COLOR else ""
-GREEN = "\033[32m" if USE_COLOR else ""
-CYAN = "\033[36m" if USE_COLOR else ""
-BOLD = "\033[1m" if USE_COLOR else ""
-RESET = "\033[0m" if USE_COLOR else ""
+# ANSI color codes delegated to vir_tui.core (honors NO_COLOR, TTY, themes).
+RED = ui.RED
+YELLOW = ui.YELLOW
+GREEN = ui.GREEN
+CYAN = ui.CYAN
+BOLD = ui.BOLD
 
 # Fields compared per format: only those the format reliably stores and
 # `ebook-meta`/`djvused` reliably reports, so we do not flag a format for
@@ -716,7 +715,7 @@ def embed_calibredb(ids: list[int], library_root: Path, failures: list[str]) -> 
                 f"calibredb embed_metadata timed out after {CALIBREDB_TIMEOUT}s "
                 f"on {span} ({len(chunk)} book(s))"
             )
-            print(f"  {RED}{line}{RESET}", file=sys.stderr)
+            print(f"  {ui.color(line, RED)}", file=sys.stderr)
             failures.append(line)
             ok = False
             continue
@@ -725,7 +724,7 @@ def embed_calibredb(ids: list[int], library_root: Path, failures: list[str]) -> 
                 f"calibredb embed_metadata failed on {span} "
                 f"({len(chunk)} book(s)): {res.stderr.strip()[:200]}"
             )
-            print(f"  {RED}{line}{RESET}", file=sys.stderr)
+            print(f"  {ui.color(line, RED)}", file=sys.stderr)
             failures.append(line)
             ok = False
     return ok
@@ -758,7 +757,7 @@ def embed_djvu(db: dict, path: Path, failures: list[str] | None = None) -> bool:
                 f"#{db['id']} [DJVU] {path.name}: djvused timed out "
                 f"after {WRITE_TIMEOUT}s"
             )
-            print(f"  {RED}{line}{RESET}", file=sys.stderr)
+            print(f"  {ui.color(line, RED)}", file=sys.stderr)
             if failures is not None:
                 failures.append(line)
             return False
@@ -767,7 +766,7 @@ def embed_djvu(db: dict, path: Path, failures: list[str] | None = None) -> bool:
                 f"#{db['id']} [DJVU] {path.name}: djvused failed: "
                 f"{res.stderr.strip()[:160]}"
             )
-            print(f"  {RED}{line}{RESET}", file=sys.stderr)
+            print(f"  {ui.color(line, RED)}", file=sys.stderr)
             if failures is not None:
                 failures.append(line)
             return False
@@ -865,11 +864,13 @@ def embed_pdf(
                 pass
             retry = _run_exiftool(db, path)
             if retry.returncode == 0:
-                print(f"  {YELLOW}repaired xref{RESET} on {path.name} (qpdf), embedded")
+                print(
+                    f"  {ui.color('repaired xref', YELLOW)} on {path.name} (qpdf), embedded"
+                )
                 return True
             res = retry
     line = f"#{db['id']} [PDF] {path.name}: exiftool failed: {res.stderr.strip()[:160]}"
-    print(f"  {RED}{line}{RESET}", file=sys.stderr)
+    print(f"  {ui.color(line, RED)}", file=sys.stderr)
     if failures is not None:
         failures.append(line)
     return False
@@ -1053,7 +1054,7 @@ def main() -> int:
 
     if args.apply and not args.force and calibre_running():
         print(
-            f"{RED}REFUSING --apply{RESET}: Calibre is running. Close it, or pass --force.",
+            f"{ui.color('REFUSING --apply', RED)}: Calibre is running. Close it, or pass --force.",
             file=sys.stderr,
         )
         return 2
@@ -1105,26 +1106,26 @@ def main() -> int:
         scope = f"{len(records)} book(s)"
         if args.sample:
             scope += f" (random sample, seed {args.seed})"
-        print(f"{BOLD}Reconciling{RESET} {db_path}  [{scope}]")
+        print(f"{ui.color('Reconciling', BOLD)} {db_path}  [{scope}]")
     n_drift = len(drift_rows)
     n_fl = sum(1 for _b, _t, fmt, drift in drift_rows if format_limited(fmt, drift))
     n_action = n_drift - n_fl
     if n_drift:
-        print(f"\n{BOLD}DRIFT{RESET} ({n_drift} file(s))")
+        print(f"\n{ui.color('DRIFT', BOLD)} ({n_drift} file(s))")
         shown = drift_rows if not args.quiet else drift_rows[:40]
         for bid, title, fmt, drift in shown:
             limited = " (format-limited)" if format_limited(fmt, drift) else ""
-            print(f"  {CYAN}#{bid}{RESET} [{fmt}] {title[:48]}")
+            print(f"  {ui.color(f'#{bid}', CYAN)} [{fmt}] {title[:48]}")
             print(f"      differs: {', '.join(drift)}{limited}")
         if args.quiet and n_drift > len(shown):
             print(f"  ... and {n_drift - len(shown)} more")
     checked = (
-        f"\nchecked {n_checked} file(s): {GREEN}{n_insync} in sync{RESET}, "
-        f"{YELLOW}{n_action} drifted{RESET}"
+        f"\nchecked {n_checked} file(s): {ui.color(f'{n_insync} in sync', GREEN)}, "
+        f"{ui.color(f'{n_action} drifted', YELLOW)}"
     )
     if n_fl:
         checked += (
-            f", {YELLOW}{n_fl} format-limited{RESET} (azw3/mobi"
+            f", {ui.color(f'{n_fl} format-limited', YELLOW)} (azw3/mobi"
             " identifiers/series; documented, not actionable)"
         )
     checked += f", {n_missing} unreadable/missing."
@@ -1133,7 +1134,7 @@ def main() -> int:
     if not args.apply:
         if n_action:
             print(
-                f"\nRun again with {BOLD}--apply{RESET} to embed the database metadata into the drifted files."
+                f"\nRun again with {ui.color('--apply', BOLD)} to embed the database metadata into the drifted files."
             )
             return 1
         if n_fl:
@@ -1144,7 +1145,7 @@ def main() -> int:
         return 0
 
     # apply (only drifted)
-    print(f"\n{BOLD}Applying{RESET} (database -> file)...")
+    print(f"\n{ui.color('Applying', BOLD)} (database -> file)...")
     ok = True
     # Files whose embed reported success get read back and re-diffed below;
     # a writer's rc 0 is not proof the file changed.
@@ -1239,7 +1240,7 @@ def main() -> int:
     normalization_notes: list[str] = []
     for rec, fpath, line in normalization_failed:
         if (rec["id"], "EPUB") in residual_keys:
-            print(f"  {RED}{line}{RESET}", file=sys.stderr)
+            print(f"  {ui.color(line, RED)}", file=sys.stderr)
             failures.append(line)
             ok = False
         else:
@@ -1269,25 +1270,25 @@ def main() -> int:
     if residuals:
         ok = False
         print(
-            f"\n{YELLOW}{BOLD}RESIDUAL ({len(residuals)}){RESET}: embed reported "
+            f"\n{ui.color(f'RESIDUAL ({len(residuals)})', YELLOW + BOLD)}: embed reported "
             "success, but the file still differs (read-back re-diff):"
         )
         shown = residuals if not args.quiet else residuals[:40]
         for bid, title, fmt, drift in shown:
-            print(f"  {CYAN}#{bid}{RESET} [{fmt}] {title[:48]}")
+            print(f"  {ui.color(f'#{bid}', CYAN)} [{fmt}] {title[:48]}")
             print(f"      still differs: {', '.join(drift)}")
         if args.quiet and len(residuals) > len(shown):
             print(f"  ... and {len(residuals) - len(shown)} more")
 
     if fl_residuals:
         print(
-            f"\n{YELLOW}{BOLD}FORMAT-LIMITED ({len(fl_residuals)}){RESET}: still "
+            f"\n{ui.color(f'FORMAT-LIMITED ({len(fl_residuals)})', YELLOW + BOLD)}: still "
             "differs on read-back, but the azw3/mobi writer cannot carry these "
             "fields (documented, not actionable):"
         )
         shown = fl_residuals if not args.quiet else fl_residuals[:40]
         for bid, title, fmt, drift in shown:
-            print(f"  {CYAN}#{bid}{RESET} [{fmt}] {title[:48]}")
+            print(f"  {ui.color(f'#{bid}', CYAN)} [{fmt}] {title[:48]}")
             print(f"      still differs: {', '.join(drift)}")
         if args.quiet and len(fl_residuals) > len(shown):
             print(f"  ... and {len(fl_residuals) - len(shown)} more")
@@ -1295,14 +1296,15 @@ def main() -> int:
     if scars:
         ok = False
         n_scarred_docs = sum(len(rows) for _rec, _fpath, rows in scars)
+        scar_hdr = f"SCARS ({len(scars)} file(s), {n_scarred_docs} document(s))"
         print(
-            f"\n{RED}{BOLD}SCARS ({len(scars)} file(s), {n_scarred_docs} "
-            f"document(s)){RESET}: the embed left XML no parser accepts "
+            f"\n{ui.color(scar_hdr, RED + BOLD)}: the embed left XML no parser accepts "
             "(the field read-back cannot see this damage):"
         )
         shown = scars if not args.quiet else scars[:40]
         for rec, fpath, rows in shown:
-            print(f"  {CYAN}#{rec['id']}{RESET} [EPUB] {fpath.name}")
+            rid = rec["id"]
+            print(f"  {ui.color(f'#{rid}', CYAN)} [EPUB] {fpath.name}")
             for entry, err in rows:
                 print(f"      {entry}: {err}")
         if args.quiet and len(scars) > len(shown):
@@ -1325,7 +1327,7 @@ def main() -> int:
         )
 
     if failures:
-        print(f"\n{RED}{BOLD}FAILURES ({len(failures)}){RESET}:")
+        print(f"\n{ui.color(f'FAILURES ({len(failures)})', RED + BOLD)}:")
         shown = failures if not args.quiet else failures[:40]
         for line in shown:
             print(f"  {line}")
@@ -1333,7 +1335,7 @@ def main() -> int:
             print(f"  ... and {len(failures) - len(shown)} more")
     if normalization_notes:
         print(
-            f"\n{YELLOW}{BOLD}NOTES ({len(normalization_notes)}){RESET}: "
+            f"\n{ui.color(f'NOTES ({len(normalization_notes)})', YELLOW + BOLD)}: "
             "a normalization pass refused, but the read-back found the file "
             "in sync, so no drift remains for it to close:"
         )
@@ -1344,7 +1346,7 @@ def main() -> int:
             print(f"  ... and {len(normalization_notes) - len(shown)} more")
     if ok:
         done = (
-            f"\n{GREEN}DONE{RESET}: embedded {len(unique_ids)} via calibredb, "
+            f"\n{ui.color('DONE', GREEN)}: embedded {len(unique_ids)} via calibredb, "
             f"{len(drifted_pdf)} PDF via exiftool, {len(drifted_djvu)} DJVU via djvused; "
             f"{len(verify_rows)} file(s) verified by read-back."
         )
@@ -1370,7 +1372,7 @@ def main() -> int:
             f"{len(scars)} file(s) structurally scarred (unparseable OPF/NCX, "
             "follow-up above)"
         )
-    print(f"\n{RED}COMPLETED WITH ERRORS{RESET}: " + "; ".join(parts) + ".")
+    print(f"\n{ui.color('COMPLETED WITH ERRORS', RED)}: " + "; ".join(parts) + ".")
     return 1
 
 

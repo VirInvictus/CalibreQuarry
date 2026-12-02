@@ -16,9 +16,9 @@ import os
 import sys
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import C_DIM, C_HEADER, C_WARN, color
 
 from cquarry_cli.output import open_output
+from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
 # Formats Calibre's text extractor can index. Conservative by design: a
 # format outside this set is never reported as "never indexed" (the

@@ -7,6 +7,7 @@ from cquarry.helpers import calibre_rating_to_stars
 
 from cquarry_cli.modes.catalog import write_catalog
 from cquarry_cli.output import open_output
+from cquarry_cli.style import progress_bar
 
 _CSV_FIELDS = [
     "id",
@@ -83,12 +84,25 @@ def _serialize(
     author_details=False,
     plugin_data=None,
     plugin_map=None,
+    *,
+    quiet: bool = True,
 ) -> bool:
-    """Write books to a stream as json/csv/ai. Returns False for unknown fmt."""
+    """Write books to a stream as json/csv/ai. Returns False for unknown fmt.
+
+    JSON records stream one book dict at a time through JSONEncoder rather
+    than materializing a duplicate full-library list in RAM (#100); the
+    rendered bytes match ``json.dump([...], indent=2, ensure_ascii=False)``.
+    """
     if fmt == "json":
-        json.dump(
-            [
-                _book_to_dict(
+        encoder = json.JSONEncoder(indent=2, ensure_ascii=False)
+        stream.write("[")
+        first = True
+        with progress_bar(len(books), "Exporting JSON", quiet=quiet) as bar:
+            for b in books:
+                if not first:
+                    stream.write(",")
+                first = False
+                rec = _book_to_dict(
                     b,
                     custom_data,
                     show_custom,
@@ -96,13 +110,12 @@ def _serialize(
                     plugin_data,
                     plugin_map,
                 )
-                for b in books
-            ],
-            stream,
-            indent=2,
-            ensure_ascii=False,
-        )
-        stream.write("\n")
+                encoded = encoder.encode(rec)
+                stream.write("\n  " + encoded.replace("\n", "\n  "))
+                bar.update(1)
+        if not first:
+            stream.write("\n")
+        stream.write("]\n")
     elif fmt == "csv":
         fieldnames = list(_CSV_FIELDS)
         if author_details:
@@ -113,60 +126,68 @@ def _serialize(
             fieldnames.append(plugin_data)
         w = csv.DictWriter(stream, fieldnames=fieldnames)
         w.writeheader()
-        for b in books:
-            stars = calibre_rating_to_stars(b["rating"])
-            row = {
-                "id": b["id"],
-                "title": b["title"],
-                "authors": ", ".join(b["authors"]),
-                "author_sort": b["author_sort"] or "",
-                "tags": ", ".join(b["tags"]),
-                "series": b["series"] or "",
-                "series_index": b["series_index"]
-                if b["series_index"] is not None
-                else "",
-                "formats": ", ".join(b["formats"]),
-                "pages": b.get("pages") if b.get("pages") is not None else "",
-                "rating": stars if stars is not None else "",
-                "publisher": b["publisher"] or "",
-                "languages": ", ".join(b["languages"]),
-                "added": (b["timestamp"] or "")[:10],
-                "has_cover": b["has_cover"],
-            }
-            if author_details:
-                row["author_sorts"] = "; ".join(
-                    s for s in (b.get("author_sorts") or []) if s
-                )
-                row["author_links"] = "; ".join(
-                    u for u in (b.get("author_links") or []) if u
-                )
-            if show_custom:
-                row[show_custom] = _custom_display(custom_data.get(b["id"], ""))
-            if plugin_data and plugin_map is not None:
-                row[plugin_data] = plugin_map.get(b["id"], "")
-            w.writerow(row)
+        with progress_bar(len(books), "Exporting CSV", quiet=quiet) as bar:
+            for b in books:
+                stars = calibre_rating_to_stars(b["rating"])
+                row = {
+                    "id": b["id"],
+                    "title": b["title"],
+                    "authors": ", ".join(b["authors"]),
+                    "author_sort": b["author_sort"] or "",
+                    "tags": ", ".join(b["tags"]),
+                    "series": b["series"] or "",
+                    "series_index": b["series_index"]
+                    if b["series_index"] is not None
+                    else "",
+                    "formats": ", ".join(b["formats"]),
+                    "pages": b.get("pages") if b.get("pages") is not None else "",
+                    "rating": stars if stars is not None else "",
+                    "publisher": b["publisher"] or "",
+                    "languages": ", ".join(b["languages"]),
+                    "added": (b["timestamp"] or "")[:10],
+                    "has_cover": b["has_cover"],
+                }
+                if author_details:
+                    row["author_sorts"] = "; ".join(
+                        s for s in (b.get("author_sorts") or []) if s
+                    )
+                    row["author_links"] = "; ".join(
+                        u for u in (b.get("author_links") or []) if u
+                    )
+                if show_custom:
+                    row[show_custom] = _custom_display(custom_data.get(b["id"], ""))
+                if plugin_data and plugin_map is not None:
+                    row[plugin_data] = plugin_map.get(b["id"], "")
+                w.writerow(row)
+                bar.update(1)
     elif fmt == "ai":
-        for b in books:
-            line = []
-            if b["title"]:
-                line.append(b["title"])
-            if b["author_sort"]:
-                line.append(f"by {b['author_sort']}")
-            if b["series"]:
-                idx = f" #{b['series_index']}" if b["series_index"] is not None else ""
-                line.append(f"({b['series']}{idx})")
-            if b.get("pages"):
-                line.append(f"{b['pages']}p")
-            if b["tags"]:
-                line.append(f"[{', '.join(b['tags'])}]")
-            stars = calibre_rating_to_stars(b["rating"])
-            if stars is not None:
-                line.append(f"{stars}/5")
-            if show_custom:
-                val = _custom_display(custom_data.get(b["id"]))
-                if val:
-                    line.append(f"<{show_custom}: {val}>")
-            stream.write(" ".join(line) + "\n")
+        with progress_bar(len(books), "Exporting AI", quiet=quiet) as bar:
+            for b in books:
+                line = []
+                if b["title"]:
+                    line.append(b["title"])
+                if b["author_sort"]:
+                    line.append(f"by {b['author_sort']}")
+                if b["series"]:
+                    idx = (
+                        f" #{b['series_index']}"
+                        if b["series_index"] is not None
+                        else ""
+                    )
+                    line.append(f"({b['series']}{idx})")
+                if b.get("pages"):
+                    line.append(f"{b['pages']}p")
+                if b["tags"]:
+                    line.append(f"[{', '.join(b['tags'])}]")
+                stars = calibre_rating_to_stars(b["rating"])
+                if stars is not None:
+                    line.append(f"{stars}/5")
+                if show_custom:
+                    val = _custom_display(custom_data.get(b["id"]))
+                    if val:
+                        line.append(f"<{show_custom}: {val}>")
+                stream.write(" ".join(line) + "\n")
+                bar.update(1)
     else:
         return False
     return True
@@ -192,7 +213,15 @@ def run_export(
         return 2
 
     with open_output(output, db.db_path) as (stream, out_path):
-        _serialize(books, stream, fmt, custom_data, show_custom, author_details)
+        _serialize(
+            books,
+            stream,
+            fmt,
+            custom_data,
+            show_custom,
+            author_details,
+            quiet=quiet or out_path is None,
+        )
 
     if not quiet:
         dest = out_path or "stdout"

@@ -294,10 +294,22 @@ def _isbn_pair_basis(a: str, b: str) -> str:
     return f"isbn {thirteen}, 13-form of {ten}"
 
 
-RESET = "\033[0m"
-YELLOW = "\033[1;33m"
-RED = "\033[1;31m"
-DIM = "\033[2m"
+try:
+    from vir_tui import core as ui
+except ImportError:  # standalone fallback without vir-tui
+
+    class _FallbackUI:
+        BOLD = YELLOW = RED = CYAN = GREEN_DIM = ""
+
+        @staticmethod
+        def color(text: str, _code: str = "") -> str:
+            return text
+
+    ui = _FallbackUI()
+
+YELLOW = ui.BOLD + ui.YELLOW
+RED = ui.BOLD + ui.RED
+DIM = getattr(ui, "GREEN_DIM", ui.CYAN)
 
 
 def _ebook_meta(path: Path) -> dict[str, str]:
@@ -1391,9 +1403,10 @@ def _print_report(records: list[dict[str, object]], skipped: list[str]) -> None:
         batch = rec.get("batch_duplicates") or []
         batch_rel = rec.get("batch_related") or []
         volumes = rec.get("batch_volumes") or []
-        flag = YELLOW if (hits or batch or related or batch_rel) else ""
-        status = "CANDIDATE" if (hits or batch or related or batch_rel) else "clean"
-        print(f"{flag}[{status:9}] {rec['file']}{RESET}")
+        flagged = bool(hits or batch or related or batch_rel)
+        status = "CANDIDATE" if flagged else "clean"
+        header_line = f"[{status:9}] {rec['file']}"
+        print(ui.color(header_line, YELLOW) if flagged else header_line)
         if rec.get("title"):
             print(f"           embedded: {rec['title']}")
         if rec.get("authors"):
@@ -1408,53 +1421,79 @@ def _print_report(records: list[dict[str, object]], skipped: list[str]) -> None:
             size = f", {h['size']:,} bytes" if h.get("size") else ""
             pages = f", {h['pages']} pages" if h.get("pages") else ""
             basis = f" on {h['basis']}" if h.get("basis") else ""
+            hid = h["id"]
             print(
-                f"           {RED}vs library #{h['id']}{RESET}{basis}: {h['title']}"
+                f"           {ui.color(f'vs library #{hid}', RED)}{basis}: {h['title']}"
                 f": {' & '.join(h['authors'])} ({fmts}{size}{pages})"
             )
             print(
-                f"{DIM}             compare size/pages and quality before judging.{RESET}"
+                ui.color(
+                    "             compare size/pages and quality before judging.", DIM
+                )
             )
         for h in related:
             candidates += 1
             fmts = ", ".join(h["formats"]) or "no formats"
             # The hits-line idiom: the id keeps its color, the evidence
             # reads plain. An unbased row (the author-gated pairs) stays
-            # one unbroken yellow span, byte-identical to before.
-            basis = f"{RESET} on {h['basis']}" if h.get("basis") else ""
-            print(
-                f"           {YELLOW}vs library #{h['id']}{basis}"
-                f" (related title, judge): "
-                f"{h['title']}: {' & '.join(h['authors'])} ({fmts}){RESET}"
-            )
+            # one unbroken yellow span.
+            hid = h["id"]
+            if h.get("basis"):
+                basis = f" on {h['basis']}"
+                print(
+                    f"           {ui.color(f'vs library #{hid}', YELLOW)}{basis}"
+                    f" (related title, judge): "
+                    f"{h['title']}: {' & '.join(h['authors'])} ({fmts})"
+                )
+            else:
+                basis = ""
+                print(
+                    "           "
+                    + ui.color(
+                        f"vs library #{h['id']} (related title, judge): "
+                        f"{h['title']}: {' & '.join(h['authors'])} ({fmts})",
+                        YELLOW,
+                    )
+                )
             if basis:
                 print(
-                    f"{DIM}             same work by the title, different credits: "
-                    f"a new edition or a different work? decide by hand.{RESET}"
+                    ui.color(
+                        "             same work by the title, different credits: "
+                        "a new edition or a different work? decide by hand.",
+                        DIM,
+                    )
                 )
             else:
                 print(
-                    f"{DIM}             one title is the other's series prefix or subtitle: "
-                    f"masked duplicate or two products? decide by hand.{RESET}"
+                    ui.color(
+                        "             one title is the other's series prefix or subtitle: "
+                        "masked duplicate or two products? decide by hand.",
+                        DIM,
+                    )
                 )
         batch_basis = rec.get("batch_duplicate_basis") or {}
         for other in batch:
             candidates += 1
             suffix = f" ({batch_basis[other]})" if other in batch_basis else ""
-            print(f"           {YELLOW}duplicate within batch{RESET}: {other}{suffix}")
+            print(
+                f"           {ui.color('duplicate within batch', YELLOW)}: {other}{suffix}"
+            )
         rel_basis = rec.get("batch_related_basis") or {}
         for other in batch_rel:
             candidates += 1
             suffix = f" ({rel_basis[other]})" if other in rel_basis else ""
             print(
-                f"           {YELLOW}related within batch (judge){RESET}: {other}{suffix}"
+                f"           {ui.color('related within batch (judge)', YELLOW)}: {other}{suffix}"
             )
         for other in volumes:
             print(
-                f"{DIM}           multi-volume set member (distinct volume): {other}{RESET}"
+                ui.color(
+                    f"           multi-volume set member (distinct volume): {other}",
+                    DIM,
+                )
             )
     if skipped:
-        print(f"\n{DIM}Skipped (not ebook files): {', '.join(skipped)}{RESET}")
+        print("\n" + ui.color(f"Skipped (not ebook files): {', '.join(skipped)}", DIM))
     print(f"\n{len(records)} file(s) screened, {candidates} candidate pair(s).")
 
 

@@ -86,13 +86,11 @@ except ImportError:  # a lone deployed copy: no siblings beside it
 
 from vir_tui import core as ui
 
-# ANSI colours; suppress when stdout isn't a TTY.
-USE_COLOR = sys.stdout.isatty()
-RED = "\033[31m" if USE_COLOR else ""
-YELLOW = "\033[33m" if USE_COLOR else ""
-GREEN = "\033[32m" if USE_COLOR else ""
-BOLD = "\033[1m" if USE_COLOR else ""
-RESET = "\033[0m" if USE_COLOR else ""
+# ANSI color codes delegated to vir_tui.core (honors NO_COLOR, TTY, themes).
+RED = ui.RED
+YELLOW = ui.YELLOW
+GREEN = ui.GREEN
+BOLD = ui.BOLD
 
 SUPPORTED_EXT = (".epub", ".pdf", ".azw3", ".mobi", ".azw", ".prc", ".djvu")
 
@@ -599,7 +597,8 @@ def _print_row(label: str, verdict: Verdict) -> None:
         or (verdict.kind and verdict.status == CLEAN)
         else ""
     )
-    ui.tqdm.write(f"  {c}{verdict.status:<12}{RESET}{kind} {label}")
+    status_cell = ui.color(f"{verdict.status:<12}", c) if c else f"{verdict.status:<12}"
+    ui.tqdm.write(f"  {status_cell}{kind} {label}")
     if verdict.detail and (
         verdict.status in (DRM, DRM_RESIDUE, ERROR)
         or (verdict.status == CLEAN and verdict.kind)
@@ -611,14 +610,14 @@ def _summary(drm, residue, benign, errors, scanned) -> int:
     print()
     if drm or residue or errors:
         print(
-            f"{RED}{BOLD}FOUND{RESET}: {drm} DRM-locked file(s), "
+            f"{ui.color('FOUND', RED + BOLD)}: {drm} DRM-locked file(s), "
             f"{residue} DRM-residue file(s) (already decrypted; heal before "
             f"stamping), {errors} scan error(s); {benign} benign-encrypted, "
             f"{scanned} scanned."
         )
         return 1
     note = f" ({benign} benign font/permission encryption)" if benign else ""
-    print(f"{GREEN}{BOLD}CLEAN{RESET}: no DRM in {scanned} file(s){note}.")
+    print(f"{ui.color('CLEAN', GREEN + BOLD)}: no DRM in {scanned} file(s){note}.")
     return 0
 
 

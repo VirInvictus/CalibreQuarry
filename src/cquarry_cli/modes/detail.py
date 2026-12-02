@@ -13,17 +13,14 @@ import sys
 import textwrap
 
 from cquarry.db import CalibreDB
-
-from cquarry_cli.output import open_output
 from cquarry.helpers import (
-    C_DIM,
-    C_HEADER,
-    C_WARN,
     calibre_rating_to_stars,
-    color,
     format_stars,
     normalize_author_display,
 )
+
+from cquarry_cli.output import open_output
+from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
 _ANNOT_PREVIEW = 8
 _TEXT_WIDTH = 78

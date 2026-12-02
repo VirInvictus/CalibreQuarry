@@ -2,13 +2,6 @@ import csv
 from collections import Counter
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import (
-    C_ERR,
-    C_HEADER,
-    C_TITLE,
-    C_WARN,
-    color,
-)
 from cquarry.integrity import (
     find_authorless,
     find_bad_language_codes,
@@ -28,9 +21,12 @@ from cquarry.integrity import (
 from cquarry_cli.modes.fts import fts_staleness
 from cquarry_cli.modes.treeaudit import print_tree_summary, tree_audit
 from cquarry_cli.output import open_output
+from cquarry_cli.style import C_ERR, C_HEADER, C_TITLE, C_WARN, color
 
 
-def collect_issues(db: CalibreDB) -> tuple[list[dict[str, str]], dict]:
+def collect_issues(
+    db: CalibreDB, *, quiet: bool = False
+) -> tuple[list[dict[str, str]], dict]:
     """Derive every audit row once for both renderers (the CSV audit
     and the --health digest). Returns (issues, extras); extras carries
     the FTS staleness report and the pending OPF queue, which are
@@ -216,7 +212,7 @@ def collect_issues(db: CalibreDB) -> tuple[list[dict[str, str]], dict]:
     # Filesystem-vs-database tree audit (Phase 19 A.3, CQ-native route):
     # book-level classes follow the active --restrict view, library-shape
     # classes (orphans, malformed dirs, root strays) are global.
-    issues.extend(tree_audit(db))
+    issues.extend(tree_audit(db, quiet=quiet))
 
     # FTS coverage audit (Phase 19 B.6): one row per (book, format) in a
     # staleness class. With no sidecar the per-pair rows would be the
@@ -282,7 +278,7 @@ def collect_issues(db: CalibreDB) -> tuple[list[dict[str, str]], dict]:
 
 def run_audit(db: CalibreDB, output: str, *, quiet: bool = False) -> None:
     """Report library issues to CSV."""
-    issues, extras = collect_issues(db)
+    issues, extras = collect_issues(db, quiet=quiet)
     staleness = extras["staleness"]
     override_issues = extras["override_issues"]
     uuid_rows = extras["uuid_rows"]
@@ -456,7 +452,7 @@ def show_health(
     ``fail_on_findings`` flips the exit to 1 when anything was found
     (opt-in: scripts that gate on the exit code ask for it)."""
     books = db.get_all_books()
-    issues, extras = collect_issues(db)
+    issues, extras = collect_issues(db, quiet=quiet or fmt == "json")
     staleness = extras["staleness"]
     dirtied = extras["dirtied"]
     try:

@@ -1,5 +1,39 @@
 # CalibreQuarry Patch Notes
 
+# 3.100.0 (2026-12-02)
+
+### Full `vir-tui >= 2.6.0` adoption and large-library optimizations (issue #100)
+
+**Unified CLI, help, and script styling on `vir_tui.core`.** Added
+`src/cquarry_cli/style.py` and bumped the runtime floor to `vir-tui>=2.6.0`.
+Replaced hand-rolled `\x1b[`/`\033[` ANSI sequences in `helpcli.py` and the
+seven companion scripts (`audit_conversion_overrides.py`, `audit_drm.py`,
+`reconcile_file_metadata.py`, `screen_duplicate.py`, `stamp_epub.py`,
+`stamp_pdf.py`, `validate_metadata.py`), and migrated all ten read-mode
+modules off `cquarry.helpers.color()`. Every styled surface now honors
+no-color.org `NO_COLOR` semantics (non-empty disables, empty keeps color),
+dynamic TTY checks, `vir_tui.tui_active()`, and `VIR_TUI_THEME` presets
+without polluting `--format json` or `--help json`. Pinned by a source-tree
+tripwire in `tests/test_vir_tui_adoption.py`.
+
+**`--theme` flag and `vir-tui` 2.5+/2.6 primitives.** Added
+`--theme {default,hacker}` (derived from `vir_tui.available_themes()`) to
+configure both CLI and TUI themes, including `cquarry --theme hacker` to
+launch the interactive TUI and `cquarry --theme hacker --help TOPIC`.
+`tui.py` now routes notices through `vir_tui.notify()` and `vir_tui.flash()`,
+drops the dead `result == "fallback"` branch, and compares against
+`vir_tui.INVALID`. Added session-aware `style.progress_bar` over
+`vir_tui.progress()` for tree audits, cover sourcing, and file exports
+(automatically silent when `--quiet` or stderr is piped).
+
+**Large-library optimizations.** `modes/export.py` streams JSON records one
+book dict at a time through `json.JSONEncoder` instead of materializing a
+duplicate full-library list in RAM (byte-identical JSON output).
+`modes/trash.py` scans `.caltrash` with `os.scandir()` instead of
+`os.walk()` + `os.stat()`. `modes/treeaudit.py` resolves claimed book format
+filenames in a single bulk `format_path_index()` query instead of per-book
+`get_formats()` calls.
+
 # 3.99.0 (2026-12-02)
 
 ### Dependency floors: cquarry >= 1.32.0 and bindery >= 1.3.2 (issues #111, #112)

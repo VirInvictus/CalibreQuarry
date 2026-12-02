@@ -1,17 +1,15 @@
 import json
 
 from cquarry.db import CalibreDB
-
-from cquarry_cli.output import open_output
 from cquarry.helpers import (
-    C_DIM,
-    C_TITLE,
     calibre_rating_to_stars,
-    color,
     detect_series_gaps,
     format_stars,
     normalize_author_display,
 )
+
+from cquarry_cli.output import open_output
+from cquarry_cli.style import C_DIM, C_TITLE, color
 
 
 def show_recent(

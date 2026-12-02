@@ -86,6 +86,7 @@ from cquarry.helpers import sniff_image_format
 from cquarry.write import WritableCalibreDB
 
 from cquarry_cli.coverfind import declared_epub_cover
+from cquarry_cli.style import progress_bar
 
 #: The page-1 render resolution (the manual pipeline's proven value).
 _RENDER_DPI = 150
@@ -677,8 +678,13 @@ def plan_cover_source(db, args) -> list[dict]:
     spread = bool(getattr(args, "spread_crop", False))
     rows: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="cquarry_covers_") as workdir:
-        for book in books:
-            rows.append(_plan_one(db, book, spread, workdir, index))
+        quiet_bar = bool(
+            getattr(args, "quiet", False) or getattr(args, "format", None) == "json"
+        )
+        with progress_bar(len(books), "Sourcing covers", quiet=quiet_bar) as bar:
+            for book in books:
+                rows.append(_plan_one(db, book, spread, workdir, index))
+                bar.update(1)
     # The url overrides join last (they may name covered books too) and
     # win over whatever the ladder found for their book.
     by_id = {r["book"]: r for r in rows}

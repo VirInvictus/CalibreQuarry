@@ -13,6 +13,7 @@ import sys
 from cquarry.db import CalibreDB
 from cquarry.helpers import find_db
 from cquarry.integrity import find_untagged
+from vir_tui import available_themes, configure_theme
 
 from cquarry_cli import VERSION
 from cquarry_cli.helpcli import (
@@ -428,6 +429,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --catalog/--all-wings/--export/--search: append each "
         "author's true sort key and link URL (from cquarry's entity "
         "secondary columns) to the output",
+    )
+    disp.add_argument(
+        "--theme",
+        choices=list(available_themes()),
+        default=None,
+        help="Terminal color and TUI theme preset (overrides VIR_TUI_THEME)",
     )
 
     out.add_argument("--quiet", action="store_true", help="Minimize output")
@@ -1505,12 +1512,30 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _preapply_theme(argv: list[str]) -> None:
+    """Apply a valid ``--theme`` preset ahead of the pre-parse help
+    intercept so ``cquarry --theme hacker --help read`` paints in that
+    preset. Invalid theme names are left alone for argparse to refuse."""
+    valid = set(available_themes())
+    for i, tok in enumerate(argv):
+        if tok == "--theme" and i + 1 < len(argv) and argv[i + 1] in valid:
+            configure_theme(preset=argv[i + 1])
+            return
+        if tok.startswith("--theme="):
+            val = tok.partition("=")[2]
+            if val in valid:
+                configure_theme(preset=val)
+                return
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
+    argv = list(argv)
+    _preapply_theme(argv)
     from cquarry_cli.helpcli import handle_help
 
-    helped = handle_help(list(argv))
+    helped = handle_help(argv)
     if helped is not None:
         # text arrives final (painted by the intercept unless it is JSON)
         code, text = helped
@@ -1518,10 +1543,18 @@ def main(argv: list[str] | None = None) -> int:
         return code
     if len(argv) == 0:
         return interactive_menu()
+    if (len(argv) == 2 and argv[0] == "--theme" and argv[1] in available_themes()) or (
+        len(argv) == 1
+        and argv[0].startswith("--theme=")
+        and argv[0].partition("=")[2] in available_themes()
+    ):
+        return interactive_menu()
 
     try:
         parser = build_parser()
         args = parser.parse_args(argv)
+        if args.theme is not None:
+            configure_theme(preset=args.theme)
         modes_group = next(g for g in parser._action_groups if g.title == MODES_TITLE)
         picked = [
             a

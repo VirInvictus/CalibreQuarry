@@ -12,11 +12,14 @@ import sys
 from cquarry.config import get_db_path, set_db_path
 from cquarry.db import CalibreDB
 from vir_tui import (
+    INVALID,
     CancelledError,
     ask,
     ask_yn,
     confirm,
+    flash,
     interactive_session,
+    notify,
     out_note,
     prompt_float,
     prompt_int,
@@ -65,8 +68,8 @@ from cquarry_cli.modes.tags import show_tag_dump
 
 
 def _notify(msg: str) -> None:
-    print(msg)
-    ask("Press Enter to continue...", "")
+    """Display a notice through vir_tui.notify() (paged in curses, printed in text)."""
+    notify(msg)
 
 
 def _safe_entities(db, kind: str) -> None:
@@ -503,11 +506,9 @@ def _menu_session() -> int:
             continue
         reset_terminal()
         result = _select_main()
-        if result == "fallback":
-            continue
-        if result == "invalid":
+        if result == INVALID:
             if text_mode():
-                print("  Invalid selection.")
+                flash("Invalid selection.")
             continue
         if result is None or result == _SEL_QUIT:
             return 0

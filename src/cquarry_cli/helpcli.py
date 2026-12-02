@@ -17,7 +17,16 @@ import re
 import sys
 import textwrap
 
+import vir_tui
+
 from cquarry_cli import VERSION
+from cquarry_cli.style import (
+    C_LABEL,
+    C_LONG_OPT,
+    C_PROG,
+    C_SHORT_OPT,
+    color as style_color,
+)
 
 # Group titles, shared with cli.py's add_argument_group calls so topic
 # rendering can find the groups without knowing their positions.
@@ -121,22 +130,10 @@ TOPIC_DETAILS = {
     },
 }
 
-# The color theme mirrors the CPython 3.14 argparse default (_colorize's
-# argparse theme: bold blue headings and usage, bold magenta prog, bold cyan
-# long options, bold green short options, bold yellow metavars/labels), so
-# cquarry's help reads like `python --help` in the same terminal. The
-# renderer lays out PLAIN text and paints the finished lines, so column
-# math never sees the (zero-width) codes and one layout serves both faces.
-_THEME = {
-    "heading": "\x1b[1;34m",
-    "prog": "\x1b[1;35m",
-    "long_option": "\x1b[1;36m",
-    "short_option": "\x1b[1;32m",
-    "label": "\x1b[1;33m",
-    "reset": "\x1b[0m",
-}
-
-_CSI = re.compile(r"\x1b\[[0-9;]*m")
+# The renderer lays out PLAIN text and paints the finished lines through
+# cquarry_cli.style -> vir_tui.core, so column math never sees zero-width
+# escape sequences, one layout serves both faces, and --theme /
+# VIR_TUI_THEME=hacker re-skins help output automatically.
 _LONG_OPT = re.compile(r"(?<![\w/-])--[\w][\w-]*")
 _SHORT_OPT = re.compile(r"(?<![\w-])-([A-Za-z])\b")
 _LABEL = re.compile(r"\b[A-Z][A-Z0-9]*\b")
@@ -144,17 +141,19 @@ _PROG = re.compile(r"(?<![\w~./])cquarry\b")
 
 
 def _can_color(stream=None) -> bool:
-    """FORCE_COLOR wins, then NO_COLOR and PYTHON_COLORS=0 suppress, then a
-    TTY check: piped output (tests, README embedding) stays plain. The
-    same contract lattice-music's help ships."""
+    """FORCE_COLOR wins, then non-empty NO_COLOR, PYTHON_COLORS=0, and an
+    active curses TUI suppress, then a TTY check: piped output (tests,
+    README embedding) stays plain."""
     if stream is None:
         stream = sys.stdout
     force = os.environ.get("FORCE_COLOR")
     if force and force != "0":
         return True
-    if "NO_COLOR" in os.environ:
+    if os.environ.get("NO_COLOR"):
         return False
     if os.environ.get("PYTHON_COLORS") == "0":
+        return False
+    if vir_tui.tui_active():
         return False
     try:
         return stream.isatty()
@@ -162,28 +161,31 @@ def _can_color(stream=None) -> bool:
         return False
 
 
-def _paint_line(line: str, style: dict[str, str]) -> str:
+def _paint_line(line: str) -> str:
     """Paint the command-shaped tokens of one finished layout line: long
     options, short options, ALL-CAPS metavars/labels, and the prog name.
     Prose stays plain."""
-    line = _LONG_OPT.sub(style["long_option"] + r"\g<0>" + style["reset"], line)
-    line = _SHORT_OPT.sub(style["short_option"] + r"\g<0>" + style["reset"], line)
-    line = _LABEL.sub(style["label"] + r"\g<0>" + style["reset"], line)
-    line = _PROG.sub(style["prog"] + r"\g<0>" + style["reset"], line)
+    line = _LONG_OPT.sub(
+        lambda m: style_color(m.group(0), C_LONG_OPT, force=True), line
+    )
+    line = _SHORT_OPT.sub(
+        lambda m: style_color(m.group(0), C_SHORT_OPT, force=True), line
+    )
+    line = _LABEL.sub(lambda m: style_color(m.group(0), C_LABEL, force=True), line)
+    line = _PROG.sub(lambda m: style_color(m.group(0), C_PROG, force=True), line)
     return line
 
 
 def paint(text: str, enabled: bool | None = None) -> str:
     """Colorize a finished help page (layout already done on plain text).
-    Disabled (piped, NO_COLOR, PYTHON_COLORS=0) returns the text unchanged;
-    FORCE_COLOR forces. Stripped of codes, the painted render is identical
-    to the plain one."""
+    Disabled (piped, NO_COLOR, PYTHON_COLORS=0, active TUI) returns the
+    text unchanged; FORCE_COLOR forces. Stripped of codes, the painted
+    render is identical to the plain one."""
     if enabled is None:
         enabled = _can_color()
     if not enabled:
         return text
-    style = _THEME
-    return "\n".join(_paint_line(line, style) for line in text.splitlines())
+    return "\n".join(_paint_line(line) for line in text.splitlines())
 
 
 # The run verbs, staged the way the acquisition pathway thinks about them:

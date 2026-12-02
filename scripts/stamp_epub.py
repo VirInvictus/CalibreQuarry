@@ -80,11 +80,23 @@ except ImportError:  # a lone deployed copy: no siblings beside it
         pass
 
 
-RESET = "\033[0m"
-YELLOW = "\033[1;33m"
-RED = "\033[1;31m"
-GREEN = "\033[1;32m"
-DIM = "\033[2m"
+try:
+    from vir_tui import core as ui
+except ImportError:  # standalone fallback without vir-tui
+
+    class _FallbackUI:
+        BOLD = YELLOW = RED = GREEN = CYAN = GREEN_DIM = ""
+
+        @staticmethod
+        def color(text: str, _code: str = "") -> str:
+            return text
+
+    ui = _FallbackUI()
+
+YELLOW = ui.BOLD + ui.YELLOW
+RED = ui.BOLD + ui.RED
+GREEN = ui.BOLD + ui.GREEN
+DIM = getattr(ui, "GREEN_DIM", ui.CYAN)
 
 
 def _derive_from_filename(path: Path) -> tuple[str, str]:
@@ -374,7 +386,11 @@ def main() -> int:
         guess_title, guess_author = _derive_from_filename(f)
         print(f"{f.name}")
         print(
-            f"  {DIM}filename import would be: Title {guess_title!r}, Author {guess_author!r}{RESET}"
+            "  "
+            + ui.color(
+                f"filename import would be: Title {guess_title!r}, Author {guess_author!r}",
+                DIM,
+            )
         )
         for label, value in stamp.items():
             print(f"  {label:10}: {'(unchanged)' if not value else value!r}")
@@ -388,7 +404,7 @@ def main() -> int:
         reports.append(report)
 
         if not args.apply:
-            print(f"  {DIM}dry run — nothing written{RESET}")
+            print("  " + ui.color("dry run — nothing written", DIM))
             continue
 
         backup = backup_dir / f.name
@@ -400,7 +416,11 @@ def main() -> int:
         proc = _run_ebook_meta(write_args)
         if proc.returncode != 0:
             print(
-                f"  {RED}STAMP_FAILED (ebook-meta exited {proc.returncode}): {proc.stderr.strip()}{RESET}"
+                "  "
+                + ui.color(
+                    f"STAMP_FAILED (ebook-meta exited {proc.returncode}): {proc.stderr.strip()}",
+                    RED,
+                )
             )
             report["status"] = "stamp_failed"
             report["error"] = proc.stderr.strip()
@@ -419,21 +439,25 @@ def main() -> int:
         )
         if failed_fields:
             print(
-                f"  {RED}STAMP_FAILED: read-back disagrees on: {', '.join(failed_fields)}{RESET}"
+                "  "
+                + ui.color(
+                    f"STAMP_FAILED: read-back disagrees on: {', '.join(failed_fields)}",
+                    RED,
+                )
             )
             report["status"] = "stamp_failed"
             report["failed_fields"] = failed_fields
             failed_any = True
             break
         report["status"] = "stamped_verified"
-        print(f"  {GREEN}stamped and verified{RESET} (backup: {backup})")
+        print(f"  {ui.color('stamped and verified', GREEN)} (backup: {backup})")
 
     if failed_any:
         rest = files[index + 1 :]
         if rest:
-            print(f"\n{RED}Stopped: {len(rest)} file(s) left UNSTAMPED:{RESET}")
+            print("\n" + ui.color(f"Stopped: {len(rest)} file(s) left UNSTAMPED:", RED))
             for f in rest:
-                print(f"  {RED}left unstamped: {f}{RESET}")
+                print("  " + ui.color(f"left unstamped: {f}", RED))
                 reports.append(
                     {
                         "file": str(f),
@@ -443,11 +467,17 @@ def main() -> int:
                     }
                 )
         print(
-            f"\n{RED}One or more stamps FAILED verification; do not re-fight — "
-            "note the file and let phase 3 fix the field in SQL.{RESET}"
+            "\n"
+            + ui.color(
+                "One or more stamps FAILED verification; do not re-fight — "
+                "note the file and let phase 3 fix the field in SQL.",
+                RED,
+            )
         )
     elif not args.apply:
-        print(f"\n{YELLOW}Dry run: pass --apply --backup-dir DIR to write.{RESET}")
+        print(
+            "\n" + ui.color("Dry run: pass --apply --backup-dir DIR to write.", YELLOW)
+        )
 
     if args.json:
         payload = {

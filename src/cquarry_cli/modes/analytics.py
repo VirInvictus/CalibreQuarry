@@ -11,13 +11,12 @@ from cquarry.analytics import (
 )
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
-    C_DIM,
-    C_HEADER,
-    color,
     normalize_author_display,
     tag_rollup,
     tags_to_tree,
 )
+
+from cquarry_cli.style import C_DIM, C_HEADER, color
 
 
 def show_author_stats(db: CalibreDB, *, quiet: bool = False) -> None:

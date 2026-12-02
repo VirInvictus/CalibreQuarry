@@ -1,5 +1,6 @@
 from cquarry.db import CalibreDB
-from cquarry.helpers import C_TITLE, color
+
+from cquarry_cli.style import C_TITLE, color
 
 
 def show_tag_dump(db: CalibreDB, *, quiet: bool = False) -> None:

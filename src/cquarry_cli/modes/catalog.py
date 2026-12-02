@@ -5,16 +5,14 @@ from datetime import datetime
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
-    C_HEADER,
-    C_TITLE,
     author_sort_key,
     calibre_rating_to_stars,
-    color,
     format_stars,
     normalize_author_display,
 )
 
 from cquarry_cli.output import ensure_output_dir, open_output
+from cquarry_cli.style import C_HEADER, C_TITLE, color
 
 
 def write_catalog(

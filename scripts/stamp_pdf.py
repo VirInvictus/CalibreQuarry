@@ -84,11 +84,23 @@ except ImportError:  # a lone deployed copy: no siblings beside it
         pass
 
 
-RESET = "\033[0m"
-YELLOW = "\033[1;33m"
-RED = "\033[1;31m"
-GREEN = "\033[1;32m"
-DIM = "\033[2m"
+try:
+    from vir_tui import core as ui
+except ImportError:  # standalone fallback without vir-tui
+
+    class _FallbackUI:
+        BOLD = YELLOW = RED = GREEN = CYAN = GREEN_DIM = ""
+
+        @staticmethod
+        def color(text: str, _code: str = "") -> str:
+            return text
+
+    ui = _FallbackUI()
+
+YELLOW = ui.BOLD + ui.YELLOW
+RED = ui.BOLD + ui.RED
+GREEN = ui.BOLD + ui.GREEN
+DIM = getattr(ui, "GREEN_DIM", ui.CYAN)
 
 
 def _derive_from_filename(path: Path) -> tuple[str, str]:
@@ -571,13 +583,17 @@ def main() -> int:
         }
         print(f"{f.name}")
         print(
-            f"  {DIM}filename import would be: Title {guess_title!r}, Author {guess_author!r}{RESET}"
+            "  "
+            + ui.color(
+                f"filename import would be: Title {guess_title!r}, Author {guess_author!r}",
+                DIM,
+            )
         )
         for label, value in stamp.items():
             print(f"  {label:10}: {'(unchanged)' if not value else value!r}")
 
         if not args.apply:
-            print(f"  {DIM}dry run — nothing written{RESET}")
+            print("  " + ui.color("dry run — nothing written", DIM))
             continue
 
         backup = backup_dir / f.name
@@ -605,14 +621,20 @@ def main() -> int:
                 _crash_detail(proc) or _xref_detail(proc) or _predictor_detail(proc)
             )
             print(
-                f"  {DIM}exiftool failed on the file ({detail}); "
-                f"attempting one qpdf rebuild{RESET}"
+                "  "
+                + ui.color(
+                    f"exiftool failed on the file ({detail}); attempting one qpdf rebuild",
+                    DIM,
+                )
             )
             pages = _rebuild_in_place(f, backup)
             if pages is not None:
                 print(
-                    f"  {DIM}rebuild verified ({pages} pages preserved); "
-                    f"retrying the stamp once{RESET}"
+                    "  "
+                    + ui.color(
+                        f"rebuild verified ({pages} pages preserved); retrying the stamp once",
+                        DIM,
+                    )
                 )
                 # The rebuild rewrote the packet: re-read the raw property
                 # instead of trusting the pre-write detection.
@@ -620,12 +642,19 @@ def main() -> int:
                 proc = _run_exiftool(exif_args)
             else:
                 print(
-                    f"  {DIM}rebuild refused or page count changed (backup "
-                    f"restored); keeping the failure{RESET}"
+                    "  "
+                    + ui.color(
+                        "rebuild refused or page count changed (backup restored); keeping the failure",
+                        DIM,
+                    )
                 )
         if proc.returncode != 0:
             print(
-                f"  {RED}STAMP_FAILED (exiftool exited {proc.returncode}): {proc.stderr.strip()}{RESET}"
+                "  "
+                + ui.color(
+                    f"STAMP_FAILED (exiftool exited {proc.returncode}): {proc.stderr.strip()}",
+                    RED,
+                )
             )
             failed_any = True
             continue
@@ -636,11 +665,18 @@ def main() -> int:
             proc = _run_ebook_meta(erase_args)
             if proc.returncode != 0:
                 print(
-                    f"  {RED}STAMP_FAILED (calibre author_sort rewrite exited {proc.returncode}): {proc.stderr.strip()}{RESET}"
+                    "  "
+                    + ui.color(
+                        f"STAMP_FAILED (calibre author_sort rewrite exited {proc.returncode}): {proc.stderr.strip()}",
+                        RED,
+                    )
                 )
                 failed_any = True
                 continue
-            print(f"  {DIM}cleared a stale calibre author_sort (XMP rewrite){RESET}")
+            print(
+                "  "
+                + ui.color("cleared a stale calibre author_sort (XMP rewrite)", DIM)
+            )
 
         readback = _read_ebook_meta(f)
         failed_fields = _verify(
@@ -658,25 +694,39 @@ def main() -> int:
             )
             if confirmed:
                 print(
-                    f"  {RED}STAMP_FAILED: read-back and exiftool both disagree on: {', '.join(confirmed)}{RESET}"
+                    "  "
+                    + ui.color(
+                        f"STAMP_FAILED: read-back and exiftool both disagree on: {', '.join(confirmed)}",
+                        RED,
+                    )
                 )
                 failed_any = True
             else:
                 print(
-                    f"  {DIM}ebook-meta read back blind on: {', '.join(failed_fields)} "
-                    f"(exiftool holds the stamped values){RESET}"
+                    "  "
+                    + ui.color(
+                        f"ebook-meta read back blind on: {', '.join(failed_fields)} "
+                        "(exiftool holds the stamped values)",
+                        DIM,
+                    )
                 )
-                print(f"  {GREEN}stamped and verified{RESET} (backup: {backup})")
+                print(f"  {ui.color('stamped and verified', GREEN)} (backup: {backup})")
         else:
-            print(f"  {GREEN}stamped and verified{RESET} (backup: {backup})")
+            print(f"  {ui.color('stamped and verified', GREEN)} (backup: {backup})")
 
     if failed_any:
         print(
-            f"\n{RED}One or more stamps FAILED verification; do not re-fight a stubborn XMP store — phase 3 fixes the field in SQL.{RESET}"
+            "\n"
+            + ui.color(
+                "One or more stamps FAILED verification; do not re-fight a stubborn XMP store — phase 3 fixes the field in SQL.",
+                RED,
+            )
         )
         return 1
     if not args.apply:
-        print(f"\n{YELLOW}Dry run: pass --apply --backup-dir DIR to write.{RESET}")
+        print(
+            "\n" + ui.color("Dry run: pass --apply --backup-dir DIR to write.", YELLOW)
+        )
     return 0
 
 

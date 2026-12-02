@@ -166,13 +166,15 @@ class TestColor(unittest.TestCase):
             self.assertNotIn("\x1b", text)
 
     def test_force_color_paints_the_cpython_theme(self):
+        from vir_tui import core as ui
+
         plain = self._plain(["--help", "read"])
         with mock.patch.dict(os.environ, {"FORCE_COLOR": "1"}):
             painted = helpcli.paint(plain)
-        self.assertIn("\x1b[1;36m--genre-depth\x1b[0m", painted)
-        self.assertIn("\x1b[1;33mRECENT\x1b[0m", painted)
+        self.assertIn(f"{ui.BOLD}{ui.CYAN}--genre-depth{ui.RESET}", painted)
+        self.assertIn(f"{ui.BOLD}{ui.YELLOW}RECENT{ui.RESET}", painted)
         # underscored metavars do not match the ALL-CAPS label shape
-        self.assertNotIn("\x1b[1;33mBOOK_ID\x1b[0m", painted)
+        self.assertNotIn(f"{ui.BOLD}{ui.YELLOW}BOOK_ID{ui.RESET}", painted)
         # force wins even though the test stream is not a tty
         self.assertNotEqual(painted, plain)
 
@@ -211,13 +213,14 @@ class TestColor(unittest.TestCase):
                 self.assertEqual(self._CSI.sub("", painted), plain)
 
     def test_overview_paints_modes_and_prog(self):
+        from vir_tui import core as ui
         from cquarry_cli.cli import build_parser
 
         plain = helpcli.overview(build_parser())
         with mock.patch.dict(os.environ, {"FORCE_COLOR": "1"}):
             painted = helpcli.paint(plain)
-        self.assertIn("\x1b[1;35mcquarry\x1b[0m", painted)
-        self.assertIn("\x1b[1;36m--catalog\x1b[0m", painted)
+        self.assertIn(f"{ui.BOLD}{ui.GREEN}cquarry{ui.RESET}", painted)
+        self.assertIn(f"{ui.BOLD}{ui.CYAN}--catalog{ui.RESET}", painted)
         self.assertEqual(self._CSI.sub("", painted), plain)
 
     def test_main_print_path_colors_when_forced(self):
@@ -225,6 +228,7 @@ class TestColor(unittest.TestCase):
         import io
         import os
 
+        from vir_tui import core as ui
         from cquarry_cli.cli import main
 
         out = io.StringIO()
@@ -235,7 +239,7 @@ class TestColor(unittest.TestCase):
         ):
             code = main(["--help", "write"])
         self.assertEqual(code, 0)
-        self.assertIn("\x1b[1;36m--set-title\x1b[0m", out.getvalue())
+        self.assertIn(f"{ui.BOLD}{ui.CYAN}--set-title{ui.RESET}", out.getvalue())
 
     def test_main_print_path_plain_without_env(self):
         import contextlib

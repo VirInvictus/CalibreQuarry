@@ -8,7 +8,8 @@ whole. ``show_columns`` lists the custom-column schema.
 """
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import C_DIM, C_HEADER, color
+
+from cquarry_cli.style import C_DIM, C_HEADER, color
 
 _LIST_PREVIEW = 6
 

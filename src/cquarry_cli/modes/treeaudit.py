@@ -53,7 +53,8 @@ import os
 import re
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import C_WARN, color
+
+from cquarry_cli.style import C_WARN, color, progress_bar
 
 # Upstream's known book-format extensions (calibre/ebooks
 # BOOK_EXTENSIONS, mirrored here): a file with one of these extensions
@@ -180,7 +181,7 @@ def _norm_author_dir(path: str | None) -> str:
     return (path or "").replace(os.sep, "/").partition("/")[0]
 
 
-def tree_audit(db: CalibreDB) -> list[dict[str, str]]:
+def tree_audit(db: CalibreDB, *, quiet: bool = False) -> list[dict[str, str]]:
     """Walk the library tree read-only; return --audit rows for it."""
     libdir = os.path.dirname(os.path.abspath(db.db_path))
     origin = getattr(db, "origin", db)
@@ -188,6 +189,18 @@ def tree_audit(db: CalibreDB) -> list[dict[str, str]]:
     # Orphan-author detection is library shape: it needs every book's
     # author component, not the restricted subset's.
     author_dirs = {_norm_author_dir(b["path"]) for b in origin.get_all_books()}
+
+    # One bulk format_path_index() read replaces the per-book db.get_formats()
+    # N+1 loop on large libraries (#100), falling back only on mocks lacking it.
+    bulk_formats: dict[int, list[str]] | None = None
+    path_index_fn = getattr(origin, "format_path_index", None)
+    if callable(path_index_fn):
+        bulk_formats = {}
+        for full_path, bid in path_index_fn().items():
+            fname = os.path.basename(full_path)
+            stem, dot, _ext = fname.rpartition(".")
+            if dot and stem:
+                bulk_formats.setdefault(bid, []).append(fname)
 
     rows: list[dict[str, str]] = []
 
@@ -200,60 +213,66 @@ def tree_audit(db: CalibreDB) -> list[dict[str, str]]:
             "issues": issues,
         }
 
-    for b in db.get_all_books():
-        rel = (b["path"] or "").replace(os.sep, "/")
-        if not rel:
-            continue
-        book_path = os.path.join(libdir, *rel.split("/"))
-        formats = db.get_formats(b["id"]) or {}
-        try:
-            entries = list(os.scandir(book_path))
-        except FileNotFoundError:
-            rows.append(_row(b["id"], rel, "missing_book_dir"))
-            continue
-        except OSError as e:
-            rows.append(_row(b["id"], rel, f"failed_folder: {e.strerror or e}"))
-            continue
-
-        on_disk = {e.name: e for e in entries}
-        on_disk_lower = {e.name.lower(): e for e in entries}
-        claimed_lower = set()
-        for fmt, meta in formats.items():
-            name = meta.get("name")
-            if name:
-                claimed_lower.add(f"{name}.{fmt.lower()}".lower())
-
-        has_cover = bool(b["has_cover"])
-        for fname, entry in on_disk.items():
-            if entry.is_dir():
-                if fname != _DATA_DIR_NAME:
-                    rows.append(_row(b["id"], f"{rel}/{fname}", "extra_book_file"))
+    books = db.get_all_books()
+    with progress_bar(len(books), "Auditing tree", quiet=quiet) as bar:
+        for b in books:
+            bar.update(1)
+            rel = (b["path"] or "").replace(os.sep, "/")
+            if not rel:
                 continue
-            stem, dot, ext = fname.rpartition(".")
-            ext_l = ext.lower() if dot else ""
-            if fname.lower() in claimed_lower:
-                continue
-            if stem.lower() in _COVER_STEMS and ext_l in _COVER_EXTS:
-                if not has_cover:
-                    rows.append(_row(b["id"], f"{rel}/{fname}", "extra_cover_file"))
-                continue
-            if fname == _METADATA_BASENAME or ext_l == "opf":
-                continue
-            if ext_l in BOOK_EXTENSIONS:
-                rows.append(_row(b["id"], f"{rel}/{fname}", "extra_format_file"))
+            book_path = os.path.join(libdir, *rel.split("/"))
+            if bulk_formats is not None:
+                claimed_files = bulk_formats.get(b["id"], [])
             else:
-                rows.append(_row(b["id"], f"{rel}/{fname}", "extra_book_file"))
+                formats = db.get_formats(b["id"]) or {}
+                claimed_files = [
+                    f"{meta['name']}.{fmt.lower()}"
+                    for fmt, meta in formats.items()
+                    if meta.get("name")
+                ]
+            try:
+                entries = list(os.scandir(book_path))
+            except FileNotFoundError:
+                rows.append(_row(b["id"], rel, "missing_book_dir"))
+                continue
+            except OSError as e:
+                rows.append(_row(b["id"], rel, f"failed_folder: {e.strerror or e}"))
+                continue
 
-        for fmt, meta in formats.items():
-            name = meta.get("name")
-            if name and f"{name}.{fmt.lower()}".lower() not in on_disk_lower:
-                rows.append(
-                    _row(
-                        b["id"],
-                        f"{rel}/{name}.{fmt.lower()}",
-                        "missing_format_file",
+            on_disk = {e.name: e for e in entries}
+            on_disk_lower = {e.name.lower(): e for e in entries}
+            claimed_lower = {fn.lower() for fn in claimed_files}
+
+            has_cover = bool(b["has_cover"])
+            for fname, entry in on_disk.items():
+                if entry.is_dir():
+                    if fname != _DATA_DIR_NAME:
+                        rows.append(_row(b["id"], f"{rel}/{fname}", "extra_book_file"))
+                    continue
+                stem, dot, ext = fname.rpartition(".")
+                ext_l = ext.lower() if dot else ""
+                if fname.lower() in claimed_lower:
+                    continue
+                if stem.lower() in _COVER_STEMS and ext_l in _COVER_EXTS:
+                    if not has_cover:
+                        rows.append(_row(b["id"], f"{rel}/{fname}", "extra_cover_file"))
+                    continue
+                if fname == _METADATA_BASENAME or ext_l == "opf":
+                    continue
+                if ext_l in BOOK_EXTENSIONS:
+                    rows.append(_row(b["id"], f"{rel}/{fname}", "extra_format_file"))
+                else:
+                    rows.append(_row(b["id"], f"{rel}/{fname}", "extra_book_file"))
+
+            for fn in claimed_files:
+                if fn.lower() not in on_disk_lower:
+                    rows.append(
+                        _row(
+                            b["id"],
+                            f"{rel}/{fn}",
+                            "missing_format_file",
+                        )
                     )
-                )
 
     try:
         top = list(os.scandir(libdir))

@@ -16,10 +16,29 @@ import os
 import time
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import C_TITLE, color
+
+from cquarry_cli.style import C_TITLE, color
 
 _TRASH_DIRNAME = ".caltrash"
 _CATEGORIES = (("b", "book"), ("f", "format"))
+
+
+def _scandir_files(path: str) -> list[str]:
+    """Collect file basenames under ``path`` using ``os.scandir``."""
+    files: list[str] = []
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    else:
+                        files.append(entry.name)
+        except OSError:
+            continue
+    return files
 
 
 def collect_trash_entries(library_dir: str) -> list[dict]:
@@ -31,23 +50,22 @@ def collect_trash_entries(library_dir: str) -> list[dict]:
     out: list[dict] = []
     for dirname, label in _CATEGORIES:
         base = os.path.join(root, dirname)
-        if not os.path.isdir(base):
+        try:
+            entries = sorted(os.scandir(base), key=lambda e: e.name)
+        except OSError:
             continue
-        for name in sorted(os.listdir(base)):
-            path = os.path.join(base, name)
-            if not os.path.isdir(path):
+        for entry in entries:
+            if not entry.is_dir():
                 continue
-            files: list[str] = []
-            for sub_root, _dirs, names in os.walk(path):
-                files.extend(names)
+            files = _scandir_files(entry.path)
             try:
-                mtime = os.stat(path).st_mtime
+                mtime = entry.stat().st_mtime
             except OSError:
                 mtime = 0.0
             out.append(
                 {
                     "category": label,
-                    "book_id": int(name) if name.isdigit() else name,
+                    "book_id": int(entry.name) if entry.name.isdigit() else entry.name,
                     "age_days": max(0.0, (now - mtime) / 86400),
                     "files": sorted(files),
                 }

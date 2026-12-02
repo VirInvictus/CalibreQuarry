@@ -30,8 +30,22 @@ except ImportError:  # a lone deployed copy: no siblings beside it
         pass
 
 
-RESET = "\033[0m"
-YELLOW = "\033[1;33m"
+try:
+    from vir_tui import core as ui
+except ImportError:  # standalone fallback without vir-tui
+
+    class _FallbackUI:
+        BOLD = YELLOW = ""
+
+        @staticmethod
+        def color(text: str, _code: str = "") -> str:
+            return text
+
+    ui = _FallbackUI()
+
+
+def _paint(text: str, code: str) -> str:
+    return ui.color(text, code)
 
 
 def resolve_db(path: str | None) -> Path | None:
@@ -84,7 +98,12 @@ def main() -> int:
             print(row["book"])
         return rc
 
-    print(f"{YELLOW}Manual conversion overrides ({len(profiles)} books){RESET}\n")
+    print(
+        _paint(
+            f"Manual conversion overrides ({len(profiles)} books)", ui.BOLD + ui.YELLOW
+        )
+        + "\n"
+    )
     for row in profiles:
         title = titles.get(row["book"], "?")
         print(

@@ -68,7 +68,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import json
-import os
 import shutil
 import sqlite3
 import sys
@@ -87,14 +86,11 @@ except ImportError:  # a lone deployed copy: no siblings beside it
 
 from vir_tui import core as ui
 
-# ANSI colours; suppress when stdout isn't a TTY or NO_COLOR is set
-# (matches the cquarry package).
-USE_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-RED = "\033[31m" if USE_COLOR else ""
-YELLOW = "\033[33m" if USE_COLOR else ""
-GREEN = "\033[32m" if USE_COLOR else ""
-BOLD = "\033[1m" if USE_COLOR else ""
-RESET = "\033[0m" if USE_COLOR else ""
+# ANSI color codes delegated to vir_tui.core (honors NO_COLOR, TTY, themes).
+RED = ui.RED
+YELLOW = ui.YELLOW
+GREEN = ui.GREEN
+BOLD = ui.BOLD
 
 SENTINEL_PUBDATE_PREFIX = "0101-01-01"
 
@@ -536,7 +532,7 @@ def print_group(findings: list[tuple[str, str]], colour: str, quiet: bool) -> No
         by_code.setdefault(code, []).append(msg)
     for code in sorted(by_code):
         msgs = by_code[code]
-        print(f"  {colour}{code}{RESET} ({len(msgs)})")
+        print(f"  {ui.color(code, colour)} ({len(msgs)})")
         shown = msgs if not quiet else msgs[:5]
         for m in shown:
             print(f"    {m}")
@@ -642,23 +638,25 @@ def main() -> int:
 
     n_err, n_warn = len(report.errors), len(report.warnings)
     if not args.quiet:
-        print(f"{BOLD}Validating{RESET} {db_path}")
+        print(f"{ui.color('Validating', BOLD)} {db_path}")
         print(f"Taxonomy: {spec_path if spec_path else 'none (integrity checks only)'}")
     if n_err:
-        print(f"\n{BOLD}ERRORS{RESET} ({n_err})")
+        print(f"\n{ui.color('ERRORS', BOLD)} ({n_err})")
         print_group(report.errors, RED, args.quiet)
     if n_warn:
-        print(f"\n{BOLD}WARNINGS{RESET} ({n_warn})")
+        print(f"\n{ui.color('WARNINGS', BOLD)} ({n_warn})")
         print_group(report.warnings, YELLOW, args.quiet)
 
     if n_err:
-        print(f"\n{RED}FAIL{RESET}: {n_err} error(s), {n_warn} warning(s).")
+        print(f"\n{ui.color('FAIL', RED)}: {n_err} error(s), {n_warn} warning(s).")
         return 1
     if n_warn:
-        print(f"\n{YELLOW}PASS WITH WARNINGS{RESET}: 0 errors, {n_warn} warning(s).")
+        print(
+            f"\n{ui.color('PASS WITH WARNINGS', YELLOW)}: 0 errors, {n_warn} warning(s)."
+        )
         return 0
     if not args.quiet:
-        print(f"\n{GREEN}PASS{RESET}: 0 errors, 0 warnings.")
+        print(f"\n{ui.color('PASS', GREEN)}: 0 errors, 0 warnings.")
     return 0
 
 
