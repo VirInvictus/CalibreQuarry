@@ -210,6 +210,30 @@ class TestDuplicatesContent(unittest.TestCase):
         self.assertIn("1,3", out)
         self.assertNotIn("4,", out)
 
+    def test_ids_and_search_are_mutually_exclusive(self):
+        # #94: --search silently overwrote the --ids filter; combining
+        # them is a usage refusal, matching the docstring.
+        code, _ = self.run_tool("--ids", "1", "--search", "title:T1")
+        self.assertEqual(code, 2)
+
+    def test_collect_books_bulk_loads_formats(self):
+        # #94: the per-book get_formats walk (one query per book) is
+        # one bulk data-table read now; a 10k-book library must not
+        # issue 10k queries.
+        from cquarry.db import CalibreDB
+
+        calls = []
+        original = CalibreDB.get_formats
+
+        def counting(db_self, bid):
+            calls.append(bid)
+            return original(db_self, bid)
+
+        with mock.patch("cquarry.db.CalibreDB.get_formats", counting):
+            books = dup_content.collect_books(self.db_path)
+        self.assertEqual(calls, [])
+        self.assertTrue(books)  # the fixture corpus still resolves
+
     def test_tool_is_read_only(self):
         before = os.stat(self.db_path).st_mtime_ns
         self.run_tool()

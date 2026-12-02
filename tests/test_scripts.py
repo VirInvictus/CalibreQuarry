@@ -7215,5 +7215,74 @@ class TestDriveStamps(unittest.TestCase):
         self.assertIn("unreadable", err.getvalue())
 
 
+class TestStampPdfQpdfContract(unittest.TestCase):
+    """#90: qpdf exits 3 on every damaged-xref success, and
+    --replace-input leaves a .~qpdf-orig beside the file."""
+
+    def test_page_count_accepts_exit_3(self):
+        sp = _load("stamp_pdf")
+        with mock.patch.object(
+            sp,
+            "_run_qpdf",
+            return_value=mock.Mock(returncode=3, stdout="214\n", stderr="warnings"),
+        ):
+            self.assertEqual(sp._pdf_page_count(pathlib.Path("/x/y.pdf")), 214)
+
+    def test_rebuild_accepts_exit_3_and_sweeps_the_litter(self):
+        sp = _load("stamp_pdf")
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_stamp_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        pdf = tmp / "book.pdf"
+        pdf.write_bytes(b"%PDF-1.4 old")
+        orig = tmp / "book.pdf.~qpdf-orig"
+        orig.write_bytes(b"the original bytes")
+
+        def fake_qpdf(cmd):
+            pdf.write_bytes(b"%PDF-1.4 rebuilt")
+            return mock.Mock(returncode=3, stdout="", stderr="damaged xref")
+
+        with (
+            mock.patch.object(sp, "_run_qpdf", side_effect=fake_qpdf),
+            mock.patch.object(sp, "_pdf_page_count", return_value=4),
+        ):
+            self.assertEqual(sp._rebuild_in_place(pdf, tmp / "backup.pdf"), 4)
+        self.assertFalse(orig.exists())
+
+
+class TestScreenDuplicateEmbeddedAuthors(unittest.TestCase):
+    """#89: ebook-meta wraps the whole multi-author list's sort forms in
+    ONE trailing bracket, so splitting on & first strands the brackets
+    across elements and normalize_author can never strip them."""
+
+    def test_bracket_cut_before_ampersand_split(self):
+        screen = _load("screen_duplicate")
+        with mock.patch.object(
+            screen,
+            "_ebook_meta",
+            return_value={
+                "title": "Multi",
+                "author(s)": "Jane Doe & John Smith [Doe, Jane & Smith, John]",
+            },
+        ):
+            fields = screen._embedded_fields(pathlib.Path("x.epub"))
+        self.assertEqual(fields["authors"], ["Jane Doe", "John Smith"])
+
+    def test_explicit_db_missing_refused_not_fallback(self):
+        # The explicit --db door refuses; the silent default-library
+        # fallback is only for a MISSING flag.
+        screen = _load("screen_duplicate")
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_screen_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        book = tmp / "some book.epub"
+        book.write_bytes(b"EPUBDATA")
+        argv = ["screen_duplicate.py", str(book), "--db", str(tmp / "nope")]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", argv):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = screen.main()
+        self.assertEqual(rc, 2)
+        self.assertIn("no metadata.db found", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

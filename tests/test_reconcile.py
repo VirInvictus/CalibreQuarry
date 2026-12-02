@@ -20,6 +20,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from _fixtures import SCHEMA as _FIXTURE_SCHEMA
+
 _spec = importlib.util.spec_from_file_location(
     "reconcile_file_metadata",
     Path(__file__).resolve().parent.parent / "scripts" / "reconcile_file_metadata.py",
@@ -2600,6 +2602,71 @@ class TestEpub3EpubCheckLive(unittest.TestCase):
                 errors="replace",
             )
             self.assertEqual(post.returncode, 0, post.stdout + post.stderr)
+
+
+class TestPipedAuthorUnpipe(unittest.TestCase):
+    """#88: a piped-stored author row reads as its display comma form
+    everywhere the scripts write or diff it; the literal pipe never
+    reaches exiftool, the DJVU embed, or the drift diff."""
+
+    def _db_with_piped_author(self, tmp):
+        con = sqlite3.connect(tmp / "metadata.db")
+        con.row_factory = sqlite3.Row
+        con.executescript(_FIXTURE_SCHEMA)
+        con.execute(
+            "INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,"
+            "has_cover,last_modified,series_index,path,uuid) VALUES "
+            "(1,'A Book','A Book','King, Jr. & Other, Ann','2024-01-01',"
+            "'2024-01-01',0,'2024-01-02 00:00:00',1.0,'p1','u1')"
+        )
+        con.execute(
+            "INSERT INTO authors (id,name,sort) VALUES (1,'Martin Luther King| Jr.','King, Jr.')"
+        )
+        con.execute(
+            "INSERT INTO authors (id,name,sort) VALUES (2,'Other, Ann','Other, Ann')"
+        )
+        con.execute("INSERT INTO books_authors_link (id,book,author) VALUES (1,1,1)")
+        con.execute("INSERT INTO books_authors_link (id,book,author) VALUES (2,1,2)")
+        con.commit()
+        return con
+
+    def _load(self, name):
+        spec = importlib.util.spec_from_file_location(
+            name,
+            pathlib.Path(__file__).resolve().parent.parent / "scripts" / f"{name}.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_db_record_unpipes_authors(self):
+        rfm = self._load("reconcile_file_metadata")
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_rec_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        con = self._db_with_piped_author(tmp)
+        try:
+            rec = rfm.db_record(con, 1, tmp)
+        finally:
+            con.close()
+        self.assertEqual(rec["authors"], ["Martin Luther King, Jr.", "Other, Ann"])
+
+    def test_validate_sanity_accepts_the_unpiped_shape(self):
+        val = self._load("validate_metadata")
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_val_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        con = self._db_with_piped_author(tmp)
+        try:
+            # The legit inverted sort for the UNPIPED names warns about
+            # nothing; the raw pipe used to flag as a shape that matched
+            # nothing (and the parts order follows the link ids).
+            report = val.Reporter()
+            val.check_author_sort_sanity(con.cursor(), report)
+        finally:
+            con.close()
+        self.assertEqual(
+            [w for w in report.warnings if "King" in w[1]],
+            [],
+        )
 
 
 if __name__ == "__main__":

@@ -355,6 +355,7 @@ def check_author_sort_sanity(cur, report: Reporter) -> None:
         FROM books b
         JOIN books_authors_link bal ON bal.book = b.id
         JOIN authors a ON a.id = bal.author
+        ORDER BY b.id, bal.rowid
     """)
     books: dict[int, dict] = {}
     for r in cur.fetchall():
@@ -368,7 +369,16 @@ def check_author_sort_sanity(cur, report: Reporter) -> None:
                 "parts": [],
             },
         )
-        name = (r["name"] or "").strip()
+        # The piped-stored row reads as its display comma form (#88),
+        # and the join is ORDER BY bal.rowid (the id primary key's
+        # alias on Calibre's own schema) so a multi-author book's
+        # parts assemble in Calibre's own link order.
+        try:
+            from cquarry.helpers import unpipe_author
+
+            name = unpipe_author((r["name"] or "")).strip()
+        except ImportError:
+            name = (r["name"] or "").replace("|", ",").strip()
         entry["names"].append(name)
         entry["acceptable"].add(name)
         if r["asort"]:

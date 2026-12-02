@@ -67,6 +67,29 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **The 3.98.6 companion-script seams (#88, #89, #90, #94, #105,
+  #110).** reconcile's db_record and validate's author-sort sweep
+  unpipe `authors.name` (`_unpipe_author`: cquarry's unpipe_author,
+  the comma swap standalone) and the sweep orders `bal.rowid` (the id
+  primary key's alias on Calibre's own schema; the MINIMAL test
+  fixtures have no id column, so `bal.id` breaks them). screen's
+  `_embedded_fields` cuts the author line at `" ["` BEFORE the `&`
+  split, and an explicit `--db` resolving to nothing refuses exit 2
+  (the `find_db()` fallback fires only on a MISSING flag).
+  stamp_pdf accepts qpdf `(0, 3)` on both `--show-npages` and
+  `--replace-input` and unlinks `.~qpdf-orig` in a finally.
+  audit_duplicates_content: the scan holds only `fingerprints[bid]`
+  + `sketches[bid]` (the shingle dicts are dropped immediately);
+  candidate books re-extract their texts for the exact verification;
+  `collect_books` reads the data table in ONE `db.conn` query; and
+  `--ids` + `--search` is a usage refusal. audit_isbns: `_copyright_years`
+  skips a year whose preceding text ends in "act" (the UK statutory
+  line), and `epub_text` builds `_opf_declared_docs(zf)` (OPF
+  `application/xhtml+xml`/`text/html` hrefs, OPF-dir-relative, joined
+  by normpath) and passes it into `_is_epub_content_doc(name,
+  declared)` -- extensionless spine docs are content; undeclared
+  extensionless members stay out. dup_content's own `epub_text` was
+  already spine-driven and needed none of this.
 - **The 3.98.5 run-path recoveries (#91, #98, #108).** phase 2: the
   import batch is bracketed by `.import-journal.json` beside the
   manifest -- written before the batch (manifest path + pending files),

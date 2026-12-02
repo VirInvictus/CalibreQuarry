@@ -850,5 +850,95 @@ class TestMachineOutput(unittest.TestCase):
             self.assertIn("setup error", err)
 
 
+class TestCopyrightYearLegislation(unittest.TestCase):
+    """#105: the UK statutory boilerplate line names the ACT's year,
+    not a copyright claim; it must not read as (c) 1988."""
+
+    def test_the_act_year_is_not_a_claim(self):
+        text = (
+            "Copyright \u00a9 Bill Bryson 2013\n"
+            "Bill Bryson has asserted his right under the Copyright, "
+            "Designs and Patents Act 1988 to be identified as the author"
+        )
+        self.assertEqual(isbns._copyright_years(text), [2013])
+
+    def test_the_markerless_act_line_alone_yields_nothing(self):
+        text = (
+            "Bill Bryson has asserted his right under the Copyright, "
+            "Designs and Patents Act 1988 to be identified as the author"
+        )
+        self.assertEqual(isbns._copyright_years(text), [])
+
+    def test_claim_shapes_still_parse(self):
+        self.assertEqual(
+            isbns._copyright_years("Copyright (c) 1985, 2001 by Author"),
+            [1985, 2001],
+        )
+
+
+class TestExtensionlessSpineDocs(unittest.TestCase):
+    """#110: extensionless XHTML spine docs declared in the OPF are
+    content documents; the suffix filter alone skipped every chapter
+    (and the copyright page with it)."""
+
+    @staticmethod
+    def _epub(path):
+        chapter = (
+            "<html><body><p>ICE HUNT. Copyright \u00a9 2003 by Jim Czajkowski. "
+            "EPub Edition ISBN: 9780061792618</p></body></html>"
+        )
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+            z.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0"?><container version="1.0" '
+                'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+                'media-type="application/oebps-package+xml"/></rootfiles></container>',
+            )
+            z.writestr(
+                "OEBPS/content.opf",
+                '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" '
+                'version="2.0" unique-identifier="id"><metadata '
+                'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                "<dc:title>Ice Hunt</dc:title></metadata>"
+                '<manifest><item id="c1" href="Text/html_split_000" '
+                'media-type="application/xhtml+xml"/>'
+                '<item id="c2" href="Text/titlepage.xhtml" '
+                'media-type="application/xhtml+xml"/>'
+                "</manifest>"
+                '<spine><itemref idref="c1"/></spine></package>',
+            )
+            z.writestr("OEBPS/Text/html_split_000", chapter)
+            z.writestr(
+                "OEBPS/Text/titlepage.xhtml", "<html><body><p>Title</p></body></html>"
+            )
+            z.writestr(
+                "OEBPS/Text/undeclared",
+                "<html><body><p>UNDECLARED MARKER</p></body></html>",
+            )
+
+    def test_declared_extensionless_doc_is_content(self):
+        import tempfile
+
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_isbn_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        epub = tmp / "ice.epub"
+        self._epub(epub)
+        text = isbns.epub_text(str(epub), full=True)
+        self.assertIsNotNone(text)
+        self.assertIn("9780061792618", text)
+
+    def test_undeclared_extensionless_doc_stays_out(self):
+        import tempfile
+
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_isbn_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        epub = tmp / "ice.epub"
+        self._epub(epub)
+        text = isbns.epub_text(str(epub), full=True)
+        self.assertNotIn("UNDECLARED MARKER", text)
+
+
 if __name__ == "__main__":
     unittest.main()

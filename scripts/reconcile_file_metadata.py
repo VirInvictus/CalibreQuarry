@@ -385,6 +385,18 @@ def connect_ro(db_path: Path) -> tuple[sqlite3.Connection, str | None]:
     return con, tmpdir
 
 
+def _unpipe_author(name: str) -> str:
+    """A piped-stored author row reads as its display comma form
+    (#88): cquarry's unpipe_author when importable, the same comma
+    swap when the script runs standalone. The literal pipe must never
+    reach exiftool, the DJVU embed, or the drift diff."""
+    try:
+        from cquarry.helpers import unpipe_author
+    except ImportError:
+        return name.replace("|", ",")
+    return unpipe_author(name)
+
+
 def db_record(cur, book_id: int, library_root: Path) -> dict:
     """Curated metadata for one book, plus its on-disk format files."""
     b = cur.execute(
@@ -392,7 +404,7 @@ def db_record(cur, book_id: int, library_root: Path) -> dict:
         (book_id,),
     ).fetchone()
     authors = [
-        r["name"]
+        _unpipe_author(r["name"])
         for r in cur.execute(
             "SELECT a.name FROM books_authors_link al JOIN authors a ON a.id=al.author "
             "WHERE al.book=? ORDER BY al.id",

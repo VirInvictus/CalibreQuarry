@@ -1,5 +1,63 @@
 # CalibreQuarry Patch Notes
 
+# 3.98.6 (2026-12-02)
+
+### The companion scripts stop lying at six seams: piped authors read as display names, the screen cuts brackets before splitting, stamp_pdf accepts qpdf's warning exit, the duplicate-content scan fits in RAM, the 1988 Act is not a copyright year, and extensionless spine docs are content (issues #88, #89, #90, #94, #105, #110)
+
+**Piped author rows read as display names everywhere (issue #88).**
+`reconcile_file_metadata.py`'s `db_record` and `validate_metadata.py`'s
+author-sort sanity sweep read `authors.name` raw, so a piped-stored
+`Martin Luther King| Jr.` diffed against an embedded
+`Martin Luther King, Jr.` as false drift and the literal pipe was
+stamped into PDFs and DJVUs. Both now unpipe (cquarry's
+`unpipe_author`, the same comma swap standalone), and the sanity sweep
+orders its join by the link rowid so a multi-author book's parts
+assemble in Calibre's own link order.
+
+**The duplicate screen cuts the bracket before splitting (issue
+#89).** ebook-meta wraps the whole multi-author list's sort forms in
+one trailing bracket, so splitting on `&` first stranded `[` and `]`
+across elements and `normalize_author` could never strip them. The
+author line is now cut at ` [` before the split (run.py's stamp parser
+has worked this way all along). And an explicit `--db` that resolves
+to nothing refuses with exit 2 instead of silently falling back to the
+configured default library; the fallback is only for a missing flag.
+
+**stamp_pdf accepts qpdf's warning exit (issue #90).** qpdf exits 3 on
+every succeeded-with-warnings run -- exactly the damaged-xref
+reconstructions the recovery path exists to handle -- so the rebuild
+refused the files it was written for. Both `--show-npages` and
+`--replace-input` now accept `(0, 3)` (reconcile_file_metadata.py has
+handled this all along), and the `.~qpdf-orig` litter qpdf leaves
+beside the file is unlinked in a finally on every path.
+
+**The duplicate-content scan fits in RAM (issue #94).** The scan pass
+kept every book's full 3-word shingle dict in memory at once --
+O(total library words), tens of gigabytes on a large library, for
+state only the candidate pairs ever read. It now holds only the
+compact simhash + bottom-sketch per book and re-extracts just the
+candidate books' texts for exact verification, with identical
+clusters and scores (the existing cluster pins pass unchanged). The
+per-book `get_formats` walk (one query per book) is one bulk data-table
+read, and `--ids` with `--search` is now a usage refusal instead of a
+silent overwrite of the ids filter.
+
+**The 1988 Act is not a copyright year (issue #105).** The statutory
+boilerplate (`... asserted his right under the Copyright, Designs and
+Patents Act 1988 ...`) sat on the same line as a real `(c)` marker, so
+modern UK trade EPUBs reported `year_mismatch` against 1988 at exit 1
+with every stored ISBN CONFIRMED. A year immediately preceded by the
+word "Act" names the legislation and stays out of the claimed years.
+
+**Extensionless XHTML spine docs are content (issue #110).** Valid
+EPUBs name spine documents without extensions (the Ice Hunt build
+files all 39 chapters as `Text/html_split_NNN`, declared
+`application/xhtml+xml` in the OPF), and the suffix filter alone
+skipped every one of them -- copyright page included, so the audit
+reported a false `NO_ISBN_PRINTED`. The EPUB text pass now reads the
+OPF manifest and treats declared XHTML/HTML paths as content
+documents; undeclared extensionless members stay out.
+
 # 3.98.5 (2026-12-02)
 
 ### The run path recovers instead of stranding: an interrupted phase 2 resumes from a journal, phase 3's answer file validates before it writes, and the bindery re-drive is scoped to the manifest's own files (issues #91, #98, #108)

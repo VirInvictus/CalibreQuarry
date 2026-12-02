@@ -229,17 +229,28 @@ def collect_books(db_path: Path, id_filter: set[int] | None = None):
             wanted = id_filter & db.all_ids()
         else:
             wanted = None
+        # ONE bulk read of the data table (#94): the per-book
+        # get_formats walk issued one query per book, ten thousand
+        # queries on a ten-thousand-book library.
+        data: dict[int, dict[str, tuple[int, str]]] = {}
+        for row in db.conn.execute(
+            "SELECT book, format, name, uncompressed_size FROM data"
+        ):
+            fmt = (row[1] or "").upper()
+            if fmt not in _READABLE:
+                continue
+            best = data.setdefault(row[0], {})
+            size = row[3] or 0
+            if fmt not in best or size > best[fmt][0]:
+                best[fmt] = (size, row[2] or "")
         for b in db.get_all_books():
             if wanted is not None and b["id"] not in wanted:
                 continue
-            formats = db.get_formats(b["id"]) or {}
+            formats = data.get(b["id"]) or {}
             best = None
-            for fmt, meta in formats.items():
-                if fmt.upper() not in _READABLE:
-                    continue
-                size = meta.get("size_bytes") or 0
+            for fmt, (size, name) in formats.items():
                 if best is None or size > best[0]:
-                    best = (size, fmt.upper(), meta.get("name"), b["path"])
+                    best = (size, fmt, name, b["path"])
             if best is None:
                 continue
             _, fmt, name, rel = best
@@ -299,6 +310,12 @@ def main() -> int:
         print("ERROR: no metadata.db found.", file=sys.stderr)
         return 2
 
+    if args.search and args.ids:
+        # #94: --search used to silently OVERWRITE the --ids filter;
+        # combining them is a usage refusal, matching the docstring.
+        print("ERROR: --ids and --search are mutually exclusive.", file=sys.stderr)
+        return 2
+
     if args.search:
         from cquarry.db import CalibreDB
 
@@ -316,7 +333,13 @@ def main() -> int:
                 return 0
 
     books = collect_books(db_path, id_filter)
-    fingerprints: dict[int, tuple[int, dict[str, int]]] = {}
+    # The scan pass holds only the compact per-book state (#94): the
+    # full shingle dict for every book at once was O(total library
+    # words) of RAM -- tens of gigabytes on a large library, for state
+    # only the candidate pairs ever read. Candidates re-extract their
+    # own texts for the exact verification.
+    fingerprints: dict[int, int] = {}
+    sketches: dict[int, frozenset[int]] = {}
     skipped = 0
     for bid, (_title, _author, fpath, fmt) in sorted(books.items()):
         if not fpath.exists():
@@ -327,26 +350,45 @@ def main() -> int:
             skipped += 1
             continue
         fingerprint, shingles = simhash(text)
+        del text
         if not fingerprint:
             skipped += 1
             continue
-        fingerprints[bid] = (fingerprint, shingles)
+        sketches[bid] = bottom_sketch(shingles)
+        del shingles
+        fingerprints[bid] = fingerprint
 
     ids = sorted(fingerprints)
-    sketches = {bid: bottom_sketch(fingerprints[bid][1]) for bid in ids}
     candidates = containment_candidates(sketches)
     for i, a in enumerate(ids):
-        ha, _ = fingerprints[a]
+        ha = fingerprints[a]
         for b in ids[i + 1 :]:
-            if hamming(ha, fingerprints[b][0]) <= args.threshold:
+            if hamming(ha, fingerprints[b]) <= args.threshold:
                 candidates.add((a, b))
     clusters: list[dict] = []
+    # Exact verification re-extracts ONLY the candidate books' shingle
+    # sets (#94), identical clusters and scores to the old shape.
+    shingle_sets: dict[int, set[str]] = {}
+    for bid in sorted({x for pair in candidates for x in pair}):
+        entry = books.get(bid)
+        if entry is None:
+            continue
+        fpath, fmt = entry[2], entry[3]
+        if not fpath.exists():
+            continue
+        text = book_text(fpath, fmt)
+        if text is None:
+            continue
+        _fp, shingles = simhash(text)
+        shingle_sets[bid] = set(shingles)
     for a, b in sorted(candidates):
-        ha, sa = fingerprints[a]
-        hb, sb = fingerprints[b]
-        distance = hamming(ha, hb)
-        inter = len(sa.keys() & sb.keys())
-        union = len(sa.keys() | sb.keys())
+        sa = shingle_sets.get(a)
+        sb = shingle_sets.get(b)
+        if not sa or not sb:
+            continue
+        distance = hamming(fingerprints[a], fingerprints[b])
+        inter = len(sa & sb)
+        union = len(sa | sb)
         jaccard = inter / union if union else 0.0
         containment = inter / min(len(sa), len(sb)) if sa and sb else 0.0
         if jaccard >= _NEAR_JACCARD:

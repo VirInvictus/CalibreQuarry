@@ -212,7 +212,11 @@ def _is_predictor_failure(proc: subprocess.CompletedProcess) -> bool:
 
 def _pdf_page_count(path: Path) -> int | None:
     proc = _run_qpdf(["qpdf", "--show-npages", str(path)])
-    if proc.returncode != 0:
+    # qpdf exits 3 on every SUCCEEDED-with-warnings run -- exactly the
+    # damaged-xref reconstructions this recovery path exists to handle
+    # (issue #90; reconcile_file_metadata.py has handled (0, 3) all
+    # along).
+    if proc.returncode not in (0, 3):
         return None
     try:
         return int(proc.stdout.strip())
@@ -233,11 +237,16 @@ def _rebuild_in_place(path: Path, backup: Path) -> int | None:
     if before is None:
         return None
     proc = _run_qpdf(["qpdf", "--replace-input", str(path)])
-    after = _pdf_page_count(path) if proc.returncode == 0 else None
-    if after != before:
-        shutil.copy2(backup, path)
-        return None
-    return after
+    try:
+        after = _pdf_page_count(path) if proc.returncode in (0, 3) else None
+        if after != before:
+            shutil.copy2(backup, path)
+            return None
+        return after
+    finally:
+        # --replace-input leaves the original beside the file; the
+        # vetted downloads tree never keeps qpdf's litter (#90).
+        path.with_name(path.name + ".~qpdf-orig").unlink(missing_ok=True)
 
 
 def _has_calibre_authorsort(path: Path) -> bool:

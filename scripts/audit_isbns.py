@@ -196,14 +196,50 @@ TAG_RE = re.compile(r"<[^>]+>")
 XHTML_SUFFIXES = (".xhtml", ".html", ".htm")
 
 
-def _is_epub_content_doc(name: str) -> bool:
+def _opf_declared_docs(zf) -> set[str]:
+    """Archive paths the OPF manifest declares as XHTML/HTML content
+    (#110): valid EPUBs legitimately carry extensionless spine docs
+    (the Ice Hunt build names all 39 of them Text/html_split_NNN), and
+    a suffix filter alone skips every one of them."""
+    import posixpath
+    from urllib.parse import unquote
+
+    opf_names = [n for n in zf.namelist() if n.lower().endswith(".opf")]
+    if not opf_names:
+        return set()
+    opf_dir = posixpath.dirname(opf_names[0])
+    try:
+        text = zf.read(opf_names[0]).decode("utf-8", "replace")
+    except OSError, KeyError:
+        return set()
+    declared: set[str] = set()
+    for tag in re.findall(r"<item\b[^>]*>", text):
+        mhref = re.search(r'href\s*=\s*["\']([^"\']+)["\']', tag)
+        mtype = re.search(r'media-type\s*=\s*["\']([^"\']+)["\']', tag)
+        if not mhref or not mtype:
+            continue
+        if mtype.group(1).strip().lower() not in (
+            "application/xhtml+xml",
+            "text/html",
+        ):
+            continue
+        href = unquote(mhref.group(1))
+        full = posixpath.normpath(posixpath.join(opf_dir, href) if opf_dir else href)
+        declared.add(full)
+    return declared
+
+
+def _is_epub_content_doc(name: str, declared: set[str] | None = None) -> bool:
     """A prose-bearing EPUB archive member (issue #77): the XHTML
     suffixes, plus .xml documents valid EPUBs legitimately carry as spine
     content (declared application/xhtml+xml; the Border Cookbook build
-    names all 339 of them .xml). The packaging XMLs stay excluded so the
-    OPF's own values can never make the check circular."""
+    names all 339 of them .xml), plus any OPF-declared XHTML/HTML path
+    (#110 -- extensionless spine docs). The packaging XMLs stay excluded
+    so the OPF's own values can never make the check circular."""
     low = name.lower()
     if low.endswith(XHTML_SUFFIXES):
+        return True
+    if declared and name in declared:
         return True
     return (
         low.endswith(".xml")
@@ -337,7 +373,8 @@ def _scan(text: str) -> tuple[set[str], set[str]]:
 def epub_text(path: str, full: bool = False) -> str | None:
     try:
         with zipfile.ZipFile(path) as z:
-            names = [n for n in z.namelist() if _is_epub_content_doc(n)]
+            declared = _opf_declared_docs(z)
+            names = [n for n in z.namelist() if _is_epub_content_doc(n, declared)]
             if not names:
                 return None
             names.sort()
@@ -480,7 +517,15 @@ def _copyright_years(text: str) -> list[int]:
     years: set[int] = set()
     for m in COPYRIGHT_MARKER_RE.finditer(text or ""):
         window = (text or "")[m.end() : m.end() + 60].splitlines()[0]
-        years.update(int(y) for y in _YEAR_RE.findall(window))
+        for ym in _YEAR_RE.finditer(window):
+            # A year the word "Act" immediately precedes names the
+            # legislation, never a claim (#105): the UK statutory
+            # boilerplate ("...Patents Act 1988") sat on the same line
+            # as a real (c) marker and read as copyright year 1988.
+            before = window[max(0, ym.start() - 12) : ym.start()].lower()
+            if before.rstrip().endswith("act"):
+                continue
+            years.add(int(ym.group()))
     return sorted(years)
 
 

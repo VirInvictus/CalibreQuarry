@@ -343,11 +343,15 @@ def _embedded_fields(path: Path) -> dict[str, object]:
     """
     meta = _ebook_meta(path)
     title = meta.get("title") or ""
-    authors = [
-        a.strip()
-        for a in (meta.get("author(s)") or meta.get("authors") or "").split("&")
-        if a.strip()
+    # ebook-meta wraps the WHOLE list's sort forms in one trailing
+    # bracket, so the bracket is cut BEFORE the & split -- splitting
+    # first strands "[" and "]" across elements and normalize_author
+    # can never remove them (issue #89; run.py's stamp parser has cut
+    # at " [" first all along).
+    raw_authors = (meta.get("author(s)") or meta.get("authors") or "").partition(" [")[
+        0
     ]
+    authors = [a.strip() for a in raw_authors.split("&") if a.strip()]
     isbn = ""
     asins: list[str] = []
     for pair in re.split(r"[,;]", meta.get("identifiers") or ""):
@@ -1496,7 +1500,16 @@ def main() -> int:
     from cquarry.helpers import find_db
 
     try:
-        db_path = _resolve_db(args.db) or find_db()
+        # An EXPLICIT --db that resolves to nothing is a usage refusal,
+        # never a silent fallback to the configured default library
+        # (issue #89); the fallback is only for a missing flag.
+        if args.db is not None:
+            db_path = _resolve_db(args.db)
+            if db_path is None:
+                print(f"ERROR: no metadata.db found at {args.db}", file=sys.stderr)
+                return 2
+        else:
+            db_path = find_db()
         db = CalibreDB(str(db_path))
     except Exception as e:
         print(f"ERROR: cannot open the library: {e}", file=sys.stderr)
