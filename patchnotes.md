@@ -1,5 +1,52 @@
 # CalibreQuarry Patch Notes
 
+# 3.98.4 (2026-12-01)
+
+### The file-side verbs stop lying about failure: a failed merge keeps the duplicate, polish can no longer corrupt a library EPUB, flush re-syncs the sizes it invalidates, and the url rung refuses non-web schemes (issues #85, #86, #87)
+
+**`run merge` no longer trashes the duplicate behind a failed report
+(issue #85).** The old shape set `ok = False` on a missing or uncopyable
+source and then ran `remove_book(..., delete_files="trash")`
+unconditionally and committed: a merge that reported `"failed"` with
+exit 1 had already deleted the duplicate's row and moved its files to
+trash, and any formats copied before the failure stayed orphaned in the
+keeper directory. A failed move now aborts the whole merge plan: the
+duplicate keeps its row and its files, the partial `add_format` rows
+roll back with the batch, the already-copied bytes are removed from the
+keeper directory, and a same-named keeper file is never overwritten
+(the copy derives a non-colliding `-2` stem and the registration names
+what actually landed).
+
+**`run polish` writes through an atomic temp file (issue #86).**
+`ebook-polish` used to receive the live library EPUB as both its input
+and its output, so a mid-write crash or a `timeout=1800`
+`TimeoutExpired` (which also escaped as an unhandled traceback) could
+leave a truncated EPUB in the library. The polish now lands in a
+sibling `.cquarry-polish.tmp` file that replaces the original only
+after a clean, non-empty exit; timeouts are failed rows, and the temp
+file is always cleaned. `run convert` catches the same timeout class
+and removes its partial output instead of leaving junk in the book
+directory.
+
+**`run flush` re-syncs the sizes its normalizers invalidate (issue
+#86).** `calibredb embed_metadata` catalogues the EPUB size, and the
+dc:date/identifier/NCX normalizers then rewrite the whole archive, so
+every flushed EPUB's `data.uncompressed_size` was stale the moment the
+pass finished. The flush now records each EPUB's size before the
+normalizers and re-syncs the changed ones in one batch, reported in
+the summary line and the JSON payload (`epub_sizes_resynced`). Live
+drill: a real embed + normalization pass left DB size and disk size
+byte-exact (23293 = 23293).
+
+**The cover-source url rung fetches web schemes only (issue #87).**
+`_http_get` passed URLs straight to `urlopen`, so a `--url` argument or
+an og:image inside an untrusted HTML product page could name
+`file:///...` and read a local file into the cover slot. Both hops now
+require http/https and refuse anything else as a failed row (the plugin
+network gate's twin shipped in 3.98.1). The sibling rung's O(N^2)
+library rescans are gone too: the plan builds one author index from a
+single walk and every rung answers from it, results byte-identical.
+
 # 3.98.3 (2026-12-01)
 
 ### The write rails tighten: a blank selector can no longer authorize a whole-library write, concurrent backups can no longer share a restore point, and the directory exporters can no longer write inside the library tree (issues #99, #96, #93)

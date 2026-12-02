@@ -202,14 +202,32 @@ def run_convert(db, args, *, apply: bool, take_backup=None) -> int:
             # is a roadmap item, not this pass.
             p["result"] = "already-so"
             continue
-        proc = subprocess.run(
-            ["ebook-convert", p["src"], p["dst"]],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=1800,
-        )
+        # Only THIS run's output is removable on failure: a dst that
+        # pre-dates the invocation (the registration-failure path's own
+        # "file is there for a re-run" shape) survives a failed retry.
+        dst_preexisted = Path(p["dst"]).exists()
+        try:
+            proc = subprocess.run(
+                ["ebook-convert", p["src"], p["dst"]],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=1800,
+            )
+        except subprocess.TimeoutExpired:
+            # #86's convert half: a timeout fails the row and leaves no
+            # partial output behind, the polish precedent.
+            if not dst_preexisted:
+                Path(p["dst"]).unlink(missing_ok=True)
+            p["result"] = "failed"
+            p["detail"] = "ebook-convert timed out"
+            failed += 1
+            continue
         if proc.returncode != 0 or not Path(p["dst"]).exists():
+            # A failed conversion's partial output is removed, not left
+            # in the library book directory for the sweep to trip over.
+            if proc.returncode != 0 and not dst_preexisted:
+                Path(p["dst"]).unlink(missing_ok=True)
             p["result"] = "failed"
             p["detail"] = (proc.stderr or "ebook-convert failed")[:200]
             failed += 1
@@ -283,19 +301,33 @@ def run_polish(db, args, *, apply: bool, take_backup=None) -> int:
             p["result"] = "skipped"
             continue
         before = os.path.getsize(p["src"]) if os.path.exists(p["src"]) else 0
-        proc = subprocess.run(
-            ["ebook-polish", *p["flags"], p["src"], p["src"]],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=1800,
-        )
-        after = os.path.getsize(p["src"]) if os.path.exists(p["src"]) else 0
-        if proc.returncode != 0:
+        # The live library EPUB is never the polisher's own output
+        # (#86): the polish lands in a sibling temp file that replaces
+        # the original only after a clean exit, so a crash, a kill, or
+        # a timeout leaves the library file byte-identical.
+        tmp = Path(p["src"] + ".cquarry-polish.tmp")
+        try:
+            proc = subprocess.run(
+                ["ebook-polish", *p["flags"], p["src"], str(tmp)],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=1800,
+            )
+        except subprocess.TimeoutExpired:
+            tmp.unlink(missing_ok=True)
+            p["result"] = "failed"
+            p["detail"] = "ebook-polish timed out"
+            failed += 1
+            continue
+        if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            tmp.unlink(missing_ok=True)
             p["result"] = "failed"
             p["detail"] = (proc.stderr or "ebook-polish failed")[:200]
             failed += 1
             continue
+        os.replace(tmp, p["src"])
+        after = os.path.getsize(p["src"])
         # Post-verify through cquarry: sync the size the file now has.
         with WritableCalibreDB(db.db_path) as wdb:
             with wdb.batch():
@@ -441,6 +473,11 @@ def plan_merge(db, args) -> list[dict]:
     ]
 
 
+class _MergeAborted(Exception):
+    """Internal rollback sentinel: a failed move aborts the merge batch
+    so the duplicate survives and no partial registration commits."""
+
+
 def run_merge(db, args, *, apply: bool, take_backup=None) -> int:
     try:
         plans = plan_merge(db, args)
@@ -455,42 +492,101 @@ def run_merge(db, args, *, apply: bool, take_backup=None) -> int:
     for p in plans:
         p["results"] = []
         ok = True
-        with WritableCalibreDB(db.db_path) as wdb:
-            with wdb.batch():
-                keeper_row = db.get_book(p["book"])
-                keeper_dir = Path(db.db_path).resolve().parent / Path(
-                    keeper_row["path"]
-                )
-                keeper_dir.mkdir(parents=True, exist_ok=True)
-                for move in p["moves"]:
-                    src = Path(move["src"])
-                    if not src.exists():
-                        p["results"].append(
-                            {
-                                **move,
-                                "result": "failed",
-                                "detail": "source file missing",
-                            }
-                        )
-                        ok = False
-                        continue
-                    target = keeper_dir / src.name
-                    shutil.copy2(src, target)
-                    changed = wdb.add_format(
-                        p["book"],
-                        move["fmt"],
-                        src.stem,
-                        target.stat().st_size,
+        copied: list[Path] = []
+        merged = False
+        try:
+            with WritableCalibreDB(db.db_path) as wdb:
+                with wdb.batch():
+                    keeper_row = db.get_book(p["book"])
+                    keeper_dir = Path(db.db_path).resolve().parent / Path(
+                        keeper_row["path"]
                     )
-                    p["results"].append(
-                        {**move, "result": "applied" if changed else "already-so"}
-                    )
-                # The duplicate's removal lands in cquarry 1.20's trash
-                # (.caltrash/b/<id>/, recoverable by hand until expired).
-                wdb.remove_book(p["duplicate"], delete_files="trash")
-        p["result"] = "applied" if ok else "failed"
-        applied += 1 if ok else 0
-        failed += 0 if ok else 1
+                    keeper_dir.mkdir(parents=True, exist_ok=True)
+                    for move in p["moves"]:
+                        src = Path(move["src"])
+                        if not src.exists():
+                            p["results"].append(
+                                {
+                                    **move,
+                                    "result": "failed",
+                                    "detail": "source file missing",
+                                }
+                            )
+                            ok = False
+                            continue
+                        # A same-named keeper file is never overwritten:
+                        # the copy derives a non-colliding stem and the
+                        # registration names what actually landed.
+                        target = keeper_dir / src.name
+                        if target.exists():
+                            n = 2
+                            while (keeper_dir / f"{src.stem}-{n}{src.suffix}").exists():
+                                n += 1
+                            target = keeper_dir / f"{src.stem}-{n}{src.suffix}"
+                        # The copy is tracked BEFORE it starts: a mid-write
+                        # OSError (ENOSPC, EIO) must leave the partial in
+                        # the abort cleanup's hands, not orphaned.
+                        copied.append(target)
+                        try:
+                            shutil.copy2(src, target)
+                        except OSError as e:
+                            p["results"].append(
+                                {
+                                    **move,
+                                    "result": "failed",
+                                    "detail": f"copy failed: {e}",
+                                }
+                            )
+                            ok = False
+                            continue
+                        try:
+                            wdb.add_format(
+                                p["book"],
+                                move["fmt"],
+                                target.stem,
+                                target.stat().st_size,
+                            )
+                        except ValueError as e:
+                            # cquarry's add_format RAISES on an existing
+                            # format (the keeper gained it between plan
+                            # and apply): a failed row that aborts the
+                            # merge, never a traceback.
+                            p["results"].append(
+                                {
+                                    **move,
+                                    "result": "failed",
+                                    "detail": f"registration failed: {e}",
+                                }
+                            )
+                            ok = False
+                            continue
+                        p["results"].append({**move, "result": "applied"})
+                    if not ok:
+                        # A failed move means NO merge (#85): the
+                        # duplicate keeps its row and its files instead
+                        # of riding the trash behind a "failed" report,
+                        # and the partial add_format rows roll back.
+                        raise _MergeAborted()
+                    # The duplicate's removal lands in cquarry 1.20's trash
+                    # (.caltrash/b/<id>/, recoverable by hand until expired).
+                    wdb.remove_book(p["duplicate"], delete_files="trash")
+                # The flag moves AFTER the batch block: cquarry can roll
+                # back on a rejected commit at batch exit, and the copies
+                # must follow the registrations either way.
+                merged = True
+        except _MergeAborted:
+            pass
+        finally:
+            # Anything short of a completed merge cleans its copies: a
+            # failed plan, or an unexpected error (whose batch the
+            # WritableCalibreDB already rolled back), leaves no orphan
+            # bytes in the keeper directory.
+            if not merged:
+                for target in copied:
+                    target.unlink(missing_ok=True)
+        p["result"] = "applied" if merged and ok else "failed"
+        applied += 1 if merged and ok else 0
+        failed += 0 if merged and ok else 1
     return _print_results(plans, args, applied, failed)
 
 
@@ -576,6 +672,11 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
     normalized = 0
     idents_normalized = 0
     ncx_normalized = 0
+    # The normalizers rewrite the whole archive, so the size the embed
+    # just catalogued goes stale the moment they run (#86): sizes are
+    # re-synced to disk in one batch after the loop.
+    resized: list[tuple[int, int, str]] = []
+    norm_error: str | None = None
     for bid in ids:
         entry = db.get_formats(bid).get("EPUB")
         if entry is None:
@@ -583,23 +684,18 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
         fpath = Path(entry["path"])
         if not fpath.exists():
             continue
+        before_size = fpath.stat().st_size
         book = db.get_book(bid)
         if normalize_epub_dates(fpath, canonical_date_target(book["pubdate"])):
             normalized += 1
         else:
-            print(
-                f"ERROR: dc:date normalization failed on {fpath}",
-                file=sys.stderr,
-            )
-            return 1
+            norm_error = f"dc:date normalization failed on {fpath}"
+            break
         if normalize_epub_identifiers(fpath, book["identifiers"], book.get("uuid", "")):
             idents_normalized += 1
         else:
-            print(
-                f"ERROR: identifier normalization failed on {fpath}",
-                file=sys.stderr,
-            )
-            return 1
+            norm_error = f"identifier normalization failed on {fpath}"
+            break
         # The NCX dtb:uid sync rides the same seam (issue #37): the embed
         # updates the OPF's unique-identifier element and never the EPUB2
         # NCX's dtb:uid meta, so a flushed EPUB with a producer uid there
@@ -609,11 +705,22 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
         if normalize_epub_ncx(fpath):
             ncx_normalized += 1
         else:
-            print(
-                f"ERROR: NCX dtb:uid normalization failed on {fpath}",
-                file=sys.stderr,
-            )
-            return 1
+            norm_error = f"NCX dtb:uid normalization failed on {fpath}"
+            break
+        after_size = fpath.stat().st_size
+        if after_size != before_size:
+            resized.append((bid, after_size, entry.get("name") or fpath.stem))
+    # The resync drains BEFORE the error return: books already rewritten
+    # on disk must not keep the embed's stale sizes just because a later
+    # book's normalization failed.
+    if resized:
+        with WritableCalibreDB(db.db_path) as wdb:
+            with wdb.batch():
+                for bid, size, name in resized:
+                    wdb.set_format(bid, "EPUB", name, size)
+    if norm_error:
+        print(f"ERROR: {norm_error}", file=sys.stderr)
+        return 1
     # Post-apply honesty: re-read the queue so a calibredb run that exited 0
     # without draining it (or dirtied work that raced the run) is reported,
     # not silent.
@@ -627,6 +734,7 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
                         "epub_dates_normalized": normalized,
                         "epub_identifiers_normalized": idents_normalized,
                         "epub_ncx_normalized": ncx_normalized,
+                        "epub_sizes_resynced": len(resized),
                         "queue_remaining": len(remaining),
                     }
                 },
@@ -641,6 +749,8 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
             line += f" identifiers normalized in {idents_normalized} EPUB file(s)."
         if ncx_normalized:
             line += f" NCX dtb:uid normalized in {ncx_normalized} EPUB file(s)."
+        if resized:
+            line += f" size re-synced in {len(resized)} EPUB file(s)."
         print(line)
         if remaining:
             print(

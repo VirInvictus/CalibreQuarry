@@ -335,6 +335,126 @@ class TestMergeVerb(_IntegrateCase):
         )
         self.assertTrue(trash)
 
+    def test_missing_source_keeps_the_duplicate_whole(self):
+        # #85: a failed format move must not trash the duplicate or hide
+        # partial registrations behind a "failed" report. The old shape
+        # ran remove_book unconditionally and committed the batch.
+        (self.tmpdir / "Auth A" / "Duplicate Book (2)" / "Book2.pdf").unlink()
+        code, out, _ = self.run_cli(
+            "run",
+            "merge",
+            "--keeper",
+            "1",
+            "--duplicate",
+            "2",
+            "--apply",
+            "--backup-dir",
+            str(self.backups),
+            "--db",
+            str(self.db_path),
+        )
+        self.assertEqual(code, 1)
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertIn(2, db.all_ids())
+            self.assertEqual(sorted(db.get_formats(1)), ["EPUB"])
+            self.assertEqual(sorted(db.get_formats(2)), ["EPUB", "PDF"])
+        keeper_dir = self.tmpdir / "Auth A" / "Keeper Book (1)"
+        self.assertEqual([p.name for p in keeper_dir.iterdir()], ["Book1.epub"])
+        # The duplicate's own directory keeps its surviving file; nothing
+        # moved to trash.
+        dup_dir = self.tmpdir / "Auth A" / "Duplicate Book (2)"
+        self.assertEqual(sorted(p.name for p in dup_dir.iterdir()), ["Book2.epub"])
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.db_path)) as wdb:
+            self.assertEqual(wdb.list_trash(), [])
+
+    def test_later_move_failure_cleans_the_earlier_copy(self):
+        # Two moves; the second's file is missing: the first format's
+        # copied bytes must not orphan in the keeper directory.
+        dup_dir = self.tmpdir / "Auth A" / "Duplicate Book (2)"
+        con = sqlite3.connect(self.db_path)
+        con.execute(
+            "INSERT INTO data (book,format,name,uncompressed_size) VALUES "
+            "(2,'DOCX','Book2',6144)"
+        )
+        con.commit()
+        con.close()
+        (dup_dir / "Book2.docx").write_bytes(b"docx bytes " * 10)
+        (dup_dir / "Book2.pdf").unlink()
+        code, out, _ = self.run_cli(
+            "run",
+            "merge",
+            "--keeper",
+            "1",
+            "--duplicate",
+            "2",
+            "--apply",
+            "--backup-dir",
+            str(self.backups),
+            "--db",
+            str(self.db_path),
+        )
+        self.assertEqual(code, 1)
+        keeper_dir = self.tmpdir / "Auth A" / "Keeper Book (1)"
+        self.assertEqual([p.name for p in keeper_dir.iterdir()], ["Book1.epub"])
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertIn(2, db.all_ids())
+            self.assertEqual(sorted(db.get_formats(1)), ["EPUB"])
+
+    def test_copy_failure_cleans_the_partial_bytes(self):
+        # The reviewer's hole: a copy that dies mid-write must leave its
+        # partial in the abort cleanup's hands, so the target is tracked
+        # BEFORE copy2 runs.
+        def dying_copy(src, dst, **kwargs):
+            Path(dst).write_bytes(b"partial bytes")  # the mid-write junk
+            raise OSError("No space left on device")
+
+        with mock.patch("cquarry_cli.integrate.shutil.copy2", side_effect=dying_copy):
+            code, out, _ = self.run_cli(
+                "run",
+                "merge",
+                "--keeper",
+                "1",
+                "--duplicate",
+                "2",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        keeper_dir = self.tmpdir / "Auth A" / "Keeper Book (1)"
+        self.assertEqual([p.name for p in keeper_dir.iterdir()], ["Book1.epub"])
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertIn(2, db.all_ids())
+            self.assertEqual(sorted(db.get_formats(1)), ["EPUB"])
+
+    def test_merge_never_overwrites_a_keeper_file_of_the_same_name(self):
+        # A stale keeper-dir file with the duplicate's filename is not
+        # silently overwritten: the copy derives a non-colliding stem.
+        keeper_dir = self.tmpdir / "Auth A" / "Keeper Book (1)"
+        (keeper_dir / "Book2.pdf").write_bytes(b"stale keeper bytes")
+        code, out, _ = self.run_cli(
+            "run",
+            "merge",
+            "--keeper",
+            "1",
+            "--duplicate",
+            "2",
+            "--apply",
+            "--backup-dir",
+            str(self.backups),
+            "--db",
+            str(self.db_path),
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual((keeper_dir / "Book2.pdf").read_bytes(), b"stale keeper bytes")
+        self.assertTrue((keeper_dir / "Book2-2.pdf").exists())
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertEqual(db.get_formats(1)["PDF"]["name"], "Book2-2")
+
 
 class TestPolishCoverFlush(unittest.TestCase):
     def setUp(self):
@@ -381,7 +501,10 @@ class TestPolishCoverFlush(unittest.TestCase):
         epub = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.epub"
 
         def fake_polish(cmd, capture_output, text, timeout, **kwargs):
-            epub.write_bytes(b"polished " * 20)
+            # The #86 seam: the polisher writes its OUTPUT argument (a
+            # sibling temp file run_polish replaces into place), never
+            # the library file itself.
+            Path(cmd[-1]).write_bytes(b"polished " * 20)
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
@@ -406,6 +529,161 @@ class TestPolishCoverFlush(unittest.TestCase):
             self.assertEqual(
                 db.get_formats(3)["EPUB"]["size_bytes"], epub.stat().st_size
             )
+
+    def test_polish_writes_a_temp_file_and_replaces_atomically(self):
+        # #86: ebook-polish never receives the live library EPUB as its
+        # own output; the polish lands in a sibling temp file that
+        # replaces the original only after a clean exit.
+        epub = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.epub"
+        seen = {}
+
+        def fake_polish(cmd, capture_output, text, timeout, **kwargs):
+            seen["cmd"] = list(cmd)
+            Path(cmd[-1]).write_bytes(b"polished " * 20)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with (
+            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("subprocess.run", side_effect=fake_polish),
+        ):
+            code, out, _ = self.run_cli(
+                "run",
+                "polish",
+                "--polish-ops",
+                "smarten",
+                "--ids",
+                "3",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 0, out)
+        src_arg, dst_arg = seen["cmd"][-2], seen["cmd"][-1]
+        self.assertEqual(src_arg, str(epub))
+        self.assertNotEqual(dst_arg, str(epub))
+        self.assertFalse(Path(dst_arg).exists())
+        self.assertEqual(epub.read_bytes(), b"polished " * 20)
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertEqual(
+                db.get_formats(3)["EPUB"]["size_bytes"], epub.stat().st_size
+            )
+
+    def test_polish_failure_leaves_the_source_untouched(self):
+        epub = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.epub"
+        original = epub.read_bytes()
+
+        def failing_polish(cmd, capture_output, text, timeout, **kwargs):
+            Path(cmd[-1]).write_bytes(b"half-written junk")  # the partial tmp
+            return mock.Mock(returncode=1, stdout="", stderr="polish exploded")
+
+        with (
+            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("subprocess.run", side_effect=failing_polish),
+        ):
+            code, out, _ = self.run_cli(
+                "run",
+                "polish",
+                "--polish-ops",
+                "smarten",
+                "--ids",
+                "3",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(epub.read_bytes(), original)
+        self.assertFalse(Path(str(epub) + ".cquarry-polish.tmp").exists())
+
+    def test_polish_timeout_is_a_failed_row_not_a_traceback(self):
+        epub = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.epub"
+        original = epub.read_bytes()
+        with (
+            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch(
+                "subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd="ebook-polish", timeout=1800),
+            ),
+        ):
+            code, out, _ = self.run_cli(
+                "run",
+                "polish",
+                "--polish-ops",
+                "smarten",
+                "--ids",
+                "3",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("failed", out)
+        self.assertEqual(epub.read_bytes(), original)
+
+    def test_convert_timeout_is_a_failed_row_not_a_traceback(self):
+        # #86's convert half: a TimeoutExpired must fail the row and
+        # leave no partial output file behind.
+        def timeout_convert(cmd, capture_output, text, timeout, **kwargs):
+            Path(cmd[-1]).write_bytes(b"partial conversion junk")
+            raise subprocess.TimeoutExpired(cmd="ebook-convert", timeout=1800)
+
+        with (
+            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("subprocess.run", side_effect=timeout_convert),
+        ):
+            code, out, _ = self.run_cli(
+                "run",
+                "convert",
+                "--to",
+                "AZW3",
+                "--ids",
+                "1",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("failed", out)
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertNotIn("AZW3", db.get_formats(1))
+
+    def test_convert_failure_spares_a_prior_runs_output(self):
+        # A dst that pre-dates the invocation (the registration-failure
+        # path's "file is there for a re-run" shape) survives a failed
+        # retry; only this run's partial is removable.
+        prior = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.AZW3"
+        prior.write_bytes(b"prior run's good output")
+
+        def failing_convert(cmd, capture_output, text, timeout, **kwargs):
+            return mock.Mock(returncode=1, stdout="", stderr="convert exploded")
+
+        with (
+            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("subprocess.run", side_effect=failing_convert),
+        ):
+            code, out, _ = self.run_cli(
+                "run",
+                "convert",
+                "--to",
+                "AZW3",
+                "--ids",
+                "3",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(prior.read_bytes(), b"prior run's good output")
 
     def test_cover_set_and_remove(self):
         cover = self.tmpdir / "newcover.jpg"
@@ -809,6 +1087,91 @@ class TestFlushIdTargets(unittest.TestCase):
             con.execute("INSERT INTO metadata_dirtied (book) VALUES (?)", (bid,))
         con.commit()
         con.close()
+
+    def test_flush_resyncs_uncompressed_size_after_normalization(self):
+        # #86: the normalizers rewrite the EPUB archive on disk, so the
+        # size calibredb's embed just wrote is stale the moment they
+        # run; the flush must re-sync data.uncompressed_size to what
+        # the file now is.
+        self._dirty(1)
+        epub = self.tmpdir / "Auth A" / "Keeper Book (1)" / "Book1.epub"
+
+        def grow(fpath, target):
+            fpath.write_bytes(b"grown archive bytes " * 40)
+            return True
+
+        with (
+            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch(
+                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
+            ),
+            mock.patch(
+                "subprocess.run",
+                return_value=mock.Mock(returncode=0, stdout="", stderr=""),
+            ),
+            mock.patch("cquarry_cli.integrate.normalize_epub_dates", side_effect=grow),
+        ):
+            code, out, _ = self.run_cli(
+                "run",
+                "flush",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 0, out)
+        row = (
+            sqlite3.connect(self.db_path)
+            .execute(
+                "SELECT uncompressed_size FROM data WHERE book=1 AND format='EPUB'"
+            )
+            .fetchone()
+        )
+        self.assertEqual(row[0], epub.stat().st_size)
+        self.assertIn("size re-synced", out)
+
+    def test_flush_drains_sizes_before_a_normalization_failure(self):
+        # A later book's failure must not strand the earlier books'
+        # rewrites with stale embed sizes.
+        self._dirty(1, 3)
+        epub1 = self.tmpdir / "Auth A" / "Keeper Book (1)" / "Book1.epub"
+
+        def dates(fpath, target):
+            if "Book1" in str(fpath):
+                fpath.write_bytes(b"grown before the failure " * 30)
+                return True
+            return False  # book 3's dates pass fails
+
+        with (
+            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch(
+                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
+            ),
+            mock.patch(
+                "subprocess.run",
+                return_value=mock.Mock(returncode=0, stdout="", stderr=""),
+            ),
+            mock.patch("cquarry_cli.integrate.normalize_epub_dates", side_effect=dates),
+        ):
+            code, out, _ = self.run_cli(
+                "run",
+                "flush",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        row = (
+            sqlite3.connect(self.db_path)
+            .execute(
+                "SELECT uncompressed_size FROM data WHERE book=1 AND format='EPUB'"
+            )
+            .fetchone()
+        )
+        self.assertEqual(row[0], epub1.stat().st_size)
 
     def test_noncontiguous_queue_never_becomes_a_range(self):
         self._dirty(1, 3)  # book 2 sits between and must NOT be touched

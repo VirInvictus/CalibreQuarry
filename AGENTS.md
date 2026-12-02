@@ -67,6 +67,25 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **The 3.98.4 file-side verb hardenings (#85, #86, #87).** merge:
+  a failed move raises `_MergeAborted` inside the batch (the duplicate
+  keeps everything, partial registrations roll back, `copied` paths are
+  unlinked in the `finally` when `merged` is False -- including on an
+  unexpected exception, whose transaction WritableCalibreDB already
+  rolled back); a same-named keeper file never overwrites (the copy
+  derives `-2`/`-3` stems and add_format registers `target.stem`, not
+  `src.stem`). polish: ebook-polish gets `(src, tmp)` and `os.replace`
+  fires only after rc 0 AND a non-empty tmp; TimeoutExpired is a failed
+  row (convert too, with the partial dst unlinked). flush: sizes are
+  captured before the normalizers and re-synced in one
+  `set_format` batch after the loop, JSON key `epub_sizes_resynced`.
+  coversource: `_http_get` refuses non-http/https schemes BEFORE the
+  Request (the og:image hop inherits the guard through `_fetch_url`),
+  and `plan_cover_source` walks `get_all_books()` exactly once --
+  `coverless` and `_sibling_index(all_books)` (covered list + folded
+  author->id sets) share the walk, `_plan_one` takes the index, and
+  `_covered_siblings(index, book)` preserves library order via the
+  covered list; the plan walks once, pinned by a counting test.
 - **The 3.98.3 write-rail tightenings (#99, #96, #93).** Set mode's
   `_validate` refuses a `.strip()`-empty `--from-search` (the truthiness
   source gate read it as present and the engine stripped it to an

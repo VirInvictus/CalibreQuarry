@@ -537,19 +537,35 @@ def _fold(name: str) -> str:
     return (name or "").strip().casefold()
 
 
-def _covered_siblings(db, book: dict) -> list[dict]:
+def _sibling_index(all_books: list[dict]) -> dict:
+    """One walk of the library, shaped for the sibling rung: the covered
+    books in library order plus a folded-author -> covered-id sets map.
+    The plan builds this once instead of rescanning every book per
+    coverless target (#87: the old shape was O(N^2) over the library)."""
+    covered = [b for b in all_books if b["has_cover"]]
+    by_author: dict[str, set[int]] = {}
+    for other in covered:
+        for a in other["authors"] or []:
+            key = _fold(a)
+            if key:
+                by_author.setdefault(key, set()).add(other["id"])
+    return {"covered": covered, "by_author": by_author}
+
+
+def _covered_siblings(index: dict, book: dict) -> list[dict]:
     """Other books sharing at least one case-folded author whose
-    has_cover is truthy (the engine's any-author matching semantics)."""
+    has_cover is truthy (the engine's any-author matching semantics);
+    answered from the plan's prebuilt index, library order preserved."""
     mine = {_fold(a) for a in (book["authors"] or [])} - {""}
     if not mine:
         return []
-    out = []
-    for other in db.get_all_books():
-        if other["id"] == book["id"] or not other["has_cover"]:
-            continue
-        if {_fold(a) for a in (other["authors"] or [])} & mine:
-            out.append(other)
-    return out
+    matched: set[int] = set()
+    for key in mine:
+        matched |= index["by_author"].get(key, set())
+    matched.discard(book["id"])
+    if not matched:
+        return []
+    return [b for b in index["covered"] if b["id"] in matched]
 
 
 # --- the url rung -----------------------------------------------------
@@ -584,6 +600,20 @@ def _fetch_url(url: str, timeout: int) -> bytes:
 
 
 def _http_get(url: str, timeout: int) -> tuple[bytes, str]:
+    try:
+        scheme = urllib.parse.urlsplit(url).scheme.lower()
+    except ValueError as e:
+        # A URL that breaks urlsplit itself (unbalanced brackets, a
+        # non-normalizing netloc) is a row detail, never a traceback.
+        raise _FetchError(f"only http/https fetches are allowed: {e}") from None
+    if scheme not in ("http", "https"):
+        # The url rung fetches untrusted content -- a --url argument and
+        # whatever og:image an HTML product page names -- so a file://
+        # (or any non-web scheme) is a local-file read, not a fetch
+        # (#87; the plugin gate's twin shipped in 3.98.1).
+        raise _FetchError(
+            f"only http/https fetches are allowed (got {scheme or 'no'} scheme)"
+        )
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as resp:
@@ -633,7 +663,11 @@ def plan_cover_source(db, args) -> list[dict]:
 
     url_overrides = _parse_urls(getattr(args, "url", None) or [], db)
 
-    coverless = [b for b in db.get_all_books() if not b["has_cover"]]
+    # One walk feeds the coverless target list AND the sibling index;
+    # the rungs answer from the index, never from a fresh scan (#87).
+    all_books = db.get_all_books()
+    coverless = [b for b in all_books if not b["has_cover"]]
+    index = _sibling_index(all_books)
     if getattr(args, "search", None) or getattr(args, "ids", None):
         wanted = set(resolve_targets(db, args))
         books = [b for b in coverless if b["id"] in wanted]
@@ -644,7 +678,7 @@ def plan_cover_source(db, args) -> list[dict]:
     rows: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="cquarry_covers_") as workdir:
         for book in books:
-            rows.append(_plan_one(db, book, spread, workdir))
+            rows.append(_plan_one(db, book, spread, workdir, index))
     # The url overrides join last (they may name covered books too) and
     # win over whatever the ladder found for their book.
     by_id = {r["book"]: r for r in rows}
@@ -665,7 +699,7 @@ def plan_cover_source(db, args) -> list[dict]:
     return rows
 
 
-def _plan_one(db, book: dict, spread: bool, workdir: str) -> dict:
+def _plan_one(db, book: dict, spread: bool, workdir: str, index: dict) -> dict:
     """One book's ladder evaluation. `data` rides the row when a rung
     produced cover bytes (the apply pass writes it; the dry run never
     does). Rungs run in the issue's order (declared-epub, own-file,
@@ -727,7 +761,7 @@ def _plan_one(db, book: dict, spread: bool, workdir: str) -> dict:
     if pdf is not None:
         data, detail, rung = _plan_render(pdf["path"], spread, workdir)
         if data is not None:
-            siblings = _covered_siblings(db, book)
+            siblings = _covered_siblings(index, book)
             note = ""
             if len(siblings) == 1:
                 note = f"; sibling cover also available: #{siblings[0]['id']}"
@@ -750,7 +784,7 @@ def _plan_one(db, book: dict, spread: bool, workdir: str) -> dict:
     if djvu is not None:
         data, detail = _plan_djvu(djvu["path"], spread, workdir)
         if data is not None:
-            siblings = _covered_siblings(db, book)
+            siblings = _covered_siblings(index, book)
             note = ""
             if len(siblings) == 1:
                 note = f"; sibling cover also available: #{siblings[0]['id']}"
@@ -766,7 +800,7 @@ def _plan_one(db, book: dict, spread: bool, workdir: str) -> dict:
             row["notes"].append(detail)
 
     # Rung 5: the unique covered sibling donates its cover.
-    siblings = _covered_siblings(db, book)
+    siblings = _covered_siblings(index, book)
     if len(siblings) == 1:
         data = db.get_cover_bytes(siblings[0]["id"])
         if data is not None:

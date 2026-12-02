@@ -1556,7 +1556,11 @@ class TestDjvuRenderRung(CoverSourceCase):
                 return []
 
         row = coversource._plan_one(
-            _StubDb(), {"id": 99, "title": "X", "authors": []}, False, str(self.tmpdir)
+            _StubDb(),
+            {"id": 99, "title": "X", "authors": []},
+            False,
+            str(self.tmpdir),
+            coversource._sibling_index([]),
         )
         self.assertEqual(row["action"], "declined")
         self.assertEqual(
@@ -1706,6 +1710,114 @@ class TestRenderCmdGeometry(unittest.TestCase):
         # The crop pass keeps its window args beside the shared cropbox.
         self.assertIn("-x", record[1])
         self.assertIn("-W", record[1])
+
+
+class TestUrlSchemeGuard(CoverSourceCase):
+    """#87: the url rung fetches untrusted content; only http/https may
+    pass the fetch door, on the first hop and on the og:image hop."""
+
+    def test_file_scheme_refused_at_the_fetch_door(self):
+        from cquarry_cli.coversource import _FetchError, _http_get
+
+        with self.assertRaises(_FetchError) as caught:
+            _http_get("file:///etc/hostname", timeout=5)
+        self.assertIn("http/https", str(caught.exception))
+
+    def test_each_nonweb_scheme_is_named(self):
+        from cquarry_cli.coversource import _FetchError, _http_get
+
+        for url in ("ftp://host/x.png", "data:image/png;base64,AAAA"):
+            with self.subTest(url=url):
+                with self.assertRaises(_FetchError) as caught:
+                    _http_get(url, timeout=5)
+                self.assertIn("http/https", str(caught.exception))
+
+    def test_a_url_that_breaks_urlsplit_is_a_row_detail(self):
+        # The scheme read sits in its own guard: a URL urlsplit itself
+        # rejects (unbalanced brackets) refuses like any other, instead
+        # of escaping as a traceback.
+        from cquarry_cli.coversource import _FetchError, _http_get
+
+        with self.assertRaises(_FetchError) as caught:
+            _http_get("http://[::1/x.jpg", timeout=5)
+        self.assertIn("http/https", str(caught.exception))
+
+    def test_og_image_cannot_inject_a_file_url(self):
+        # The injection shape: an HTML product page whose og:image
+        # points at a local file. The second hop must refuse BEFORE any
+        # fetch call, not read the disk.
+        from cquarry_cli.coversource import _FetchError, _fetch_url
+
+        calls = []
+
+        def fake_urlopen(request, timeout):
+            url = getattr(request, "full_url", request)
+            calls.append(url)
+            if url.startswith("file://"):
+                raise AssertionError("urlopen reached a file:// url")
+            body = (
+                b"<html><head>"
+                b'<meta property="og:image" content="file:///tmp/pwn.png">'
+                b"</head></html>"
+            )
+            resp = mock.Mock()
+            resp.headers = {"Content-Type": "text/html; charset=utf-8"}
+            resp.read = lambda n=-1: body
+            cm = mock.MagicMock()
+            cm.__enter__.return_value = resp
+            cm.__exit__.return_value = False
+            return cm
+
+        with mock.patch(
+            "cquarry_cli.coversource.urllib.request.urlopen",
+            side_effect=fake_urlopen,
+        ):
+            with self.assertRaises(_FetchError) as caught:
+                _fetch_url("https://books.example/page", timeout=5)
+        self.assertIn("http/https", str(caught.exception))
+        self.assertEqual(len(calls), 1)
+
+
+class TestSiblingIndex(CoverSourceCase):
+    """#87: the sibling rung used to rescan every book per coverless
+    target (up to three full-library scans per book); the plan builds
+    one author index from a single walk."""
+
+    def test_plan_walks_the_library_once(self):
+        calls = []
+        from cquarry.db import CalibreDB as _DB
+
+        original = _DB.get_all_books
+
+        def counting(dbself):
+            calls.append(1)
+            return original(dbself)
+
+        with mock.patch("cquarry.db.CalibreDB.get_all_books", counting):
+            code, out, _ = self.cover("run", "cover-source", "--db", str(self.db_path))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(calls), 1)
+
+    def test_index_keeps_the_engine_matching_semantics(self):
+        # The index must answer exactly what the per-book scan answered:
+        # any-author matching, self excluded, library order preserved.
+        from cquarry_cli.coversource import _covered_siblings, _sibling_index
+
+        self.set_cover(1, b"\xff\xd8fakejpeg")
+        with CalibreDB(str(self.db_path)) as db:
+            index = _sibling_index(db.get_all_books())
+            siblings = _covered_siblings(index, db.get_book(2))
+            self.assertEqual([s["id"] for s in siblings], [1])
+            self.assertEqual(_covered_siblings(index, db.get_book(3)), [])
+        # Two covered donors: library order preserved, self excluded.
+        self.set_cover(2, b"\xff\xd8fakejpeg")
+        self.set_cover(5, b"\xff\xd8fakejpeg")
+        with CalibreDB(str(self.db_path)) as db:
+            index = _sibling_index(db.get_all_books())
+            siblings = _covered_siblings(index, db.get_book(1))
+            self.assertEqual([s["id"] for s in siblings], [2, 5])
+            siblings = _covered_siblings(index, db.get_book(2))
+            self.assertEqual([s["id"] for s in siblings], [1, 5])
 
 
 if __name__ == "__main__":
