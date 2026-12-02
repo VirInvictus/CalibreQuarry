@@ -260,6 +260,10 @@ class PlanGate:
         action = writeops.action_rename_entity(kind, old, new)
         return f"rename {kind} {old!r} -> {new!r}", action
 
+    def plan_remove_entity(self, kind: str, name: str) -> tuple[str, object]:
+        action = writeops.action_remove_entity(kind, name)
+        return f"remove {kind} {name!r} everywhere", action
+
     def plan_set_authors(self, book_id: int, names: list[str]) -> tuple[str, object]:
         action = writeops.action_set_authors(book_id, names)
         return f"set authors on book {book_id} to {names}", action

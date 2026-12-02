@@ -1,4 +1,5 @@
 import csv
+import os
 from collections import Counter
 
 from cquarry.db import CalibreDB
@@ -19,6 +20,7 @@ from cquarry.integrity import (
 )
 
 from cquarry_cli.modes.common import emit_json
+from cquarry_cli.modes.detail import opf_drift_for_book, verify_formats_for_book
 from cquarry_cli.modes.fts import fts_staleness
 from cquarry_cli.modes.treeaudit import print_tree_summary, tree_audit
 from cquarry_cli.output import open_output
@@ -267,6 +269,54 @@ def collect_issues(
                 }
             )
 
+    # OPF-vs-DB drift and stored-vs-disk format size verification (#104):
+    # only inspects books whose on-disk book directory actually exists so
+    # synthetic metadata-only fixtures produce zero false positives.
+    lib_root = os.path.dirname(os.path.abspath(db.db_path))
+    opf_drift_rows: list[dict[str, str]] = []
+    format_size_drift_rows: list[dict[str, str]] = []
+    for b in books:
+        rel_path = b.get("path") or ""
+        if not rel_path:
+            continue
+        book_dir = os.path.join(lib_root, rel_path)
+        if not os.path.isdir(book_dir):
+            continue
+        bid = b["id"]
+        title, author = book_names.get(bid, ("", ""))
+        drift = opf_drift_for_book(db, b)
+        if drift:
+            fields_str = ", ".join(str(d["field"]) for d in drift)
+            opf_drift_rows.append(
+                {
+                    "id": str(bid),
+                    "title": title,
+                    "author": author,
+                    "issue_type": "opf_drift",
+                    "issues": f"opf_drift [{fields_str}]",
+                }
+            )
+        fmts = db.get_formats(bid) or {}
+        if fmts:
+            verified = verify_formats_for_book(db, bid, fmts, include_hash=False)
+            for fmt_name, ver in verified.items():
+                if ver.get("exists") and ver.get("size_matches") is False:
+                    format_size_drift_rows.append(
+                        {
+                            "id": str(bid),
+                            "title": title,
+                            "author": author,
+                            "issue_type": "format_size_drift",
+                            "issues": (
+                                f"format_size_drift [{fmt_name}: "
+                                f"db={ver.get('stored_size')} "
+                                f"disk={ver.get('disk_size')}]"
+                            ),
+                        }
+                    )
+    issues.extend(opf_drift_rows)
+    issues.extend(format_size_drift_rows)
+
     return issues, {
         "staleness": staleness,
         "dirtied": db.get_dirtied_books(),
@@ -274,6 +324,8 @@ def collect_issues(
         "uuid_rows": uuid_rows,
         "sentinel_rows": sentinel_rows,
         "language_rows": language_rows,
+        "opf_drift_rows": opf_drift_rows,
+        "format_size_drift_rows": format_size_drift_rows,
     }
 
 
@@ -489,6 +541,8 @@ def show_health(
             "filesystem_tree_findings": by_type["tree"],
             "fts_coverage_findings": by_type["fts_coverage"],
             "fts_sidecar_present": staleness["sidecar_present"],
+            "opf_drift": len(extras.get("opf_drift_rows") or ()),
+            "format_size_drift": len(extras.get("format_size_drift_rows") or ()),
             "pending_opf_sync": len(dirtied),
             "pending_annotations_sync": annotations_dirtied,
         }

@@ -17,6 +17,7 @@ import time
 
 from cquarry.db import CalibreDB
 
+from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_TITLE, color
 
 _TRASH_DIRNAME = ".caltrash"
@@ -74,10 +75,20 @@ def collect_trash_entries(library_dir: str) -> list[dict]:
     return out
 
 
-def show_trash(db: CalibreDB, *, quiet: bool = False) -> None:
+def show_trash(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """Render the trash listing; exit surfaces through the caller."""
     library_dir = os.path.dirname(os.path.abspath(db.db_path))
     entries = collect_trash_entries(library_dir)
+    if fmt == "json":
+        payload = {"library_dir": library_dir, "entries": entries}
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
     if not entries:
         print(f"No trash under {library_dir} (nothing merged away yet).")
         return

@@ -288,6 +288,7 @@ class TestTruthedUpPages(unittest.TestCase):
                 "merge",
                 "flush",
                 "backfill",
+                "trash",
                 "backup-metadata",
                 "fts-index",
             },
@@ -315,7 +316,7 @@ class TestJsonTopic(unittest.TestCase):
 
         self.assertEqual(data["version"], VERSION)
         self.assertEqual(data["tool"], "cquarry")
-        self.assertEqual(len(data["run"]["verbs"]), 24)
+        self.assertEqual(len(data["run"]["verbs"]), 25)
 
     def test_json_covers_every_top_level_flag(self):
         import json as jsonlib

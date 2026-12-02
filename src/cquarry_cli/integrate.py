@@ -45,6 +45,7 @@ from cquarry_cli.db_ops import (
     plan_restore_database as plan_restore_database,
     run_backup_metadata as run_backup_metadata,
     run_clone as run_clone,
+    run_data_files as run_data_files,
     run_fts_index as run_fts_index,
     run_restore_database as run_restore_database,
     run_trash as run_trash,
@@ -176,6 +177,7 @@ def plan_convert(db, args) -> list[dict]:
                 "target": to_fmt,
                 "src": src_path,
                 "dst": str(dst),
+                "save_original": bool(getattr(args, "save_original", False)),
             }
         )
     return plans
@@ -194,15 +196,18 @@ def run_convert(db, args, *, apply: bool, take_backup=None) -> int:
     applied = failed = 0
     for p in plans:
         if p["action"] != "convert":
-            # Plan-time skips ride two shapes: "already has TARGET"
-            # (expected idempotence, never a failure -- the file the book
-            # already has is untouched) and "no source format to convert
-            # from" (an unconvertible book: it can never convert, so it
-            # is not counted applied either). Both land here as
-            # already-so; a run that needs them separated in the report
-            # is a roadmap item, not this pass.
             p["result"] = "already-so"
             continue
+        if p.get("save_original"):
+            try:
+                with WritableCalibreDB(db.db_path) as wdb:
+                    with wdb.batch():
+                        wdb.save_original_format(p["book"], p["source"])
+            except Exception as e:
+                p["result"] = "failed"
+                p["detail"] = f"save-original failed: {e}"[:200]
+                failed += 1
+                continue
         # Only THIS run's output is removable on failure: a dst that
         # pre-dates the invocation (the registration-failure path's own
         # "file is there for a re-run" shape) survives a failed retry.
@@ -256,7 +261,13 @@ def run_convert(db, args, *, apply: bool, take_backup=None) -> int:
 
 
 def plan_polish(db, args) -> list[dict]:
+    restore_original = bool(getattr(args, "restore_original", False))
+    save_original = bool(getattr(args, "save_original", False))
+    if restore_original and save_original:
+        raise ValueError("--save-original and --restore-original are exclusive")
     ops = [o for o in (args.polish_ops or "").split(",") if o]
+    if restore_original and ops:
+        raise ValueError("--restore-original cannot be combined with --polish-ops")
     flags = []
     for o in ops:
         if o not in POLISH_OPS:
@@ -264,11 +275,33 @@ def plan_polish(db, args) -> list[dict]:
                 f"unknown polish op {o!r}; available: {', '.join(sorted(POLISH_OPS))}"
             )
         flags.append(POLISH_OPS[o])
-    if not flags:
+    if not restore_original and not flags:
         raise ValueError("run polish needs --polish-ops (smarten,unused-css,...)")
     plans = []
     for bid in resolve_targets(db, args):
         formats = db.get_formats(bid) or {}
+        if restore_original:
+            orig = next(
+                (f for f in ("ORIGINAL_EPUB", "ORIGINAL_KEPUB") if f in formats),
+                None,
+            )
+            if orig is None:
+                plans.append(
+                    {
+                        "book": bid,
+                        "action": "skip",
+                        "detail": "no ORIGINAL_EPUB/ORIGINAL_KEPUB to restore",
+                    }
+                )
+                continue
+            plans.append(
+                {
+                    "book": bid,
+                    "action": "restore-original",
+                    "original_fmt": orig,
+                }
+            )
+            continue
         epub = formats.get("EPUB") or formats.get("KEPUB")
         if epub is None:
             plans.append({"book": bid, "action": "skip", "detail": "no EPUB to polish"})
@@ -280,6 +313,7 @@ def plan_polish(db, args) -> list[dict]:
                 "src": epub["path"],
                 "flags": flags,
                 "fmt": "EPUB" if "EPUB" in formats else "KEPUB",
+                "save_original": save_original,
             }
         )
     return plans
@@ -297,11 +331,34 @@ def run_polish(db, args, *, apply: bool, take_backup=None) -> int:
         return rc
     applied = failed = 0
     for p in plans:
+        if p["action"] == "restore-original":
+            try:
+                with WritableCalibreDB(db.db_path) as wdb:
+                    with wdb.batch():
+                        wdb.restore_original_format(p["book"], p["original_fmt"])
+                p["result"] = "applied"
+                p["detail"] = f"restored from {p['original_fmt']}"
+                applied += 1
+            except Exception as e:
+                p["result"] = "failed"
+                p["detail"] = str(e)[:200]
+                failed += 1
+            continue
         if p["action"] != "polish":
             failed += 1
             p["result"] = "skipped"
             continue
         before = os.path.getsize(p["src"]) if os.path.exists(p["src"]) else 0
+        if p.get("save_original"):
+            try:
+                with WritableCalibreDB(db.db_path) as wdb:
+                    with wdb.batch():
+                        wdb.save_original_format(p["book"], p["fmt"])
+            except Exception as e:
+                p["result"] = "failed"
+                p["detail"] = f"save-original failed: {e}"[:200]
+                failed += 1
+                continue
         # The live library EPUB is never the polisher's own output
         # (#86): the polish lands in a sibling temp file that replaces
         # the original only after a clean exit, so a crash, a kill, or
@@ -1042,13 +1099,19 @@ def dispatch_integrate(args) -> int:
             file=sys.stderr,
         )
         return 2
+    if args.phase == "data-files" and getattr(args, "book_id", None) is None:
+        print("ERROR: run data-files needs --book BOOK_ID.", file=sys.stderr)
+        return 2
 
+    require_backup = args.phase in needs_backup or (
+        args.phase == "trash" and bool(getattr(args, "restore", None))
+    )
     db_path = find_db(getattr(args, "db", None))
     if apply:
         rc, _ = guards.preflight_write_rails(
             db_path,
             backup_dir=getattr(args, "backup_dir", None),
-            require_backup=args.phase in needs_backup,
+            require_backup=require_backup,
             check_calibre=True,
             make_backup_now=False,
             calibre_probe=_calibre_running,
@@ -1072,7 +1135,8 @@ def dispatch_integrate(args) -> int:
         return 0
 
     if args.phase == "trash":
-        return run_trash(db_path, args, apply=apply)
+        backup = take_backup if (apply and require_backup) else None
+        return run_trash(db_path, args, apply=apply, take_backup=backup)
 
     with CalibreDB(db_path) as db:
         if args.phase == "merge":
@@ -1091,6 +1155,7 @@ def dispatch_integrate(args) -> int:
             "fts-index": run_fts_index,
             "catalog-epub": run_catalog,
             "catalog-bibtex": run_catalog,
+            "data-files": run_data_files,
         }[args.phase]
         backup = take_backup if (apply and args.phase in needs_backup) else None
         return verb(db, args, apply=apply, take_backup=backup)

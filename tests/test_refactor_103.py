@@ -256,19 +256,21 @@ class TestModeCommonAndIoValidation(unittest.TestCase):
             db_path = _make_library(root)
             out_file = str(root / "out.json")
             for extra in (
-                ["--stats", "--format", "json"],
+                ["--stats", "--format", "csv"],
                 ["--stats", "--output", out_file],
                 ["--series", "--format", "csv"],
                 ["--wings", "--output", out_file],
-                ["--tags", "--format", "json"],
-                ["--entities", "authors", "--format", "json"],
+                ["--tags", "--format", "md"],
+                ["--entities", "authors", "--format", "csv"],
                 ["--columns", "--output", out_file],
-                ["--info", "--format", "json"],
+                ["--info", "--format", "md"],
                 ["--trash", "--output", out_file],
-                ["--identifierless", "--format", "json"],
+                ["--identifierless", "--format", "csv"],
                 ["--format-stats", "--output", out_file],
-                ["--fts-status", "--format", "json"],
+                ["--fts-status", "--format", "csv"],
                 ["--health", "--output", out_file],
+                ["--facets", "--format", "md"],
+                ["--categories", "--format", "text"],
             ):
                 with self.subTest(extra=extra):
                     out_buf, err_buf = io.StringIO(), io.StringIO()

@@ -71,14 +71,46 @@ def show_recent(
         )
 
 
-def show_series(db: CalibreDB, *, quiet: bool = False) -> None:
+def show_series(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """List all series with gap detection."""
     all_series = db.get_all_series()
+    sorted_series = sorted(all_series, key=lambda x: x["name"].lower())
+
+    if fmt == "json":
+        payload = []
+        for s in sorted_series:
+            gaps = detect_series_gaps(s["indices"], s["max_index"])
+            raw_max = s["max_index"]
+            max_idx = (
+                int(raw_max)
+                if raw_max is not None and raw_max == int(raw_max)
+                else raw_max
+            )
+            status = (
+                "incomplete" if gaps else ("complete" if max_idx is not None else "")
+            )
+            payload.append(
+                {
+                    "name": s["name"],
+                    "book_count": s["book_count"],
+                    "max_index": max_idx,
+                    "status": status,
+                    "missing_indices": list(gaps),
+                }
+            )
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
 
     if not quiet:
         print(f"=== Series ({len(all_series)} total) ===\n")
 
-    for s in sorted(all_series, key=lambda x: x["name"].lower()):
+    for s in sorted_series:
         gaps = detect_series_gaps(s["indices"], s["max_index"])
         gap_str = f"  \u26a0 missing: {', '.join(str(g) for g in gaps)}" if gaps else ""
         count = s["book_count"]
@@ -102,9 +134,29 @@ def show_series(db: CalibreDB, *, quiet: bool = False) -> None:
         print(f"  {s['name']}: {count} of {max_idx}{status_str}{gap_str}")
 
 
-def show_wings(db: CalibreDB) -> None:
+def show_wings(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """List all virtual library wings with book counts."""
     vls = db.get_virtual_libraries()
+    if fmt == "json":
+        wings_list = []
+        for name in sorted(vls.keys()):
+            entry: dict = {"name": name, "expression": vls[name]}
+            try:
+                entry["book_count"] = len(db.resolve_vl(name))
+            except ValueError as e:
+                entry["book_count"] = None
+                entry["error"] = str(e)
+            wings_list.append(entry)
+        payload = {"wings": wings_list, "total_books": db.count_books()}
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
+
     if not vls:
         print("No virtual libraries defined.")
         return
@@ -120,7 +172,14 @@ def show_wings(db: CalibreDB) -> None:
     print(f"\n  Total library: {db.count_books()} books")
 
 
-def show_entities(db: CalibreDB, kind: str, *, quiet: bool = False) -> None:
+def show_entities(
+    db: CalibreDB,
+    kind: str,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """List an entity class with per-entity book counts.
 
     Backed by cquarry's ``get_entities()``: authors/series/publishers carry
@@ -128,6 +187,11 @@ def show_entities(db: CalibreDB, kind: str, *, quiet: bool = False) -> None:
     integer as their name. Unknown kinds raise ValueError upstream.
     """
     rows = db.get_entities(kind)
+    if fmt == "json":
+        payload = {"kind": kind, "entities": rows}
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
+
     if not rows:
         print(f"No {kind} in this library.")
         return
@@ -165,15 +229,40 @@ def show_entities(db: CalibreDB, kind: str, *, quiet: bool = False) -> None:
         print(f"  {len(rows)} {kind}, {total_links} linked book-instances")
 
 
-def show_reading_progress(db: CalibreDB, *, quiet: bool = False) -> None:
+def show_reading_progress(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """Show per-device reading positions, most recent first."""
     positions = db.get_last_read_positions()
+    positions.sort(key=lambda r: r.get("epoch") or 0, reverse=True)
+    titles = {b["id"]: b for b in db.get_all_books()}
+
+    if fmt == "json":
+        payload = []
+        for row in positions:
+            book = titles.get(row["book"])
+            payload.append(
+                {
+                    "book_id": row["book"],
+                    "title": book["title"] if book else None,
+                    "authors": book["authors"] if book else [],
+                    "format": row.get("format"),
+                    "device": row.get("device"),
+                    "user": row.get("user"),
+                    "pos_frac": row.get("pos_frac"),
+                    "epoch": row.get("epoch"),
+                }
+            )
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
+
     if not positions:
         print("No recorded reading positions in this library.")
         return
-
-    titles = {b["id"]: b for b in db.get_all_books()}
-    positions.sort(key=lambda r: r.get("epoch") or 0, reverse=True)
 
     if not quiet:
         print(color(f"=== Reading Progress ({len(positions)} positions) ===", C_TITLE))
@@ -202,20 +291,37 @@ def show_reading_progress(db: CalibreDB, *, quiet: bool = False) -> None:
         except OverflowError, OSError, ValueError:
             when = f"[{epoch}?] " if epoch else ""
         who = row.get("device") or row.get("user") or "?"
-        fmt = row.get("format") or "?"
+        fmt_name = row.get("format") or "?"
         name = f"{author}: {title}" if author else title
-        print(f"  {when}{pct} |{bar:<20}| {name}  ({who}, {fmt})")
+        print(f"  {when}{pct} |{bar:<20}| {name}  ({who}, {fmt_name})")
 
 
-def show_identifierless(db: CalibreDB, *, quiet: bool = False) -> None:
+def show_identifierless(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """List books carrying no identifiers."""
     from cquarry.integrity import find_identifierless
 
     rows = find_identifierless(db)
+    books = {b["id"]: b for b in db.get_all_books()}
+    if fmt == "json":
+        payload = [
+            {
+                "id": book_id,
+                "title": (books.get(book_id) or {}).get("title", ""),
+                "authors": (books.get(book_id) or {}).get("authors") or [],
+            }
+            for book_id in rows
+        ]
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
     if not rows:
         print("Every catalogued book carries at least one identifier.")
         return
-    books = {b["id"]: b for b in db.get_all_books()}
     for book_id in rows:
         b = books.get(book_id)
         if b:

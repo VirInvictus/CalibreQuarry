@@ -16,23 +16,38 @@ from cquarry.helpers import (
     tags_to_tree,
 )
 
+from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_DIM, C_HEADER, color
 
 
-def show_author_stats(db: CalibreDB, *, quiet: bool = False) -> None:
+def show_author_stats(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """Display per-author breakdowns, rendered over cquarry.analytics."""
     stats = author_stats(db)
-
-    if not quiet:
-        print(f"=== Author Statistics ({len(stats)} authors) ===\n")
-
-    # The series count stays frontend-side: it is a rendering detail the
-    # shared module does not carry (per the mine-site waivers). One pass.
     series_by_author: dict[str, set[str]] = defaultdict(set)
     for b in db.get_all_books():
         if b["authors"] and b["series"]:
             author = normalize_author_display(b["authors"], primary_only=True)
             series_by_author[author].add(b["series"])
+
+    if fmt == "json":
+        payload = [
+            {
+                **s,
+                "series_count": len(series_by_author.get(s["author"], set())),
+            }
+            for s in stats
+        ]
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
+
+    if not quiet:
+        print(f"=== Author Statistics ({len(stats)} authors) ===\n")
 
     for s in stats:
         series = series_by_author.get(s["author"], set())
@@ -51,10 +66,20 @@ def show_author_stats(db: CalibreDB, *, quiet: bool = False) -> None:
 
 
 def show_pace_stats(
-    db: CalibreDB, *, quiet: bool = False, granularity: str = "month"
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    granularity: str = "month",
+    fmt: str | None = None,
+    output: str | None = None,
 ) -> None:
     """Show books added per month/year trend, rendered over cquarry.analytics."""
     pace = addition_timeline(db, granularity=granularity)
+
+    if fmt == "json":
+        payload = {"granularity": granularity, "buckets": dict(pace)}
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
 
     if not quiet:
         print("=== Reading Pace Statistics ===\n")
@@ -70,25 +95,44 @@ def show_pace_stats(
         print(f"  {ym}: {count:4d}  {bar}")
 
 
-def show_tag_tree(db: CalibreDB, *, quiet: bool = False) -> None:
+def show_tag_tree(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """Display the full hierarchical tag taxonomy as a tree, every node
     annotated with its subtree total (its own direct books plus every
     tag beneath it; cquarry.helpers.tag_rollup's arithmetic)."""
     tags = db.get_all_tags()
     counts = dict(db.get_tag_counts())
+    tree = tags_to_tree(tags)
+    rolled = tag_rollup(counts)
+
+    if fmt == "json":
+
+        def _tree_payload(node, prefix=()):
+            out = []
+            for key in sorted(node.keys()):
+                path = (*prefix, key)
+                full = ".".join(path)
+                out.append(
+                    {
+                        "name": key,
+                        "path": full,
+                        "direct_count": counts.get(full, 0),
+                        "subtree_count": rolled.get(full, 0),
+                        "children": _tree_payload(node[key], path),
+                    }
+                )
+            return out
+
+        emit_json(_tree_payload(tree), output, db.db_path, quiet=quiet, indent=2)
+        return
 
     if not quiet:
         print("=== Tag Taxonomy Tree ===\n")
-
-    # cquarry's shared builder and shared arithmetic: the tree from
-    # tags_to_tree, every node's subtree total from the engine's
-    # tag_rollup (its own direct books plus everything below). The
-    # inlined re-derivation this replaces crashed on real libraries
-    # (a depth-3 subtree recursed into a dict as an addend) and dropped
-    # a node's own direct count whenever it also had children; the
-    # frontend renders, the engine derives.
-    tree = tags_to_tree(tags)
-    rolled = tag_rollup(counts)
 
     def _print_tree(node, prefix=(), indent=0):
         for key in sorted(node.keys()):
@@ -100,16 +144,33 @@ def show_tag_tree(db: CalibreDB, *, quiet: bool = False) -> None:
     _print_tree(tree, indent=1)
 
 
-def show_genre_breakdown(db: CalibreDB, *, depth: int = 1, quiet: bool = False) -> None:
-    """Show the first `depth` levels of the tag hierarchy as library shares.
-
-    Rendered over cquarry.analytics' genre_distribution (which already
-    carries every node of the hierarchy, tree-ordered): level 1 is the
-    genre roots, deeper levels indent under their parents with the last
-    path segment as the label. Every level is a share of the whole
-    library, not of its parent, so children need not sum to their parent.
-    """
+def show_genre_breakdown(
+    db: CalibreDB,
+    *,
+    depth: int = 1,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
+    """Show the first `depth` levels of the tag hierarchy as library shares."""
     dist = genre_distribution(db)
+    rows = [
+        (name, name.count(".") + 1, name.rpartition(".")[2], share)
+        for name, share in dist.items()
+        if name.count(".") + 1 <= depth
+    ]
+
+    if fmt == "json":
+        payload = {
+            "total_books": db.count_books(),
+            "depth": depth,
+            "genres": [
+                {"path": name, "level": level, "label": label, "share": share}
+                for name, level, label, share in rows
+            ],
+        }
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
 
     if not quiet:
         print(f"=== Genre Breakdown ({db.count_books()} books) ===\n")
@@ -118,17 +179,12 @@ def show_genre_breakdown(db: CalibreDB, *, depth: int = 1, quiet: bool = False) 
         print("No books in this library.")
         return
 
-    rows = [
-        (name.count(".") + 1, name.rpartition(".")[2], share)
-        for name, share in dist.items()
-        if name.count(".") + 1 <= depth
-    ]
     if not rows:
         print(f"Nothing to show at depth {depth}.")
         return
-    width = max(len(label) for level, label, share in rows)
-    max_share = rows[0][2]  # tree order: biggest root first
-    for level, label, share in rows:
+    width = max(len(label) for _name, _level, label, _share in rows)
+    max_share = rows[0][3]  # tree order: biggest root first
+    for _name, level, label, share in rows:
         bar_len = int(share * 40 / max_share) if max_share else 0
         bar = "\u2588" * bar_len
         print(f"{'  ' * level}{label:<{width}}  {share * 100:5.1f}%  {bar}")
@@ -136,17 +192,15 @@ def show_genre_breakdown(db: CalibreDB, *, depth: int = 1, quiet: bool = False) 
     print("  Multi-genre books count once per genre, so shares can sum over 100%.")
 
 
-def show_wing_overlap(db: CalibreDB, *, quiet: bool = False) -> None:
-    """Show which books appear in multiple virtual libraries.
-
-    The derivation lives in cquarry.analytics now; this renders it. Unparseable
-    wings are skipped exactly as before (probed via resolve_vl first).
-    """
+def show_wing_overlap(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
+    """Show which books appear in multiple virtual libraries."""
     vls = db.get_virtual_libraries()
-    if not vls:
-        print("No virtual libraries defined.", file=sys.stderr)
-        return
-
     usable = []
     for name in sorted(vls):
         try:
@@ -158,6 +212,20 @@ def show_wing_overlap(db: CalibreDB, *, quiet: bool = False) -> None:
     overlap_counts = Counter(
         {wings: len(ids) for wings, ids in vl_overlap(db, usable).items()}
     )
+
+    if fmt == "json":
+        payload = {
+            "overlaps": [
+                {"wings": list(wings), "count": count}
+                for wings, count in overlap_counts.most_common()
+            ]
+        }
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
+
+    if not vls:
+        print("No virtual libraries defined.", file=sys.stderr)
+        return
 
     if not quiet:
         print("=== Wing Overlap Analysis ===\n")
@@ -188,24 +256,100 @@ def _parse_date(value) -> date | None:
         return None
 
 
-def show_reading_stats(db: CalibreDB, *, quiet: bool = False) -> None:
-    """Reading analytics over #reading_status and #date_read.
-
-    READ-ONLY by charter: the library NON-NEGOTIABLES ban writing these
-    columns, and nothing here writes anything. The status funnel follows
-    the column's configured enum order (so it renders the funnel the
-    way Calibre's editor defines it); days-to-read measures each
-    finished book's added-to-finished span (books.timestamp is the
-    date the book entered the library, the honest denominator this
-    report has). Under --restrict every section scopes to the view.
-    """
+def show_reading_stats(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
+    """Reading analytics over #reading_status and #date_read."""
     books = db.get_all_books()
     total = len(books)
+    status_meta = _find_column(db, "reading_status")
+    date_meta = _find_column(db, "date_read")
+
+    if fmt == "json":
+        funnel: list[dict] = []
+        if status_meta is not None:
+            try:
+                values = db.load_custom_column("#" + status_meta["label"])
+            except ValueError:
+                values = {}
+            enum_order = [
+                str(v)
+                for v in (status_meta.get("display") or {}).get("enum_values") or []
+            ]
+            counts: Counter = Counter()
+            for b in books:
+                raw = values.get(b["id"])
+                text = str(raw).strip() if raw is not None else ""
+                counts[text or "(no status)"] += 1
+            known = [v for v in enum_order if counts.get(v)]
+            unknown = [v for v in counts if v not in enum_order and v != "(no status)"]
+            order = (
+                known
+                + sorted(unknown)
+                + (["(no status)"] if counts.get("(no status)") else [])
+            )
+            funnel = [{"status": label, "count": counts[label]} for label in order]
+
+        finished_rows: list[dict] = []
+        spans: list[int] = []
+        if date_meta is not None:
+            try:
+                finished_raw = db.load_custom_column("#" + date_meta["label"])
+            except ValueError:
+                finished_raw = {}
+            finished = []
+            for b in books:
+                parsed = _parse_date(finished_raw.get(b["id"]))
+                if parsed is not None:
+                    finished.append((parsed, b))
+            finished.sort(key=lambda pair: pair[0], reverse=True)
+            for parsed, b in finished:
+                finished_rows.append(
+                    {
+                        "book_id": b["id"],
+                        "title": b["title"],
+                        "authors": b["authors"] or [],
+                        "date_read": parsed.isoformat(),
+                    }
+                )
+                added = _parse_date(b["timestamp"])
+                if added is not None:
+                    spans.append((parsed - added).days)
+
+        def _span_summary(vals: list[int]) -> dict | None:
+            if not vals:
+                return None
+            return {
+                "count": len(vals),
+                "median": median(vals),
+                "mean": mean(vals),
+                "min": min(vals),
+                "max": max(vals),
+            }
+
+        era = [s for s in spans if s >= 0]
+        pre = [s for s in spans if s < 0]
+        payload = {
+            "total_books": total,
+            "has_reading_status": status_meta is not None,
+            "has_date_read": date_meta is not None,
+            "status_funnel": funnel,
+            "finished": finished_rows,
+            "days_to_read": {
+                "library_era": _span_summary(era),
+                "pre_library": _span_summary(pre),
+            },
+        }
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
+
     if not quiet:
         print(f"=== Reading Analytics ({total} books) ===\n")
 
-    status_meta = _find_column(db, "reading_status")
-    date_meta = _find_column(db, "date_read")
     if status_meta is None and date_meta is None:
         print(
             "No #reading_status or #date_read column in this library; "

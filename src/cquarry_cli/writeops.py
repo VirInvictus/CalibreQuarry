@@ -496,6 +496,28 @@ def action_rename_entity(kind, old, new, *, quiet=False):
     return _do
 
 
+def action_remove_entity(kind, name, *, quiet=False):
+    if kind not in RENAME_ENTITY_KINDS:
+        raise _ArgError(
+            f"unknown entity kind {kind!r} (known: {', '.join(RENAME_ENTITY_KINDS)})"
+        )
+    if not str(name or "").strip():
+        raise _ArgError("--remove-entity requires a non-empty name.")
+
+    def _do(wdb):
+        affected = wdb.remove_entity_everywhere(kind, name)
+        if not quiet:
+            tail = (
+                f"{affected} book(s) affected"
+                if affected
+                else "not present in this library"
+            )
+            print(f"Removed {kind} {name!r} everywhere: {tail}.")
+        return 0, "applied" if affected else "already-so"
+
+    return _do
+
+
 def action_set_author_sort(book_id, value, *, quiet=False):
     def _do(wdb):
         changed = wdb.set_author_sort(book_id, value)
@@ -668,6 +690,15 @@ def op_set_cover(db_path, book_id, has_cover, *, quiet=False) -> int:
 def op_rename_entity(db_path, kind, old, new, *, quiet=False) -> int:
     try:
         action = action_rename_entity(kind, old, new, quiet=quiet)
+    except _ArgError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    return run_write(db_path, action)
+
+
+def op_remove_entity(db_path, kind, name, *, quiet=False) -> int:
+    try:
+        action = action_remove_entity(kind, name, quiet=quiet)
     except _ArgError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
@@ -1041,6 +1072,18 @@ def _collect_rename_entity(args, quiet):
     ]
 
 
+def _collect_remove_entity(args, quiet):
+    if not getattr(args, "remove_entity", None):
+        return []
+    kind, name = args.remove_entity
+    return [
+        (
+            f"remove {kind} {name!r} everywhere",
+            action_remove_entity(kind, name, quiet=quiet),
+        )
+    ]
+
+
 def _collect_set_author_sort(args, quiet):
     if not getattr(args, "set_author_sort", None):
         return []
@@ -1090,6 +1133,7 @@ _COLLECTORS: list[Callable] = [
     _collect_set_cover,
     _collect_remove_book,
     _collect_rename_entity,
+    _collect_remove_entity,
     _collect_set_author_sort,
     _collect_set_title_sort,
 ]

@@ -56,6 +56,7 @@ from cquarry_cli.modes.export import (
     run_export,
     run_search_export,
 )
+from cquarry_cli.modes.facets import show_categories, show_facets
 from cquarry_cli.modes.fts import run_fts_search, run_fts_status
 from cquarry_cli.modes.info import show_columns, show_info
 from cquarry_cli.modes.librarything import run_librarything_export
@@ -230,8 +231,90 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="QUERY",
         help="Show/export books matching a Calibre search expression "
         "(prints to stdout unless --output is given; empty query = whole "
-        "library). Supports custom grouped-search terms (GroupName:query) "
-        "and annotations: full-text over e-reader highlights",
+        "library). Supports custom grouped-search terms (GroupName:query), "
+        "annotations: full-text, --sort-by/--desc/--limit/--offset, "
+        "--fields, --count, and --ids-only modifiers",
+    )
+    group.add_argument(
+        "--facets",
+        dest="facets",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="QUERY",
+        help="Show per-field facet counts over QUERY (or the whole library; "
+        "composes with --restrict, --facet-fields, and --format json|csv)",
+    )
+    group.add_argument(
+        "--categories",
+        dest="categories",
+        action="store_true",
+        help="List tag-browser categories with book counts and average ratings "
+        "(composes with --restrict, --category-sort, and --format json|csv)",
+    )
+    mods.add_argument(
+        "--sort-by",
+        dest="sort_by",
+        default=None,
+        metavar="FIELD[,FIELD...]",
+        help="With --search: sort results by field(s) (sort, title, timestamp, "
+        "pubdate, rating, series_index, author_sort, series, id)",
+    )
+    mods.add_argument(
+        "--desc",
+        dest="desc",
+        action="store_true",
+        help="With --search: reverse sort order",
+    )
+    mods.add_argument(
+        "--limit",
+        dest="limit",
+        type=int,
+        default=None,
+        metavar="N",
+        help="With --search: return at most N matching books",
+    )
+    mods.add_argument(
+        "--offset",
+        dest="offset",
+        type=int,
+        default=0,
+        metavar="N",
+        help="With --search: skip the first N matching books (default: 0)",
+    )
+    mods.add_argument(
+        "--fields",
+        dest="fields",
+        default=None,
+        metavar="F[,F...]",
+        help="With --search: project only the listed fields in text/JSON/CSV output",
+    )
+    mods.add_argument(
+        "--count",
+        dest="count_only",
+        action="store_true",
+        help="With --search: print only the count of matching books",
+    )
+    mods.add_argument(
+        "--ids-only",
+        dest="ids_only",
+        action="store_true",
+        help="With --search: print only matching book IDs (one per line, or JSON array)",
+    )
+    mods.add_argument(
+        "--facet-fields",
+        dest="facet_fields",
+        default=None,
+        metavar="FIELD[,FIELD...]",
+        help="With --facets: restrict facet counts to specific browse fields "
+        "(e.g. tags,authors,formats,#genre)",
+    )
+    mods.add_argument(
+        "--category-sort",
+        dest="category_sort",
+        choices=["name", "popularity", "rating"],
+        default="name",
+        help="With --categories: sort nodes by name, popularity, or rating (default: name)",
     )
     group.add_argument(
         "--fts",
@@ -239,8 +322,21 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="QUERY",
         help="Full-text content search over Calibre's full-text-search.db "
         "sidecar (what the books' text actually says, not metadata). "
-        "Case- and accent-folded; composes with --restrict. Prints an "
-        "index-staleness summary after the matches unless --quiet",
+        "Case- and accent-folded; composes with --restrict, --fmt, and --snippets. "
+        "Prints an index-staleness summary after the matches unless --quiet",
+    )
+    mods.add_argument(
+        "--fmt",
+        dest="fts_fmt",
+        default=None,
+        metavar="FORMAT",
+        help="With --fts: restrict full-text search to a single format (e.g. EPUB, PDF)",
+    )
+    mods.add_argument(
+        "--snippets",
+        dest="snippets",
+        action="store_true",
+        help="With --fts: attach context snippets around the first match per format",
     )
     group.add_argument(
         "--fts-status",
@@ -333,8 +429,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--export-annotations",
         dest="export_annotations",
         action="store_true",
-        help="Dump e-reader highlights/bookmarks/notes as JSON "
-        "(optionally scoped with --id)",
+        help="Dump e-reader highlights/bookmarks/notes as JSON, Markdown, or plain text "
+        "(filterable with --id, --user, --kind, --style, --sort-by-cfi)",
     )
 
     mods.add_argument(
@@ -344,6 +440,33 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="BOOK_ID",
         help="Scope --export-annotations to a single Calibre book id",
+    )
+    mods.add_argument(
+        "--user",
+        dest="annot_user",
+        default=None,
+        metavar="[TYPE:]USER",
+        help="With --export-annotations: filter by user (e.g. local:viewer or viewer)",
+    )
+    mods.add_argument(
+        "--kind",
+        dest="annot_kind",
+        default=None,
+        metavar="TYPE",
+        help="With --export-annotations: filter by annotation type (highlight, bookmark, ...)",
+    )
+    mods.add_argument(
+        "--style",
+        dest="annot_style",
+        default=None,
+        metavar="STYLE",
+        help="With --export-annotations: filter by highlight style (color name or key=val,...)",
+    )
+    mods.add_argument(
+        "--sort-by-cfi",
+        dest="sort_by_cfi",
+        action="store_true",
+        help="With --export-annotations: sort annotations in EPUB CFI reading order",
     )
 
     disp.add_argument(
@@ -383,11 +506,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     out.add_argument(
         "--format",
-        choices=["json", "csv", "ai", "md"],
+        choices=["json", "csv", "ai", "md", "text"],
         default=None,
-        help="Output format. --export defaults to json; --search defaults to a "
-        "plain-text listing unless a format is given here; --catalog and "
-        "the catalog sweeps accept md",
+        help="Output format. Read modes accept json (with --output); --export "
+        "defaults to json (json/csv/ai); --search accepts json/csv/ai/md; "
+        "--facets and --categories accept json/csv; --export-annotations "
+        "accepts json/md/text; --catalog sweeps accept md",
     )
     disp.add_argument(
         "--primary-only",
@@ -646,6 +770,41 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Rename an authors/series/publishers/tags entity everywhere "
         "(merges into NEW when that row already exists)",
+    )
+    w.add_argument(
+        "--remove-entity",
+        dest="remove_entity",
+        nargs=2,
+        metavar=("KIND", "NAME"),
+        default=None,
+        help="Delete a series, publishers, or tags entity everywhere (unlinks "
+        "every book carrying it and drops the entity row)",
+    )
+    w.add_argument(
+        "--vl-add",
+        dest="vl_add",
+        nargs=2,
+        metavar=("NAME", "EXPR"),
+        default=None,
+        help="Add (or replace) a virtual library (dry run by default; --apply "
+        "with --backup-dir and Calibre closed)",
+    )
+    w.add_argument(
+        "--vl-delete",
+        dest="vl_delete",
+        metavar="NAME",
+        default=None,
+        help="Delete a virtual library by its stored name (dry run by default; "
+        "--apply with --backup-dir and Calibre closed)",
+    )
+    w.add_argument(
+        "--vl-rename",
+        dest="vl_rename",
+        nargs=2,
+        metavar=("OLD", "NEW"),
+        default=None,
+        help="Rename a virtual library (refuses to overwrite an existing name; "
+        "dry run by default; --apply with --backup-dir and Calibre closed)",
     )
     w.add_argument(
         "--saved-search-add",
@@ -1094,6 +1253,12 @@ def _build_run_subparser(sub) -> None:
         metavar="FORMAT",
         help="the source format (default: the largest other format)",
     )
+    conv.add_argument(
+        "--save-original",
+        dest="save_original",
+        action="store_true",
+        help="snapshot the source format as ORIGINAL_<FMT> before converting",
+    )
 
     pol = rsub.add_parser(
         "polish",
@@ -1106,6 +1271,18 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="OP[,OP...]",
         help="comma list of smarten,unused-css,compress-images,subset-fonts,jacket,kepubify",
+    )
+    pol.add_argument(
+        "--save-original",
+        dest="save_original",
+        action="store_true",
+        help="snapshot the EPUB as ORIGINAL_EPUB before polishing",
+    )
+    pol.add_argument(
+        "--restore-original",
+        dest="restore_original",
+        action="store_true",
+        help="restore ORIGINAL_EPUB over the current EPUB instead of polishing",
     )
 
     cov = rsub.add_parser(
@@ -1219,15 +1396,15 @@ def _build_run_subparser(sub) -> None:
     bkf.add_argument(
         "--fields",
         dest="fields",
-        default=None,
+        default=argparse.SUPPRESS,
         metavar="F[,F...]",
         help="comma list of title,authors,publisher,isbn",
     )
 
     trsh = rsub.add_parser(
         "trash",
-        parents=[common_p, apply_p],
-        help="list, empty, or expire .caltrash",
+        parents=[common_p, apply_p, backup_p],
+        help="list, restore, delete, empty, or expire .caltrash",
     )
     trsh.add_argument(
         "--empty",
@@ -1242,6 +1419,77 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="DAYS",
         help="with --apply, delete entries older than DAYS (without the flag: upstream's 14-day rule)",
+    )
+    trsh.add_argument(
+        "--restore",
+        dest="restore",
+        default=None,
+        metavar="ID[,ID...]",
+        help="with --apply and --backup-dir, restore trashed book(s) (or --formats) into the library",
+    )
+    trsh.add_argument(
+        "--formats",
+        dest="formats",
+        default=None,
+        metavar="FMT[,FMT...]",
+        help="with --restore: restore only these trashed format(s) instead of the whole book",
+    )
+    trsh.add_argument(
+        "--delete",
+        dest="delete",
+        default=None,
+        metavar="ID[,ID...]",
+        help="with --apply, permanently delete specific trash entries by book id",
+    )
+
+    dfiles = rsub.add_parser(
+        "data-files",
+        parents=[common_p, apply_p],
+        help="list, add, rename, or remove extra data/ files on a book",
+    )
+    dfiles.add_argument(
+        "--book",
+        dest="book_id",
+        type=int,
+        default=argparse.SUPPRESS,
+        metavar="BOOK_ID",
+        help="target book id (required)",
+    )
+    dfiles.add_argument(
+        "--add",
+        dest="add_file",
+        default=None,
+        metavar="FILE",
+        help="add a local file into the book's data/ folder (dry run by default; --apply executes)",
+    )
+    dfiles.add_argument(
+        "--relpath",
+        dest="relpath",
+        default=None,
+        metavar="PATH",
+        help="with --add: relative path inside data/ (default: source filename)",
+    )
+    dfiles.add_argument(
+        "--rename",
+        dest="rename_file",
+        nargs=2,
+        metavar=("OLD", "NEW"),
+        default=None,
+        help="rename/move a file within data/ (dry run by default; --apply executes)",
+    )
+    dfiles.add_argument(
+        "--remove",
+        dest="remove_file",
+        action="append",
+        default=None,
+        metavar="RELPATH",
+        help="permanently delete a file from data/ (repeatable; dry run by default; --apply executes)",
+    )
+    dfiles.add_argument(
+        "--replace",
+        dest="replace",
+        action="store_true",
+        help="with --add or --rename: overwrite an existing file at the destination",
     )
 
     # -- headless calibre verbs (Phase 20 parity) --------------------------
@@ -1654,31 +1902,33 @@ def _build_plugin_subparser(sub) -> None:
 #: ``allows_output`` is ``True`` (always), ``False`` (never), or ``"json"``
 #: (only when ``--format json`` is active).
 _READ_MODE_IO: dict[str, tuple[str, tuple[str, ...], bool | str]] = {
-    "format_stats": ("--format-stats", (), False),
-    "export_annotations": ("--export-annotations", ("json",), True),
+    "format_stats": ("--format-stats", ("json",), "json"),
+    "export_annotations": ("--export-annotations", ("json", "md", "text"), True),
     "exportlt": ("--exportlt", (), True),
     "catalog": ("--catalog", ("md",), True),
     "all_wings": ("--all-wings", ("md",), False),
     "all_saved_searches": ("--all-saved-searches", ("md",), False),
-    "stats": ("--stats", (), False),
-    "analytics": ("--analytics", (), False),
+    "stats": ("--stats", ("json",), "json"),
+    "analytics": ("--analytics", ("json",), "json"),
     "health": ("--health", ("json",), "json"),
     "audit": ("--audit", ("csv",), True),
     "recent": ("--recent", ("json",), "json"),
-    "series": ("--series", (), False),
+    "series": ("--series", ("json",), "json"),
     "export": ("--export", ("json", "csv", "ai"), True),
     "search": ("--search", ("json", "csv", "ai", "md"), True),
+    "facets": ("--facets", ("json", "csv"), True),
+    "categories": ("--categories", ("json", "csv"), True),
     "fts": ("--fts", ("json",), True),
-    "fts_status": ("--fts-status", (), False),
-    "identifierless": ("--identifierless", (), False),
-    "trash": ("--trash", (), False),
-    "wings": ("--wings", (), False),
-    "tags": ("--tags", (), False),
+    "fts_status": ("--fts-status", ("json",), "json"),
+    "identifierless": ("--identifierless", ("json",), "json"),
+    "trash": ("--trash", ("json",), "json"),
+    "wings": ("--wings", ("json",), "json"),
+    "tags": ("--tags", ("json",), "json"),
     "book": ("--book", ("json",), "json"),
-    "entities": ("--entities", (), False),
-    "reading_progress": ("--reading-progress", (), False),
-    "columns": ("--columns", (), False),
-    "info": ("--info", (), False),
+    "entities": ("--entities", ("json",), "json"),
+    "reading_progress": ("--reading-progress", ("json",), "json"),
+    "columns": ("--columns", ("json",), "json"),
+    "info": ("--info", ("json",), "json"),
     "wing": ("--wing", ("md",), True),
 }
 
@@ -1713,6 +1963,10 @@ def _active_read_mode(args) -> str | None:
         return "export"
     if args.search is not None:
         return "search"
+    if args.facets is not None:
+        return "facets"
+    if args.categories:
+        return "categories"
     if args.fts:
         return "fts"
     if args.fts_status:
@@ -1905,12 +2159,22 @@ def main(argv: list[str] | None = None) -> int:
                 db = RestrictedView(db, restrict_ids)
 
             if args.format_stats:
-                show_format_stats(db, quiet=args.quiet)
+                show_format_stats(
+                    db, quiet=args.quiet, fmt=args.format, output=args.output
+                )
                 return 0
 
             if args.export_annotations:
                 return run_annotations_export(
-                    db, args.book_id, args.output, quiet=args.quiet
+                    db,
+                    args.book_id,
+                    args.output,
+                    user=args.annot_user,
+                    kind=args.annot_kind,
+                    style=args.annot_style,
+                    sort_by_cfi=args.sort_by_cfi,
+                    fmt=args.format,
+                    quiet=args.quiet,
                 )
 
             if args.exportlt:
@@ -1982,29 +2246,47 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
             if args.stats:
-                show_stats(db, quiet=args.quiet)
+                show_stats(db, quiet=args.quiet, fmt=args.format, output=args.output)
                 return 0
 
             if args.analytics == "author":
-                show_author_stats(db, quiet=args.quiet)
+                show_author_stats(
+                    db, quiet=args.quiet, fmt=args.format, output=args.output
+                )
                 return 0
             elif args.analytics == "pace":
-                show_pace_stats(db, quiet=args.quiet)
+                show_pace_stats(
+                    db,
+                    quiet=args.quiet,
+                    granularity=args.pace_granularity,
+                    fmt=args.format,
+                    output=args.output,
+                )
                 return 0
             elif args.analytics == "tags":
-                show_tag_tree(db, quiet=args.quiet)
+                show_tag_tree(db, quiet=args.quiet, fmt=args.format, output=args.output)
                 return 0
             elif args.analytics == "genres":
                 if args.genre_depth < 1:
                     print("--genre-depth must be at least 1", file=sys.stderr)
                     return 2
-                show_genre_breakdown(db, depth=args.genre_depth, quiet=args.quiet)
+                show_genre_breakdown(
+                    db,
+                    depth=args.genre_depth,
+                    quiet=args.quiet,
+                    fmt=args.format,
+                    output=args.output,
+                )
                 return 0
             elif args.analytics == "overlap":
-                show_wing_overlap(db, quiet=args.quiet)
+                show_wing_overlap(
+                    db, quiet=args.quiet, fmt=args.format, output=args.output
+                )
                 return 0
             elif args.analytics == "reading":
-                show_reading_stats(db, quiet=args.quiet)
+                show_reading_stats(
+                    db, quiet=args.quiet, fmt=args.format, output=args.output
+                )
                 return 0
 
             if args.health:
@@ -2052,7 +2334,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
             if args.series:
-                show_series(db, quiet=args.quiet)
+                show_series(db, quiet=args.quiet, fmt=args.format, output=args.output)
                 return 0
 
             if args.export:
@@ -2079,32 +2361,73 @@ def main(argv: list[str] | None = None) -> int:
                     show_custom=args.show_custom,
                     plugin_data=args.plugin_data,
                     author_details=args.show_author_details,
+                    sort_by=args.sort_by,
+                    desc=args.desc,
+                    limit=args.limit,
+                    offset=args.offset,
+                    fields=args.fields,
+                    count_only=args.count_only,
+                    ids_only=args.ids_only,
+                    quiet=args.quiet,
+                )
+
+            if args.facets is not None:
+                locations = (
+                    [f.strip() for f in args.facet_fields.split(",") if f.strip()]
+                    if args.facet_fields
+                    else None
+                )
+                return show_facets(
+                    db,
+                    args.facets,
+                    locations=locations,
+                    fmt=args.format,
+                    output=args.output,
+                    quiet=args.quiet,
+                )
+
+            if args.categories:
+                return show_categories(
+                    db,
+                    sort=args.category_sort,
+                    fmt=args.format,
+                    output=args.output,
                     quiet=args.quiet,
                 )
 
             if args.fts:
                 return run_fts_search(
-                    db, args.fts, args.output, fmt=args.format, quiet=args.quiet
+                    db,
+                    args.fts,
+                    args.output,
+                    fmt=args.format,
+                    fts_fmt=args.fts_fmt,
+                    snippets=args.snippets,
+                    quiet=args.quiet,
                 )
 
             if args.fts_status:
-                run_fts_status(db, quiet=args.quiet)
+                run_fts_status(
+                    db, quiet=args.quiet, fmt=args.format, output=args.output
+                )
                 return 0
 
             if getattr(args, "identifierless", False):
-                show_identifierless(db, quiet=args.quiet)
+                show_identifierless(
+                    db, quiet=args.quiet, fmt=args.format, output=args.output
+                )
                 return 0
 
             if args.trash:
-                show_trash(db, quiet=args.quiet)
+                show_trash(db, quiet=args.quiet, fmt=args.format, output=args.output)
                 return 0
 
             if args.wings:
-                show_wings(db)
+                show_wings(db, quiet=args.quiet, fmt=args.format, output=args.output)
                 return 0
 
             if args.tags:
-                show_tag_dump(db, quiet=args.quiet)
+                show_tag_dump(db, quiet=args.quiet, fmt=args.format, output=args.output)
                 return 0
 
             if args.untagged or args.book is not None:
@@ -2146,19 +2469,27 @@ def main(argv: list[str] | None = None) -> int:
                 return 0 if ok else 1
 
             if args.entities:
-                show_entities(db, args.entities, quiet=args.quiet)
+                show_entities(
+                    db,
+                    args.entities,
+                    quiet=args.quiet,
+                    fmt=args.format,
+                    output=args.output,
+                )
                 return 0
 
             if args.reading_progress:
-                show_reading_progress(db, quiet=args.quiet)
+                show_reading_progress(
+                    db, quiet=args.quiet, fmt=args.format, output=args.output
+                )
                 return 0
 
             if args.columns:
-                show_columns(db, quiet=args.quiet)
+                show_columns(db, quiet=args.quiet, fmt=args.format, output=args.output)
                 return 0
 
             if args.info:
-                show_info(db, quiet=args.quiet)
+                show_info(db, quiet=args.quiet, fmt=args.format, output=args.output)
                 return 0
 
             # If --wing was given without a mode, default to catalog

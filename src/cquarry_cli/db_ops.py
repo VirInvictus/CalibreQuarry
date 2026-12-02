@@ -371,26 +371,74 @@ def run_fts_index(db, args, *, apply: bool, take_backup=None) -> int:
     return 0
 
 
-def run_trash(db_path: str, args, *, apply: bool) -> int:
-    """`run trash`: the .caltrash lifecycle over cquarry 1.20's verbs.
+def _parse_csv_ids(raw: str, flag: str) -> list[int]:
+    ids: list[int] = []
+    for part in (raw or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            ids.append(int(part))
+        except ValueError:
+            raise ValueError(f"{flag} expects integer book ids, got {part!r}") from None
+    if not ids:
+        raise ValueError(f"{flag} requires at least one book id")
+    return list(dict.fromkeys(ids))
 
-    Dry run (the default) lists every entry with its age and file
-    count; `--empty --apply` deletes the whole trash, `--expire DAYS
-    --apply` deletes entries older than DAYS (no flag: upstream's
-    14-day rule). The apply half opens metadata.db writable to reach
-    the upstream verbs, which is why the closed-Calibre guard applies
-    in dispatch -- but no backup is required, because the verbs are
-    pure filesystem and the database itself never changes."""
+
+def _parse_csv_formats(raw: str) -> list[str]:
+    fmts = [p.strip().upper() for p in (raw or "").split(",") if p.strip()]
+    if not fmts:
+        raise ValueError("--formats requires at least one format name")
+    return list(dict.fromkeys(fmts))
+
+
+def run_trash(db_path: str, args, *, apply: bool, take_backup=None) -> int:
+    """`run trash`: the .caltrash lifecycle over cquarry's trash verbs.
+
+    Dry run (the default) lists every entry or shows the planned restore /
+    delete / expire / empty action. ``--empty``, ``--expire DAYS``, and
+    ``--delete ID[,ID...]`` are pure filesystem (no backup needed, closed-
+    Calibre guard still applies). ``--restore ID[,ID...]`` (whole book or
+    ``--formats FMT[,FMT...]``) mutates ``metadata.db`` and therefore
+    demands ``--backup-dir`` at ``--apply``."""
     from cquarry_cli.modes.trash import collect_trash_entries
 
     empty = bool(getattr(args, "empty", False))
     raw_days = getattr(args, "expire", None)
-    if empty and raw_days is not None:
+    raw_restore = getattr(args, "restore", None)
+    raw_formats = getattr(args, "formats", None)
+    raw_delete = getattr(args, "delete", None)
+
+    active_modes = sum(
+        bool(x)
+        for x in (
+            empty,
+            raw_days is not None,
+            raw_restore is not None,
+            raw_delete is not None,
+        )
+    )
+    if active_modes > 1:
+        if empty and raw_days is not None and active_modes == 2:
+            print(
+                "ERROR: run trash takes --empty or --expire DAYS, not both.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "ERROR: run trash takes at most one of --empty, --expire, "
+                "--restore, --delete.",
+                file=sys.stderr,
+            )
+        return 2
+    if raw_formats is not None and raw_restore is None:
         print(
-            "ERROR: run trash takes --empty or --expire DAYS, not both.",
+            "ERROR: --formats is only valid together with --restore.",
             file=sys.stderr,
         )
         return 2
+
     days: float | None = None
     if raw_days is not None:
         try:
@@ -405,9 +453,233 @@ def run_trash(db_path: str, args, *, apply: bool) -> int:
             print("ERROR: --expire DAYS must not be negative.", file=sys.stderr)
             return 2
 
-    mode = "empty" if empty else ("expire" if days is not None else "list")
+    restore_ids: list[int] = []
+    restore_formats: list[str] | None = None
+    delete_ids: list[int] = []
+    try:
+        if raw_restore is not None:
+            restore_ids = _parse_csv_ids(raw_restore, "--restore")
+            if raw_formats is not None:
+                restore_formats = _parse_csv_formats(raw_formats)
+        if raw_delete is not None:
+            delete_ids = _parse_csv_ids(raw_delete, "--delete")
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
+    if empty:
+        mode = "empty"
+    elif days is not None:
+        mode = "expire"
+    elif raw_restore is not None:
+        mode = "restore"
+    elif raw_delete is not None:
+        mode = "delete"
+    else:
+        mode = "list"
+
     library_dir = os.path.dirname(os.path.abspath(db_path))
     entries = collect_trash_entries(library_dir)
+    book_entries = {e["book_id"]: e for e in entries if e["category"] == "book"}
+    fmt_entries = {e["book_id"]: e for e in entries if e["category"] == "format"}
+    as_json = getattr(args, "format", None) == "json"
+
+    if mode == "restore":
+        plan_items: list[dict] = []
+        for bid in restore_ids:
+            if restore_formats is not None:
+                entry = fmt_entries.get(bid)
+                avail = {f.lower() for f in (entry["files"] if entry else [])}
+                for fmt_name in restore_formats:
+                    plan_items.append(
+                        {
+                            "book": bid,
+                            "action": "restore_format",
+                            "format": fmt_name,
+                            "present": fmt_name.lower() in avail,
+                        }
+                    )
+            elif bid in book_entries:
+                plan_items.append(
+                    {
+                        "book": bid,
+                        "action": "restore_book",
+                        "present": True,
+                        "has_opf": "metadata.opf" in book_entries[bid]["files"],
+                    }
+                )
+            elif bid in fmt_entries:
+                trashed_fmts = [
+                    f.upper()
+                    for f in fmt_entries[bid]["files"]
+                    if f.lower() != "metadata.json"
+                ]
+                if trashed_fmts:
+                    for fmt_name in trashed_fmts:
+                        plan_items.append(
+                            {
+                                "book": bid,
+                                "action": "restore_format",
+                                "format": fmt_name,
+                                "present": True,
+                            }
+                        )
+                else:
+                    plan_items.append(
+                        {"book": bid, "action": "restore_book", "present": False}
+                    )
+            else:
+                plan_items.append(
+                    {"book": bid, "action": "restore_book", "present": False}
+                )
+
+        if not apply:
+            if as_json:
+                print(
+                    json.dumps(
+                        {"plan": {"mode": "restore", "items": plan_items}},
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+            else:
+                print(f"Trash restore plan ({len(plan_items)} item(s)):")
+                for item in plan_items:
+                    fmt_tag = f" {item['format']}" if item.get("format") else ""
+                    note = "" if item["present"] else " (not found in trash)"
+                    if (
+                        item["action"] == "restore_book"
+                        and item["present"]
+                        and not item.get("has_opf")
+                    ):
+                        note = " (missing metadata.opf)"
+                    print(f"  #{item['book']} {item['action']}{fmt_tag}{note}")
+                print(
+                    "Dry run: re-run with --apply and --backup-dir (Calibre closed) "
+                    "to restore."
+                )
+            return 0
+
+        if take_backup and (rc := take_backup()):
+            return rc
+
+        from cquarry.write import WritableCalibreDB
+
+        results: list[dict] = []
+        applied = 0
+        failed = 0
+        with WritableCalibreDB(db_path) as wdb:
+            for item in plan_items:
+                rec = dict(item)
+                try:
+                    if item["action"] == "restore_book":
+                        wdb.move_book_from_trash(item["book"])
+                    else:
+                        wdb.move_format_from_trash(item["book"], item["format"])
+                    rec["result"] = "applied"
+                    applied += 1
+                except (ValueError, OSError) as e:
+                    rec["result"] = "failed"
+                    rec["detail"] = str(e)
+                    failed += 1
+                results.append(rec)
+
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "plan": {"mode": "restore", "items": plan_items},
+                        "results": results,
+                        "applied": applied,
+                        "failed": failed,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(f"Restored {applied}, failed {failed}.")
+            for rec in results:
+                if rec["result"] != "applied":
+                    print(f"  #{rec['book']}: {rec['result']} {rec.get('detail', '')}")
+        return 1 if failed else 0
+
+    if mode == "delete":
+        plan_items = []
+        for bid in delete_ids:
+            found = False
+            if bid in book_entries:
+                plan_items.append(
+                    {"book": bid, "category": "book", "code": "b", "present": True}
+                )
+                found = True
+            if bid in fmt_entries:
+                plan_items.append(
+                    {"book": bid, "category": "format", "code": "f", "present": True}
+                )
+                found = True
+            if not found:
+                plan_items.append(
+                    {"book": bid, "category": "none", "code": None, "present": False}
+                )
+
+        if not apply:
+            if as_json:
+                print(
+                    json.dumps(
+                        {"plan": {"mode": "delete", "items": plan_items}},
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+            else:
+                print(f"Trash delete plan ({len(plan_items)} item(s)):")
+                for item in plan_items:
+                    if item["present"]:
+                        print(
+                            f"  [{item['category']}] book {item['book']} (would delete)"
+                        )
+                    else:
+                        print(f"  book {item['book']} (not found in trash)")
+                print(
+                    "Dry run: re-run with --apply (Calibre closed) to delete these "
+                    "trash entries."
+                )
+            return 0
+
+        from cquarry.write import WritableCalibreDB
+
+        results = []
+        removed = 0
+        failed = 0
+        with WritableCalibreDB(db_path) as wdb:
+            for item in plan_items:
+                rec = dict(item)
+                if item["code"] and wdb.delete_trash_entry(item["book"], item["code"]):
+                    rec["result"] = "deleted"
+                    removed += 1
+                else:
+                    rec["result"] = "not-found"
+                    failed += 1
+                results.append(rec)
+
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "plan": {"mode": "delete", "items": plan_items},
+                        "results": results,
+                        "removed": removed,
+                        "failed": failed,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(f"Deleted {removed} trash entry(ies), {failed} not found.")
+        return 1 if failed else 0
+
     if mode == "empty":
         planned = entries
     elif mode == "expire":
@@ -417,6 +689,22 @@ def run_trash(db_path: str, args, *, apply: bool) -> int:
 
     executing = apply and mode != "list"
     if not executing:
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "plan": {
+                            "mode": mode,
+                            "entries": len(entries),
+                            "would_remove": len(planned),
+                        },
+                        "items": entries,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+            return 0
         if not entries:
             print(f"No trash under {library_dir} (nothing merged away yet).")
             return 0
@@ -438,8 +726,8 @@ def run_trash(db_path: str, args, *, apply: bool) -> int:
             )
         elif mode == "list":
             print(
-                "Re-run with --empty or --expire DAYS (and --apply) to "
-                "delete; the dry run is the listing."
+                "Re-run with --empty, --expire DAYS, --restore ID, or --delete ID "
+                "(and --apply) to act; the dry run is the listing."
             )
         return 0
 
@@ -450,7 +738,7 @@ def run_trash(db_path: str, args, *, apply: bool) -> int:
             removed = wdb.empty_trash()
         else:
             removed = wdb.expire_trash(days * 86400)
-    if getattr(args, "format", None) == "json":
+    if as_json:
         print(
             json.dumps(
                 {
@@ -467,3 +755,237 @@ def run_trash(db_path: str, args, *, apply: bool) -> int:
     else:
         print(f"Removed {removed} trash entry(ies).")
     return 0
+
+
+def run_data_files(db, args, *, apply: bool, take_backup=None) -> int:
+    """`run data-files`: list or manage extra files under a book's ``data/`` folder.
+
+    Read-only listing by default; ``--add SRC`` (with optional ``--relpath`` /
+    ``--replace``), ``--rename OLD NEW`` (with optional ``--replace``), and
+    ``--remove RELPATH`` mutate ``data/`` at ``--apply`` (pure filesystem, no
+    ``metadata.db`` writes, closed-Calibre guard enforced in dispatch).
+    """
+    book_id = getattr(args, "book_id", None)
+    if book_id is None:
+        print("ERROR: run data-files needs --book BOOK_ID.", file=sys.stderr)
+        return 2
+    if db.get_book(book_id) is None:
+        print(f"ERROR: unknown book id {book_id}.", file=sys.stderr)
+        return 2
+
+    add_src = getattr(args, "add_file", None)
+    relpath = getattr(args, "relpath", None)
+    rename_pair = getattr(args, "rename_file", None)
+    remove_list = getattr(args, "remove_file", None)
+    replace = bool(getattr(args, "replace", False))
+    as_json = getattr(args, "format", None) == "json"
+
+    ops = sum(bool(x) for x in (add_src, rename_pair, remove_list))
+    if ops > 1:
+        print(
+            "ERROR: run data-files takes at most one of --add, --rename, --remove.",
+            file=sys.stderr,
+        )
+        return 2
+    if relpath is not None and not add_src:
+        print("ERROR: --relpath is only valid together with --add.", file=sys.stderr)
+        return 2
+    if replace and not (add_src or rename_pair):
+        print(
+            "ERROR: --replace is only valid together with --add or --rename.",
+            file=sys.stderr,
+        )
+        return 2
+
+    existing = db.list_data_files(book_id)
+    existing_map = {entry["relpath"]: entry for entry in existing}
+
+    if ops == 0:
+        if as_json:
+            print(
+                json.dumps(
+                    {"book": book_id, "data_files": existing},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        elif not existing:
+            print(f"No extra data/ files for book #{book_id}.")
+        else:
+            print(f"Data files for book #{book_id} ({len(existing)}):")
+            for entry in existing:
+                print(f"  {entry['relpath']} ({entry['size']:,} bytes)")
+        return 0
+
+    if add_src:
+        src_path = Path(add_src).expanduser()
+        if not src_path.is_file():
+            print(f"ERROR: source file does not exist: {src_path}", file=sys.stderr)
+            return 2
+        target_rel = (relpath or src_path.name).replace("\\", "/")
+        conflict = target_rel in existing_map
+        plan = {
+            "book": book_id,
+            "action": "add",
+            "source": str(src_path),
+            "relpath": target_rel,
+            "replace": replace,
+            "exists": conflict,
+        }
+        if not apply:
+            if as_json:
+                print(json.dumps({"plan": plan}, indent=2, ensure_ascii=False))
+            else:
+                note = (
+                    " (exists; would overwrite)"
+                    if conflict and replace
+                    else (" (exists; would skip without --replace)" if conflict else "")
+                )
+                print(
+                    f"data-files plan: book #{book_id} add {src_path} -> data/{target_rel}{note}"
+                )
+                print(
+                    "Dry run: nothing executed. Re-run with --apply (Calibre closed)."
+                )
+            return 0
+
+        from cquarry.write import WritableCalibreDB
+
+        try:
+            with WritableCalibreDB(db.db_path) as wdb:
+                written = wdb.add_data_file(
+                    book_id, target_rel, src_path, replace=replace
+                )
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+        except OSError as e:
+            print(f"ERROR: failed to add data file: {e}", file=sys.stderr)
+            return 1
+        if written is None:
+            print(
+                f"ERROR: data/{target_rel} already exists on book #{book_id} "
+                "(pass --replace to overwrite).",
+                file=sys.stderr,
+            )
+            return 1
+        if as_json:
+            print(
+                json.dumps(
+                    {"plan": plan, "result": "applied", "relpath": written},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(f"Added data/{written} to book #{book_id}.")
+        return 0
+
+    if rename_pair:
+        old_rel, new_rel = rename_pair
+        plan = {
+            "book": book_id,
+            "action": "rename",
+            "old_relpath": old_rel,
+            "new_relpath": new_rel,
+            "replace": replace,
+            "source_exists": old_rel in existing_map,
+            "dest_exists": new_rel in existing_map,
+        }
+        if not apply:
+            if as_json:
+                print(json.dumps({"plan": plan}, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"data-files plan: book #{book_id} rename data/{old_rel} -> data/{new_rel}"
+                )
+                print(
+                    "Dry run: nothing executed. Re-run with --apply (Calibre closed)."
+                )
+            return 0
+
+        from cquarry.write import WritableCalibreDB
+
+        try:
+            with WritableCalibreDB(db.db_path) as wdb:
+                ok = wdb.rename_data_file(book_id, old_rel, new_rel, replace=replace)
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+        except OSError as e:
+            print(f"ERROR: failed to rename data file: {e}", file=sys.stderr)
+            return 1
+        if not ok:
+            print(
+                f"ERROR: could not rename data/{old_rel} -> data/{new_rel} "
+                "(missing source or destination exists without --replace).",
+                file=sys.stderr,
+            )
+            return 1
+        if as_json:
+            print(
+                json.dumps(
+                    {"plan": plan, "result": "applied"},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(f"Renamed data/{old_rel} -> data/{new_rel} on book #{book_id}.")
+        return 0
+
+    # --remove
+    targets = list(dict.fromkeys(remove_list))
+    plan = {
+        "book": book_id,
+        "action": "remove",
+        "relpaths": [{"relpath": r, "exists": r in existing_map} for r in targets],
+    }
+    if not apply:
+        if as_json:
+            print(json.dumps({"plan": plan}, indent=2, ensure_ascii=False))
+        else:
+            print(f"data-files plan: book #{book_id} remove {len(targets)} file(s):")
+            for item in plan["relpaths"]:
+                note = "" if item["exists"] else " (not found)"
+                print(f"  data/{item['relpath']}{note}")
+            print("Dry run: nothing executed. Re-run with --apply (Calibre closed).")
+        return 0
+
+    from cquarry.write import WritableCalibreDB
+
+    try:
+        with WritableCalibreDB(db.db_path) as wdb:
+            outcomes = wdb.remove_data_files(book_id, targets)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    results = []
+    removed = 0
+    failed = 0
+    for rel, exc in outcomes.items():
+        if exc is None:
+            results.append({"relpath": rel, "result": "removed"})
+            removed += 1
+        else:
+            results.append({"relpath": rel, "result": "failed", "detail": str(exc)})
+            failed += 1
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "plan": plan,
+                    "results": results,
+                    "removed": removed,
+                    "failed": failed,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(f"Removed {removed} data file(s), failed {failed}.")
+        for rec in results:
+            if rec["result"] != "removed":
+                print(f"  data/{rec['relpath']}: {rec.get('detail', '')}")
+    return 1 if failed else 0

@@ -11,12 +11,15 @@ import json
 import os
 import sys
 import textwrap
+import xml.etree.ElementTree as ET
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
     calibre_rating_to_stars,
     format_stars,
     normalize_author_display,
+    to_isbn13,
+    unpipe_author,
 )
 
 from cquarry_cli.modes.common import emit_json
@@ -24,6 +27,109 @@ from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
 _ANNOT_PREVIEW = 8
 _TEXT_WIDTH = 78
+_OPF_NS = {
+    "o": "http://www.idpf.org/2007/opf",
+    "dc": "http://purl.org/dc/elements/1.1/",
+}
+
+
+def opf_drift_for_book(db: CalibreDB, book: dict) -> list[dict[str, object]]:
+    """Compare a book's stored sidecar ``metadata.opf`` against its DB row.
+
+    Uses ``db.read_backup(book_id)``. Returns ``[]`` when no sidecar OPF is
+    present on disk (zero false positives on libraries without OPF backups).
+    """
+    raw = db.read_backup(book["id"])
+    if raw is None:
+        return []
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return [{"field": "opf", "db": "valid", "opf": "unparseable XML"}]
+
+    meta = root.find("o:metadata", _OPF_NS)
+    scope = meta if meta is not None else root
+
+    def _local(el) -> str:
+        return el.tag.rsplit("}", 1)[-1]
+
+    def _first(tag: str) -> str:
+        for el in scope.iter():
+            if _local(el) == tag and (el.text or "").strip():
+                return (el.text or "").strip()
+        return ""
+
+    def _all(tag: str) -> list[str]:
+        return [
+            (el.text or "").strip()
+            for el in scope.iter()
+            if _local(el) == tag and (el.text or "").strip()
+        ]
+
+    drift: list[dict[str, object]] = []
+    opf_title = _first("title")
+    db_title = (book.get("title") or "").strip()
+    if opf_title and db_title and opf_title != db_title:
+        drift.append({"field": "title", "db": db_title, "opf": opf_title})
+
+    opf_authors = _all("creator")
+    db_authors = [unpipe_author(a).strip() for a in (book.get("authors") or []) if a]
+    if opf_authors and db_authors and opf_authors != db_authors:
+        drift.append({"field": "authors", "db": db_authors, "opf": opf_authors})
+
+    opf_pub = _first("publisher")
+    db_pub = (book.get("publisher") or "").strip()
+    if (opf_pub or db_pub) and opf_pub != db_pub:
+        drift.append({"field": "publisher", "db": db_pub, "opf": opf_pub})
+
+    opf_isbn_val = ""
+    for el in scope.iter():
+        if _local(el) != "identifier":
+            continue
+        scheme = (
+            el.get("{http://www.idpf.org/2007/opf}scheme") or el.get("scheme") or ""
+        ).strip()
+        val = (el.text or "").strip()
+        if scheme.lower() == "isbn" and val:
+            opf_isbn_val = to_isbn13(val) or val
+            break
+    db_isbn_raw = ((book.get("identifiers") or {}).get("isbn") or "").strip()
+    db_isbn_val = (to_isbn13(db_isbn_raw) or db_isbn_raw) if db_isbn_raw else ""
+    if opf_isbn_val and db_isbn_val and opf_isbn_val != db_isbn_val:
+        drift.append({"field": "isbn", "db": db_isbn_val, "opf": opf_isbn_val})
+
+    return drift
+
+
+def verify_formats_for_book(
+    db: CalibreDB, book_id: int, formats: dict, *, include_hash: bool = True
+) -> dict[str, dict]:
+    """Verify each catalogued format file against on-disk metadata/hash."""
+    verified: dict[str, dict] = {}
+    for fmt, info in sorted(formats.items()):
+        path = info.get("path") or ""
+        stored_size = info.get("size_bytes")
+        entry: dict = {
+            "stored_size": stored_size,
+            "exists": bool(path and os.path.isfile(path)),
+        }
+        if entry["exists"]:
+            try:
+                meta = db.format_metadata(book_id, fmt)
+                entry["disk_size"] = meta.get("size")
+                entry["mtime"] = meta.get("mtime")
+                entry["size_matches"] = (
+                    stored_size is None or meta.get("size") == stored_size
+                )
+            except FileNotFoundError, KeyError, OSError, ValueError:
+                entry["size_matches"] = None
+            if include_hash:
+                try:
+                    entry["sha256"] = db.format_hash(book_id, fmt)
+                except FileNotFoundError, KeyError, OSError, ValueError:
+                    entry["sha256"] = None
+        verified[fmt] = entry
+    return verified
 
 
 def _human_size(n) -> str:
@@ -52,21 +158,62 @@ def _show_identifiers(b) -> None:
         print(f"  {id_type}: {val}")
 
 
-def _show_formats(d) -> None:
+def _show_formats(d, verification: dict[str, dict] | None = None) -> None:
     fmts = d["formats"]
     if not fmts:
         return
+    verification = verification or {}
     print(color("Formats:", C_HEADER))
     for fmt in sorted(fmts):
         info = fmts[fmt]
         size = _human_size(info.get("size_bytes"))
-        note = (
-            color("  [file missing on disk]", C_WARN)
-            if not os.path.exists(info["path"])
-            else ""
-        )
+        ver = verification.get(fmt) or {}
+        if not os.path.exists(info["path"]):
+            note = color("  [file missing on disk]", C_WARN)
+        elif ver.get("size_matches") is False:
+            disk_sz = _human_size(ver.get("disk_size"))
+            note = color(f"  [size drift: disk {disk_sz}]", C_WARN)
+        else:
+            note = ""
         print(f"  {fmt:<6} {info.get('name')}.{fmt.lower()} ({size}){note}")
         print(color(f"         {info['path']}", C_DIM))
+        if ver.get("sha256"):
+            print(color(f"         sha256: {ver['sha256'][:16]}...", C_DIM))
+
+
+def _show_data_files(data_files: list[dict]) -> None:
+    if not data_files:
+        return
+    print(color(f"Data files ({len(data_files)}):", C_HEADER))
+    for item in data_files:
+        print(f"  {item['relpath']} ({_human_size(item.get('size'))})")
+
+
+def _show_page_metadata(page_meta: dict | None) -> None:
+    if not page_meta:
+        return
+    parts = []
+    if page_meta.get("pages") is not None:
+        parts.append(f"pages={page_meta['pages']}")
+    if page_meta.get("algorithm") is not None:
+        parts.append(f"algorithm={page_meta['algorithm']}")
+    if page_meta.get("format"):
+        parts.append(f"format={page_meta['format']}")
+    if page_meta.get("format_size") is not None:
+        parts.append(f"format_size={_human_size(page_meta['format_size'])}")
+    if page_meta.get("needs_scan"):
+        parts.append("needs_scan=yes")
+    if parts:
+        print(color("Page metadata:", C_HEADER))
+        print("  " + ", ".join(parts))
+
+
+def _show_opf_drift(drift: list[dict]) -> None:
+    if not drift:
+        return
+    print(color("OPF drift (metadata.opf vs DB):", C_WARN))
+    for item in drift:
+        print(f"  {item['field']}: db={item['db']!r} vs opf={item['opf']!r}")
 
 
 def _show_comments(d) -> None:
@@ -216,8 +363,15 @@ def show_book(db: CalibreDB, book_id: int, *, quiet: bool = False) -> bool:
         print(f"  Tags: {', '.join(b['tags'])}")
 
     print()
+    verification = verify_formats_for_book(db, book_id, d["formats"])
+    data_files = db.list_data_files(book_id)
+    page_meta = db.get_page_metadata(book_id).get(book_id)
+    drift = opf_drift_for_book(db, b)
     _show_identifiers(b)
-    _show_formats(d)
+    _show_formats(d, verification)
+    _show_data_files(data_files)
+    _show_page_metadata(page_meta)
+    _show_opf_drift(drift)
     _show_custom(d)
     _show_comments(d)
     _show_annotations(d)
@@ -253,7 +407,15 @@ def show_book_json(
             print(f"ERROR: no book with id {book_id} in this library.", file=sys.stderr)
             ok = False
             continue
-        dossiers.append(d)
+        enriched = dict(d)
+        enriched.setdefault("data_files", db.list_data_files(book_id))
+        enriched.setdefault(
+            "format_verification",
+            verify_formats_for_book(db, book_id, d["formats"]),
+        )
+        enriched.setdefault("page_metadata", db.get_page_metadata(book_id).get(book_id))
+        enriched.setdefault("opf_drift", opf_drift_for_book(db, d["book"]))
+        dossiers.append(enriched)
     # --output works on the JSON path (#102); stdout stays
     # byte-identical without it.
     emit_json(

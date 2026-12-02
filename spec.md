@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 3.101.0  
+**Version:** 3.102.0  
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.32.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)  
 **License:** MIT
@@ -112,25 +112,27 @@ The path is saved to config on first successful resolution.
 | Statistics | `--stats` | Format breakdown, ratings, tags, publishers |
 | Health digest | `--health` | The audit's finding counts in one short screen; same `collect_issues` derivation as `--audit` (the two renderers cannot drift); book-level classes follow the active `--restrict` view, library-shape classes stay global; exit 0 unless `--fail-on-findings` (the gate form) |
 | Audit | `--audit` | Untagged, unrated, coverless/low-res books, and covers the DB claims but the disk lacks; deprecated formats; duplicates; series gaps; manual conversion overrides (per-book `conversion_options`, surfaced by size and format, never unpickled); metadata-quality rows (invalid uuid, sentinel pubdate, bad language; advisory inventory from the cquarry 1.21 predicates, false-positive notes in the renderer); filesystem-vs-database tree rows (missing book dirs/format files, extra/unknown files, extra covers, orphan book/author dirs, malformed paths, root strays) |
-| Full-text search | `--fts QUERY` | Content search over the `full-text-search.db` sidecar's plain `books_text` table (read-only; no FTS5 machinery), with an index-staleness summary after the matches; `--fts-status` reports the staleness classes on their own; `--format json` exports the matches |
-| Recent | `--recent N` | N most recently added books |
-| Series | `--series` | All series with completeness and gap detection |
-| Analytics | `--analytics {author,pace,tags,genres,overlap,reading}` | Per-author stats, reading-pace trend, tag tree, genre share breakdown (`--genre-depth N` for deeper hierarchy levels), Wing overlap, reading analytics (`#reading_status` funnel in enum order, `#date_read` recent finishes, days-from-added-to-finished with the era split (pre-library reads, finished before their added date, report separately so they cannot dominate the median); read-only) |
+| Full-text search | `--fts QUERY` | Content search over the `full-text-search.db` sidecar's plain `books_text` table (read-only; no FTS5 machinery), with an index-staleness summary after the matches; `--fmt FORMAT` narrows to one format and `--snippets` attaches context excerpts; `--fts-status` reports the staleness classes on their own; both accept `--format json` and `--output` |
+| Recent | `--recent N` | N most recently added books (`--format json` and `--output`) |
+| Series | `--series` | All series with completeness and gap detection (`--format json` and `--output`) |
+| Analytics | `--analytics {author,pace,tags,genres,overlap,reading}` | Per-author stats, reading-pace trend (`--pace-granularity {month,year}`), tag tree, genre share breakdown (`--genre-depth N` for deeper hierarchy levels), Wing overlap, reading analytics (`#reading_status` funnel in enum order, `#date_read` recent finishes, days-from-added-to-finished with the era split; read-only); all six accept `--format json` and `--output` |
 | Export | `--export` | Full library to JSON, CSV, or AI-readable format |
-| Search | `--search QUERY` | Books matching a search expression; prints to stdout, or a file with `--output` |
-| Annotations | `--export-annotations` | E-reader highlights/bookmarks/notes as JSON; `--id N` scopes to one book |
-| Wings | `--wings` | List virtual libraries with book counts |
-| Tags | `--tags` | Flat dump of every tag in the library with its book count |
+| Search | `--search QUERY` | Books matching a search expression; prints to stdout, or a file with `--output`; supports `--sort-by`/`--desc`/`--limit`/`--offset`, `--fields`, `--count`, and `--ids-only` |
+| Facets | `--facets [QUERY]` | Per-field facet counts over `QUERY` (or the whole library) via `facet_counts_for_ids()`; composes with `--restrict`, `--facet-fields`, `--format json\|csv`, and `--output` |
+| Categories | `--categories` | Tag-browser categories via `get_categories()`; composes with `--restrict`, `--category-sort {name,popularity,rating}`, `--format json\|csv`, and `--output` |
+| Annotations | `--export-annotations` | E-reader highlights/bookmarks/notes as JSON, Markdown (`--format md`), or plain text (`--format text`); filterable with `--id`, `--user`, `--kind`, `--style`, and `--sort-by-cfi` |
+| Wings | `--wings` | List virtual libraries with book counts (`--format json` and `--output`) |
+| Tags | `--tags` | Flat dump of every tag in the library with its book count (`--format json` and `--output`) |
 | Interactive | (no args) | Launch the Curses TUI with scrollable output pager |
-| Book detail | `--book ID[,ID...]`, `--book --untagged` | Full dossier per book: identifiers, format files, cover, comments (HTML stripped), custom columns, annotations, per-device reading progress, plugin data, conversion overrides; `--format json` for the machine-readable shape; `--untagged` selects cquarry's `find_untagged()` |
-| Entities | `--entities KIND` | `authors`/`series`/`publishers`/`tags`/`languages`/`ratings` with book counts; sort and link columns where they exist |
-| Identifierless | `--identifierless` | Books with no identifiers (id and title): the curation queue for Calibre-Companion-style lookups, via cquarry's `find_identifierless()` |
-| Trash | `--trash` | List the library's `.caltrash` entries (category, book id, age, files); library-shape, so `--restrict` does not scope it |
-| Reading progress | `--reading-progress` | Every recorded position across devices, progress bars, newest first |
-| Custom columns | `--columns` | Custom-column schema: label, search location, datatype, editability, enum values |
-| Library info | `--info` | Library dossier: identity UUID, wings + expressions, saved searches, `@Name` categories, grouped search terms, feeds, sync queues, conversion overrides |
+| Book detail | `--book ID[,ID...]`, `--book --untagged` | Full dossier per book: identifiers, format files (with stored-vs-disk verification and SHA-256 hashes), extra `data/` files, page metadata, sidecar `metadata.opf` vs DB drift, cover, comments (HTML stripped), custom columns, annotations, per-device reading progress, plugin data, conversion overrides; `--format json` for the machine-readable shape; `--untagged` selects cquarry's `find_untagged()` |
+| Entities | `--entities KIND` | `authors`/`series`/`publishers`/`tags`/`languages`/`ratings` with book counts; sort and link columns where they exist (`--format json` and `--output`) |
+| Identifierless | `--identifierless` | Books with no identifiers (id and title): the curation queue for Calibre-Companion-style lookups, via cquarry's `find_identifierless()` (`--format json` and `--output`) |
+| Trash | `--trash` | List the library's `.caltrash` entries (category, book id, age, files); supports `--format json` and `--output`; library-shape, so `--restrict` does not scope it |
+| Reading progress | `--reading-progress` | Every recorded position across devices, progress bars, newest first (`--format json` and `--output`) |
+| Custom columns | `--columns` | Custom-column schema: label, search location, datatype, editability, enum values (`--format json` and `--output`) |
+| Library info | `--info` | Library dossier: identity UUID, wings + expressions, saved searches, `@Name` categories, grouped search terms, feeds, sync queues, conversion overrides (`--format json` and `--output`) |
 | LibraryThing | `--exportlt` | LibraryThing import CSVs (fixed eleven-column template), batched, self-checked; failures exit 1 ("do not upload") |
-| Format stats | `--format-stats` | Per-format book counts and total catalogued bytes |
+| Format stats | `--format-stats` | Per-format book counts and total catalogued bytes (`--format json` and `--output`) |
 | Run: phase1 | `run phase1 DIR` | Vet a downloads directory into an `acquisition-manifest/1` batch (duplicate screen, DRM audit, PDF/DJVU battery, bindery's EPUB slice); embedded-metadata stamp seeds (via `ebook-meta`, filename parse as fallback; ISBN never seeded) and provenance seeds land in the manifest for the review step to verify (since 3.66.0 the seeder has no None case: marker files seed their site, bare names seed `Z-Lib`, per the standing ruling); read-only against `metadata.db`; the emitted manifest is unsigned until `run sign` seals it |
 | Run: sign | `run sign --manifest FILE` | Seal the reviewed manifest for phase 2: structure checks (no seal check, so re-signing after a deliberate edit works), then an HMAC seal over the approved set, the per-file stamps, provenance, and lossy flags, and the decisions list. The approved set must equal what the per-file verdicts imply (both divergence directions refused); `run approve --manifest FILE` re-derives the list from the verdicts, the sanctioned propagation for a reviewer flip |
 | Run: phase2 | `run phase2 --manifest FILE` | Import the SIGNED, SEALED manifest as ONE `batch()` through `add_book` (the seal is recomputed at load; a post-sign edit refuses to load until re-signed); `#source`/`#audience` stamped (`#source` verified in-batch: a stamp that writes no state rolls the import back), tags+rating cleared on the imported ids only, downloads after the commit (failures become decisions), resumable |

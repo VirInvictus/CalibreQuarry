@@ -47,6 +47,7 @@ SINGLE_BOOK_DESTS: list[str] = [
     "set_cover",
     "remove_book",
     "rename_entity",
+    "remove_entity",
     "set_author_sort",
     "set_title_sort",
 ]
@@ -97,6 +98,9 @@ SCHEMA_WRITE_DESTS: tuple[str, ...] = (
     "saved_search_add",
     "saved_search_delete",
     "saved_search_rename",
+    "vl_add",
+    "vl_delete",
+    "vl_rename",
     "add_custom_column",
     "remove_custom_column",
 )

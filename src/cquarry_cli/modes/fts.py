@@ -156,12 +156,43 @@ def print_staleness(db: CalibreDB, report: dict, titles: dict[int, str]) -> None
         print(color("Index coverage looks complete for text-capable formats.", C_DIM))
 
 
+def _extract_snippet(text: str, query: str, *, radius: int = 80) -> str | None:
+    """Extract a concise match-context window around the first folded hit."""
+    if not text or not query:
+        return None
+    import unicodedata
+
+    def _fold(s: str) -> str:
+        return "".join(
+            ch
+            for ch in unicodedata.normalize("NFKD", s)
+            if not unicodedata.combining(ch)
+        ).casefold()
+
+    folded_q = _fold(query.strip())
+    if not folded_q:
+        return None
+    folded_text = _fold(text)
+    idx = folded_text.find(folded_q)
+    if idx < 0:
+        return None
+    # Map roughly back into normalized collapsed whitespace for readability.
+    start = max(0, idx - radius)
+    end = min(len(text), idx + len(query.strip()) + radius)
+    chunk = " ".join(text[start:end].split())
+    prefix = "..." if start > 0 else ""
+    suffix = "..." if end < len(text) else ""
+    return f"{prefix}{chunk}{suffix}"
+
+
 def run_fts_search(
     db: CalibreDB,
     query: str,
     output: str | None = None,
     *,
     fmt: str | None = None,
+    fts_fmt: str | None = None,
+    snippets: bool = False,
     quiet: bool = False,
 ) -> int:
     """Content search over the sidecar's extracted text. Returns exit code."""
@@ -169,7 +200,7 @@ def run_fts_search(
         print("ERROR: --fts needs a non-empty query.", file=sys.stderr)
         return 2
     try:
-        matches = db.search_book_text(query)
+        matches = db.search_book_text(query, fmt=fts_fmt.upper() if fts_fmt else None)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
@@ -178,14 +209,22 @@ def run_fts_search(
     rows = []
     for bid in sorted(books):
         b = books[bid]
-        rows.append(
-            {
-                "id": bid,
-                "title": b["title"] or "",
-                "authors": b["authors"] or [],
-                "formats": sorted(matches[bid]),
-            }
-        )
+        row: dict = {
+            "id": bid,
+            "title": b["title"] or "",
+            "authors": b["authors"] or [],
+            "formats": sorted(matches[bid]),
+        }
+        if snippets:
+            snip_map: dict[str, str] = {}
+            for fmt_name in row["formats"]:
+                rec = db.get_book_text(bid, fmt_name)
+                if rec and rec.get("searchable_text"):
+                    snip = _extract_snippet(rec["searchable_text"], query)
+                    if snip:
+                        snip_map[fmt_name] = snip
+            row["snippets"] = snip_map
+        rows.append(row)
 
     if fmt is not None and fmt != "json":
         print("ERROR: --fts supports --format json only.", file=sys.stderr)
@@ -211,6 +250,9 @@ def run_fts_search(
                 f"  #{row['id']} {row['title']} \u2014 {author} "
                 f"[{','.join(row['formats'])}]\n"
             )
+            if snippets and row.get("snippets"):
+                for fmt_name, snip in row["snippets"].items():
+                    stream.write(f"      [{fmt_name}] {snip}\n")
 
     if not quiet:
         print(f"{len(rows)} book(s) with matching content.")
@@ -222,13 +264,39 @@ def run_fts_search(
     return 0
 
 
-def run_fts_status(db: CalibreDB, *, quiet: bool = False) -> None:
+def run_fts_status(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """The index-staleness report on its own (the --fts tail, standalone)."""
+    report = fts_staleness(db)
+    if fmt == "json":
+        payload = {
+            "sidecar_present": report["sidecar_present"],
+            "never_indexed": [
+                {"book": bid, "format": f} for bid, f in report["never_indexed"]
+            ],
+            "indexed_empty": [
+                {"book": bid, "format": f} for bid, f in report["indexed_empty"]
+            ],
+            "stale_queued": [
+                {"book": bid, "format": f} for bid, f in report["stale_queued"]
+            ],
+            "extraction_errors": {
+                str(bid): fmts for bid, fmts in report["extraction_errors"].items()
+            },
+            "text_index_formats": sorted(TEXT_INDEX_FORMATS),
+        }
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
     titles = {b["id"]: b["title"] or "" for b in db.get_all_books()}
     if not quiet:
         print(color("=== FTS Index Status ===", C_HEADER))
         print()
-    print_staleness(db, fts_staleness(db), titles)
+    print_staleness(db, report, titles)
     if not quiet:
         print()
         print(

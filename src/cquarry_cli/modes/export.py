@@ -78,6 +78,7 @@ def _serialize(
     plugin_data=None,
     plugin_map=None,
     *,
+    fields: list[str] | None = None,
     quiet: bool = True,
 ) -> bool:
     """Write books to a stream as json/csv/ai. Returns False for unknown fmt.
@@ -103,6 +104,8 @@ def _serialize(
                     plugin_data,
                     plugin_map,
                 )
+                if fields is not None:
+                    rec = {k: rec.get(k) for k in fields}
                 encoded = encoder.encode(rec)
                 stream.write("\n  " + encoded.replace("\n", "\n  "))
                 bar.update(1)
@@ -110,13 +113,16 @@ def _serialize(
             stream.write("\n")
         stream.write("]\n")
     elif fmt == "csv":
-        fieldnames = list(_CSV_FIELDS)
-        if author_details:
-            fieldnames += ["author_sorts", "author_links"]
-        if show_custom:
-            fieldnames.append(show_custom)
-        if plugin_data and plugin_map is not None:
-            fieldnames.append(plugin_data)
+        if fields is not None:
+            fieldnames = list(fields)
+        else:
+            fieldnames = list(_CSV_FIELDS)
+            if author_details:
+                fieldnames += ["author_sorts", "author_links"]
+            if show_custom:
+                fieldnames.append(show_custom)
+            if plugin_data and plugin_map is not None:
+                fieldnames.append(plugin_data)
         w = csv.DictWriter(stream, fieldnames=fieldnames)
         w.writeheader()
         with progress_bar(len(books), "Exporting CSV", quiet=quiet) as bar:
@@ -151,6 +157,8 @@ def _serialize(
                     row[show_custom] = _custom_display(custom_data.get(b["id"], ""))
                 if plugin_data and plugin_map is not None:
                     row[plugin_data] = plugin_map.get(b["id"], "")
+                if fields is not None:
+                    row = {k: row.get(k, "") for k in fieldnames}
                 w.writerow(row)
                 bar.update(1)
     elif fmt == "ai":
@@ -225,6 +233,34 @@ def run_export(
     return 0
 
 
+def _parse_search_fields(
+    raw: str | None,
+    *,
+    show_custom: str | None = None,
+    plugin_data: str | None = None,
+    author_details: bool = False,
+) -> list[str] | None:
+    if not raw:
+        return None
+    fields = [f.strip() for f in raw.split(",") if f.strip()]
+    if not fields:
+        raise ValueError("--fields requires at least one field name")
+    allowed = set(_CSV_FIELDS)
+    if author_details:
+        allowed.update({"author_sorts", "author_links"})
+    if show_custom:
+        allowed.add(show_custom)
+    if plugin_data:
+        allowed.add(plugin_data)
+    bad = [f for f in fields if f not in allowed]
+    if bad:
+        raise ValueError(
+            f"unknown --fields entry: {', '.join(bad)} "
+            f"(available: {', '.join(sorted(allowed))})"
+        )
+    return list(dict.fromkeys(fields))
+
+
 def run_search_export(
     db: CalibreDB,
     query: str,
@@ -234,47 +270,117 @@ def run_search_export(
     show_custom: str | None = None,
     plugin_data: str | None = None,
     author_details: bool = False,
+    sort_by: str | None = None,
+    desc: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+    fields: str | None = None,
+    count_only: bool = False,
+    ids_only: bool = False,
     quiet: bool = False,
 ) -> int:
     """Evaluate a search query and write matching books.
 
-    Writes to ``output`` if given, otherwise to stdout. With ``fmt`` (json/csv/
-    ai) the matches are serialized in that structured format; otherwise a plain
-    text listing is produced. An empty query matches the whole library. With
-    ``plugin_data`` (a ``books_plugin_data`` name such as ``goodreads_id`` or
-    ``wordcount``), each plain-text line gains a ``<name: value>`` segment.
+    Supports ``calibredb list`` parity modifiers (#104): ``sort_by``/``desc``
+    and ``offset``/``limit`` via ``db.list_books()``, field projection via
+    ``fields``, ``count_only``, and pipe-friendly ``ids_only``.
     """
     from cquarry.search import ParseException
+
+    if count_only and ids_only:
+        print("ERROR: --count and --ids-only are mutually exclusive.", file=sys.stderr)
+        return 2
+    if limit is not None and limit < 0:
+        print(f"ERROR: --limit must be >= 0, got {limit}.", file=sys.stderr)
+        return 2
+    if offset < 0:
+        print(f"ERROR: --offset must be >= 0, got {offset}.", file=sys.stderr)
+        return 2
+    try:
+        selected_fields = _parse_search_fields(
+            fields,
+            show_custom=show_custom,
+            plugin_data=plugin_data,
+            author_details=author_details,
+        )
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
 
     try:
         matching_ids = db.search(query)
     except ParseException as e:
-        # A parse failure exits 1 like everywhere else, never a silent 0
-        # (an unknown --format exits 2 and a bad --show-custom exits 1:
-        # usage versus load, same split run_export follows).
         print(f"ERROR: could not parse the search query: {e}", file=sys.stderr)
         return 1
 
+    if count_only:
+        if fmt == "json":
+            emit_json(
+                {"query": query, "count": len(matching_ids)},
+                output,
+                db.db_path,
+                quiet=quiet,
+                indent=2,
+            )
+            return 0
+        with open_output(output, db.db_path) as (stream, _out_path):
+            stream.write(f"{len(matching_ids)}\n")
+        return 0
+
     if not matching_ids:
+        if ids_only:
+            if fmt == "json":
+                emit_json([], output, db.db_path, quiet=quiet, indent=2)
+            return 0
         print(
             f"No books matched the query: '{query}'. Nothing written.",
             file=sys.stderr,
         )
         return 0
 
-    books = [b for b in db.get_all_books() if b["id"] in matching_ids]
+    # Use cquarry's list_books() whenever sorting/pagination/ids_only is requested;
+    # keep legacy get_all_books() order when none of those modifiers are set.
+    if sort_by or desc or limit is not None or offset or ids_only:
+        sort_keys: str | list[str]
+        if sort_by:
+            parsed = [s.strip() for s in sort_by.split(",") if s.strip()]
+            sort_keys = parsed[0] if len(parsed) == 1 else parsed
+        else:
+            sort_keys = "id" if ids_only and not desc else "sort"
+        try:
+            books = db.list_books(
+                ids=sorted(matching_ids),
+                sort=sort_keys,
+                descending=desc,
+                offset=offset,
+                limit=limit,
+            )
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+    else:
+        books = [b for b in db.get_all_books() if b["id"] in matching_ids]
+
+    if ids_only:
+        id_list = [b["id"] for b in books]
+        if fmt == "json":
+            emit_json(id_list, output, db.db_path, quiet=quiet, indent=2)
+            return 0
+        with open_output(output, db.db_path) as (stream, _out_path):
+            for bid in id_list:
+                stream.write(f"{bid}\n")
+        return 0
+
     custom_data = load_custom_map(db, show_custom)
     if custom_data is None:
         return 1
     plugin_map = load_plugin_map(db, plugin_data)
 
     if fmt == "md":
-        # The Markdown shape is the catalog emitter over the match set:
-        # headings per author, bulleted bold titles (L4 rank 1).
         return write_catalog(
             db,
             output or "search_results.md",
-            matching_ids=matching_ids,
+            matching_ids={b["id"] for b in books},
             fmt="md",
             quiet=quiet,
             scope_note=f"search: {query}",
@@ -297,12 +403,28 @@ def run_search_export(
                 author_details,
                 plugin_data,
                 plugin_map,
+                fields=selected_fields,
             )
         else:
             stream.write(f"Search Query: {query}\n")
             stream.write(f"Matches: {len(books)}\n")
             stream.write("=" * 40 + "\n\n")
             for b in books:
+                if selected_fields is not None:
+                    rec = _book_to_dict(
+                        b,
+                        custom_data,
+                        show_custom,
+                        author_details,
+                        plugin_data,
+                        plugin_map,
+                    )
+                    parts = []
+                    for field_name in selected_fields:
+                        val = _custom_display(rec.get(field_name))
+                        parts.append(f"{field_name}={val if val is not None else ''}")
+                    stream.write("  * " + " | ".join(parts) + "\n")
+                    continue
                 author = b["author_sort"] or "Unknown"
                 title = b["title"] or "Untitled"
                 custom_str = ""
@@ -323,26 +445,141 @@ def run_search_export(
     return 0
 
 
+def _parse_annotation_user(raw: str | None) -> tuple[str | None, str | None]:
+    """Parse ``--user`` as ``user_type:user`` or bare ``user``."""
+    if not raw:
+        return None, None
+    text = raw.strip()
+    if ":" in text:
+        utype, _, uname = text.partition(":")
+        return utype.strip() or None, uname.strip() or None
+    return None, text
+
+
+def _parse_annotation_style(raw: str | None) -> dict[str, str] | None:
+    """Parse ``--style`` as ``key=val[,key=val]`` or bare highlight color name."""
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if "=" not in text:
+        return {"which": text}
+    out: dict[str, str] = {}
+    for token in text.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if "=" not in token:
+            raise ValueError(
+                f"invalid --style entry {token!r}; use key=value pairs or a bare color name"
+            )
+        k, _, v = token.partition("=")
+        out[k.strip()] = v.strip()
+    return out or None
+
+
+def _render_filtered_annotations(payload: list[dict], *, as_markdown: bool) -> str:
+    """Render filtered annotation rows as Markdown or plain text."""
+    lines: list[str] = []
+    for entry in payload:
+        title = entry.get("title") or f"Book {entry['book_id']}"
+        if as_markdown:
+            lines.append(f"# {title} (ID {entry['book_id']})")
+        else:
+            lines.append(f"{title} (ID {entry['book_id']})")
+            lines.append("=" * len(lines[-1]))
+        lines.append("")
+        for row in entry["annotations"]:
+            kind = row.get("kind") or row.get("annot_type") or "annotation"
+            ts = (str(row.get("timestamp") or ""))[:10]
+            data = row.get("annot_data")
+            if isinstance(data, dict):
+                text = (
+                    data.get("highlighted_text")
+                    or data.get("text")
+                    or data.get("title")
+                    or ""
+                )
+                note = data.get("notes") or data.get("note") or ""
+            else:
+                text = (
+                    row.get("text") or row.get("title") or (str(data) if data else "")
+                )
+                note = row.get("notes") or ""
+            prefix = f"[{ts}] {kind}" if ts else kind
+            if as_markdown:
+                lines.append(f"- **{prefix}**: {text}".rstrip())
+                if note:
+                    lines.append(f"  > {note}")
+            else:
+                lines.append(f"  {prefix}: {text}".rstrip())
+                if note:
+                    lines.append(f"    Note: {note}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def run_annotations_export(
     db: CalibreDB,
     book_id: int | None,
     output: str | None = None,
     *,
+    user: str | None = None,
+    kind: str | None = None,
+    style: str | None = None,
+    sort_by_cfi: bool = False,
+    fmt: str | None = None,
     quiet: bool = False,
 ) -> int:
-    """Dump e-reader highlights/bookmarks/notes as a JSON payload.
+    """Dump e-reader highlights/bookmarks/notes as JSON, Markdown, or plain text.
 
-    Reads the ``annotations`` table through cquarry. With ``book_id`` only
-    that book's annotations are written; otherwise every annotated book is
-    included. Returns a process exit code.
+    Composes ``get_annotations_filtered()``, ``get_annotations(sort_by_cfi=...)``,
+    and ``export_annotations_markdown()`` (#104). Default ``fmt`` remains JSON
+    so existing callers stay byte-identical.
     """
-    annotations = db.get_annotations(book_id)
+    out_fmt = fmt or "json"
+    if out_fmt not in ("json", "md", "text"):
+        print(
+            f"ERROR: --export-annotations supports --format json/md/text only (got {out_fmt!r}).",
+            file=sys.stderr,
+        )
+        return 2
+
+    user_type, user_name = _parse_annotation_user(user)
+    try:
+        style_dict = _parse_annotation_style(style)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
+    filtered = any(x is not None for x in (user_type, user_name, kind, style_dict))
+    if filtered:
+        annotations = db.get_annotations_filtered(
+            book_id=book_id,
+            user_type=user_type,
+            user=user_name,
+            kind=kind,
+            style=style_dict,
+        )
+        if sort_by_cfi:
+            # Align filtered rows with CFI reading order from get_annotations().
+            cfi_rows = db.get_annotations(book_id, sort_by_cfi=True)
+            order = {
+                (r.get("book"), r.get("annot_id")): idx
+                for idx, r in enumerate(cfi_rows)
+            }
+            annotations.sort(
+                key=lambda r: order.get((r.get("book"), r.get("annot_id")), len(order))
+            )
+    else:
+        annotations = db.get_annotations(book_id, sort_by_cfi=sort_by_cfi)
+
     if not annotations:
         scope = f"book {book_id}" if book_id is not None else "the library"
         print(f"No annotations found for {scope}.", file=sys.stderr)
         return 0
 
-    # Group by book so consumers get one object per annotated title.
     by_book: dict[int, dict] = {}
     titles = {b["id"]: b for b in db.get_all_books()}
     for row in annotations:
@@ -357,15 +594,43 @@ def run_annotations_export(
         entry["annotations"].append(row)
 
     payload = list(by_book.values())
-    out_path = emit_json(
-        payload,
-        output,
-        db.db_path,
-        quiet=True,
-        indent=2,
-        ensure_ascii=True,
-        default=str,
-    )
+
+    if out_fmt in ("md", "text"):
+        as_markdown = out_fmt == "md"
+        if kind is None and style_dict is None:
+            chunks = []
+            for entry in payload:
+                rendered = db.export_annotations_markdown(
+                    entry["book_id"],
+                    as_markdown=as_markdown,
+                    user_type=user_type,
+                    user=user_name,
+                )
+                if rendered.strip():
+                    if len(payload) > 1:
+                        heading = (
+                            f"# {entry['title']}\n\n"
+                            if as_markdown
+                            else f"=== {entry['title']} ===\n\n"
+                        )
+                        chunks.append(heading + rendered.strip())
+                    else:
+                        chunks.append(rendered.strip())
+            text = "\n\n".join(chunks) + "\n" if chunks else ""
+        else:
+            text = _render_filtered_annotations(payload, as_markdown=as_markdown)
+        with open_output(output, db.db_path) as (stream, out_path):
+            stream.write(text)
+    else:
+        out_path = emit_json(
+            payload,
+            output,
+            db.db_path,
+            quiet=True,
+            indent=2,
+            ensure_ascii=True,
+            default=str,
+        )
 
     total = sum(len(e["annotations"]) for e in payload)
     if not quiet:

@@ -2157,6 +2157,7 @@ INTEGRATE_PHASES = (
     "fts-index",
     "catalog-epub",
     "catalog-bibtex",
+    "data-files",
 )
 
 

@@ -14,7 +14,7 @@ audit on 2026-11-24 verified the paste byte-identical at 3.96.1).
 overview below, `--help read|write|set|run|plugin|examples|all|json` prints the
 focused deep dives (flag tables generated from the live parser, so they
 cannot drift from the real flags), and `run --help VERB` prints a
-per-verb page for each of the 24 run verbs. `--help json` dumps the
+per-verb page for each of the 25 run verbs. `--help json` dumps the
 complete parser surface (every group and flag, every run verb with its
 claimed flags and prose) as machine-readable JSON, generated from the
 live parser and never colored. On a terminal the output is
@@ -51,12 +51,20 @@ modes (pick exactly one):
   --search QUERY            Show/export books matching a Calibre search expression
                             (prints to stdout unless --output is given; empty query =
                             whole library). Supports custom grouped-search terms
-                            (GroupName:query) and annotations: full-text over e-reader
-                            highlights
+                            (GroupName:query), annotations: full-text, --sort-
+                            by/--desc/--limit/--offset, --fields, --count, and --ids-
+                            only modifiers
+  --facets [QUERY]          Show per-field facet counts over QUERY (or the whole
+                            library; composes with --restrict, --facet-fields, and
+                            --format json|csv)
+  --categories              List tag-browser categories with book counts and average
+                            ratings (composes with --restrict, --category-sort, and
+                            --format json|csv)
   --fts QUERY               Full-text content search over Calibre's full-text-search.db
                             sidecar (what the books' text actually says, not metadata).
-                            Case- and accent-folded; composes with --restrict. Prints an
-                            index-staleness summary after the matches unless --quiet
+                            Case- and accent-folded; composes with --restrict, --fmt,
+                            and --snippets. Prints an index-staleness summary after the
+                            matches unless --quiet
   --fts-status              Report FTS index staleness only: never-indexed formats,
                             indexed-empty documents, stale entries queued for re-index,
                             and extraction errors
@@ -82,8 +90,9 @@ modes (pick exactly one):
                             feeds, sync queues
   --exportlt                Export to LibraryThing CSV format (can be used alone or with
                             --search)
-  --export-annotations      Dump e-reader highlights/bookmarks/notes as JSON (optionally
-                            scoped with --id)
+  --export-annotations      Dump e-reader highlights/bookmarks/notes as JSON, Markdown,
+                            or plain text (filterable with --id, --user, --kind,
+                            --style, --sort-by-cfi)
   --format-stats            Show per-format book counts and total bytes
 
 scoping:

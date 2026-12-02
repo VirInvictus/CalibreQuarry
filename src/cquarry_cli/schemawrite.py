@@ -167,7 +167,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 return wdb.saved_search_delete(name)
 
             label_text = f"delete saved search {name.strip()!r}"
-        else:
+        elif verb == "saved_search_rename":
             old_name, new_name = args.saved_search_rename
             _reject_empty((old_name, new_name), "--saved-search-rename")
 
@@ -177,6 +177,60 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             label_text = (
                 f"rename saved search {old_name.strip()!r} -> {new_name.strip()!r}"
             )
+        elif verb == "vl_add":
+            name, expression = args.vl_add
+            _reject_empty((name, expression), "--vl-add")
+            vl_name = name.strip()
+            vl_expr = expression.strip()
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    vls = dict(rdb.get_virtual_libraries())
+                vls[vl_name] = vl_expr
+                return wdb.set_preference("virtual_libraries", vls)
+
+            label_text = f"add virtual library {vl_name!r} -> {vl_expr!r}"
+        elif verb == "vl_delete":
+            name = args.vl_delete
+            _reject_empty((name,), "--vl-delete")
+            vl_name = name.strip()
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    vls = dict(rdb.get_virtual_libraries())
+                if vl_name not in vls:
+                    raise ValueError(f"no virtual library named {vl_name!r}")
+                del vls[vl_name]
+                return wdb.set_preference("virtual_libraries", vls)
+
+            label_text = f"delete virtual library {vl_name!r}"
+        else:
+            old_name, new_name = args.vl_rename
+            _reject_empty((old_name, new_name), "--vl-rename")
+            old_vl = old_name.strip()
+            new_vl = new_name.strip()
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    vls = dict(rdb.get_virtual_libraries())
+                if old_vl not in vls:
+                    raise ValueError(f"no virtual library named {old_vl!r}")
+                if new_vl in vls and new_vl != old_vl:
+                    raise ValueError(
+                        f"virtual library {new_vl!r} already exists; refusing to overwrite"
+                    )
+                if new_vl == old_vl:
+                    return False
+                vls[new_vl] = vls.pop(old_vl)
+                return wdb.set_preference("virtual_libraries", vls)
+
+            label_text = f"rename virtual library {old_vl!r} -> {new_vl!r}"
 
         if not apply:
             print(f"schema-write plan: {label_text}")
@@ -190,6 +244,26 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                         "Saved searches now: "
                         f"{', '.join(names) if names else '(none)'}."
                     )
+                elif verb.startswith("vl_"):
+                    vls = db.get_virtual_libraries()
+                    names = sorted(vls)
+                    print(
+                        "Virtual libraries now: "
+                        f"{', '.join(names) if names else '(none)'}."
+                    )
+                    if verb == "vl_delete" and vl_name not in vls:
+                        raise _UsageError(
+                            f"no virtual library named {vl_name!r}; nothing to delete"
+                        )
+                    if verb == "vl_rename":
+                        if old_vl not in vls:
+                            raise _UsageError(
+                                f"no virtual library named {old_vl!r}; nothing to rename"
+                            )
+                        if new_vl in vls and new_vl != old_vl:
+                            raise _UsageError(
+                                f"virtual library {new_vl!r} already exists; refusing to overwrite"
+                            )
                 else:
                     # get_custom_columns is keyed by display NAME; the
                     # lookup here is by label, so scan the values.

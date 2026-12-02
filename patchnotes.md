@@ -1,5 +1,58 @@
 # CalibreQuarry Patch Notes
 
+# 3.102.0 (2026-12-02)
+
+### `calibredb` parity deepening over `cquarry >= 1.32.0` (issue #104)
+
+**`calibredb list` parity on `--search`.** Added `--sort-by FIELD[,FIELD...]`,
+`--desc`, `--limit N`, `--offset N`, `--fields F[,F...]`, `--count`, and
+`--ids-only` to `--search`, backed by `cquarry`'s `CalibreDB.list_books()`
+(and scoped cleanly through `RestrictedView.list_books()` under `--restrict`).
+
+**Browse facets and tag-browser categories.** Added `--facets [QUERY]` (with
+`--facet-fields`) over `facet_counts_for_ids()` and `--categories` (with
+`--category-sort {name,popularity,rating}`) over `cquarry >= 1.32.0`'s
+`get_categories()`, supporting plain text, `--format json`, `--format csv`,
+`--output`, and `--restrict`.
+
+**Extra `data/` files and selective `.caltrash` recovery.** Added the
+`cquarry run data-files` verb (`--book BOOK_ID`, listing by default, plus
+`--add`, `--relpath`, `--rename`, `--remove`, and `--replace` behind dry-run /
+`--apply` and the closed-Calibre guard) and surfaced each book's `data/`
+entries in `--book` and `--book --format json`. Extended `cquarry run trash`
+with selective `--restore ID[,ID...]` (whole books via `move_book_from_trash`
+or individual formats via `--formats FMT[,FMT...]` and `move_format_from_trash`,
+requiring `--backup-dir` at `--apply` because restoring mutates `metadata.db`)
+and selective `--delete ID[,ID...]` (via `delete_trash_entry`).
+
+**Virtual-library CRUD and `--remove-entity`.** Added `--vl-add NAME EXPR`,
+`--vl-delete NAME`, and `--vl-rename OLD NEW` in `schemawrite.py` under the
+standing schema-write rails (dry-run default, `--apply` with `--backup-dir`
+and Calibre closed; rename refuses to overwrite an existing name). Added
+`--remove-entity KIND NAME` in `writeops.py` (and `PlanGate.plan_remove_entity`
+for plugins) over `WritableCalibreDB.remove_entity_everywhere()`.
+
+**Filtered annotations, FTS deepening, and uniform read-mode JSON.** Extended
+`--export-annotations` with `--user [TYPE:]USER`, `--kind TYPE`, `--style`,
+`--sort-by-cfi`, and `--format json|md|text` over `get_annotations_filtered()`,
+`get_annotations(sort_by_cfi=True)`, and `export_annotations_markdown()`.
+Extended `--fts` with `--fmt FORMAT` and `--snippets`. Wired uniform
+`--format json` and `--output` across all 13 remaining read modes (`--stats`,
+`--format-stats`, `--tags`, `--series`, `--wings`, `--entities`,
+`--reading-progress`, `--columns`, `--info`, `--trash`, `--identifierless`,
+`--fts-status`, and all six `--analytics` submodes, forwarding
+`--pace-granularity` to `--analytics pace`).
+
+**OPF drift, format verification, page metadata, and original-format safety.**
+Surfaced sidecar `metadata.opf` vs database drift (`read_backup`), stored-vs-disk
+format size verification and SHA-256 hashes (`format_metadata`, `format_hash`),
+and `books_pages_link` page metadata (`get_page_metadata`) in `--book` /
+`--book --format json`, with on-disk `opf_drift` and `format_size_drift` checks
+in `--audit` and `--health` (gated on book-directory existence so synthetic
+metadata-only fixtures emit zero false positives). Added `--save-original` to
+`run convert` and `--save-original` / `--restore-original` to `run polish` over
+`save_original_format()` and `restore_original_format()`.
+
 # 3.101.0 (2026-12-02)
 
 ### Architectural refactoring and plugin API v4 ergonomics (issue #103)

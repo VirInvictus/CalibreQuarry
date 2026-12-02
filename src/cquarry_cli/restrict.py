@@ -81,6 +81,25 @@ class RestrictedView(CalibreDB):
     def get_all_books(self) -> list[dict]:
         return [b for b in CalibreDB.get_all_books(self) if b["id"] in self._ids]
 
+    def list_books(
+        self,
+        *,
+        ids=None,
+        sort: str | list[str] = "sort",
+        descending: bool = False,
+        offset: int = 0,
+        limit: int | None = None,
+    ) -> list[dict]:
+        scoped = set(self._ids) if ids is None else (set(ids) & self._ids)
+        return CalibreDB.list_books(
+            self,
+            ids=sorted(scoped),
+            sort=sort,
+            descending=descending,
+            offset=offset,
+            limit=limit,
+        )
+
     def count_books(self) -> int:
         return len(self.get_all_books())
 
@@ -138,14 +157,45 @@ class RestrictedView(CalibreDB):
             if row["book"] in self._ids
         ]
 
-    def get_annotations(self, book_id: int | None = None) -> list[dict]:
+    def get_annotations(
+        self, book_id: int | None = None, *, sort_by_cfi: bool = False
+    ) -> list[dict]:
         if book_id is not None and book_id not in self._ids:
             return []
         return [
             row
-            for row in CalibreDB.get_annotations(self, book_id)
+            for row in CalibreDB.get_annotations(self, book_id, sort_by_cfi=sort_by_cfi)
             if row["book"] in self._ids
         ]
+
+    def get_annotations_filtered(
+        self,
+        *,
+        book_id: int | None = None,
+        user_type: str | None = None,
+        user: str | None = None,
+        kind: str | None = None,
+        style: dict[str, str] | None = None,
+        include_removed: bool = False,
+        limit: int | None = None,
+    ) -> list[dict]:
+        if book_id is not None and book_id not in self._ids:
+            return []
+        rows = [
+            row
+            for row in CalibreDB.get_annotations_filtered(
+                self,
+                book_id=book_id,
+                user_type=user_type,
+                user=user,
+                kind=kind,
+                style=style,
+                include_removed=include_removed,
+                limit=None,
+            )
+            if row["book"] in self._ids
+        ]
+        return rows[:limit] if limit is not None else rows
 
     def get_text_extractions(self, book_id: int | None = None) -> list[dict]:
         if book_id is not None and book_id not in self._ids:

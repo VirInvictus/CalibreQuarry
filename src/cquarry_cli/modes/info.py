@@ -9,6 +9,7 @@ whole. ``show_columns`` lists the custom-column schema.
 
 from cquarry.db import CalibreDB
 
+from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_DIM, C_HEADER, color
 
 _LIST_PREVIEW = 6
@@ -24,8 +25,59 @@ def _resolve_counts(db: CalibreDB, vls: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def show_info(db: CalibreDB, *, quiet: bool = False) -> None:
+def show_info(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """Print the library-wide dossier."""
+    uuid = db.get_library_uuid()
+    book_count = db.count_books()
+    vls = db.get_virtual_libraries()
+    saved = db.get_saved_searches()
+    user_cats = db.get_user_categories()
+    grouped = db.get_grouped_search_terms()
+    feeds = db.get_feeds()
+    overrides = db.get_conversion_profiles()
+    dirtied = db.get_dirtied_books()
+    annot_dirtied = db.get_annotations_dirtied_books()
+    state = db.get_tag_browser_state()
+
+    if fmt == "json":
+        vl_entries = {}
+        for name in sorted(vls):
+            try:
+                vl_entries[name] = {
+                    "expression": vls[name],
+                    "book_count": len(db.resolve_vl(name)),
+                }
+            except ValueError as e:
+                vl_entries[name] = {
+                    "expression": vls[name],
+                    "book_count": None,
+                    "error": str(e),
+                }
+        payload = {
+            "database": db.db_path,
+            "uuid": uuid,
+            "books": book_count,
+            "virtual_libraries": vl_entries,
+            "saved_searches": saved,
+            "user_categories": user_cats,
+            "grouped_search_terms": grouped,
+            "feeds": feeds,
+            "conversion_overrides": overrides,
+            "sync_queues": {
+                "metadata_dirtied": dirtied,
+                "annotations_dirtied": annot_dirtied,
+            },
+            "tag_browser": state,
+        }
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
+
     if not quiet:
         print(color("=== Library Information ===", C_HEADER))
         print()
@@ -33,12 +85,10 @@ def show_info(db: CalibreDB, *, quiet: bool = False) -> None:
     # Identity
     print(color("Identity:", C_HEADER))
     print(f"  database: {db.db_path}")
-    uuid = db.get_library_uuid()
     print(f"  uuid: {uuid or '?'}")
-    print(f"  books: {db.count_books()}")
+    print(f"  books: {book_count}")
 
     # Virtual libraries (wings) with their defining expressions
-    vls = db.get_virtual_libraries()
     print(color(f"\nVirtual libraries ({len(vls)}):", C_HEADER))
     counts = _resolve_counts(db, vls)
     for name in sorted(vls):
@@ -46,14 +96,12 @@ def show_info(db: CalibreDB, *, quiet: bool = False) -> None:
         print(color(f"    {vls[name]}", C_DIM))
 
     # Saved searches
-    saved = db.get_saved_searches()
     print(color(f"\nSaved searches ({len(saved)}):", C_HEADER))
     for name in sorted(saved):
         print(f"  {name}")
         print(color(f"    {saved[name]}", C_DIM))
 
     # @Name user categories (searchable via @Name:query)
-    user_cats = db.get_user_categories()
     print(color(f"\nUser categories ({len(user_cats)}):", C_HEADER))
     for name in sorted(user_cats):
         members = user_cats[name] or []
@@ -63,13 +111,11 @@ def show_info(db: CalibreDB, *, quiet: bool = False) -> None:
         print(f"  @{name}: {len(names)} members; {preview}{more}")
 
     # Grouped search terms (GroupName:query expansion)
-    grouped = db.get_grouped_search_terms()
     print(color(f"\nGrouped search terms ({len(grouped)}):", C_HEADER))
     for name in sorted(grouped):
         print(f"  {name}: {', '.join(grouped[name])}")
 
     # News feeds
-    feeds = db.get_feeds()
     print(color(f"\nNews feeds ({len(feeds)}):", C_HEADER))
     for feed in feeds:
         script = feed.get("script") or ""
@@ -79,7 +125,6 @@ def show_info(db: CalibreDB, *, quiet: bool = False) -> None:
         print(color("  (none registered)", C_DIM))
 
     # Conversion overrides
-    overrides = db.get_conversion_profiles()
     print(color(f"\nConversion overrides ({len(overrides)}):", C_HEADER))
     for row in overrides[:_LIST_PREVIEW]:
         print(f"  book {row['book']} ({row['format']})")
@@ -89,8 +134,6 @@ def show_info(db: CalibreDB, *, quiet: bool = False) -> None:
         print(color("  (none)", C_DIM))
 
     # Sync queues Calibre will consume on its next startup
-    dirtied = db.get_dirtied_books()
-    annot_dirtied = db.get_annotations_dirtied_books()
     print(color("\nSync queues:", C_HEADER))
     print(f"  metadata_dirtied (OPF resync): {len(dirtied)} book(s)")
     if dirtied:
@@ -104,7 +147,6 @@ def show_info(db: CalibreDB, *, quiet: bool = False) -> None:
         print(color(f"    ids: {preview}{more}", C_DIM))
 
     # Tag-browser layout mirrors
-    state = db.get_tag_browser_state()
     hidden = state.get("hidden") or []
     order = state.get("order") or []
     print(color("\nTag browser:", C_HEADER))
@@ -113,9 +155,19 @@ def show_info(db: CalibreDB, *, quiet: bool = False) -> None:
         print(color(f"    hidden: {', '.join(str(h) for h in hidden)}", C_DIM))
 
 
-def show_columns(db: CalibreDB, *, quiet: bool = False) -> None:
+def show_columns(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
     """List the custom-column schema with editability and enum values."""
     cols = db.get_custom_columns()
+    if fmt == "json":
+        payload = [{"name": name, **cols[name]} for name in sorted(cols, key=str.lower)]
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
     if not cols:
         print("No custom columns defined in this library.")
         return
