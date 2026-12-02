@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 3.98.2  
+**Version:** 3.98.3  
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.31.0), `vir-tui` (>= 2.5.4), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)  
 **License:** MIT
@@ -177,9 +177,14 @@ set form. Dry-run by default; `--apply` requires a closed Calibre and a
 hatch and is real: each book is its own outermost transaction, a book
 whose verbs failed rolls back alone (its entries report `rolled_back`,
 `book_committed: false`), and the pass continues. Backups are
-timestamped; a second run never destroys an earlier restore point.
-Empty-string flag values are refused arguments (exit 2): clearing has
-its own explicit `--batch-clear-*` verbs. `--batch-clear-rating` is
+timestamped and the name is reserved atomically before any SQLite work,
+so neither a second run nor two concurrent writers can destroy or share
+a restore point. Empty-string flag values are refused arguments (exit
+2): clearing has its own explicit `--batch-clear-*` verbs, and a blank
+`--from-search` expression is refused at the same door before backup or
+mutation (the engine strips it into an all-books read, so an
+intentional whole-library write needs a meaningful selector).
+`--batch-clear-rating` is
 legal ONLY with `--from-manifest` naming a VALID, SEALED batch manifest,
 and only for the ids that manifest records as imported (the library
 NON-NEGOTIABLES bulk-ratings ban, mechanically encoded). The
@@ -219,9 +224,14 @@ biggest write to it there is.
 Every read-mode file output (`--export`, `--search --output`, `--catalog`,
 `--audit`, `--export-annotations`, `--exportlt`) goes through
 `cquarry_cli/output.py`. The database path and its sqlite sidecars
-(`-wal`, `-shm`, `-journal`) are refused before anything opens, and the
-directory-target exporters additionally refuse the library root itself
-(their stale-file sweep would write and delete inside the library). A
+(`-wal`, `-shm`, `-journal`) are refused before anything opens, with
+symlinks resolved on both sides, so a link that lands on the database
+or a sidecar refuses exactly like the real file. The directory-target
+exporters additionally refuse the library tree: the root and anything
+inside it, again with symlinks resolved on both sides and the refusal
+fired before any directory is created (their stale-file sweep would
+write and delete inside the library; a sibling whose name merely shares
+a string prefix stays legal, containment compares path components). A
 refusal is an argument error: exit 2, nothing written. File outputs
 stage through a temp file replaced into place only after the writer
 closes clean, so a failed report never leaves a truncated file. This is

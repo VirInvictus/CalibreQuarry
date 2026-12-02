@@ -11,6 +11,7 @@ import csv
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -100,8 +101,10 @@ class TestWriteAllWingsFilenames(unittest.TestCase):
     """Wing names are sanitized to filenames, and sanitizing is lossy."""
 
     def setUp(self):
-        fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_test_")
-        os.close(fd)
+        # Dedicated library directory (the #93 directory-export guard
+        # treats the db's parent as the library tree).
+        self.lib_dir = tempfile.mkdtemp(prefix="cquarry_test_")
+        self.db_path = os.path.join(self.lib_dir, "metadata.db")
         con = sqlite3.connect(self.db_path)
         con.executescript(_SCHEMA)
         con.execute(
@@ -129,7 +132,7 @@ class TestWriteAllWingsFilenames(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
-        os.unlink(self.db_path)
+        shutil.rmtree(self.lib_dir)
 
     def test_colliding_wing_names_get_distinct_files(self):
         # "Tabletop: RPG" and "Tabletop RPG" both reduce to Tabletop_RPG, so one
@@ -149,8 +152,12 @@ class TestWriteAllWingsFailures(unittest.TestCase):
     swallowed behind \"All wings written\" at exit 0."""
 
     def setUp(self):
-        fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_test_")
-        os.close(fd)
+        # The db lives in a DEDICATED library directory (not loose in
+        # /tmp): the #93 guard refuses any export directory inside the
+        # library tree, so a db directly in /tmp would make all of /tmp
+        # the library and refuse every fixture outdir.
+        self.lib_dir = tempfile.mkdtemp(prefix="cquarry_test_")
+        self.db_path = os.path.join(self.lib_dir, "metadata.db")
         con = sqlite3.connect(self.db_path)
         con.executescript(_SCHEMA)
         con.execute(
@@ -168,7 +175,7 @@ class TestWriteAllWingsFailures(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
-        os.unlink(self.db_path)
+        shutil.rmtree(self.lib_dir)
 
     def test_failed_wing_drops_stale_file_and_propagates(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -578,8 +585,12 @@ class TestCatalogMarkdown(unittest.TestCase):
     the plain text form is untouched."""
 
     def setUp(self):
-        fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_md_")
-        os.close(fd)
+        # Dedicated library directory, same reason as the wing-failure
+        # class: the #93 directory-export guard treats the db's parent
+        # as the library tree, and a db loose in /tmp would refuse
+        # every fixture outdir inside it.
+        self.lib_dir = tempfile.mkdtemp(prefix="cquarry_md_")
+        self.db_path = os.path.join(self.lib_dir, "metadata.db")
         con = sqlite3.connect(self.db_path)
         con.executescript(_SCHEMA)
         con.execute(
@@ -598,7 +609,7 @@ class TestCatalogMarkdown(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
-        os.unlink(self.db_path)
+        shutil.rmtree(self.lib_dir)
 
     def test_md_shape(self):
         with tempfile.TemporaryDirectory() as tmp:

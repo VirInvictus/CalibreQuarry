@@ -253,6 +253,53 @@ class TestTargetSetSources(_TempDBCase):
         self.assertEqual(rc, 2)
         self.assertIn("could not be resolved", err_cap.getvalue())
 
+    def test_blank_from_search_refused_before_backup_or_mutation(self):
+        # #99: a whitespace-only selector passed the source truthiness
+        # gate and the engine stripped it into an all-books read, so a
+        # blank filter authorized a whole-library write. Set mode now
+        # refuses blank expressions at the usage door (exit 2) before
+        # any backup or write opens; the empty string already refused as
+        # a missing source, and read mode's empty-query contract is
+        # untouched -- the guard lives in setwrite._validate only.
+        for blank in ("", "  ", "\t\t"):
+            with self.subTest(blank=repr(blank)):
+                backup = tempfile.mkdtemp(prefix="cquarry_bak_")
+                self.addCleanup(shutil.rmtree, backup, True)
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = main(
+                        [
+                            "--from-search",
+                            blank,
+                            "--batch-add-tag",
+                            "Swept",
+                            "--apply",
+                            "--backup-dir",
+                            backup,
+                            "--db",
+                            self.db_path,
+                        ]
+                    )
+                self.assertEqual(rc, 2)
+                self.assertEqual(os.listdir(backup), [])
+                self.assertEqual(self._tag_map(), {1: ["Curated"], 2: []})
+        # The dry-run face refuses the same way: the selector is a usage
+        # fact, not an apply fact.
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main(
+                [
+                    "--from-search",
+                    "  ",
+                    "--batch-add-tag",
+                    "Swept",
+                    "--db",
+                    self.db_path,
+                ]
+            )
+        self.assertEqual(rc, 2)
+        self.assertEqual(self._tag_map(), {1: ["Curated"], 2: []})
+
 
 class TestDryRunDefault(_TempDBCase):
     """Nothing opens WritableCalibreDB without --apply."""

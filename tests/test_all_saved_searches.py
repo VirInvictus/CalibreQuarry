@@ -71,10 +71,13 @@ def _build(db_path):
 
 class TestAllSavedSearches(unittest.TestCase):
     def setUp(self):
-        fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_ss_")
-        os.close(fd)
+        # Dedicated library directory (the #93 directory-export guard
+        # treats the db's parent as the library tree; a db loose in
+        # /tmp would refuse every /tmp outdir as inside the library).
+        lib_dir = tempfile.mkdtemp(prefix="cquarry_ss_")
+        self.db_path = os.path.join(lib_dir, "metadata.db")
         _build(self.db_path)
-        self.addCleanup(os.unlink, self.db_path)
+        self.addCleanup(self._rm, lib_dir)
         self.outdir = tempfile.mkdtemp(prefix="cquarry_ss_out_")
         self.addCleanup(self._rm, self.outdir)
 

@@ -20,9 +20,11 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from unittest import mock
 
 from cquarry_cli import manifest
@@ -3301,6 +3303,95 @@ class TestRunPhase2(RunCase):
             con.execute("SELECT COUNT(*) FROM books").fetchone()
         finally:
             con.close()
+
+    def test_concurrent_backups_with_one_stamp_share_no_destination(self):
+        # #96: two writers that compute the same timestamped name used to
+        # pass the exists check together and serialize on sqlite's file
+        # lock, the later snapshot silently replacing the earlier one
+        # while both calls reported success. The name is now reserved
+        # O_EXCL before any sqlite work (the loser takes the next
+        # suffix), and the barrier parks both writers at their
+        # destination connect: the exact interleaving the old
+        # exists-check race lived behind, now with distinct names.
+        bdir = os.path.join(self.temp_dir, "backups")
+        # The fixture library ships an empty schema, so each source gets
+        # one distinguishable book: A through the registered-UDF door
+        # the rest of the file uses (the insert fires books_insert_trg),
+        # B as a minimal standalone sqlite database.
+        con = sqlite3.connect(self.db_path)
+        from cquarry.write import register_udfs
+
+        register_udfs(con)
+        con.execute(
+            "INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,"
+            "has_cover,last_modified,series_index,path,uuid) VALUES "
+            "(1,'Library A snapshot','Library A snapshot','A','2020-01-01',"
+            "'2020-01-01',0,'2020-01-01 00:00:00',1.0,'p1','ua')"
+        )
+        con.commit()
+        con.close()
+        lib_b = os.path.join(self.temp_dir, "lib_b")
+        os.makedirs(lib_b)
+        db_b = os.path.join(lib_b, "metadata.db")
+        con = sqlite3.connect(db_b)
+        con.execute("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT)")
+        con.execute("INSERT INTO books (title) VALUES ('Library B snapshot')")
+        con.commit()
+        con.close()
+
+        barrier = threading.Barrier(2)
+        real_connect = sqlite3.connect
+
+        def gated_connect(path, *args, **kwargs):
+            if os.path.dirname(str(path)) == bdir:
+                barrier.wait(timeout=10)
+            return real_connect(path, *args, **kwargs)
+
+        results: dict[str, str] = {}
+        failures: list[BaseException] = []
+
+        def worker(key: str, source: str) -> None:
+            try:
+                results[key] = make_backup(source, bdir)
+            except BaseException as e:  # surfaced below, not swallowed
+                failures.append(e)
+
+        with (
+            mock.patch("cquarry_cli.backups.datetime") as fake_clock,
+            mock.patch(
+                "cquarry_cli.backups.sqlite3.connect", side_effect=gated_connect
+            ),
+        ):
+            fake_clock.now.return_value = datetime(2026, 11, 30, 23, 0, 0)
+            threads = [
+                threading.Thread(target=worker, args=("a", self.db_path)),
+                threading.Thread(target=worker, args=("b", db_b)),
+            ]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(30)
+        self.assertEqual(failures, [])
+        self.assertEqual(len(results), 2)
+        self.assertNotEqual(results["a"], results["b"])
+        # Each successful return names a usable snapshot of ITS source,
+        # and the shared directory holds exactly the two reservations.
+        con = sqlite3.connect(results["a"])
+        try:
+            (title_a,) = con.execute("SELECT title FROM books LIMIT 1").fetchone()
+        finally:
+            con.close()
+        con = sqlite3.connect(results["b"])
+        try:
+            (title_b,) = con.execute("SELECT title FROM books LIMIT 1").fetchone()
+        finally:
+            con.close()
+        self.assertNotEqual(title_a, title_b)
+        self.assertEqual(title_b, "Library B snapshot")
+        self.assertEqual(
+            sorted(os.listdir(bdir)),
+            sorted(os.path.basename(results[key]) for key in ("a", "b")),
+        )
 
     def test_resumable_second_run_skips_imported(self):
         path = self._make_file("Fifth Head of Data.epub")

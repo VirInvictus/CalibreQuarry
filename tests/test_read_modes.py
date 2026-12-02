@@ -522,9 +522,12 @@ class TestExportltRowShape(unittest.TestCase):
     LT import batch, not of a row)."""
 
     def setUp(self):
-        fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_lt_")
-        os.close(fd)
-        self.outdir = self.db_path + ".lt"
+        # Dedicated library directory (the #93 directory-export guard
+        # treats the db's parent as the library tree); the outdir is a
+        # SIBLING of it, exactly the production shape.
+        self.lib_dir = tempfile.mkdtemp(prefix="cquarry_lt_")
+        self.db_path = os.path.join(self.lib_dir, "metadata.db")
+        self.outdir = self.lib_dir + ".lt"
         con = sqlite3.connect(self.db_path)
         con.executescript(_SCHEMA)
         # Direct-storage custom columns (no link table): the read path
@@ -604,10 +607,10 @@ class TestExportltRowShape(unittest.TestCase):
         con.close()
 
     def tearDown(self):
-        os.unlink(self.db_path)
-        for stale in os.listdir(self.outdir):
-            os.unlink(os.path.join(self.outdir, stale))
-        os.rmdir(self.outdir)
+        import shutil
+
+        shutil.rmtree(self.lib_dir)
+        shutil.rmtree(self.outdir)
 
     def test_happy_path_rows_match_the_lt_template(self):
         out, err = io.StringIO(), io.StringIO()

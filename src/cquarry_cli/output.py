@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import sys
 from contextlib import contextmanager
+from pathlib import Path
 from typing import IO, Iterator
 
 #: Clobbering a sidecar damages a live database just as surely as the
@@ -27,15 +28,19 @@ class OutputRefusedError(ValueError):
 
 
 def refused_target(path: str, db_path: str | None) -> str | None:
-    """Why ``path`` may not be written given this database, or None."""
+    """Why ``path`` may not be written given this database, or None.
+
+    Both sides compare in two spellings, the absolute path and its
+    symlink-resolved realpath, so a link that lands on the database or
+    a sidecar refuses exactly like the real file (#93)."""
     if not db_path:
         return None
     db = os.path.abspath(os.path.expanduser(db_path))
     out = os.path.abspath(os.path.expanduser(path))
-    if out == db:
+    if out == db or os.path.realpath(out) == os.path.realpath(db):
         return f"{path} is the database itself"
     for suffix in _SIDECARS:
-        if out == db + suffix:
+        if out == db + suffix or os.path.realpath(out) == os.path.realpath(db + suffix):
             return f"{path} is the database sidecar {os.path.basename(db)}{suffix}"
     return None
 
@@ -81,7 +86,14 @@ def ensure_output_dir(outdir: str, db_path: str | None) -> str:
         raise OutputRefusedError(f"refusing to write the export: {reason}")
     if db_path:
         lib_root = os.path.dirname(os.path.abspath(os.path.expanduser(db_path)))
-        if out == lib_root:
+        # Containment on REAL paths and whole components (#93): the old
+        # exact-equality check let a library subdirectory through, and
+        # neither side resolved symlinks, so a link onto the library
+        # root passed. is_relative_to compares components, so a sibling
+        # sharing a string prefix ("/x/lib-export" vs "/x/lib") stays
+        # legal. Fires before the makedirs: a refused export creates
+        # nothing.
+        if Path(os.path.realpath(out)).is_relative_to(Path(os.path.realpath(lib_root))):
             raise OutputRefusedError(
                 f"refusing to write the export into the library directory: {outdir}"
             )

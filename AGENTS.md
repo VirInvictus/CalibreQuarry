@@ -67,6 +67,22 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **The 3.98.3 write-rail tightenings (#99, #96, #93).** Set mode's
+  `_validate` refuses a `.strip()`-empty `--from-search` (the truthiness
+  source gate read it as present and the engine stripped it to an
+  all-books read); read mode's empty-query contract is untouched. The
+  backup name is reserved O_EXCL before any sqlite work (the collision
+  loser takes the next suffix; a failed backup unlinks its own
+  reservation, so no final-name partial db is ever left) -- pinned by
+  the barrier test that parks both writers at their destination
+  connect. output.py resolves BOTH sides with realpath and the
+  directory guard refuses whole-component containment
+  (`Path.is_relative_to`) before the makedirs; `refused_target`'s
+  realpath comparisons flow into every `open_output` caller for free.
+  Fixture rule this batch established: a test db lives in a dedicated
+  library directory, never loose in /tmp -- the guard treats the db's
+  parent as the library tree, so a loose fixture db makes all of /tmp
+  the library and refused four test classes' outdirs until they moved.
 - **The 3.98.2 bindery integration (#83, #84, #97, #80; the PATH
   bindery floor is 1.3.0).** `_BINDERY_MIN_VERSION` = (1, 3, 0): the
   phase-2 re-drive's refuse gate reads the per-book `applied` field

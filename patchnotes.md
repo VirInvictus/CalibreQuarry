@@ -1,5 +1,52 @@
 # CalibreQuarry Patch Notes
 
+# 3.98.3 (2026-12-01)
+
+### The write rails tighten: a blank selector can no longer authorize a whole-library write, concurrent backups can no longer share a restore point, and the directory exporters can no longer write inside the library tree (issues #99, #96, #93)
+
+**A whitespace-only `--from-search` is refused (issue #99).** The
+source-count gate read a blank expression as present, and the search
+engine strips whitespace, so `--from-search '  '` resolved to every
+book in the library and `--apply` wrote the whole library under a
+selector the user never typed. Set mode now refuses empty,
+whitespace-only, and tab-only expressions at the usage door, exit 2,
+before the backup or the write opens; the empty string's existing
+missing-source refusal and read mode's empty-query contract are
+untouched (the guard lives in `setwrite._validate` only).
+
+**Concurrent pre-write backups can no longer share a destination
+(issue #96).** `make_backup` chose its timestamped name with an
+exists-check and then opened it through SQLite, so two writers that
+computed the same stamp in the same backup directory serialized on
+SQLite's file lock and the later snapshot silently replaced the earlier
+one, with both calls reporting success. The name is now reserved
+atomically (O_EXCL) before any SQLite work: the collision loser takes
+the next `-2`/`-3` suffix, a failed backup unlinks its own reservation
+so no final-name partial database is ever left, and the sequential
+behavior (distinct names, the first restore point surviving a rerun) is
+unchanged. Pinned by a barrier-driven concurrent test with two source
+libraries and one shared destination.
+
+**Directory exports can no longer write inside the library tree (issue
+#93).** `ensure_output_dir` refused only the library root by exact
+string equality, so `--exportlt`/`--all-wings`/`--all-saved-searches`
+could target a subdirectory of the library (their stale-file sweeps
+then wrote and deleted inside it), and a symlink onto the library root
+passed. The guard now resolves both sides with realpath and refuses
+whole-component containment, so a sibling whose name merely shares a
+string prefix (`Calibre Library-export` beside `Calibre Library`) stays
+legal, the refusal fires before any directory is created, and
+`refused_target` (every file output's db/sidecar guard) resolves
+symlinks too, so a link landing on `metadata.db` or a sidecar refuses
+exactly like the real file. One previously-working invocation shape
+breaks loudly here, as the issue demands: the directory exporters'
+cwd-relative defaults (`./catalogs`, `./saved_search_catalogs`,
+`./librarything_export`) refuse when the process runs from inside the
+library, since that default IS a library subdirectory; the honest door
+is an `--outdir` outside the library. Test fixtures that kept a
+database loose in `/tmp` moved into dedicated library directories, the
+production shape the guard now assumes.
+
 # 3.98.2 (2026-12-01)
 
 ### The bindery integration: trouble books stop being auto-approved, the re-drive applies what phase 1 previewed, and the mechanical pass reads bindery's real exit contract (issues #83, #84, #97, #80)

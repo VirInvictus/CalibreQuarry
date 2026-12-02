@@ -23,7 +23,12 @@ def make_backup(db_path: str, backup_dir: str) -> str:
     """A pre-run backup that a second run cannot destroy: the copy is
     timestamped (a fixed name let a rerun overwrite the only restore
     point) and taken through sqlite's backup API, so a hot journal can
-    never leave the snapshot internally inconsistent."""
+    never leave the snapshot internally inconsistent. The timestamped
+    name is reserved atomically (O_EXCL) before any sqlite work: two
+    writers that compute the same stamp collide on the reservation and
+    the loser takes the next suffix, never a shared destination (#96 --
+    an exists-check plus connect let both report success while the
+    later snapshot replaced the earlier one)."""
     resolved = Path(backup_dir).expanduser().resolve()
     lib_dir = Path(db_path).resolve().parent
     if resolved == lib_dir or resolved.is_relative_to(lib_dir):
@@ -36,21 +41,45 @@ def make_backup(db_path: str, backup_dir: str) -> str:
         os.makedirs(resolved, exist_ok=True)
         stem = Path(db_path).stem
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        dest = resolved / f"{stem}-{stamp}.db"
-        n = 2
-        while dest.exists():
-            dest = resolved / f"{stem}-{stamp}-{n}.db"
-            n += 1
-        src = sqlite3.connect(db_path)
-        try:
-            dst = sqlite3.connect(str(dest))
+        dest = None
+        for attempt in range(1000):
+            name = (
+                f"{stem}-{stamp}.db"
+                if attempt == 0
+                else f"{stem}-{stamp}-{attempt + 1}.db"
+            )
+            candidate = resolved / name
             try:
-                with dst:
-                    src.backup(dst)
+                # 0o644 matches what sqlite's own file creation produced
+                # before the reservation (the umask still applies on top).
+                fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            except FileExistsError:
+                continue
+            os.close(fd)
+            dest = candidate
+            break
+        if dest is None:
+            raise OSError(f"could not reserve a backup name in {resolved}")
+        try:
+            src = sqlite3.connect(db_path)
+            try:
+                dst = sqlite3.connect(str(dest))
+                try:
+                    with dst:
+                        src.backup(dst)
+                finally:
+                    dst.close()
             finally:
-                dst.close()
-        finally:
-            src.close()
+                src.close()
+        except OSError, sqlite3.Error:
+            # The reservation is ours alone (O_EXCL won it), so unlinking
+            # the partial is race-free: a failed attempt reports no
+            # snapshot and leaves no final-name database behind.
+            try:
+                os.unlink(dest)
+            except OSError:
+                pass
+            raise
     except (OSError, sqlite3.Error) as e:
         raise ValueError(f"could not write the backup: {e}") from None
     return str(dest)

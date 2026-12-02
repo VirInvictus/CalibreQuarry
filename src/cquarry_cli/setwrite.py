@@ -424,6 +424,16 @@ def _validate(args) -> None:
     if len(sources) > 1:
         names = ", ".join(f"--{s.replace('_', '-')}" for s in sources)
         raise _UsageError(f"exactly one target source is allowed (got {names}).")
+    if getattr(args, "from_search", None) is not None and not args.from_search.strip():
+        # #99: the source truthiness gate reads a whitespace-only
+        # expression as present, and the search engine strips it into an
+        # all-books read -- so a blank filter authorized a whole-library
+        # write. The refusal must precede backup or mutation; read
+        # mode's empty-query contract is untouched.
+        raise _UsageError(
+            "--from-search: a blank expression is refused in set mode; "
+            "an intentional whole-library write needs a meaningful selector."
+        )
     if sources and not _has_verbs(args):
         raise _UsageError("a target source needs at least one --batch-* verb.")
     if not sources and _has_verbs(args):
