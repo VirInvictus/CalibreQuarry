@@ -218,8 +218,12 @@ def _resolve_db_for_tui() -> str | None:
     # and never called get_db_path(), so launching from any directory
     # with a stray metadata.db overwrote the shared config and the next
     # CLI run read the wrong library.
+    # Existence alone is not enough (issue #92): a saved path that
+    # EXISTS but does not OPEN bounced forever -- the recovery loop
+    # called this resolver again, and it returned the same broken path.
+    # Both fast paths and the prompt now demand a real open.
     saved = get_db_path()
-    if saved and os.path.exists(saved):
+    if saved and os.path.exists(saved) and _db_opens(saved):
         return saved
     DEFAULT_DB_PATHS = [
         "~/Calibre Library/metadata.db",
@@ -227,7 +231,7 @@ def _resolve_db_for_tui() -> str | None:
     ]
     DEFAULT_DB_PATHS = [os.path.expanduser(p) for p in DEFAULT_DB_PATHS]
     for p in DEFAULT_DB_PATHS:
-        if os.path.exists(p):
+        if os.path.exists(p) and _db_opens(p):
             path = os.path.abspath(p)
             set_db_path(path)
             return path
@@ -239,6 +243,11 @@ def _resolve_db_for_tui() -> str | None:
         except CancelledError:
             return None
         resolved = _resolve_db_input(raw_path)
+        if resolved is not None and not _db_opens(resolved):
+            # The Change-Database contract: a corrupt selection is
+            # named and refused, and the saved config never rebinds.
+            _notify(f"Cannot open {resolved}: not a readable Calibre database.")
+            continue
         if resolved is not None:
             set_db_path(resolved)
             return resolved

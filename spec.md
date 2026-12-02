@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 3.98.6  
+**Version:** 3.98.7  
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.31.0), `vir-tui` (>= 2.5.4), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)  
 **License:** MIT
@@ -222,7 +222,8 @@ biggest write to it there is.
 ### 3.3 Read-surface output guard
 
 Every read-mode file output (`--export`, `--search --output`, `--catalog`,
-`--audit`, `--export-annotations`, `--exportlt`) goes through
+`--audit`, `--export-annotations`, `--exportlt`, and the JSON forms of
+`--fts`, `--recent`, `--health`, `--book` with `--output`) goes through
 `cquarry_cli/output.py`. The database path and its sqlite sidecars
 (`-wal`, `-shm`, `-journal`) are refused before anything opens, with
 symlinks resolved on both sides, so a link that lands on the database

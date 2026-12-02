@@ -67,6 +67,18 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **The 3.98.7 silent-surface fixes (#92, #102, #95, #109).** tui's
+  `_resolve_db_for_tui` gates the saved fast path, the
+  DEFAULT_DB_PATHS fallback, and the prompt loop on `_db_opens` (a
+  saved path that exists but does not open used to bounce forever);
+  the prompt's corrupt-selection refusal reuses the Change-Database
+  wording. show_recent/show_health/show_book_json take `output=` and
+  route their JSON through `open_output` (stdout byte-identical
+  without it; cli forwards `args.output` at all three sites).
+  fts's status line rides stderr when out_path is None.
+  `plugin run`'s `--apply` is `default=argparse.SUPPRESS` and
+  verbs.cmd_run reads `getattr(args, "apply", False)` (the third
+  SUPPRESS flag on that subparser).
 - **The 3.98.6 companion-script seams (#88, #89, #90, #94, #105,
   #110).** reconcile's db_record and validate's author-sort sweep
   unpipe `authors.name` (`_unpipe_author`: cquarry's unpipe_author,

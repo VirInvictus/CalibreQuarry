@@ -154,6 +154,18 @@ class TestFtsSearch(_FtsCase):
         self.assertEqual(data[0]["id"], 1)
         self.assertEqual(data[0]["formats"], ["EPUB"])
 
+    def test_json_stdout_is_pure_json(self):
+        # #102 part 1: without --output, the "Exported N..." status line
+        # rode the same stdout as the JSON array and broke | jq; it
+        # belongs on stderr (export.py's precedent).
+        code, out, err = self.run_cli(
+            "--fts", "spice", "--format", "json", "--db", self.db_path
+        )
+        self.assertEqual(code, 0)
+        data = json.loads(out)  # raises on any trailer
+        self.assertEqual(data[0]["id"], 1)
+        self.assertIn("Exported", err)
+
     def test_restrict_composes(self):
         # Book 1 is the only content match; a universe without it finds none.
         code, out, _ = self.run_cli(

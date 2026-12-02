@@ -1,6 +1,8 @@
 import json
 
 from cquarry.db import CalibreDB
+
+from cquarry_cli.output import open_output
 from cquarry.helpers import (
     C_DIM,
     C_TITLE,
@@ -13,7 +15,12 @@ from cquarry.helpers import (
 
 
 def show_recent(
-    db: CalibreDB, count: int = 20, *, quiet: bool = False, fmt: str | None = None
+    db: CalibreDB,
+    count: int = 20,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
 ) -> None:
     """Show most recently added books. ``fmt == "json"`` emits the same
     rows as the pretty listing, machine-shaped (issue #59): the slim
@@ -37,7 +44,11 @@ def show_recent(
             }
             for b in rows
         ]
-        print(json.dumps(payload, indent=1, ensure_ascii=False, default=str))
+        # --output works on the JSON path (#102): without it the array
+        # rides stdout byte-identical to the old print.
+        with open_output(output, db.db_path) as (stream, out_path):
+            json.dump(payload, stream, indent=1, ensure_ascii=False, default=str)
+            stream.write("\n")
         return
 
     if not quiet:

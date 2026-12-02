@@ -442,6 +442,7 @@ def show_health(
     quiet: bool = False,
     fmt: str | None = None,
     fail_on_findings: bool = False,
+    output: str | None = None,
 ) -> int:
     """The one-shot health digest: every audit class's row count in a
     short form, always exit 0 by default (a dashboard, not --audit's
@@ -496,7 +497,11 @@ def show_health(
         }
         import json as _json
 
-        print(_json.dumps(payload, indent=2))
+        # --output works on the JSON path (#102); stdout stays
+        # byte-identical without it.
+        with open_output(output, db.db_path) as (stream, out_path):
+            _json.dump(payload, stream, indent=2)
+            stream.write("\n")
         return 1 if (fail_on_findings and findings) else 0
     if quiet:
         # quiet scripts still gate on the exit code when asked

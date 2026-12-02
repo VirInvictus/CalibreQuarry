@@ -669,5 +669,92 @@ class TestCatalogMarkdown(unittest.TestCase):
             )
 
 
+class TestJsonOutputPaths(unittest.TestCase):
+    """#102 part 2 + #95: --output works on the JSON paths (--recent,
+    --health, --book) instead of being silently ignored, and
+    --export forwards --show-author-details."""
+
+    def setUp(self):
+        self.lib_dir = tempfile.mkdtemp(prefix="cquarry_jsonout_")
+        self.addCleanup(shutil.rmtree, self.lib_dir, True)
+        self.db_path = os.path.join(self.lib_dir, "metadata.db")
+        con = sqlite3.connect(self.db_path)
+        con.executescript(_SCHEMA)
+        con.execute(
+            "INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,"
+            "has_cover,last_modified,series_index,path,uuid) VALUES "
+            "(1,'Dune','Dune','Herbert, Frank','2024-01-01','2020-01-01',0,"
+            "'2024-01-02 00:00:00',1.0,'p1','u1')"
+        )
+        con.execute(
+            "INSERT INTO authors (id,name,sort) VALUES (1,'Frank Herbert','Herbert, Frank')"
+        )
+        con.execute("INSERT INTO books_authors_link (book,author) VALUES (1,1)")
+        con.commit()
+        con.close()
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def _target(self):
+        return os.path.join(self.lib_dir, "payload.json")
+
+    def test_recent_json_output_writes_the_file(self):
+        target = self._target()
+        code, out, _ = self.run_main(
+            "--recent",
+            "5",
+            "--format",
+            "json",
+            "--output",
+            target,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(target))
+        self.assertEqual(json.loads(open(target).read())[0]["title"], "Dune")
+        self.assertNotIn("Dune", out)  # stdout stays clean
+
+    def test_health_json_output_writes_the_file(self):
+        target = self._target()
+        code, out, _ = self.run_main(
+            "--health", "--format", "json", "--output", target, "--db", self.db_path
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(target))
+        self.assertIn("library_uuid", json.loads(open(target).read()))
+
+    def test_book_json_output_writes_the_file(self):
+        target = self._target()
+        code, out, _ = self.run_main(
+            "--book", "1", "--format", "json", "--output", target, "--db", self.db_path
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(target))
+        self.assertEqual(json.loads(open(target).read())[0]["book"]["id"], 1)
+
+    def test_export_forwards_show_author_details(self):
+        # #95: run_export accepted author_details and implemented it;
+        # the --export dispatch simply never forwarded the flag.
+        code, _, err = self.run_main(
+            "--export",
+            "--format",
+            "json",
+            "--show-author-details",
+            "--output",
+            self._target(),
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0, err)
+        payload = json.loads(open(self._target()).read())
+        self.assertIn("author_sorts", payload[0])
+        self.assertIn("author_links", payload[0])
+
+
 if __name__ == "__main__":
     unittest.main()

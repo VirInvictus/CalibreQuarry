@@ -502,7 +502,7 @@ def cmd_run(args) -> int:
     digest = payload_hash(plugin_dir)
     approvals = Approvals.load()
     approved = not manifest.writes or approvals.approves(manifest.name, digest)
-    if args.apply and manifest.writes and not approved:
+    if getattr(args, "apply", False) and manifest.writes and not approved:
         _err(
             f"{manifest.name}'s payload {digest[:12]} is not the approved one; "
             "cquarry plugin verify <name> re-gates it"
@@ -517,7 +517,7 @@ def cmd_run(args) -> int:
         _err("no calibre library found (cquarry --db PATH to name one)")
         return 2
     backup_dir = getattr(args, "backup_dir", None)
-    if args.apply and manifest.writes and not backup_dir:
+    if getattr(args, "apply", False) and manifest.writes and not backup_dir:
         # Argument validation before any probe, the setwrite order.
         return _usage(
             "--apply on a write-capable plugin requires --backup-dir "
@@ -527,7 +527,7 @@ def cmd_run(args) -> int:
         plugin_name=manifest.name,
         capabilities=manifest.capabilities,
         db_path=str(db_path),
-        dry_run=not args.apply,
+        dry_run=not getattr(args, "apply", False),
         backup_dir=str(backup_dir) if backup_dir else None,
     )
     try:

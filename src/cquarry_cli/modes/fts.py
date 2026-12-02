@@ -196,7 +196,16 @@ def run_fts_search(
             json.dump(rows, stream, indent=2, ensure_ascii=False)
             stream.write("\n")
         if not quiet:
-            print(f"Exported {len(rows)} content matches to: {out_path or 'stdout'}")
+            # The status rides STDERR when the JSON rode stdout: a
+            # trailer on stdout broke every pipe consumer (#102; the
+            # export.py precedent).
+            if out_path is None:
+                print(
+                    f"Exported {len(rows)} content matches to: stdout",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"Exported {len(rows)} content matches to: {out_path}")
         return 0
 
     with open_output(output, db.db_path) as (stream, out_path):

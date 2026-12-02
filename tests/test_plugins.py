@@ -1185,6 +1185,19 @@ class TestPluginRunBackupRail(PluginHomeCase):
             )
             self.assertEqual(getattr(args, "backup_dir", None), bak)
 
+    def test_top_level_apply_survives_the_plugin_run_subparser(self):
+        # #109: the plugin-run subparser's --apply (store_true, default
+        # False) clobbered the top-level set-mode --apply on the shared
+        # namespace; SUPPRESS keeps the parent's value, and the verb's
+        # read site tolerates the flag's absence.
+        parser = build_parser()
+        args = parser.parse_args(["--apply", "plugin", "run", "writer_repo"])
+        self.assertTrue(getattr(args, "apply", False))
+        # Without the top-level flag the parent's own default lands
+        # (False), never the subparser's clobber.
+        args2 = parser.parse_args(["plugin", "run", "writer_repo"])
+        self.assertIs(getattr(args2, "apply", None), False)
+
 
 if __name__ == "__main__":
     unittest.main()

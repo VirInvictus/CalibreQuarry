@@ -1,5 +1,48 @@
 # CalibreQuarry Patch Notes
 
+# 3.98.7 (2026-12-02)
+
+### The silent surfaces speak: the TUI recovers from a corrupt saved database, --output works on the JSON modes, the fts JSON trailer moves to stderr, --export forwards --show-author-details, and plugin run's --apply can no longer clobber the top level (issues #92, #102, #95, #109)
+
+**The TUI recovers from a saved database that exists but does not open
+(issue #92).** A zero-byte, truncated, corrupt, or non-Calibre file at
+the saved config path bounced forever: the menu noticed the file would
+not open, asked the resolver for another, and the resolver returned the
+exact same saved path because it only checked existence. Both saved-path
+and default-path fast paths -- and the first-run prompt itself -- now
+demand a real open (the Change-Database contract): a corrupt selection
+at the prompt is named and refused without rebinding the config, and a
+cancelled recovery prompt exits cleanly with status 1.
+
+**--output works on the JSON modes (issue #102 part 2).** `--recent`,
+`--health`, and `--book` with `--format json` printed straight to
+stdout and silently ignored `--output`; all three now route through
+the read surface's output guard (the database and its sidecars
+refused, temp-file staging), and stdout stays byte-identical without
+the flag.
+
+**The fts JSON trailer moved to stderr (issue #102 part 1).**
+`--fts QUERY --format json` without `--output` appended an
+`Exported N content matches` status line to the same stdout as the
+JSON array, breaking every pipe consumer; the status now rides stderr
+(`export.py`'s precedent) and stdout is pure JSON.
+
+**--export forwards --show-author-details (issue #95).** `run_export`
+accepted and implemented `author_details` (author sort keys and link
+URLs in the JSON/CSV payloads), but the `--export` dispatch never
+forwarded the flag -- the README documented it working. The dispatch
+now passes it; `--search` was already wired.
+
+**plugin run's --apply can no longer clobber the top level (issue
+#109).** The `plugin run` subparser declared its own `--apply` with a
+plain False default, and argparse copies subparser defaults over the
+parent namespace, so `cquarry --apply plugin run ...` lost the
+top-level value -- the same clobber class the `--db` flag shipped
+(3.94.2) and `--backup-dir` shipped (3.98.1) with SUPPRESS for. The
+subparser default is now SUPPRESS and the verb reads
+`getattr(args, "apply", False)`; the parser pin mirrors the
+`--backup-dir` one.
+
 # 3.98.6 (2026-12-02)
 
 ### The companion scripts stop lying at six seams: piped authors read as display names, the screen cuts brackets before splitting, stamp_pdf accepts qpdf's warning exit, the duplicate-content scan fits in RAM, the 1988 Act is not a copyright year, and extensionless spine docs are content (issues #88, #89, #90, #94, #105, #110)

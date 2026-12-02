@@ -1091,6 +1091,10 @@ def build_parser() -> argparse.ArgumentParser:
     prun_p.add_argument(
         "--apply",
         action="store_true",
+        # SUPPRESS, the --db/--backup-dir precedent: a subparser default
+        # would clobber the top-level set-mode --apply on the shared
+        # namespace (#109); the verb reads getattr(args, "apply", False).
+        default=argparse.SUPPRESS,
         help="allow writes (the recorded approval must match the live payload)",
     )
     prun_p.add_argument(
@@ -1724,6 +1728,7 @@ def main(argv: list[str] | None = None) -> int:
                     quiet=args.quiet,
                     fmt=args.format,
                     fail_on_findings=args.fail_on_findings,
+                    output=args.output,
                 )
 
             if args.audit:
@@ -1746,7 +1751,13 @@ def main(argv: list[str] | None = None) -> int:
                         file=sys.stderr,
                     )
                     return 2
-                show_recent(db, args.recent, quiet=args.quiet, fmt=args.format)
+                show_recent(
+                    db,
+                    args.recent,
+                    quiet=args.quiet,
+                    fmt=args.format,
+                    output=args.output,
+                )
                 return 0
 
             if args.series:
@@ -1757,7 +1768,12 @@ def main(argv: list[str] | None = None) -> int:
                 fmt = args.format or "json"
                 output = args.output or f"library.{fmt}"
                 return run_export(
-                    db, output, fmt, show_custom=args.show_custom, quiet=args.quiet
+                    db,
+                    output,
+                    fmt,
+                    show_custom=args.show_custom,
+                    author_details=args.show_author_details,
+                    quiet=args.quiet,
                 )
 
             if args.search is not None:
@@ -1834,7 +1850,7 @@ def main(argv: list[str] | None = None) -> int:
                     ids = args.book
                 if args.format == "json":
                     # Phase 17: machine-readable dossiers (phase 3's input).
-                    ok = show_book_json(db, ids, quiet=args.quiet)
+                    ok = show_book_json(db, ids, quiet=args.quiet, output=args.output)
                     return 0 if ok else 1
                 if args.format in ("csv", "ai", "md"):
                     print(

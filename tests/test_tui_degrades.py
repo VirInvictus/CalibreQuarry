@@ -121,6 +121,73 @@ class TestMenuDegrade(unittest.TestCase):
         self.assertIn("database unchanged", messages)
 
 
+class TestSavedDbMustOpen(unittest.TestCase):
+    """#92: a saved path that EXISTS but does not OPEN used to bounce
+    forever: the resolver returned it again on every recovery pass."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="cquarry_tui92_")
+        self.addCleanup(shutil.rmtree, self.temp_dir)
+        self.good = os.path.join(self.temp_dir, "library", "metadata.db")
+        os.makedirs(os.path.dirname(self.good))
+        _build_minimal_library(self.good)
+        self.bad = os.path.join(self.temp_dir, "junk", "metadata.db")
+        os.makedirs(os.path.dirname(self.bad))
+        with open(self.bad, "wb") as f:
+            f.write(_GARBAGE)
+
+    def _exists_gate(self):
+        # The resolver's default-library fallback probes real home
+        # paths; the gate pins existence to the fixture files only.
+        known = {self.good, self.bad}
+
+        def fake_exists(path):
+            return path in known
+
+        return mock.patch.object(tui.os.path, "exists", side_effect=fake_exists)
+
+    def test_saved_corrupt_db_prompts_instead_of_looping(self):
+        with (
+            mock.patch.object(tui, "get_db_path", return_value=self.bad),
+            mock.patch.object(tui, "set_db_path") as set_path,
+            self._exists_gate(),
+            mock.patch.object(tui, "_resolve_db_input", return_value=self.good),
+            mock.patch.object(tui, "prompt_path", return_value=self.good),
+            mock.patch.object(tui, "_notify") as notify,
+        ):
+            self.assertEqual(tui._resolve_db_for_tui(), self.good)
+        set_path.assert_called_once_with(self.good)
+        # The recovery loop can never re-enter: one resolver call, one
+        # prompt, and the corrupt saved path was never returned again.
+        self.assertEqual(notify.call_args_list, [])
+
+    def test_prompt_rejects_a_corrupt_selection_and_keeps_asking(self):
+        # A corrupt selection at the prompt re-prompts and never
+        # rebinds the saved config.
+        with (
+            mock.patch.object(tui, "get_db_path", return_value=None),
+            mock.patch.object(tui, "set_db_path") as set_path,
+            self._exists_gate(),
+            mock.patch.object(
+                tui, "_resolve_db_input", side_effect=[self.bad, self.good]
+            ),
+            mock.patch.object(tui, "prompt_path", return_value="x"),
+            mock.patch.object(tui, "_notify") as notify,
+        ):
+            self.assertEqual(tui._resolve_db_for_tui(), self.good)
+        set_path.assert_called_once_with(self.good)
+        messages = " ".join(str(c.args[0]) for c in notify.call_args_list)
+        self.assertIn("not a readable Calibre database", messages)
+
+    def test_corrupt_start_db_then_quit_exits_one(self):
+        with (
+            mock.patch.object(tui, "get_db_path", return_value=self.bad),
+            self._exists_gate(),
+            mock.patch.object(tui, "prompt_path", side_effect=tui.CancelledError),
+        ):
+            self.assertEqual(tui._menu_session(), 1)
+
+
 class TestMenuSections(unittest.TestCase):
     """The menu structure: the Phase 19 read surfaces have entries, and
     the Settings coordinates the s/q aliases pin are unchanged."""

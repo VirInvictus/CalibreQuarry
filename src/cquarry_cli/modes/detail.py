@@ -13,6 +13,8 @@ import sys
 import textwrap
 
 from cquarry.db import CalibreDB
+
+from cquarry_cli.output import open_output
 from cquarry.helpers import (
     C_DIM,
     C_HEADER,
@@ -233,7 +235,9 @@ def show_book(db: CalibreDB, book_id: int, *, quiet: bool = False) -> bool:
     return True
 
 
-def show_book_json(db: CalibreDB, ids, *, quiet: bool = False) -> bool:
+def show_book_json(
+    db: CalibreDB, ids, *, quiet: bool = False, output: str | None = None
+) -> bool:
     """Emit dossiers as one JSON array (Phase 17: --book --format json).
 
     The machine-readable form of :func:`show_book` for phase 3's structured
@@ -253,8 +257,12 @@ def show_book_json(db: CalibreDB, ids, *, quiet: bool = False) -> bool:
             ok = False
             continue
         dossiers.append(d)
-    if quiet:
-        print(json.dumps(dossiers, separators=(",", ":"), default=str))
-    else:
-        print(json.dumps(dossiers, indent=1, default=str))
+    # --output works on the JSON path (#102); stdout stays
+    # byte-identical without it.
+    with open_output(output, db.db_path) as (stream, out_path):
+        if quiet:
+            json.dump(dossiers, stream, separators=(",", ":"), default=str)
+        else:
+            json.dump(dossiers, stream, indent=1, default=str)
+        stream.write("\n")
     return ok
