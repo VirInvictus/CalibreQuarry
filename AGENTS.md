@@ -67,6 +67,24 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **The 3.98.5 run-path recoveries (#91, #98, #108).** phase 2: the
+  import batch is bracketed by `.import-journal.json` beside the
+  manifest -- written before the batch (manifest path + pending files),
+  removed only by the durable post-import save -- and a retry consults
+  it: a byte-identical library match whose #source, title, AND authors
+  all agree with the manifest's own record restores `imported_id`
+  (`_recover_committed_ids`; the byte floor still refuses anything less
+  agreeing, and the column-less library degenerates the stamp half via
+  a caught `ValueError` from `load_custom_column`). phase 3: the whole
+  answer file is validated before the writer opens -- per-book object,
+  `tags` a list of strings (the per-character corruption class),
+  `comments_html` a string, `fixes` an object -- so one malformed
+  second answer refuses the file and a valid first answer never
+  half-applies; empty tag lists keep their clear semantics. The
+  re-drive: trigger files stage into a temp slice (one file per
+  subdir), `_bindery_phase1(stage, ...)` drives THAT slice, report
+  records are re-pointed at the real paths, and a failed copy-back
+  joins the flip pass's failures -- the tree-wide residue is gone.
 - **The 3.98.4 file-side verb hardenings (#85, #86, #87).** merge:
   a failed move raises `_MergeAborted` inside the batch (the duplicate
   keeps everything, partial registrations roll back, `copied` paths are
@@ -125,11 +143,10 @@ plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
   an `equal` verdict REFUSES (bindery's equal branch skips the apply,
   so the consented strip never landed). A failure SAVES the manifest
   (flips + per-file manual_repair decisions) before exit 1 -- the
-  no-change retry deadlock is gone. Known residue, filed: the re-drive
-  is tree-wide (bindery's own sweep semantics), so a triggered pass
-  applies gate-accepted repairs to EPUBs under `completed/` and
-  `_quarantine/` from other same-tree mints, outside their own
-  manifests' consent records.
+  no-change retry deadlock is gone. (The tree-wide re-drive residue
+  this note once carried is closed: 3.98.5 stages the trigger files
+  into a temp slice, so bindery's sweep only ever sees this manifest's
+  own files.)
   Phase 3: any nonzero bindery exit is mechanical trouble (1 named as
   an invocation failure, 2 as trouble found), reconcile's 1 is
   trouble, and the bindery-less PATH pre-check refuses before the

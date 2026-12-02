@@ -3393,6 +3393,180 @@ class TestRunPhase2(RunCase):
             sorted(os.path.basename(results[key]) for key in ("a", "b")),
         )
 
+    def test_a_failed_post_commit_save_recovers_on_retry(self):
+        # #91: the import commits, then the manifest save dies -- the
+        # committed book had no id anywhere, the retry refused on the
+        # byte-identity floor, and phase 3 refused for lack of ids. The
+        # journal written before the batch names the pending files; the
+        # retry's recovery pass restores the id instead of refusing.
+        path = self._make_file("Fifth Head.epub")
+        man_path = self._manifest(path)
+        backup = os.path.join(self.temp_dir, "backups")
+        with (
+            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.run._fetch_metadata", return_value="no_result"),
+            mock.patch(
+                "cquarry_cli.run.manifest.save", side_effect=OSError("disk full")
+            ),
+        ):
+            with self.assertRaises(OSError):
+                run_phase2(man_path, self.db_path, backup_dir=backup)
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 1)  # committed
+        man = manifest.load(man_path)
+        self.assertIsNone(manifest.file_by_path(man, path)["import"]["imported_id"])
+        # The retry: recovery restores the id, nothing re-imports.
+        rc, _ = self._import(man_path)
+        self.assertEqual(rc, 0)
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 1)
+        man = manifest.load(man_path)
+        self.assertIsNotNone(manifest.file_by_path(man, path)["import"]["imported_id"])
+        self.assertFalse(os.path.exists(man_path + ".import-journal.json"))
+
+    def test_recovery_never_adopts_a_foreign_provenance_book(self):
+        # The issue's last criterion: a byte-identical book whose #source
+        # disagrees with the manifest's provenance is NOT adopted; the
+        # byte-identity floor refuses exactly as before.
+        path = self._make_file("Fifth Head.epub")
+        man_path = self._manifest(path)
+        rc, _ = self._import(man_path)
+        self.assertEqual(rc, 0)
+        man = manifest.load(man_path)
+        bid = manifest.file_by_path(man, path)["import"]["imported_id"]
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(self.db_path) as wdb:
+            wdb.set_custom_column(bid, "#source", "Z-Lib")
+        manifest.file_by_path(man, path)["import"]["imported_id"] = None
+        manifest.save(man, man_path)  # re-seals the rewound state
+        with open(man_path + ".import-journal.json", "w") as f:
+            json.dump(
+                {
+                    "manifest": os.path.abspath(man_path),
+                    "files": [os.path.abspath(path)],
+                },
+                f,
+            )
+        rc, _ = self._import(man_path)
+        self.assertEqual(rc, 1)
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 1)
+
+    def test_stale_journal_recovers_nothing_and_the_pass_proceeds(self):
+        # The fault-before-commit shape: a journal exists, but nothing
+        # was ever committed. Recovery is a no-op and the fresh import
+        # proceeds, replacing the journal, then cleaning it.
+        path = self._make_file("Fifth Head.epub")
+        man_path = self._manifest(path)
+        with open(man_path + ".import-journal.json", "w") as f:
+            json.dump(
+                {
+                    "manifest": os.path.abspath(man_path),
+                    "files": [os.path.abspath(path)],
+                },
+                f,
+            )
+        rc, _ = self._import(man_path)
+        self.assertEqual(rc, 0)
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 1)
+        self.assertFalse(os.path.exists(man_path + ".import-journal.json"))
+
+    def _re_drive_import(self, man_path, foreign=None):
+        """`foreign` is the staged path of another mint's EPUB under the
+        downloads tree."""
+        """`_import` with the bindery seam mocked at the STAGING slice:
+        the fake asserts the re-drive never sees the downloads root and
+        answers for exactly the files under the directory it was handed."""
+        seen = {}
+
+        def fake_phase1(directory, *, apply_lossy):
+            seen["directory"] = directory
+            staged = []
+            for root, _dirs, names in os.walk(directory):
+                for n in names:
+                    staged.append(os.path.join(root, n))
+                    if foreign and n == os.path.basename(foreign[0]):
+                        seen["foreign_staged"] = True
+            shape = {
+                "apply_lossy": True,
+                "books": [
+                    {
+                        "path": p,
+                        "repair": {
+                            "status": "accept",
+                            "summary": "add-img-alt:4",
+                            "applied": True,
+                            "fixes": {"add-img-alt": 4},
+                        },
+                    }
+                    for p in staged
+                ],
+            }
+            # The "repair" rewrites the staged archive in place.
+            for p in staged:
+                with open(p, "ab") as f:
+                    f.write(b"<repaired/>")
+            return shape
+
+        with (
+            mock.patch("cquarry_cli.run._bindery_phase1", side_effect=fake_phase1),
+        ):
+            rc, _ = self._import(man_path)
+        return rc, seen
+
+    def test_re_drive_is_scoped_to_the_manifests_own_files(self):
+        # #108: bindery's sweep walks whatever tree it is handed, so the
+        # whole-downloads re-drive applied repairs to other mints'
+        # completed/ staging trees and _quarantine/ refusals. The re-drive
+        # now stages its own files into a temp slice; the foreign EPUB
+        # never enters it, and the repaired bytes land back on the real
+        # file.
+        path = self._make_file("structural_only.epub")
+        man_path = self._manifest(path)
+        man = manifest.load(man_path)
+        entry = manifest.file_by_path(man, path)
+        entry["lossy"]["repairs"].append(
+            {
+                "tool": "bindery",
+                "summary": "add-img-alt:4",
+                "applied": False,
+                "lossy": False,
+            }
+        )
+        manifest.save(man, man_path)
+        # Another mint's completed tree, with its own pending-repair EPUB.
+        foreign = self._make_file("foreign_mint.epub", payload=b"FOREIGN EPUB BYTES")
+        completed = os.path.join(self.downloads, "completed")
+        os.makedirs(completed, exist_ok=True)
+        foreign_staged = os.path.join(completed, "foreign_mint.epub")
+        shutil.move(foreign, foreign_staged)
+        rc, seen = self._re_drive_import(
+            man_path, foreign=(foreign_staged, b"FOREIGN EPUB BYTES")
+        )
+        self.assertEqual(rc, 0)
+        self.assertNotEqual(seen["directory"], self.downloads)
+        self.assertNotIn("foreign_staged", seen)  # the slice holds ours only
+        # The repaired bytes copied back onto the REAL file.
+        with open(path, "rb") as f:
+            self.assertTrue(f.read().endswith(b"<repaired/>"))
+        # The foreign file is byte-untouched.
+        with open(foreign_staged, "rb") as f:
+            self.assertEqual(f.read(), b"FOREIGN EPUB BYTES")
+        man = manifest.load(man_path)
+        self.assertTrue(
+            manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
+        )
+
     def test_resumable_second_run_skips_imported(self):
         path = self._make_file("Fifth Head of Data.epub")
         man_path = self._manifest(path)
@@ -3887,6 +4061,84 @@ class TestRunPhase3(RunCase):
         ).fetchone()[0]
         con.close()
         self.assertEqual(kept, 1)  # book 11 was not in the untagged batch set
+
+    def _answers_raw(self, payload):
+        path = os.path.join(self.temp_dir, "answers.json")
+        with open(path, "w") as f:
+            json.dump(payload, f)
+        return path
+
+    def _tags_of(self, book_id):
+        con = sqlite3.connect(self.db_path)
+        rows = [
+            r[0]
+            for r in con.execute(
+                "SELECT t.name FROM books_tags_link l JOIN tags t "
+                "ON t.id = l.tag WHERE l.book = ?",
+                (book_id,),
+            )
+        ]
+        con.close()
+        return rows
+
+    def _run_phase3_with(self, answers):
+        self._rich_library()
+        man_path = self._ready_manifest([10, 11])
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch(
+                "cquarry_cli.run._run",
+                return_value=mock.Mock(returncode=0, stderr="", stdout=""),
+            ),
+        ):
+            return run_phase3(man_path, self.db_path, answer_file=answers)
+
+    def test_string_tags_refused_before_any_write(self):
+        # #98: a JSON string where the per-book tag list belongs used to
+        # commit one tag per CHARACTER at exit 0. The whole file is
+        # validated before the writer opens, so the valid first answer
+        # did not apply either.
+        answers = self._answers_raw(
+            {
+                "10": {"tags": ["SciFi"], "comments_html": "<p>x</p>"},
+                "11": {"tags": "Curated"},
+            }
+        )
+        rc = self._run_phase3_with(answers)
+        self.assertEqual(rc, 2)
+        self.assertEqual(self._tags_of(10), [])
+        self.assertEqual(self._tags_of(11), ["Fic.SciFi"])
+
+    def test_non_object_answer_refused(self):
+        answers = self._answers_raw({"10": ["tags", "Curated"]})
+        rc = self._run_phase3_with(answers)
+        self.assertEqual(rc, 2)
+        self.assertEqual(self._tags_of(11), ["Fic.SciFi"])
+
+    def test_non_object_fixes_refused(self):
+        # A string 'fixes' died inside the writer (or iterated as
+        # characters in the banned-field gate); it is a usage refusal.
+        answers = self._answers_raw({"10": {"fixes": "publisher=Ace"}})
+        rc = self._run_phase3_with(answers)
+        self.assertEqual(rc, 2)
+        self.assertEqual(self._tags_of(11), ["Fic.SciFi"])
+
+    def test_non_string_comments_refused(self):
+        answers = self._answers_raw({"10": {"comments_html": 42}})
+        rc = self._run_phase3_with(answers)
+        self.assertEqual(rc, 2)
+
+    def test_empty_tag_list_still_clears(self):
+        # The valid shape the validation must not break: an empty list
+        # means "clear the tags" (the issue's preserved-semantics bar).
+        con = sqlite3.connect(self.db_path)
+        con.execute("INSERT INTO books_tags_link (book, tag) VALUES (10, 1)")
+        con.commit()
+        con.close()
+        answers = self._answers_raw({"10": {"tags": []}})
+        rc = self._run_phase3_with(answers)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self._tags_of(10), [])
 
     def test_no_answers_and_no_tty_exits_two(self):
         # Issue #64: the isatty branch must be pinned SHUT, not left to

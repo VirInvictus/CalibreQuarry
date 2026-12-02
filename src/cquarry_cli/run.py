@@ -32,6 +32,7 @@ directory; the verbs are repo surfaces, not wheel data.
 
 from __future__ import annotations
 
+import filecmp
 import json
 import os
 import re
@@ -1255,6 +1256,79 @@ def _apply_opf(book_id: int, opf_path: str, db_path: str) -> bool:
         return False
 
 
+def _recover_committed_ids(man, db_path: str, files: list[str]) -> int:
+    """The #91 recovery pass: for each pending journal file, the book
+    whose format is byte-identical AND whose #source, title, and authors
+    all agree with the manifest's own record is the interrupted pass's
+    commit; its id returns to the manifest. Anything less agreeing stays
+    untouched -- the byte-identity floor refuses it on the retry, the
+    same honest wall as before."""
+    from cquarry.db import CalibreDB
+
+    journal_paths = {os.path.abspath(p) for p in files}
+    pending = {}
+    for p in man["approved_for_import"]:
+        entry = manifest.file_by_path(man, p)
+        if (
+            entry is not None
+            and not entry["import"]["imported_id"]
+            and os.path.abspath(p) in journal_paths
+        ):
+            pending[p] = entry
+    if not pending:
+        return 0
+    db = CalibreDB(db_path)
+    try:
+        try:
+            sources = db.load_custom_column("#source") or {}
+        except ValueError:
+            # A library without the #source column: the stamp half of
+            # the check degenerates; bytes + title + authors still bind.
+            sources = {}
+        by_shape: dict[tuple[str, int], list[dict]] = {}
+        for book in db.get_all_books():
+            for fmt, fentry in (db.get_formats(book["id"]) or {}).items():
+                size = fentry.get("size_bytes")
+                if size is not None:
+                    by_shape.setdefault((fmt, size), []).append(book)
+        root = os.path.dirname(os.path.abspath(db_path))
+        recovered = 0
+        for path, entry in pending.items():
+            fmt = entry["format"]
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                continue
+            stamps = entry.get("stamps") or {}
+            provenance = entry.get("provenance") or ""
+            for book in by_shape.get((fmt, size), []):
+                if (book.get("title") or "") != (stamps.get("title") or ""):
+                    continue
+                if sorted(book.get("authors") or []) != sorted(
+                    stamps.get("authors") or []
+                ):
+                    continue
+                if (sources.get(book["id"]) or "") != provenance:
+                    continue
+                fentry = (db.get_formats(book["id"]) or {}).get(fmt)
+                book_path = book.get("path")
+                if not book_path or not fentry or not fentry.get("name"):
+                    continue
+                candidate = os.path.join(
+                    root, book_path, f"{fentry['name']}.{fmt.lower()}"
+                )
+                if not os.path.isfile(candidate) or not filecmp.cmp(
+                    path, candidate, shallow=False
+                ):
+                    continue
+                entry["import"]["imported_id"] = book["id"]
+                recovered += 1
+                break
+        return recovered
+    finally:
+        db.close()
+
+
 def run_phase2(
     manifest_path: str,
     db_path: str,
@@ -1373,7 +1447,46 @@ def run_phase2(
         )
         return 2
     if pending or lossy_consents:
-        shape = _bindery_phase1(man["downloads_dir"], apply_lossy=True)
+        # The re-drive is scoped to THIS manifest's files (#108): bindery's
+        # sweep walks whatever tree it is handed, so handing it the
+        # downloads root let one trigger apply repairs -- lossy strips
+        # included -- to every EPUB under it, including other mints'
+        # completed/ staging trees and _quarantine/ refusals whose consent
+        # records never covered this pass. The trigger files stage into a
+        # temp slice (one file per subdir, so repeated basenames cannot
+        # collide), bindery drives that slice only, and the repaired bytes
+        # copy back onto the real files before the flip gate judges them.
+        staged: dict[str, str] = {}
+        copy_failed: list[str] = []
+        flip_set = pending | (lossy_consents & approved)
+        with tempfile.TemporaryDirectory(prefix="cquarry-redrive-") as stage:
+            for i, path in enumerate(sorted(flip_set)):
+                sub = os.path.join(stage, str(i))
+                os.makedirs(sub, exist_ok=True)
+                staged_path = os.path.join(sub, os.path.basename(path))
+                shutil.copy2(path, staged_path)
+                staged[os.path.abspath(staged_path)] = os.path.abspath(path)
+            shape = _bindery_phase1(stage, apply_lossy=True)
+            for b in shape.get("books", []):
+                if isinstance(b, dict):
+                    real = staged.get(os.path.abspath(str(b.get("path") or "")))
+                    if real is not None:
+                        # The records ride the REAL paths from here on;
+                        # the flip gate reads manifest paths.
+                        b["path"] = real
+            # A staged repair lands only when it copies back: a failed
+            # copy joins the flip pass's failures below, whatever its
+            # record says.
+            for staged_path, real in staged.items():
+                try:
+                    shutil.copy2(staged_path, real)
+                except OSError as e:
+                    copy_failed.append(real)
+                    print(
+                        f"ERROR: could not copy the repaired file back to "
+                        f"{os.path.basename(real)}: {e}",
+                        file=sys.stderr,
+                    )
         books_by_path = {
             os.path.abspath(str(b.get("path") or "")): b
             for b in shape.get("books", [])
@@ -1413,6 +1526,10 @@ def run_phase2(
             entry = manifest.file_by_path(man, path)
             for record in entry["lossy"]["repairs"]:
                 record["applied"] = True
+        # A staged repair that could not copy back did not land (#108's
+        # staging seam): it fails the pass with its own decision,
+        # whatever its record says.
+        failed = sorted(set(failed) | set(copy_failed))
         if failed:
             # Durable before the exit: the succeeded files' strips
             # already happened on disk, so their flips record, and each
@@ -1453,6 +1570,46 @@ def run_phase2(
         # re-drive the strips on a resume (save re-seals the signed
         # manifest).
         manifest.save(man, manifest_path)
+
+    # #91: the recovery pass rides a journal written just before the
+    # batch. A crash (or a failed save) between the import commit and
+    # the manifest save used to strand the committed books without
+    # their ids: the retry refused on the byte-identity floor and phase
+    # 3 refused for lack of ids. On a retry, a byte-identical library
+    # match whose #source, title, and authors all agree with the
+    # manifest's own record restores the id instead of refusing.
+    journal_path = f"{manifest_path}.import-journal.json"
+    journal = None
+    try:
+        with open(journal_path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("manifest") == os.path.abspath(
+            manifest_path
+        ):
+            journal = data
+    except OSError, json.JSONDecodeError:
+        journal = None
+    if journal:
+        recovered = _recover_committed_ids(man, db_path, journal.get("files") or [])
+        if recovered:
+            print(
+                f"Recovered {recovered} committed import(s) from the "
+                "interrupted pass's journal; the manifest carries their "
+                "ids again.",
+                file=sys.stderr,
+            )
+            manifest.save(man, manifest_path)
+    # The fresh journal for THIS attempt: a fault before the commit
+    # leaves a journal whose files recover nothing, and the next attempt
+    # overwrites it; the durable save after the batch is what removes it.
+    with open(journal_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "manifest": os.path.abspath(manifest_path),
+                "files": [os.path.abspath(p) for p in man["approved_for_import"]],
+            },
+            f,
+        )
 
     from cquarry.write import WritableCalibreDB
 
@@ -1538,6 +1695,13 @@ def run_phase2(
     # cost the imported ids (a rerun would re-import or refuse on the
     # byte-identity floor).
     manifest.save(man, manifest_path)
+    # The batch is durable in the manifest now; the #91 journal's job is
+    # done. A crash before this line left it in place for the retry's
+    # recovery pass.
+    try:
+        os.unlink(journal_path)
+    except OSError:
+        pass
 
     # The download segment: per-book, Calibre-open-safe, never a guess.
     # The guard window closed at commit: if Calibre opened since, defer
@@ -1732,8 +1896,47 @@ def run_phase3(
                 f"import (ignored): {unknown}",
                 file=sys.stderr,
             )
+        # The whole file is validated BEFORE the writer opens (#98): a
+        # string where the tag list belongs used to commit one tag per
+        # character at exit 0, and a non-object answer or fixes died
+        # inside the batch. One malformed answer refuses the file, so a
+        # valid first answer never half-applies around a bad second one.
         for book_id, answer in answers.items():
-            for field in answer.get("fixes") or {}:
+            if not isinstance(answer, dict):
+                print(
+                    f"ERROR: answer for book {book_id} must be a JSON object "
+                    f"(got {type(answer).__name__}).",
+                    file=sys.stderr,
+                )
+                return 2
+            tags = answer.get("tags")
+            if tags is not None and (
+                not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)
+            ):
+                print(
+                    f"ERROR: answer for book {book_id}: 'tags' must be a "
+                    "list of strings (a bare string would commit one tag "
+                    "per character).",
+                    file=sys.stderr,
+                )
+                return 2
+            comments = answer.get("comments_html")
+            if comments is not None and not isinstance(comments, str):
+                print(
+                    f"ERROR: answer for book {book_id}: 'comments_html' "
+                    "must be a string.",
+                    file=sys.stderr,
+                )
+                return 2
+            fixes = answer.get("fixes")
+            if fixes is not None and not isinstance(fixes, dict):
+                print(
+                    f"ERROR: answer for book {book_id}: 'fixes' must be a "
+                    "JSON object of field -> value.",
+                    file=sys.stderr,
+                )
+                return 2
+            for field in fixes or {}:
                 if str(field).lstrip("#").casefold() in _BANNED_ANSWER_FIELDS:
                     print(
                         f"ERROR: answer file for book {book_id} names {field!r}: "

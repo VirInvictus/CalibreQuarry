@@ -1,5 +1,47 @@
 # CalibreQuarry Patch Notes
 
+# 3.98.5 (2026-12-02)
+
+### The run path recovers instead of stranding: an interrupted phase 2 resumes from a journal, phase 3's answer file validates before it writes, and the bindery re-drive is scoped to the manifest's own files (issues #91, #98, #108)
+
+**A failed manifest save no longer strands a committed batch (issue
+#91).** Phase 2 commits the import batch, then saves the manifest with
+the imported ids; a crash or a failed save between those two moments
+left committed books whose ids existed nowhere -- the retry refused on
+the byte-identity floor and phase 3 refused for lack of ids, so the
+whole intake needed hand recovery. Phase 2 now writes a
+`.import-journal.json` beside the manifest just before the batch (the
+manifest's path and its pending files) and removes it only once the
+durable save lands. On a retry, a byte-identical library match whose
+`#source` provenance, title, and authors all agree with the manifest's
+own record is the interrupted pass's commit, and its id returns to the
+manifest; anything less agreeing stays untouched and the byte-identity
+floor refuses it exactly as before. A fault before the commit leaves a
+journal that recovers nothing, and the fresh pass overwrites it.
+
+**Phase 3's answer file validates before the writer opens (issue
+#98).** A JSON string where the per-book tag list belongs used to
+commit one tag per CHARACTER at exit 0, and a non-object answer or
+`fixes` value died inside the batch (or escaped as a traceback). The
+whole file is now validated first -- per-book object, `tags` a list of
+strings, `comments_html` a string, `fixes` an object -- so one
+malformed second answer refuses the file with exit 2 and a valid first
+answer never half-applies around it. Empty tag lists keep their
+clear-tags semantics, and omitted optional fields stay optional.
+
+**The bindery re-drive is scoped to the manifest's own files (issue
+#108).** The re-drive handed bindery the whole downloads tree, and
+bindery's sweep walks everything it is handed, so one approved file
+with a pending repair triggered gate-accepted repairs -- lossy strips
+included -- against every EPUB under the tree, including other mints'
+`completed/` staging trees and `_quarantine/` refusals whose consent
+records never covered this pass. The trigger files now stage into a
+temp slice (one file per subdir, so repeated basenames cannot
+collide), bindery drives that slice only, the repaired bytes copy back
+onto the real files, and a failed copy-back fails the pass with its own
+`manual_repair` decision instead of a silent no-op. The 3.98.2
+contract note's known residue is retired.
+
 # 3.98.4 (2026-12-01)
 
 ### The file-side verbs stop lying about failure: a failed merge keeps the duplicate, polish can no longer corrupt a library EPUB, flush re-syncs the sizes it invalidates, and the url rung refuses non-web schemes (issues #85, #86, #87)
