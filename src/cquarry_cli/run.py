@@ -529,13 +529,14 @@ def _bindery_version(bindery: str) -> tuple[int, ...] | None:
 
 
 #: The oldest bindery whose phase-1 report this code trusts: every repair
-#: record must carry the structured fix breakdown (the ``fixes`` dict plus
-#: ``ncx_uid_synced``/``watermark_refusals``), shipped in v0.45.0. The
-#: lossy-consent mirror classes repairs from that data; against an older
-#: PATH binary it would silently class every strip as structural (the
-#: vacuous-consent hole again), so too old is a hard error, not a
-#: downgrade.
-_BINDERY_MIN_VERSION = (1, 3, 0)
+#: record must carry the structured fix breakdown (v0.45.0), the decision
+#: split and per-book ``applied`` field (v1.3.0), and measured-residual
+#: ``nochange`` semantics (v1.3.2, bindery issue #62: a ``nochange`` book
+#: carrying residual epubcheck errors/fatals reclassifies its top-level
+#: status to ``problem`` instead of ``clean``). Against an older PATH
+#: binary, a residual-error ``nochange`` reads ``clean`` and slips past
+#: the flip gate, so too old is a hard error, not a downgrade.
+_BINDERY_MIN_VERSION = (1, 3, 2)
 
 
 def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
@@ -618,8 +619,8 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
 #: consent-free to APPLY (phase 2 drives it), consent-gated only when a
 #: marker fires. Judged against the record's structured ``fixes`` dict
 #: (bindery-cli >= 0.45.0), never against the rendered summary string,
-#: with _BINDERY_MIN_VERSION (now 1.3.0) enforcing the report shape and
-#: the per-book applied field this reads.
+#: with _BINDERY_MIN_VERSION (now 1.3.2) enforcing the report shape, the
+#: per-book applied field, and measured-residual nochange semantics.
 _LOSSY_REPAIR_MARKERS = (
     "stripped_pagination",
     "stripped_broken_tags",

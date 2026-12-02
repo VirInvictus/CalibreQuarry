@@ -67,6 +67,8 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **The 3.99.0 dependency floors (`cquarry >= 1.32.0`, PATH `bindery >= 1.3.2`: #111, #112).** `_BINDERY_MIN_VERSION = (1, 3, 2)` closes the pre-1.3.2 measured-residual `nochange` hole (bindery #62): a `nochange` book with measured epubcheck residual errors/fatals carries top-level `problem`, so the flip gate refuses it into `manual_repair` instead of importing; pinned in `tests/test_run.py`. `cquarry >= 1.32.0` activates composite custom-column search, `add_book` defaults (phase 2's `clear_tags` clears `new_book_tags` while non-tag defaults survive), NFKD ASCII path transliteration, language-aware `title_sort`, `display.is_names`, CFI annotation sort / Markdown export, and `get_categories` sort parity; pinned by `tests/test_cquarry_132.py` (version-gated at 1.32.0).
+
 - **The 3.98.7 silent-surface fixes (#92, #102, #95, #109).** tui's
   `_resolve_db_for_tui` gates the saved fast path, the
   DEFAULT_DB_PATHS fallback, and the prompt loop on `_db_opens` (a

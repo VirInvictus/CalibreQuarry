@@ -2004,7 +2004,7 @@ class TestPhase1Seams(RunCase):
     def _bindery_proc(returncode, payload=None, stderr=""):
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.3.0\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.3.2\n", stderr="")
             report = cmd[cmd.index("--json") + 1]
             if payload is not None:
                 with open(report, "w", encoding="utf-8") as f:
@@ -2042,7 +2042,7 @@ class TestPhase1Seams(RunCase):
 
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.3.0\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.3.2\n", stderr="")
             seen["report"] = cmd[cmd.index("--json") + 1]
             return real_side_effect(cmd, **kw)
 
@@ -2065,7 +2065,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.3.0"), proc],
+                side_effect=[self._version_proc("bindery 1.3.2"), proc],
             ),
         ):
             self.assertEqual(_bindery_phase1(empty, apply_lossy=False), {})
@@ -2081,7 +2081,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.3.0"), proc],
+                side_effect=[self._version_proc("bindery 1.3.2"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "epubcheck: not found"):
@@ -2095,7 +2095,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.3.0"), proc],
+                side_effect=[self._version_proc("bindery 1.3.2"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "no readable report"):
@@ -2107,28 +2107,26 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.3.0"), proc],
+                side_effect=[self._version_proc("bindery 1.3.2"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "bindery run phase1 failed"):
                 _bindery_phase1(self.downloads, apply_lossy=False)
 
     def test_bindery_phase1_refuses_a_bindery_below_the_floor(self):
-        # The structured fix records are a versioned contract, now at
-        # bindery-cli 1.3.0 (the decision split + the per-book applied
-        # field the phase-2 re-drive refuses on; the 1.2.0 wave added the
-        # dead_font_faces marker). An older PATH bindery would class the
-        # dead-font strip as structural and report every book applied --
-        # the vacuous-consent and false-applied holes -- so too old is a
+        # The structured fix records and measured-residual nochange
+        # semantics are a versioned contract, now at bindery-cli 1.3.2
+        # (issue #112 / bindery #62: pre-1.3.2 emitted top-level clean
+        # on a residual-error nochange book). Anything below 1.3.2 is a
         # hard error naming the upgrade, never a silent downgrade.
         with (
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                return_value=self._version_proc("bindery 1.2.14\n"),
+                return_value=self._version_proc("bindery 1.3.1\n"),
             ),
         ):
-            with self.assertRaisesRegex(RuntimeError, "1.3.0") as ctx:
+            with self.assertRaisesRegex(RuntimeError, "1.3.2") as ctx:
                 _bindery_phase1(self.downloads, apply_lossy=False)
         self.assertIn("upgrade", str(ctx.exception))
 
@@ -2858,6 +2856,48 @@ class TestRunPhase2(RunCase):
         count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
         con.close()
         self.assertEqual(count, 1)
+
+    def test_problem_nochange_with_measured_residuals_refuses_flip_gate(self):
+        # Issue #112 (bindery #62, v1.3.2): a nochange book carrying
+        # measured epubcheck residual errors/fatals reclassifies its
+        # top-level status to "problem". The flip gate checks
+        # status == "clean" before accepting nochange, so the residual
+        # book refuses into manual_repair instead of silently importing.
+        path = self._make_file("residual_nochange.epub")
+        man_path = self._lossy_manifest(path, resolved=True)
+        shape = {
+            "apply_lossy": True,
+            "books": [
+                {
+                    "path": path,
+                    "status": "problem",
+                    "repair": {
+                        "status": "nochange",
+                        "summary": "",
+                        "applied": False,
+                        "before": {"fatals": 0, "errors": 2, "warnings": 0},
+                        "after": {"fatals": 0, "errors": 2, "warnings": 0},
+                    },
+                }
+            ],
+        }
+        with mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape):
+            rc, _ = self._import(man_path)
+        self.assertEqual(rc, 1)
+        con = sqlite3.connect(self.db_path)
+        count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        con.close()
+        self.assertEqual(count, 0)
+        man = manifest.load(man_path)
+        decision = next(
+            d
+            for d in man["decisions_needed"]
+            if d["kind"] == "manual_repair" and d.get("file") == path
+        )
+        self.assertIn("bindery could not apply", decision["detail"])
+        self.assertFalse(
+            manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
+        )
 
     def test_hand_fixed_file_reads_clean_and_satisfies_the_flip_pass(self):
         # The reviewer's (b) shape: the failed decision's own advice is

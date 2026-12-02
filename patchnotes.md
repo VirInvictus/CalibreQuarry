@@ -1,5 +1,34 @@
 # CalibreQuarry Patch Notes
 
+# 3.99.0 (2026-12-02)
+
+### Dependency floors: cquarry >= 1.32.0 and bindery >= 1.3.2 (issues #111, #112)
+
+**The `cquarry` floor moves to `>=1.32.0` (issue #111).** Adopts `cquarry`
+1.32.0 (closing upstream #35 deepening and #36 mixin decomposition):
+composite custom columns now answer `#label:query` and bare-term `all:`
+searches; `WritableCalibreDB.add_book()` honors `preferences.new_book_tags`
+and editable non-composite custom-column `display.default_value` (phase 2's
+immediate `clear_tags` clears auto-applied tags while non-tag defaults land
+before `#source`/`#audience`); `_ascii_filename` applies NFKD diacritic
+decomposition (`Le Carré` becomes `Le Carre` instead of `Le Carr_`);
+`helpers.title_sort()` uses Calibre's per-language article table and
+library preferences; author-like custom columns (`display.is_names`) split
+on `&` and compute author-sort keys; `get_annotations(..., sort_by_cfi=...)`
+and `export_annotations_markdown()` add EPUB CFI reading-order sorting and
+Markdown export; and `get_categories()` gains `sort='name'|'popularity'|'rating'`
+and hierarchy sorting. `pyproject.toml`, `spec.md` §2.1, and `uv.lock` move
+together, pinned by the new version-gated `TestCquarry132Seam` suite.
+
+**The PATH `bindery` floor moves to `>=1.3.2` (issue #112).**
+`_BINDERY_MIN_VERSION` in `src/cquarry_cli/run.py` moves from `(1, 3, 0)`
+to `(1, 3, 2)` to close the pre-1.3.2 behavioral gap (bindery #62): a
+`nochange` book with measured epubcheck residual errors or fatals now
+carries top-level status `problem` instead of `clean`, so phase 2's flip
+gate refuses it into a durable `manual_repair` decision instead of silently
+approving and importing it. Pinned by a new flip-gate regression test in
+`tests/test_run.py` and the updated `1.3.1` floor refusal check.
+
 # 3.98.7 (2026-12-02)
 
 ### The silent surfaces speak: the TUI recovers from a corrupt saved database, --output works on the JSON modes, the fts JSON trailer moves to stderr, --export forwards --show-author-details, and plugin run's --apply can no longer clobber the top level (issues #92, #102, #95, #109)
