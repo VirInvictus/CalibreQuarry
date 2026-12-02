@@ -7242,6 +7242,7 @@ class TestStampPdfQpdfContract(unittest.TestCase):
             return mock.Mock(returncode=3, stdout="", stderr="damaged xref")
 
         with (
+            mock.patch.object(sp.shutil, "which", return_value="/usr/bin/qpdf"),
             mock.patch.object(sp, "_run_qpdf", side_effect=fake_qpdf),
             mock.patch.object(sp, "_pdf_page_count", return_value=4),
         ):
