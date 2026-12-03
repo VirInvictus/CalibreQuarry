@@ -207,6 +207,19 @@ class _NetworkLog:
         self._context = context
 
     def fetch(self, url: str, *, method: str = "GET") -> str:
+        return self._fetch(url, method=method, timeout=60, max_bytes=None).decode(
+            "utf-8", errors="replace"
+        )
+
+    def fetch_bytes(self, url: str, *, timeout: float, max_bytes: int) -> bytes:
+        """Fetch a bounded raw response for formats with their own encoding."""
+        if timeout <= 0 or max_bytes <= 0:
+            raise ValueError("timeout and max_bytes must be positive")
+        return self._fetch(url, method="GET", timeout=timeout, max_bytes=max_bytes)
+
+    def _fetch(
+        self, url: str, *, method: str, timeout: float, max_bytes: int | None
+    ) -> bytes:
         scheme = urlsplit(url).scheme.lower()
         if scheme not in ("http", "https"):
             raise PermissionError(
@@ -222,8 +235,14 @@ class _NetworkLog:
         self._context.log(line)
         import urllib.request
 
-        with urllib.request.urlopen(url, timeout=60) as resp:  # noqa: S310 (declared plugin fetch)
-            return resp.read().decode("utf-8", errors="replace")
+        request = url if method == "GET" else urllib.request.Request(url, method=method)
+        with urllib.request.urlopen(request, timeout=timeout) as resp:  # noqa: S310 (declared plugin fetch)
+            if max_bytes is None:
+                return resp.read()
+            data = resp.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise ValueError(f"response exceeded {max_bytes} bytes")
+            return data
 
 
 class PlanGate:
@@ -237,11 +256,11 @@ class PlanGate:
     byte-for-byte the same seam a human verb writes through."""
 
     def plan_identifier(
-        self, book_id: int, id_type: str, value: str
+        self, book_id: int, id_type: str, value: str, *, quiet: bool = False
     ) -> tuple[str, object]:
         """The (label, action) pair run_write_batch consumes; the gate
         owns the label because the batch results print it."""
-        action = writeops.action_set_identifier(book_id, id_type, value)
+        action = writeops.action_set_identifier(book_id, id_type, value, quiet=quiet)
         return f"set identifier {id_type}={value} on book {book_id}", action
 
     def plan_add_format(
@@ -251,6 +270,42 @@ class PlanGate:
         copy it into the keeper's directory before the batch runs)."""
         action = writeops.action_add_format(book_id, fmt, name, size)
         return f"add format {fmt} ({name}) on book {book_id}", action
+
+    def plan_replace_format(
+        self,
+        book_id: int,
+        fmt: str,
+        source: str | Path,
+        *,
+        expected_digest: str | None = None,
+        preserve_original: bool = False,
+    ) -> tuple[str, object]:
+        action = writeops.action_replace_format(
+            book_id,
+            fmt,
+            source,
+            expected_digest=expected_digest,
+            preserve_original=preserve_original,
+        )
+        return f"replace {fmt.upper()} on book {book_id}", action
+
+    def plan_set_pages(
+        self,
+        book_id: int,
+        pages: int,
+        *,
+        algorithm: int = 0,
+        format: str = "",
+        format_size: int = 0,
+    ) -> tuple[str, object]:
+        action = writeops.action_set_pages(
+            book_id,
+            pages,
+            algorithm=algorithm,
+            format=format,
+            format_size=format_size,
+        )
+        return f"set page count of book {book_id} to {pages}", action
 
     def plan_remove_format(self, book_id: int, fmt: str) -> tuple[str, object]:
         action = writeops.action_remove_format(book_id, fmt)
@@ -347,6 +402,35 @@ class PlanGate:
         action = writeops.action_set_series(book_id, name, index)
         idx = f" #{index:g}" if index is not None else ""
         return f"set series on book {book_id} to {name!r}{idx}", action
+
+    def plan_set_custom_series(
+        self, book_id: int, label: str, name: str, index: float
+    ) -> tuple[str, object]:
+        action = writeops.action_set_custom_series(book_id, label, name, index)
+        return (
+            f"set #{label.lstrip('#')} on book {book_id} to {name!r} #{index:g}",
+            action,
+        )
+
+    def plan_create_series_book(
+        self,
+        title: str,
+        authors: list[str],
+        series: str,
+        index: float,
+        *,
+        label: str | None = None,
+        pubdate: str | None = None,
+    ) -> tuple[str, object]:
+        action = writeops.action_create_series_book(
+            title,
+            authors,
+            series,
+            index,
+            label=label,
+            pubdate=pubdate,
+        )
+        return f"create {title!r} in {series!r} #{index:g}", action
 
     def plan_clear_series(self, book_id: int) -> tuple[str, object]:
         action = writeops.action_clear_series(book_id)

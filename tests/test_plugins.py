@@ -1063,6 +1063,115 @@ class TestNetworkSeam(unittest.TestCase):
         self.assertIn("[network]", ctx.log_lines[0])
         self.assertIn("https://example.invalid/x", ctx.log_lines[0])
 
+    def test_byte_fetch_bounds_the_read_and_logs_the_request(self) -> None:
+        from unittest.mock import MagicMock, patch
+
+        ctx = self._context(("network",))
+        response = MagicMock()
+        body = response.__enter__.return_value
+        body.read.return_value = b"\xffabcd"
+        with patch("urllib.request.urlopen", return_value=response) as opener:
+            with self.assertRaisesRegex(ValueError, "4 bytes"):
+                ctx.network.fetch_bytes(
+                    "https://example.invalid/x", timeout=3, max_bytes=4
+                )
+        opener.assert_called_once_with("https://example.invalid/x", timeout=3)
+        body.read.assert_called_once_with(5)
+        self.assertEqual(len(ctx.log_lines), 1)
+
+
+class TestPortWriteActions(unittest.TestCase):
+    def test_planned_replacement_uses_the_scratch_library_and_backup(self) -> None:
+        from unittest.mock import patch
+
+        from cquarry.write import WritableCalibreDB
+
+        from cquarry_cli.plugins.gates import PluginContext
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scratch = build_scratch(root / "library")
+            source = root / "source.epub"
+            source.write_bytes(b"original")
+            with WritableCalibreDB(str(scratch)) as writer:
+                book_id = writer.add_book(
+                    "Format fixture", ["Example"], formats=[source]
+                )
+            updated = root / "updated.epub"
+            updated.write_bytes(b"replacement")
+            with PluginContext(
+                plugin_name="modify_epub",
+                capabilities=("read", "write"),
+                db_path=str(scratch),
+                dry_run=False,
+            ) as context:
+                target = context.format_paths(book_id)["EPUB"]
+                action = context.plan.plan_replace_format(book_id, "EPUB", updated)
+                self.assertEqual(target.read_bytes(), b"original")
+                with patch("cquarry_cli.guards.calibre_running", return_value=False):
+                    result = context.write.apply(
+                        str(scratch), [action], backup_dir=root / "backup"
+                    )
+                self.assertEqual(result, 0)
+                self.assertEqual(target.read_bytes(), b"replacement")
+                self.assertTrue(list((root / "backup").rglob("*.db")))
+
+    def test_pages_custom_indices_and_empty_books_use_the_write_gate(self) -> None:
+        import sqlite3
+        from unittest.mock import patch
+
+        from cquarry.write import WritableCalibreDB
+
+        from cquarry_cli.plugins.gates import PluginContext
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scratch = build_scratch(root / "library")
+            with contextlib.closing(sqlite3.connect(scratch)) as con, con:
+                con.execute(
+                    "CREATE TABLE IF NOT EXISTS books_pages_link "
+                    "(book INTEGER PRIMARY KEY, pages INTEGER, algorithm INTEGER,"
+                    " format TEXT, format_size INTEGER, timestamp TEXT, needs_scan INTEGER)"
+                )
+                con.execute("ALTER TABLE custom_columns ADD editable BOOL DEFAULT 1")
+                con.execute("ALTER TABLE custom_columns ADD display TEXT DEFAULT '{}'")
+                con.execute("ALTER TABLE custom_columns ADD normalized BOOL DEFAULT 0")
+            with WritableCalibreDB(str(scratch)) as writer:
+                writer.create_custom_column(
+                    "cycle", "Cycle", "series", is_multiple=False, editable=True
+                )
+            with PluginContext(
+                plugin_name="ports",
+                capabilities=("read", "write"),
+                dry_run=False,
+                db_path=str(scratch),
+            ) as context:
+                actions = [
+                    context.plan.plan_set_pages(
+                        1, 84, algorithm=3, format="EPUB", format_size=1024
+                    ),
+                    context.plan.plan_set_custom_series(1, "#cycle", "Cycling", 2.5),
+                    context.plan.plan_create_series_book(
+                        "Next in the cycle", ["Example"], "Cycling", 3
+                    ),
+                ]
+                with patch("cquarry_cli.guards.calibre_running", return_value=False):
+                    result = context.write.apply(
+                        str(scratch), actions, backup_dir=root / "backup"
+                    )
+                self.assertEqual(result, 0)
+                self.assertEqual(context.db.get_page_metadata(1)[1]["pages"], 84)
+                self.assertEqual(context.db.field(1, "#cycle_index"), 2.5)
+                (book,) = [
+                    row
+                    for row in context.db.get_all_books()
+                    if row["title"] == "Next in the cycle"
+                ]
+                self.assertEqual(
+                    (book["series"], book["series_index"]), ("Cycling", 3.0)
+                )
+                self.assertEqual(book["formats"], [])
+
 
 class TestContextLifecycle(unittest.TestCase):
     """Issue #81/#102 part 4: the read handle closes; library_dir exists."""

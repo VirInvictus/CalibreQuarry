@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 3.102.0  
+**Version:** 3.103.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 1.32.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)  
+**Dependencies:** `cquarry` (>= 1.33.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,8 +22,9 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 1.32.0`; this section names the floor plus a short per-bump list, so it stops accreting a sentence that rots (the floor line itself went stale at 1.7, 1.14, 1.21, and 1.24). A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 1.33.0`; this section names the floor plus a short per-bump list, so it stops accreting a sentence that rots (the floor line itself went stale at 1.7, 1.14, 1.21, and 1.24). A test pins the floor against `pyproject.toml`.
 
+- **1.33.0**: gated replacement of verified files through `WritableCalibreDB.replace_format_file`.
 - **1.32.0**: issue #35 deepening completion and #36 mixin decomposition (CalibreQuarry #111). Composite custom columns wire into `custom_locations()` and evaluate lazily per book for `#label:query` and bare-term `all:` sweeps; `WritableCalibreDB.add_book(..., apply_defaults=True)` honors `preferences.new_book_tags` and editable non-composite custom-column `display.default_value` (phase 2's immediate `clear_tags` clears auto-applied tags while non-tag defaults land before `#source`/`#audience`); `_ascii_filename` applies NFKD diacritic decomposition before ASCII encoding (`Le Carré` becomes `Le Carre`); `helpers.title_sort()` uses Calibre's per-language article table and library preferences on read and write; author-like custom columns (`display.is_names`) split on `&` and compute author-sort keys; `get_annotations(..., sort_by_cfi=False)` and `export_annotations_markdown()` add reading-order CFI sorting and Markdown export; `get_categories()` gains `sort='name'|'popularity'|'rating'` and hierarchy-aware `.` -> `\t` sorting; and `db.py`/`write.py` decompose into private mixins with unchanged public imports. Pinned by `TestCquarry132Seam` (version-gated at 1.32.0).
 
 - **1.29.6-1.31.0**: the 2026-12-01 six-release day (#107 named 1.29.7; the wave continued through 1.31.0 the same day and the bump adopts the day's head). Search fidelity (1.29.6, cquarry #30/#32/#33): quoted operands bind to their match-kind/relational/count operator prefixes keeping the operator (`title:~"Foo Bar"`, `tags:=."Sci Fi"`, `pubdate:>"2020-01-01"` parse as single queries), integer locations compare as exact Python ints (`id:=9007199254740993` no longer matches the adjacent id above 2^53), absolute date overflow raises `ParseException`, and empty stored VL/saved-search expressions follow upstream's shapes; pinned by `TestQuotedOperatorSearch` (version-gated at 1.29.6). Batch commit integrity (1.29.7, cquarry #24/#28): a rejected outer `batch()` commit compensates like a failed pass (rollback + queue drop + directory compensation, no stranded format files, no dead pass publishable through the writer exit) and a savepoint rollback discards its setter's queued fs ops; the named impact was this repo's phase-2 import, and the regression contract is the existing phase-2 suite. Write-side file safety (1.29.8): the relayout preserves a same-stem occupant beside the book instead of deleting it, a same-size `set_format` still queues the FTS/pages/OPF follow-ups (the polish/flush class named verbatim in its notes; the identical-row `False` return keeps its meaning), and bulk imports build their duplicate-candidate map once per writer. Read parity and the snapshot raw-fallback removal (1.29.9): highlights read their real `highlighted_text` key, custom highlight styles survive, `book_storage` caps at upstream's code-unit arithmetic, the bare-term sweep reaches every custom column, and a lock past the snapshot leash raises an actionable `OperationalError` instead of serving a mixed uncommitted copy. The scale wave (1.30.0): integrity's N+1 queries gone, search regex compile-once with the ASCII fold fast path, `color()` honors `NO_COLOR`, series-gap and facet-count bounds. The deepening wave (1.31.0): `refresh_format_sizes`/`has_format` (the size sync lives on the write module per the read-only constraint), portable annotations FTS search, read-only entity notes over the `.calnotes/notes.db` sidecar, the restricted `conversion_options_payload` unpickler, `__class__`-tagged preference revival, VL-scoped renames, the housekeeping trio (`tags_older_than`, `find_identical_books`, `get_plugin_data_for_book`), and the minimal read-only composite evaluator (spec §7's blanket GPM decline moved to a SCOPED commitment upstream). The stored-size repair here consumes 1.29.8's `set_format` semantics (#102 part 3, `TestRefreshFormatSizeAction`).
@@ -374,6 +375,11 @@ configuration.
   and the engine's format-path index. Network is declared and logged. The
   trust boundary is procedural, not a sandbox (Python plugins load
   in-process); the gates make accidents hard and the records complete.
+- Plugin API 4 on host 3.103.0 adds planning actions for format replacement,
+  native page counts, custom series with an index, and empty series books.
+  These commit through the usual WriteGate backup and closed-Calibre checks.
+  `network.fetch_bytes` reads raw response bytes with a caller-supplied limit
+  and timeout through the same logged network capability gate.
 - Exit contract: 0 clean; 1 a refused gate (an unapproved or re-gated write
   plugin, a floor block, a failed verify or probe, a dead source); 2 usage.
   The proof-of-concept ports live in the GPL-3 `cquarry-plugins`

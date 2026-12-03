@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v3.102.0.
+What's done, what's next. Updated as of v3.103.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -32,6 +32,11 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Plugin migration APIs (v3.103.0)**: bounded logged network reads and
+  WriteGate actions for format replacement, native page counts, custom series,
+  and new empty books.
+
 
 | Phase | Scope | Closed | Releases |
 |---|---|---|---|

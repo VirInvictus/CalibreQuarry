@@ -1,5 +1,17 @@
 # CalibreQuarry Patch Notes
 
+# 3.103.0 (2026-12-03)
+
+### Host APIs for cquarry-plugins issues #1 and #8
+
+- Add bounded raw network fetches with caller-selected timeouts. Requests
+  still need the network capability and appear in the host log.
+- Add plans for verified format replacement, storing native page counts,
+  changing custom series and indices, and creating empty series books.
+  Apply uses the existing approval, Calibre-closed, and backup rails.
+- Adopt `cquarry >= 1.33.0` for transactional file replacement and size
+  synchronization. Existing API 4 plugins remain compatible.
+
 # 3.102.0 (2026-12-02)
 
 ### `calibredb` parity deepening over `cquarry >= 1.32.0` (issue #104)

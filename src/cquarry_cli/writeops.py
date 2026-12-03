@@ -137,6 +137,9 @@ def run_write_batch(db_path: str, actions, *, quiet: bool = False) -> int:
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
         return 1
+    except OSError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +327,36 @@ def action_set_series(book_id, name, index=None, *, quiet=False):
     return _do
 
 
+def action_set_custom_series(book_id, label, name, index):
+    _refuse_forbidden_column(label, "--set-column")
+
+    def _do(wdb):
+        changed_name = wdb.set_custom_column(book_id, label, name)
+        changed_index = wdb.set_custom_series_index(book_id, label, index)
+        return 0, "applied" if changed_name or changed_index else "already-so"
+
+    return _do
+
+
+def action_create_series_book(
+    title, authors, series, index, *, label=None, pubdate=None
+):
+    if label is not None:
+        _refuse_forbidden_column(label, "--set-column")
+    authors = list(authors)
+
+    def _do(wdb):
+        book_id = wdb.add_book(title, authors, pubdate=pubdate, apply_defaults=False)
+        if label is None:
+            wdb.set_series(book_id, series, index)
+        else:
+            wdb.set_custom_column(book_id, label, series)
+            wdb.set_custom_series_index(book_id, label, index)
+        return 0, "applied"
+
+    return _do
+
+
 def action_clear_series(book_id, *, quiet=False):
     def _do(wdb):
         changed = wdb.set_series(book_id, None)
@@ -436,6 +469,36 @@ def action_remove_format(book_id, fmt, *, quiet=False):
             state = "Removed" if changed else "Format"
             verb = "removed from" if changed else "not present on"
             print(f"{state} {fmt.upper()} {verb} book {book_id}.")
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
+def action_replace_format(
+    book_id, fmt, source, *, expected_digest=None, preserve_original=False
+):
+    def _do(wdb):
+        wdb.replace_format_file(
+            book_id,
+            fmt,
+            source,
+            expected_digest=expected_digest,
+            preserve_original=preserve_original,
+        )
+        return 0, "applied"
+
+    return _do
+
+
+def action_set_pages(book_id, pages, *, algorithm=0, format="", format_size=0):
+    def _do(wdb):
+        changed = wdb.set_pages(
+            book_id,
+            pages,
+            algorithm=algorithm,
+            format=format,
+            format_size=format_size,
+        )
         return 0, "applied" if changed else "already-so"
 
     return _do
