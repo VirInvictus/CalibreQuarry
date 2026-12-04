@@ -240,8 +240,8 @@ gated content repairs), and `--quarantine` (move true DRM hits into
 FILE` also captures bindery's raw phase-1 JSON. Phase 2 stamps `#audience`
 (`--audience`, default `Brandon`) and `#source` from the manifest's
 provenance, and every run of it takes a timestamped backup in
-`--backup-dir`. All of it needs the repository checkout (the verbs drive
-`scripts/`, which the wheel does not carry).
+`--backup-dir`. All three phases ship in the wheel. Install the external tools listed in the
+[intake guide](docs/companion-scripts.md) for the operations you use.
 
 Modifiers: `--restrict SEARCH` scopes every read mode to the books matching a search expression (or `vl:Name` for a wing): stats, audits, analytics, exports, catalogs, and full-text search all compute over the restricted set only; write verbs, the `run` verbs, and `--book`/`--id` refuse the combination, since explicit targets are not a set to narrow. `--show-tags` swaps ratings for tag display in catalogs, `--show-id` prefixes each book with its Calibre ID (useful for scripting against `calibredb set_metadata`), `--show-custom COL` loads a Calibre custom column (the display name or the `#label` both work since cquarry 1.9's dual resolution), `--primary-only` collapses multi-author entries to the first author, `--format {json,csv,ai,md}` selects the output shape for `--export` and `--search` (and emits the set writes' machine-readable report as JSON); `--catalog` and the catalog sweeps accept `md` for the Markdown shape, `--plugin-data NAME` appends a third-party plugin value (e.g. `goodreads_id`, `wordcount` from Calibre's `books_plugin_data` table) to catalog and search lines, `--output PATH` writes to a file instead of stdout (and no file output can ever be the database itself: the read surface refuses `metadata.db` and its sqlite sidecars before anything opens, and stages every file through a temp copy so a failed report never truncates), `--theme {default,hacker}` selects a `vir-tui` terminal/TUI preset (overriding `VIR_TUI_THEME`; `NO_COLOR` suppresses ANSI across every mode), `--quiet` suppresses decorative output.
 
@@ -572,10 +572,10 @@ The whole suite runs without a Calibre library (stdlib `unittest`; 1,420 tests a
 - **Modes and renderers** (`tests/test_modes.py`, `tests/test_read_modes.py`, `tests/test_book_json.py`): catalog-mode cache isolation, output-directory creation and wing-filename uniqueness, the audit's cover checks, the read-mode renderers, and the machine-readable `--book --format json` dossier, all against a temporary database.
 - **Search and scoping** (`tests/test_restrict.py`): the `--restrict` view (book-row scoping, recounted aggregations, per-book getters, write-verb and run-verb refusals) and its mode-level composition.
 - **Analytics** (`tests/test_analytics_genres.py`, `tests/test_reading_analytics.py`): the genre share renderer and the reading-era split.
-- **The acquisition pathway** (`tests/test_run.py`, `tests/test_manifest.py`, `tests/test_instruments.py`): the three run verbs end to end with their subprocess seams mocked at the instrument boundary (plus contract tests that drive the real `scripts/` instruments), the manifest schema/seal/decisions taxonomy, and the phase-1 battery (DRM verdicts, PDF battery, duplicate screen, provenance seeding, lossy mirroring, manifest-name collisions).
+- **The acquisition pathway** (`tests/test_run.py`, `tests/test_manifest.py`, `tests/test_instruments.py`): the three run verbs end to end with their subprocess seams mocked at the instrument boundary (plus contract tests that drive the installed instruments), the manifest schema/seal/decisions taxonomy, and the phase-1 battery (DRM verdicts, PDF battery, duplicate screen, provenance seeding, lossy mirroring, manifest-name collisions).
 - **Integrations** (`tests/test_integrate.py`, `tests/test_fts.py`, `tests/test_tree_audit.py`, `tests/test_all_saved_searches.py`): the run convert/polish/cover/export/merge/flush/backfill verbs' plans and guards, the `--fts` content search and FTS staleness report, the CQ-native tree audit, and the saved-search sweep.
 - **Write flows** (`tests/test_write_flow.py`, `tests/test_write_expand.py`, `tests/test_write_reporting.py`, `tests/test_set_writes.py`, `tests/test_dests.py`, `tests/test_flag_coverage.py`): the write verbs against a temporary database, including batch all-or-nothing rollback, honest applied/already-so reporting, the set-mode sources, dry-run/apply lifecycle, manifest-only rating carve-out, and banned-label refusals, plus the dest-list module pinned against the live parser, the comments write verbs, and the catalog modifier flags.
-- **Companion scripts** (`tests/test_scripts.py`, `tests/test_reconcile.py`, `tests/test_audit_drm.py`, `tests/test_audit_isbns.py`, `tests/test_truncation.py`, `tests/test_duplicates_content.py`, `tests/test_cover_aspect.py`): `compress_pdf.py` size-sync and backup guards, `spot_check.py` lints and review-ledger paths, the reconcile diff/parse logic, DRM classification, the ISBN arithmetic and verdict rules, the PDF text-layer/bloat audit, content-duplicate grouping, and the cover aspect bands.
+- **Intake commands** (`tests/test_scripts.py`, `tests/test_reconcile.py`, `tests/test_audit_drm.py`): duplicate screening, PDF/DJVU checks, DRM classification, stamps, validation, and the reconcile write and read-back paths.
 - **Repo identity** (`tests/test_tui_degrades.py`, `tests/test_version.py`): the TUI's degrade paths and menu structure, and the version-sync set (pyproject, VERSION, code, patchnotes head, spec header, spec floor, roadmap stamp).
 
 Run them with `PYTHONPATH=src python -m unittest discover -s tests` (the same command CI runs). The shell scripts `run_tests.sh` (every CLI mode) and `test_queries.sh` (representative `--search` queries) smoke-test against a real library.
@@ -614,34 +614,19 @@ If you previously generated catalogs through a `calibredb list → JSON → pars
 
 The `--show-id` flag outputs Calibre book IDs, making it straightforward to pipe results into `calibredb set_metadata` for batch operations.
 
-## Companion scripts
+## Intake commands
 
-The `scripts/` directory holds 17 standalone maintenance tools, run directly
-with `python3` (stdlib-only plus tqdm; several of them write, deliberately
-outside the package's read-only contract). Per-script documentation lives in
-[docs/companion-scripts.md](docs/companion-scripts.md); the full `--help`
-surface is pasted in [docs/cli-reference.md](docs/cli-reference.md).
+Run `cquarry --help intake` to list the installed tools. For example:
 
-| Script | Job | Writes? |
-|---|---|---|
-| `audit_conversion_overrides.py` | list per-book conversion overrides | no |
-| `audit_cover_aspect.py` | flag unusual cover shapes | no |
-| `audit_drm.py` | flag DRM-locked files across every format | no |
-| `audit_duplicates_content.py` | find books whose text duplicates another book's | no |
-| `audit_isbns.py` | check stored ISBNs against the books themselves | no |
-| `audit_truncation.py` | cross-check Count Pages against the real PDFs | no |
-| `check_pdf.py` | the PDF/DJVU battery | no |
-| `comments_census.py` | description-field defect census | no |
-| `compress_pdf.py` | shrink oversize PDFs | writes |
-| `extract_stamp_evidence.py` | the stamp-research evidence feeder | no |
-| `fetch_library_codes.py` | derive LCC/DDC codes from the Library of Congress | with `--apply` |
-| `reconcile_file_metadata.py` | sync DB metadata into book files | with `--apply` |
-| `screen_duplicate.py` | screen downloads for duplicates | no |
-| `spot_check.py` | randomized quality audit, with a judgement mode | no |
-| `stamp_epub.py` | pre-stamp EPUB metadata for clean imports | with `--apply` |
-| `stamp_pdf.py` | pre-stamp PDF metadata for clean imports | with `--apply` |
-| `validate_metadata.py` | lint database integrity | no |
+```bash
+cquarry audit drm ~/Downloads --csv drm.csv
+cquarry check pdf ~/Downloads --json pdf-check.json
+cquarry screen ~/Downloads --db ~/Calibre/metadata.db --format json
+cquarry validate ~/Calibre
+```
 
+The [intake guide](docs/companion-scripts.md) maps every retired script
+to its installed command or curation plugin and lists external tools.
 
 ## Support
 

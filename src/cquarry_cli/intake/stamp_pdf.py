@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """stamp_pdf: pre-stamp PDF metadata so phase 2 imports real titles.
 
 Obscure PDFs (TTRPG modules, scans, indie releases) often carry NO embedded
@@ -74,28 +73,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
 
-try:
-    from version_guard import announce
-except ImportError:  # a lone deployed copy: no siblings beside it
-
-    def announce(stream=None):
-        pass
-
-
-try:
-    from vir_tui import core as ui
-except ImportError:  # standalone fallback without vir-tui
-
-    class _FallbackUI:
-        BOLD = YELLOW = RED = GREEN = CYAN = GREEN_DIM = ""
-
-        @staticmethod
-        def color(text: str, _code: str = "") -> str:
-            return text
-
-    ui = _FallbackUI()
+from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
 RED = ui.BOLD + ui.RED
@@ -504,10 +483,13 @@ def _arbitrate_with_exiftool(
     ]
 
 
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry stamp pdf"):
     parser = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="Pre-stamp PDF metadata (dry-run by default). Mechanics only: "
-        "choosing the values is the agent's research step per the phase-1 skill."
+        "choosing the values is the agent's research step per the phase-1 skill.",
     )
     parser.add_argument("files", nargs="+", help="PDF files to stamp")
     parser.add_argument(
@@ -541,9 +523,14 @@ def main() -> int:
         help="REQUIRED with --apply: copy each file here before writing; must be "
         "OUTSIDE every target file's directory",
     )
-    args = parser.parse_args()
+    return parser
 
-    announce()
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def execute(args) -> int:
 
     files = [Path(f).expanduser() for f in args.files]
     if rc := _check_files(files):

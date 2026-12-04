@@ -1,0 +1,61 @@
+"""Argument parsers and exit contracts for the installed intake tools."""
+
+from cquarry_cli.intake import (
+    audit_drm,
+    check_pdf,
+    drive_stamps,
+    extract_stamp_evidence,
+    reconcile_file_metadata,
+    screen_duplicate,
+    stamp_epub,
+    stamp_pdf,
+    validate_metadata,
+)
+
+COMMANDS = (
+    ("audit drm", audit_drm, "0 clear, 1 DRM or scan errors, 2 setup error"),
+    ("check pdf", check_pdf, "0 clean, 1 structural findings, 2 unreadable input"),
+    ("screen", screen_duplicate, "0 clear, 1 duplicates or advisories, 2 setup error"),
+    (
+        "reconcile",
+        reconcile_file_metadata,
+        "0 clean, 1 drift or apply failure, 2 setup error",
+    ),
+    (
+        "validate",
+        validate_metadata,
+        "0 clean or warnings, 1 integrity errors, 2 setup error",
+    ),
+    (
+        "stamp evidence",
+        extract_stamp_evidence,
+        "0 report written, 1 thin evidence, 2 setup error",
+    ),
+    ("stamp epub", stamp_epub, "0 complete, 1 stamp failure, 2 setup error"),
+    ("stamp pdf", stamp_pdf, "0 complete, 1 stamp failure, 2 setup error"),
+    ("stamp drive", drive_stamps, "0 complete, 1 stamp failure, 2 setup error"),
+)
+
+
+def attach(subparsers) -> None:
+    groups = {}
+    for route, module, exits in COMMANDS:
+        command, _, verb = route.partition(" ")
+        parent = subparsers
+        name = command
+        if verb:
+            if command not in groups:
+                groups[command] = subparsers.add_parser(
+                    command, allow_abbrev=False
+                ).add_subparsers(dest=f"{command}_verb", required=True)
+            parent = groups[command]
+            name = verb
+        tool_parser = module.build_parser(add_help=False)
+        parser = parent.add_parser(
+            name,
+            parents=[tool_parser],
+            description=tool_parser.description,
+            epilog=f"Exit codes: {exits}",
+            allow_abbrev=False,
+        )
+        parser.set_defaults(intake_handler=module.execute)

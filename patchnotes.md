@@ -1,5 +1,18 @@
 # CalibreQuarry Patch Notes
 
+# 4.0.0 (2026-12-03)
+
+### Installed intake commands (#101)
+
+- Run the acquisition phases from a PyPI, pipx, or uv tool install. The
+  duplicate, DRM, PDF, reconciliation, validation, and stamping tools
+  ship with the CLI. The run phases and stamp driver call them in-process.
+- Use `cquarry audit drm`, `check pdf`, `screen`, `reconcile`, `validate`,
+  and `stamp evidence|epub|pdf|drive` in place of the checkout scripts.
+- Use the nine released curation plugins for the optional tools. See
+  the [migration guide](https://github.com/VirInvictus/CalibreQuarry/blob/v4.0.0/docs/companion-scripts.md)
+  for each old command and its replacement.
+
 # 3.103.1 (2026-12-03)
 
 - Reconcile EPUBs whose container uses single quotes for the rootfile path

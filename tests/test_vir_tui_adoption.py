@@ -27,15 +27,6 @@ from cquarry_cli.modes.treeaudit import tree_audit
 
 _ROOT = Path(__file__).resolve().parent.parent
 _RAW_ANSI_RE = re.compile(r"\\033\[|\\x1b\[")
-_MIGRATED_SCRIPTS = (
-    "audit_conversion_overrides.py",
-    "audit_drm.py",
-    "reconcile_file_metadata.py",
-    "screen_duplicate.py",
-    "stamp_epub.py",
-    "stamp_pdf.py",
-    "validate_metadata.py",
-)
 
 
 class TestZeroRawAnsiTripwire(unittest.TestCase):
@@ -58,14 +49,6 @@ class TestZeroRawAnsiTripwire(unittest.TestCase):
                 text,
             ):
                 offenders.append(str(py.relative_to(_ROOT)))
-        self.assertEqual(offenders, [])
-
-    def test_no_raw_ansi_literals_in_migrated_scripts(self):
-        offenders: list[str] = []
-        for name in _MIGRATED_SCRIPTS:
-            py = _ROOT / "scripts" / name
-            if _RAW_ANSI_RE.search(py.read_text(encoding="utf-8")):
-                offenders.append(name)
         self.assertEqual(offenders, [])
 
 

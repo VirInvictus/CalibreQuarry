@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 validate_metadata.py: an integrity linter for a Calibre `metadata.db`, with an
 optional opinionated mode driven by a taxonomy file.
@@ -24,17 +23,17 @@ coverless, duplicates, series gaps); this is scoped to what it does not, so the
 two do not overlap. Strictly read-only (`mode=ro`); it makes no changes.
 
 Run from inside a Calibre library directory, or pass a path:
-    python3 validate_metadata.py                  # integrity checks on ./metadata.db
-    python3 validate_metadata.py ~/Calibre        # a library directory
-    python3 validate_metadata.py path/to/metadata.db
-    python3 validate_metadata.py --strict         # also flag non-canonical identifier types
-    python3 validate_metadata.py --quiet          # only problems; truncate long lists
+    cquarry validate                  # integrity checks on ./metadata.db
+    cquarry validate ~/Calibre        # a library directory
+    cquarry validate path/to/metadata.db
+    cquarry validate --strict         # also flag non-canonical identifier types
+    cquarry validate --quiet          # only problems; truncate long lists
 
 Opinionated mode turns on automatically when a `taxonomy.json` sits next to the
 library (or the script, or the working directory), or is passed explicitly:
     cp taxonomy.example.json taxonomy.json         # then edit it to match your tree
-    python3 validate_metadata.py --taxonomy taxonomy.json
-    python3 validate_metadata.py --no-taxonomy     # force integrity-only
+    cquarry validate --taxonomy taxonomy.json
+    cquarry validate --no-taxonomy     # force integrity-only
 
 Checks (ERROR = bad data Calibre or tooling can trip on; WARNING = hygiene):
     EVERY_BOOK_LANGUAGE       (E)  book has no language record
@@ -66,22 +65,11 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
 import json
-import shutil
 import sqlite3
-import sys
-import tempfile
-from pathlib import Path
 from typing import Any
-from urllib.parse import quote
-
-try:
-    from version_guard import announce
-except ImportError:  # a lone deployed copy: no siblings beside it
-
-    def announce(stream=None):
-        pass
+from cquarry.db import CalibreDB
+from cquarry_cli.intake.common import resolve_db_path
 
 
 from vir_tui import core as ui
@@ -217,33 +205,6 @@ def flatten_tree(nodes: list[Any], prefix: str = "") -> set[str]:
         if children:
             allowed |= flatten_tree(children, path)
     return allowed
-
-
-def db_uri_ro(path: Path) -> str:
-    """Read-only SQLite URI for a path. The path must be percent-encoded: '?'
-    and '#' are URI syntax, so a library at "Books #2/metadata.db" interpolated
-    raw opens some other file and fails with "no such table: books"."""
-    return f"file:{quote(str(path))}?mode=ro"
-
-
-def connect_ro(db_path: Path) -> tuple[sqlite3.Connection, str | None]:
-    """Open `db_path` read-only. If Calibre holds the lock, read a temp copy
-    instead (returning the temp dir so the caller can clean it up)."""
-    con = sqlite3.connect(db_uri_ro(db_path), uri=True)
-    con.row_factory = sqlite3.Row
-    try:
-        con.execute("SELECT 1 FROM books LIMIT 1")
-        return con, None
-    except sqlite3.OperationalError:
-        con.close()
-    tmpdir = tempfile.mkdtemp(prefix="cquarry-validate-")
-    for suffix in ("", "-wal", "-shm"):
-        src = Path(str(db_path) + suffix)
-        if src.exists():
-            shutil.copy2(src, Path(tmpdir) / ("metadata.db" + suffix))
-    con = sqlite3.connect(db_uri_ro(Path(tmpdir) / "metadata.db"), uri=True)
-    con.row_factory = sqlite3.Row
-    return con, tmpdir
 
 
 # --- Integrity checks (always on) ------------------------------------------
@@ -497,29 +458,18 @@ def check_format_fiction_pdf(cur, report: Reporter, fiction_roots: list[str]) ->
 # --- Resolution & driver ----------------------------------------------------
 
 
-def resolve_db_path(arg: str | None) -> Path | None:
-    """Find metadata.db from an explicit path, the script's own directory, or
-    the current working directory (in that order)."""
-    candidates: list[Path] = []
-    if arg:
-        p = Path(arg).expanduser()
-        candidates.append(p if p.suffix == ".db" else p / "metadata.db")
-    else:
-        candidates.append(Path(__file__).resolve().parent / "metadata.db")
-        candidates.append(Path.cwd() / "metadata.db")
-    for c in candidates:
-        if c.exists():
-            return c
-    return None
-
-
-def resolve_taxonomy_path(arg: str | None, db_path: Path) -> Path | None:
+def resolve_taxonomy_path(
+    arg: str | None, db_path: Path, *, use_working_directory: bool = True
+) -> Path | None:
     """An explicit --taxonomy wins; otherwise auto-detect a `taxonomy.json`
-    next to the library, the script, or the working directory. The shipped
+    next to the library or in the working directory. The shipped
     `taxonomy.example.json` is a template and is never auto-loaded."""
     if arg:
         return Path(arg).expanduser()
-    for d in (db_path.parent, Path(__file__).resolve().parent, Path.cwd()):
+    locations = (
+        (db_path.parent, Path.cwd()) if use_working_directory else (db_path.parent,)
+    )
+    for d in locations:
         candidate = d / "taxonomy.json"
         if candidate.exists():
             return candidate
@@ -540,8 +490,11 @@ def print_group(findings: list[tuple[str, str]], colour: str, quiet: bool) -> No
             print(f"    ... and {len(msgs) - len(shown)} more")
 
 
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry validate"):
     parser = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="Integrity linter for a Calibre metadata.db, with an "
         "optional taxonomy-driven opinionated mode.",
     )
@@ -564,20 +517,34 @@ def main() -> int:
     parser.add_argument(
         "--quiet", action="store_true", help="print only problems; truncate long lists"
     )
-    args = parser.parse_args()
-    ui.print_header("validate_metadata.py - Execution")
-    announce()
+    return parser
 
-    db_path = resolve_db_path(args.path)
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def validate_library(argv: list[str]) -> int:
+    """Phase 3 checks the target library's taxonomy."""
+    return execute(build_parser().parse_args(argv), use_working_directory=False)
+
+
+def execute(args, *, use_working_directory: bool = True) -> int:
+    ui.print_header("cquarry validate")
+
+    path = args.path or getattr(args, "db", None)
+    db_path = resolve_db_path(path)
     if db_path is None:
-        where = args.path or "the current directory"
+        where = path or "the current directory"
         print(f"ERROR: no metadata.db found at {where}.", file=sys.stderr)
         return 2
 
     spec: dict | None = None
     spec_path: Path | None = None
     if not args.no_taxonomy:
-        spec_path = resolve_taxonomy_path(args.taxonomy, db_path)
+        spec_path = resolve_taxonomy_path(
+            args.taxonomy, db_path, use_working_directory=use_working_directory
+        )
         if spec_path is not None:
             try:
                 spec = json.loads(spec_path.read_text(encoding="utf-8"))
@@ -604,13 +571,13 @@ def main() -> int:
     strict_ids = args.strict or spec is not None
 
     try:
-        con, tmpdir = connect_ro(db_path)
-    except sqlite3.OperationalError as exc:
+        db = CalibreDB(str(db_path))
+    except (OSError, sqlite3.Error) as exc:
         print(f"ERROR: cannot open {db_path}: {exc}", file=sys.stderr)
         return 2
 
     try:
-        cur = con.cursor()
+        cur = db.conn.cursor()
         report = Reporter()
         # Integrity layer
         check_every_book_language(cur, report)
@@ -632,9 +599,7 @@ def main() -> int:
             if spec.get("format_prefer_epub"):
                 check_format_fiction_pdf(cur, report, spec.get("fiction_roots", []))
     finally:
-        con.close()
-        if tmpdir:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+        db.close()
 
     n_err, n_warn = len(report.errors), len(report.warnings)
     if not args.quiet:

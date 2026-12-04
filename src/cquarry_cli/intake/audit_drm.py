@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 audit_drm.py: scan ebook files for DRM, across every format the library holds.
 
@@ -46,9 +45,9 @@ strictly mode=ro) and a directory mode (recursive scan of loose files before
 import), and the same exit codes.
 
 Run from the library directory:
-    python3 audit_drm.py                  # scan every file in the library
-    python3 audit_drm.py ~/Downloads      # vet loose files before import
-    python3 audit_drm.py --csv drm.csv    # also write a CSV audit
+    cquarry audit drm                  # scan every file in the library
+    cquarry audit drm ~/Downloads      # vet loose files before import
+    cquarry audit drm --csv drm.csv    # also write a CSV audit
 
 Exit codes:
     0 = clean (no DRM; font obfuscation and permission flags are not DRM)
@@ -61,7 +60,6 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
 import csv
 import os
 import re
@@ -69,19 +67,11 @@ import shutil
 import sqlite3
 import struct
 import subprocess
-import sys
-import tempfile
 import zipfile
-from pathlib import Path
-from urllib.parse import quote
+from cquarry.db import CalibreDB
+from cquarry_cli.intake.common import resolve_db_path
+from cquarry_cli.output import open_output
 from xml.etree import ElementTree as ET
-
-try:
-    from version_guard import announce
-except ImportError:  # a lone deployed copy: no siblings beside it
-
-    def announce(stream=None):
-        pass
 
 
 from vir_tui import core as ui
@@ -133,40 +123,6 @@ class Verdict:
     @property
     def is_drm(self) -> bool:
         return self.status in (DRM, ERROR)
-
-
-def resolve_library_root() -> Path | None:
-    """The library root is wherever metadata.db sits: next to this script (the
-    copy living inside the library) or the current working directory."""
-    for d in (Path(__file__).resolve().parent, Path.cwd()):
-        if (d / "metadata.db").is_file():
-            return d
-    return None
-
-
-def db_uri_ro(path: Path) -> str:
-    """Read-only SQLite URI for a path. The path must be percent-encoded: '?'
-    and '#' are URI syntax, so a library at "Books #2/metadata.db" interpolated
-    raw opens some other file and fails with "no such table: books"."""
-    return f"file:{quote(str(path))}?mode=ro"
-
-
-def connect_ro(db_path: Path) -> tuple[sqlite3.Connection, str | None]:
-    """Open read-only; if Calibre holds the lock, read a temp copy (returning
-    the temp dir for cleanup). Mirrors the cquarry package and the other
-    companion scripts, which all degrade this way instead of dying on a lock."""
-    con = sqlite3.connect(db_uri_ro(db_path), uri=True)
-    try:
-        con.execute("SELECT 1 FROM books LIMIT 1")
-        return con, None
-    except sqlite3.OperationalError:
-        con.close()
-    tmpdir = tempfile.mkdtemp(prefix="cquarry-drm-")
-    for suffix in ("", "-wal", "-shm"):
-        src = Path(str(db_path) + suffix)
-        if src.exists():
-            shutil.copy2(src, Path(tmpdir) / ("metadata.db" + suffix))
-    return sqlite3.connect(db_uri_ro(Path(tmpdir) / "metadata.db"), uri=True), tmpdir
 
 
 # --------------------------------------------------------------------------- #
@@ -621,8 +577,8 @@ def _summary(drm, residue, benign, errors, scanned) -> int:
     return 0
 
 
-def _write_csv(csv_path: Path, rows: list[tuple]) -> None:
-    with csv_path.open("w", newline="", encoding="utf-8") as fh:
+def _write_csv(csv_path: Path, rows: list[tuple], db_path: Path | None = None) -> None:
+    with open_output(str(csv_path), str(db_path) if db_path else None) as (fh, _):
         w = csv.writer(fh)
         w.writerow(("id", "status", "kind", "detail", "path"))
         for bid, status, kind, detail, p in rows:
@@ -632,7 +588,9 @@ def _write_csv(csv_path: Path, rows: list[tuple]) -> None:
 # --------------------------------------------------------------------------- #
 # Modes
 # --------------------------------------------------------------------------- #
-def run_directory(directory: Path, csv_path: Path | None) -> int:
+def run_directory(
+    directory: Path, csv_path: Path | None, db_path: Path | None = None
+) -> int:
     if not directory.is_dir():
         print(ui.error(f"{directory} is not a directory."))
         return 2
@@ -665,36 +623,29 @@ def run_directory(directory: Path, csv_path: Path | None) -> int:
         ):
             _print_row(path.name, verdict)
     if csv_path:
-        _write_csv(csv_path, csv_rows)
+        _write_csv(csv_path, csv_rows, db_path)
         print(f"\nWrote {csv_path}")
     return _summary(drm, residue, benign, errors, scanned)
 
 
-def run_library(csv_path: Path | None) -> int:
-    library_root = resolve_library_root()
-    if library_root is None:
-        print(
-            ui.error(
-                "no metadata.db next to this script or in the current "
-                "directory. Run from the library directory."
-            )
-        )
+def run_library(csv_path: Path | None, path: str | None = None) -> int:
+    db_path = resolve_db_path(path)
+    if db_path is None:
+        print(ui.error(f"no metadata.db found at {path or 'the current directory'}."))
         return 2
-    db_path = library_root / "metadata.db"
+    library_root = db_path.parent
     try:
-        con, tmpdir = connect_ro(db_path)
-    except sqlite3.Error as e:
+        db = CalibreDB(str(db_path))
+    except (OSError, sqlite3.Error) as e:
         print(ui.error(f"cannot open {db_path}: {e}"))
         return 2
     try:
-        rows = con.execute(
+        rows = db.conn.execute(
             "SELECT b.id, b.title, b.path, d.name, d.format FROM data d "
             "JOIN books b ON b.id = d.book ORDER BY b.id"
         ).fetchall()
     finally:
-        con.close()
-        if tmpdir:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+        db.close()
 
     print(ui.info(f"Scanning {len(rows)} file(s) across the library for DRM\n"))
     drm = residue = benign = errors = scanned = 0
@@ -729,15 +680,18 @@ def run_library(csv_path: Path | None) -> int:
         ):
             _print_row(f"#{book_id} [{fmt}] {title}", verdict)
     if csv_path:
-        _write_csv(csv_path, csv_rows)
+        _write_csv(csv_path, csv_rows, db_path)
         print(f"\nWrote {csv_path}")
     return _summary(drm, residue, benign, errors, scanned)
 
 
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry audit drm"):
     parser = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="Scan ebook files (EPUB/PDF/MOBI/AZW3) for DRM, clearing "
-        "benign font obfuscation and permission flags."
+        "benign font obfuscation and permission flags.",
     )
     parser.add_argument(
         "directory",
@@ -749,13 +703,26 @@ def main() -> int:
         metavar="PATH",
         help="also write a CSV audit (id,status,kind,detail,path)",
     )
-    args = parser.parse_args()
-    ui.print_header("audit_drm.py - Execution")
-    announce()
+    parser.add_argument(
+        "--db", default=argparse.SUPPRESS, help="library directory or metadata.db"
+    )
+    return parser
+
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def execute(args) -> int:
+    ui.print_header("cquarry audit drm")
     csv_path = Path(args.csv).expanduser() if args.csv else None
     if args.directory:
-        return run_directory(Path(args.directory).expanduser(), csv_path)
-    return run_library(csv_path)
+        return run_directory(
+            Path(args.directory).expanduser(),
+            csv_path,
+            resolve_db_path(getattr(args, "db", None)),
+        )
+    return run_library(csv_path, getattr(args, "db", None))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 reconcile_file_metadata.py: compare a Calibre library's curated database
 metadata against the metadata actually embedded in each book file, and
@@ -94,22 +93,15 @@ drift remains for the refused pass to close, and only on a file still
 drifted does it stay a failure. The failure count is work that remains,
 not attempts that stumbled.
 
-The script self-identifies its toolchain: one "toolchain:" line on stderr
-names the cquarry / vir_tui / cquarry_cli versions this run sits on, and
-the cquarry_cli module the import above resolved is floor-checked against
-the release the identifier pass's behavior moved in (3.63.5), because the
-scripts import the pip-installed module while the `cquarry` binary runs
-from the uv tool's own venv and the two upgrade on different commands.
-
 Usage:
-    python3 reconcile_file_metadata.py                 # dry-run report, ./metadata.db
-    python3 reconcile_file_metadata.py ~/Calibre       # a library directory
-    python3 reconcile_file_metadata.py --sample 50     # random 50 books (quick look)
-    python3 reconcile_file_metadata.py --id 6688,6690  # specific books
-    python3 reconcile_file_metadata.py --format epub   # only EPUB files
-    python3 reconcile_file_metadata.py --apply          # embed DB metadata into drifted files
-    python3 reconcile_file_metadata.py --apply --repair-pdf  # also qpdf-fix broken-xref PDFs
-    python3 reconcile_file_metadata.py --apply --backup-dir /path/to/backups
+    cquarry reconcile                 # dry-run report, ./metadata.db
+    cquarry reconcile ~/Calibre       # a library directory
+    cquarry reconcile --sample 50     # random 50 books (quick look)
+    cquarry reconcile --id 6688,6690  # specific books
+    cquarry reconcile --format epub   # only EPUB files
+    cquarry reconcile --apply          # embed DB metadata into drifted files
+    cquarry reconcile --apply --repair-pdf  # also qpdf-fix broken-xref PDFs
+    cquarry reconcile --apply --backup-dir /path/to/backups
 
 Reading every file spawns a subprocess per file, so a full-library dry run is
 slow (tens of minutes for thousands of books). Scope with --sample / --id /
@@ -134,7 +126,6 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
 import json
 import os
 import random
@@ -143,83 +134,24 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
-import sys
 import tempfile
-from pathlib import Path
-from urllib.parse import quote
-
-try:
-    from version_guard import announce, floor_refusal, imported_version
-except ImportError:  # a lone deployed copy: no siblings beside it
-
-    def announce(stream=None):
-        pass
-
-    def imported_version(module_name):
-        return None
-
-    def floor_refusal(found, floor, *, what, why, fix):
-        print(
-            "NOTE: version_guard.py is not beside this script; the "
-            "cquarry_cli floor check was skipped.",
-            file=sys.stderr,
-        )
-        return None
+from cquarry.db import CalibreDB
+from cquarry.helpers import unpipe_author
+from cquarry_cli.guards import calibre_running
+from cquarry_cli.intake.common import resolve_db_path
 
 
 from vir_tui import core as ui
 
-try:
-    from cquarry_cli.epubdates import (
-        FILE_ONLY_IDENTIFIERS,
-        canonical_date_target,
-        epub_parse_errors,
-        norm_date,
-        normalize_epub_dates,
-        normalize_epub_identifiers,
-        normalize_epub_ncx,
-    )
-except ImportError:  # a repo checkout run without the package importable
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-    # A stale installed copy can satisfy the first import yet lack the new
-    # names, and the failed from-import leaves it in sys.modules: a bare
-    # retry would return the cached module and fail identically, a raw
-    # traceback in exactly the version-skew window the floor below exists
-    # to make graceful (issue #20's shape). Evict before retrying so the
-    # checkout's src/ actually serves it. A second failure means no
-    # importable copy anywhere carries the names (a lone deployed script
-    # over a stale package): the names stay unbound, imported_version()
-    # reads None, and the floor refusal fires fail-closed instead.
-    for _name in [
-        m
-        for m in list(sys.modules)
-        if m == "cquarry_cli" or m.startswith("cquarry_cli.")
-    ]:
-        del sys.modules[_name]
-    try:
-        from cquarry_cli.epubdates import (
-            FILE_ONLY_IDENTIFIERS,
-            canonical_date_target,
-            epub_parse_errors,
-            norm_date,
-            normalize_epub_dates,
-            normalize_epub_identifiers,
-            normalize_epub_ncx,
-        )
-    except ImportError:
-        pass
-
-# The behavior of the identifier pass below moved in 3.63.5 (the
-# default-namespace EPUB3 synthesis) and the NCX dtb:uid sync plus the
-# well-formedness scar scan moved in 3.75.0 (issue #37): on an older
-# module --apply refuses files the current code handles silently, or
-# cannot import these names at all, which is the version-skew symptom of
-# issue #20. The version that counts is the imported module's own
-# __version__ (the try/except above decided which copy runs, pip's or the
-# checkout fallback's), never the distribution metadata, which can lag the
-# checkout. Unreadable refuses too (fail-closed).
-_CQUARRY_CLI_FLOOR = (3, 75, 0)
-_CQUARRY_CLI_VERSION = imported_version("cquarry_cli")
+from cquarry_cli.epubdates import (
+    FILE_ONLY_IDENTIFIERS,
+    canonical_date_target,
+    epub_parse_errors,
+    norm_date,
+    normalize_epub_dates,
+    normalize_epub_identifiers,
+    normalize_epub_ncx,
+)
 
 # ANSI color codes delegated to vir_tui.core (honors NO_COLOR, TTY, themes).
 RED = ui.RED
@@ -296,7 +228,6 @@ def format_limited(fmt: str, drift: list[str]) -> bool:
 READ_TIMEOUT = 60
 WRITE_TIMEOUT = 180
 CALIBREDB_TIMEOUT = 900
-PGREP_TIMEOUT = 10
 
 
 # --- normalisation ---------------------------------------------------------
@@ -359,45 +290,6 @@ def parse_identifiers(value: str | None) -> dict[str, str]:
 # --- database side ---------------------------------------------------------
 
 
-def db_uri_ro(path: Path) -> str:
-    """Read-only SQLite URI for a path. The path must be percent-encoded: '?'
-    and '#' are URI syntax, so a library at "Books #2/metadata.db" interpolated
-    raw opens some other file and fails with "no such table: books"."""
-    return f"file:{quote(str(path))}?mode=ro"
-
-
-def connect_ro(db_path: Path) -> tuple[sqlite3.Connection, str | None]:
-    """Open read-only; if Calibre holds the lock, read a temp copy (returning
-    the temp dir for cleanup). Mirrors scripts/validate_metadata.py."""
-    con = sqlite3.connect(db_uri_ro(db_path), uri=True)
-    con.row_factory = sqlite3.Row
-    try:
-        con.execute("SELECT 1 FROM books LIMIT 1")
-        return con, None
-    except sqlite3.OperationalError:
-        con.close()
-    tmpdir = tempfile.mkdtemp(prefix="cquarry-reconcile-")
-    for suffix in ("", "-wal", "-shm"):
-        src = Path(str(db_path) + suffix)
-        if src.exists():
-            shutil.copy2(src, Path(tmpdir) / ("metadata.db" + suffix))
-    con = sqlite3.connect(db_uri_ro(Path(tmpdir) / "metadata.db"), uri=True)
-    con.row_factory = sqlite3.Row
-    return con, tmpdir
-
-
-def _unpipe_author(name: str) -> str:
-    """A piped-stored author row reads as its display comma form
-    (#88): cquarry's unpipe_author when importable, the same comma
-    swap when the script runs standalone. The literal pipe must never
-    reach exiftool, the DJVU embed, or the drift diff."""
-    try:
-        from cquarry.helpers import unpipe_author
-    except ImportError:
-        return name.replace("|", ",")
-    return unpipe_author(name)
-
-
 def db_record(cur, book_id: int, library_root: Path) -> dict:
     """Curated metadata for one book, plus its on-disk format files."""
     b = cur.execute(
@@ -405,7 +297,7 @@ def db_record(cur, book_id: int, library_root: Path) -> dict:
         (book_id,),
     ).fetchone()
     authors = [
-        _unpipe_author(r["name"])
+        unpipe_author(r["name"])
         for r in cur.execute(
             "SELECT a.name FROM books_authors_link al JOIN authors a ON a.id=al.author "
             "WHERE al.book=? ORDER BY al.id",
@@ -661,31 +553,6 @@ def diff_fields(db: dict, fm: dict[str, str], fmt: str) -> list[str]:
 # --- apply -----------------------------------------------------------------
 
 
-def calibre_running() -> bool:
-    # The anchored prefix covers the GUI, calibre-debug, and the
-    # calibre-parallel job workers, whose comm truncates to
-    # "calibre-paralle" -- a full-name -x match cannot ever see them, so it
-    # under-refused while a worker touched the DB (issue #65; this probe
-    # was missed when the shape was standardized across the codebase).
-    # Names only, never command lines (-f once false-positived on args).
-    try:
-        return (
-            subprocess.run(
-                ["pgrep", "^calibre"], capture_output=True, timeout=PGREP_TIMEOUT
-            ).returncode
-            == 0
-        )
-    except OSError:
-        # An unrunnable pgrep is "can't tell" too. This gates --apply, so
-        # the safe answer is "assume running" (the fail-closed shape the
-        # integrate verbs document): this branch used to answer False and
-        # let --apply proceed against a possibly-live Calibre.
-        return True
-    except subprocess.TimeoutExpired:
-        # Probe timeout is the same closed-Calibre refusal as an OS error.
-        return True
-
-
 def embed_calibredb(ids: list[int], library_root: Path, failures: list[str]) -> bool:
     """`calibredb embed_metadata` for the given ids, in chunks. True on success.
     Every failed chunk is appended to `failures` naming its id range (issue #6:
@@ -906,8 +773,6 @@ def verify_embedded(
 
 def format_size_actions(db_path: Path, targets: dict[int, set[str]], embedded_ids):
     """Plan updates from final disk lengths and current catalog rows."""
-    from cquarry.db import CalibreDB
-
     from cquarry_cli.writeops import action_refresh_format_size
 
     actions = []
@@ -936,19 +801,6 @@ def format_size_actions(db_path: Path, targets: dict[int, set[str]], embedded_id
 
 
 # --- driver ----------------------------------------------------------------
-
-
-def resolve_db_path(arg: str | None) -> Path | None:
-    candidates: list[Path] = []
-    if arg:
-        p = Path(arg).expanduser()
-        candidates.append(p if p.suffix == ".db" else p / "metadata.db")
-    else:
-        candidates.append(Path.cwd() / "metadata.db")
-    for c in candidates:
-        if c.exists():
-            return c
-    return None
 
 
 def parse_id_list(arg: str) -> set[int] | None:
@@ -986,8 +838,11 @@ def select_ids(cur, args) -> list[int]:
     return ids
 
 
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry reconcile"):
     parser = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="Reconcile Calibre database metadata with the metadata embedded in book files.",
     )
     parser.add_argument(
@@ -1034,27 +889,15 @@ def main() -> int:
         action="store_true",
         help="print only drift, truncate long field lists",
     )
-    args = parser.parse_args()
-    ui.print_header("reconcile_file_metadata.py - Execution")
-    announce()
+    return parser
 
-    # The scripts import the pip-installed module, not the uv tool's copy,
-    # so the skew between the two is invisible until behavior differs
-    # (issue #20's live run). Refuse here, naming both versions.
-    refusal = floor_refusal(
-        _CQUARRY_CLI_VERSION,
-        _CQUARRY_CLI_FLOOR,
-        what="the cquarry_cli module this script imported",
-        why="the EPUB passes that close the embed writer's scars (the NCX "
-        "dtb:uid sync and the well-formedness scan; the identifier "
-        "normalizer's default-namespace handling moved in 3.63.5); on an "
-        "older module --apply refuses files the current code handles "
-        "silently",
-        fix="Fix with: pip install --user --upgrade calibrequarry",
-    )
-    if refusal:
-        print(refusal, file=sys.stderr)
-        return 2
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def execute(args) -> int:
+    ui.print_header("cquarry reconcile")
 
     if args.id and ids_from_flags(args.id) is None:
         print(
@@ -1078,10 +921,11 @@ def main() -> int:
                 print(f"ERROR: --apply needs '{tool}' on PATH.", file=sys.stderr)
                 return 2
 
-    db_path = resolve_db_path(args.path)
+    path = args.path or getattr(args, "db", None)
+    db_path = resolve_db_path(path)
     if db_path is None:
         print(
-            f"ERROR: no metadata.db found at {args.path or 'the current directory'}.",
+            f"ERROR: no metadata.db found at {path or 'the current directory'}.",
             file=sys.stderr,
         )
         return 2
@@ -1095,15 +939,14 @@ def main() -> int:
         )
         return 2
 
-    con, tmpdir = connect_ro(db_path)
     try:
-        cur = con.cursor()
-        ids = select_ids(cur, args)
-        records = [db_record(cur, i, library_root) for i in ids]
-    finally:
-        con.close()
-        if tmpdir:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+        with CalibreDB(str(db_path)) as db:
+            cur = db.conn.cursor()
+            ids = select_ids(cur, args)
+            records = [db_record(cur, i, library_root) for i in ids]
+    except (OSError, sqlite3.Error) as e:
+        print(f"ERROR: cannot read {db_path}: {e}", file=sys.stderr)
+        return 2
 
     drifted_calibredb: list[int] = []
     calibredb_rows: list[tuple[dict, Path, str]] = []

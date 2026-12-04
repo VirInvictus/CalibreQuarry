@@ -27,8 +27,8 @@ jobs:
       - name: Lint (the same pinned gates CI runs on main)
         run: |
           pip install ruff==0.15.20
-          ruff check src tests scripts
-          ruff format --check src tests scripts
+          ruff check src tests
+          ruff format --check src tests
 
       - name: Run test suite
         run: |
@@ -65,7 +65,11 @@ jobs:
         run: |
           python -m venv .smoke
           .smoke/bin/pip install dist/*.whl
-          .smoke/bin/python -c "import cquarry_cli; print('smoke ok')"
+          smoke_cli="$PWD/.smoke/bin/cquarry"
+          smoke_dir="$(mktemp -d)"
+          cd "$smoke_dir"
+          "$smoke_cli" --help intake
+          "$smoke_cli" reconcile --help
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

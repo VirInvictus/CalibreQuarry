@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """stamp_epub: pre-stamp EPUB metadata so phase 2 imports real titles.
 
 The EPUB sibling of stamp_pdf.py: the pre-stamp ritual is mandatory for ALL
@@ -70,28 +69,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
 
-try:
-    from version_guard import announce
-except ImportError:  # a lone deployed copy: no siblings beside it
-
-    def announce(stream=None):
-        pass
-
-
-try:
-    from vir_tui import core as ui
-except ImportError:  # standalone fallback without vir-tui
-
-    class _FallbackUI:
-        BOLD = YELLOW = RED = GREEN = CYAN = GREEN_DIM = ""
-
-        @staticmethod
-        def color(text: str, _code: str = "") -> str:
-            return text
-
-    ui = _FallbackUI()
+from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
 RED = ui.BOLD + ui.RED
@@ -300,11 +279,14 @@ def _verify(
     return failed
 
 
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry stamp epub"):
     parser = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="Pre-stamp EPUB metadata via ebook-meta (dry-run by "
         "default). Mechanics only: choosing the values is the agent's "
-        "research step per the phase-1 skill."
+        "research step per the phase-1 skill.",
     )
     parser.add_argument("files", nargs="+", help="EPUB files to stamp")
     parser.add_argument("--title", default="", help="embedded title (OPF dc:title)")
@@ -342,9 +324,14 @@ def main() -> int:
         default="",
         help="also write the machine report ({files: [{file, status, ...}]})",
     )
-    args = parser.parse_args()
+    return parser
 
-    announce()
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def execute(args) -> int:
 
     files = [Path(f).expanduser() for f in args.files]
     if rc := _check_files(files):

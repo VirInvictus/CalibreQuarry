@@ -11,7 +11,7 @@ audit on 2026-11-24 verified the paste byte-identical at 3.96.1).
 ## Full help output
 
 `--help` is two-level by design: the bare flag prints the compact
-overview below, `--help read|write|set|run|plugin|examples|all|json` prints the
+overview below, `--help read|write|set|run|plugin|intake|examples|all|json` prints the
 focused deep dives (flag tables generated from the live parser, so they
 cannot drift from the real flags), and `run --help VERB` prints a
 per-verb page for each of the 25 run verbs. `--help json` dumps the
@@ -109,12 +109,13 @@ also:
   write verbs   --set-title, --add-tag, ... per-book edits            (see: --help write)
   set writes    --from-search/--ids + --batch-* edits          (see: --help set)
   run VERB      the acquisition pathway + headless calibre verbs   (see: --help run)
+  intake       audit, check, screen, reconcile, validate, stamp   (see: --help intake)
   cquarry (no arguments)        the interactive TUI
 
 exit codes: 0 clean, 1 findings (mode-dependent) or a failed apply/live-Calibre refusal, 2 usage.
 
 deep dives:
-  cquarry --help read|write|set|run|plugin|examples|all|json  (-h works too)
+  cquarry --help read|write|set|run|plugin|intake|examples|all|json
   cquarry --version
   cquarry run --help VERB        e.g. run --help phase2
 

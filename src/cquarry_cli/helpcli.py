@@ -40,7 +40,7 @@ SET_TITLE = (
     "set writes (dry-run by default; --apply requires --backup-dir and Calibre closed)"
 )
 
-TOPICS = ("read", "write", "set", "run", "plugin", "examples", "all", "json")
+TOPICS = ("read", "write", "set", "run", "plugin", "intake", "examples", "all", "json")
 
 #: The semantics `--help json` used to leave to the prose pages (issue
 #: #58): the exit contract per topic and the gate annotations that say
@@ -112,6 +112,14 @@ TOPIC_DETAILS = {
             "trust boundary: procedural, not a security sandbox (Python "
             "plugins load in-process); the gates make accidents hard and "
             "records complete",
+        ],
+    },
+    "intake": {
+        "exits": "0 complete, 1 findings or failed apply, 2 usage or setup.",
+        "gates": [
+            "stamping writes at --apply and needs an out-of-tree --backup-dir",
+            "reconcile writes at --apply, with Calibre closed and a database backup",
+            "PDF, EPUB and DJVU operations use the external tools named in the intake guide",
         ],
     },
     "examples": {
@@ -649,6 +657,9 @@ def overview(parser) -> str:
         "  run VERB      the acquisition pathway + headless calibre verbs"
         "   (see: --help run)"
     )
+    lines.append(
+        "  intake       audit, check, screen, reconcile, validate, stamp   (see: --help intake)"
+    )
     lines.append("  cquarry (no arguments)        the interactive TUI")
     lines.append("")
     lines.append(
@@ -657,9 +668,7 @@ def overview(parser) -> str:
     )
     lines.append("")
     lines.append("deep dives:")
-    lines.append(
-        "  cquarry --help read|write|set|run|plugin|examples|all|json  (-h works too)"
-    )
+    lines.append("  cquarry --help read|write|set|run|plugin|intake|examples|all|json")
     lines.append("  cquarry --version")
     lines.append("  cquarry run --help VERB        e.g. run --help phase2")
     lines.append("")
@@ -854,6 +863,8 @@ def topic_examples() -> str:
 
 
 def topic_all(parser) -> str:
+    from cquarry_cli.intake.commands import COMMANDS
+
     lines = ["cquarry - the complete flag reference", ""]
     for group in _groups(parser):
         if not group.title:
@@ -876,6 +887,9 @@ def topic_all(parser) -> str:
                 lines.extend(_wrapped_flag_block(group._group_actions))
         lines.append("")
     lines.append(topic_plugin())
+    for route, module, _ in COMMANDS:
+        lines.extend(("", f"{route}:"))
+        lines.extend(_wrapped_flag_block(module.build_parser()._actions))
     return "\n".join(lines)
 
 
@@ -955,6 +969,8 @@ def topic_json() -> str:
     argument group with its flags), run.verbs (per verb: stage, summary,
     prose, the flags it consumes, the shared flags, and whether it takes
     --apply), run.apply_verbs, topics, usage."""
+    from cquarry_cli.intake.commands import COMMANDS
+
     parser = _parser()
     run_subs = _run_subparsers(parser)
     shared = set(SHARED_RUN_FLAGS) | {"help"}
@@ -1032,6 +1048,13 @@ def topic_json() -> str:
             "verbs": sorted(plugin_cmd.choices),
             "groups": plugin_groups,
         },
+        "intake": {
+            route: {
+                "exits": exits,
+                "flags": [flag_entry(a) for a in module.build_parser()._actions],
+            }
+            for route, module, exits in COMMANDS
+        },
         "topic_details": TOPIC_DETAILS,
         "help": "cquarry --help TOPIC | cquarry run --help VERB",
     }
@@ -1050,6 +1073,14 @@ def render_topic(topic: str) -> str:
         return topic_run()
     if topic == "plugin":
         return topic_plugin()
+    if topic == "intake":
+        from cquarry_cli.intake.commands import COMMANDS
+
+        lines = ["cquarry intake and integrity tools", ""]
+        for route, module, _ in COMMANDS:
+            lines.append(f"  {route:16} {module.build_parser().description}")
+        lines.extend(("", "Run cquarry <command> --help for flags and exit codes."))
+        return "\n".join(lines)
     if topic == "examples":
         return topic_examples()
     if topic == "all":

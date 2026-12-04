@@ -43,7 +43,6 @@ from cquarry_cli.run import (
     _precedent_tags,
     _provenance_from_filename,
     _screen_duplicates,
-    _scripts_dir,
     _stamps_from_embedded,
     _stamps_from_filename,
     approve_manifest,
@@ -1197,7 +1196,7 @@ class TestRunPhase1(RunCase):
     def test_stamp_failure_warns_instead_of_passing_silently(self):
         pdf = self._make_file("Ann Leckie - Fifth Head of Data.pdf", payload=b"PDF")
         proc = mock.Mock(returncode=1, stdout="", stderr="STAMP_FAILED: XMP refuses")
-        with mock.patch("cquarry_cli.run._run", return_value=proc):
+        with mock.patch("cquarry_cli.run.capture", return_value=proc):
             err = io.StringIO()
             with redirect_stderr(err):
                 stamped = _drive_stamp([pdf], "/tmp/cq-stamp-test")
@@ -1589,82 +1588,6 @@ class TestRunPhase1(RunCase):
         self.assertEqual(entry["repairs"], [])
 
 
-class TestScriptsDir(unittest.TestCase):
-    """Issue #72: the cwd fallback returned a RELATIVE Path("scripts"),
-    so phase3's subprocesses (cwd=library_dir) resolved it against the
-    library and died with ENOENT. The fallback is absolute now, and the
-    found path survives a cwd change after the lookup."""
-
-    @staticmethod
-    def _fake_tool_install(tmp):
-        """An installed-package layout whose parent chain has no scripts/
-        directory (the real uv-tool shape: .../lib/python3.X/site-packages/
-        cquarry_cli/run.py; three parents up is the interpreter dir)."""
-        return os.path.join(
-            tmp, "lib", "python3.14", "site-packages", "cquarry_cli", "run.py"
-        )
-
-    def test_fallback_is_absolute_and_survives_a_cwd_change(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            scripts = os.path.join(tmp, "scripts")
-            os.makedirs(scripts)
-            with open(
-                os.path.join(scripts, "validate_metadata.py"), "w", encoding="utf-8"
-            ) as f:
-                f.write("# marker\n")
-            fake = self._fake_tool_install(tmp)
-            original = os.getcwd()
-            try:
-                os.chdir(tmp)
-                with mock.patch("cquarry_cli.run.__file__", fake):
-                    found = _scripts_dir()
-                # The cwd moves after the lookup, exactly like phase3's
-                # subprocesses running under cwd=library_dir.
-                os.chdir(original)
-                self.assertTrue(found.is_absolute())
-                self.assertTrue((found / "validate_metadata.py").exists())
-            finally:
-                os.chdir(original)
-
-    def test_no_scripts_anywhere_is_a_named_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fake = self._fake_tool_install(tmp)
-            original = os.getcwd()
-            try:
-                os.chdir(tmp)
-                with mock.patch("cquarry_cli.run.__file__", fake):
-                    with self.assertRaises(FileNotFoundError):
-                        _scripts_dir()
-            finally:
-                os.chdir(original)
-
-    def test_deleted_cwd_does_not_break_the_checkout_candidate(self):
-        # Review finding on the #72 fix: Path.cwd() evaluated eagerly
-        # under a deleted cwd used to raise before the checkout candidate
-        # (which needs no cwd) was ever tried.
-        with tempfile.TemporaryDirectory() as tmp:
-            layout = os.path.join(tmp, "lib", "python3.14")
-            os.makedirs(os.path.join(layout, "scripts"))
-            with open(
-                os.path.join(layout, "scripts", "validate_metadata.py"),
-                "w",
-                encoding="utf-8",
-            ) as f:
-                f.write("# marker\n")
-            fake = os.path.join(layout, "site-packages", "cquarry_cli", "run.py")
-            doomed = os.path.join(tmp, "doomed")
-            os.makedirs(doomed)
-            original = os.getcwd()
-            try:
-                os.chdir(doomed)
-                os.rmdir(doomed)  # cwd is now deleted
-                with mock.patch("cquarry_cli.run.__file__", fake):
-                    found = _scripts_dir()
-                self.assertEqual(str(found), os.path.join(layout, "scripts"))
-            finally:
-                os.chdir(original)
-
-
 class TestPhase1Seams(RunCase):
     """The two phase-1 subprocess seams, against their instruments' real
     contract (the 2026-09-08 sweep's P0: both seams used to be mocked in
@@ -1726,12 +1649,12 @@ class TestPhase1Seams(RunCase):
             },
         ]
         proc = mock.Mock(returncode=0, stdout=json.dumps(report), stderr="")
-        with mock.patch("cquarry_cli.run._run", return_value=proc):
+        with mock.patch("cquarry_cli.run.capture", return_value=proc):
             dups = _screen_duplicates([hit, clean], self.db_path)
         self.assertEqual(dups, {hit, "/tmp/batch_mate.epub"})
 
     def test_screen_duplicates_skips_the_subprocess_when_nothing_screenable(self):
-        with mock.patch("cquarry_cli.run._run") as run_mock:
+        with mock.patch("cquarry_cli.run.capture") as run_mock:
             self.assertEqual(_screen_duplicates([], self.db_path), set())
         run_mock.assert_not_called()
 
@@ -1739,13 +1662,13 @@ class TestPhase1Seams(RunCase):
         # rc 2 is screen_duplicate's setup error (unreadable library);
         # silence would approve files the screen never judged.
         proc = mock.Mock(returncode=2, stdout="", stderr="cannot open the library")
-        with mock.patch("cquarry_cli.run._run", return_value=proc):
+        with mock.patch("cquarry_cli.run.capture", return_value=proc):
             with self.assertRaisesRegex(RuntimeError, "screen_duplicate failed"):
                 _screen_duplicates([self._make_file("x.epub")], self.db_path)
 
     def test_screen_duplicates_raises_on_unparseable_report(self):
         proc = mock.Mock(returncode=0, stdout="not json", stderr="")
-        with mock.patch("cquarry_cli.run._run", return_value=proc):
+        with mock.patch("cquarry_cli.run.capture", return_value=proc):
             with self.assertRaisesRegex(RuntimeError, "unreadable"):
                 _screen_duplicates([self._make_file("x.epub")], self.db_path)
 
@@ -1795,7 +1718,7 @@ class TestPhase1Seams(RunCase):
         ]
         proc = mock.Mock(returncode=0, stdout=json.dumps(report), stderr="")
         notes: dict = {}
-        with mock.patch("cquarry_cli.run._run", return_value=proc):
+        with mock.patch("cquarry_cli.run.capture", return_value=proc):
             self.assertEqual(
                 _screen_duplicates([hit, clean], self.db_path, notes=notes), set()
             )
@@ -1876,7 +1799,7 @@ class TestPhase1Seams(RunCase):
         ]
         proc = mock.Mock(returncode=1, stdout=json.dumps(report), stderr="")
         notes: dict = {}
-        with mock.patch("cquarry_cli.run._run", return_value=proc):
+        with mock.patch("cquarry_cli.run.capture", return_value=proc):
             dups = _screen_duplicates([hit], self.db_path, notes)
         self.assertEqual(dups, set())
         self.assertEqual(
@@ -1914,7 +1837,7 @@ class TestPhase1Seams(RunCase):
         ]
         proc = mock.Mock(returncode=1, stdout=json.dumps(report), stderr="")
         refusals: dict = {}
-        with mock.patch("cquarry_cli.run._run", return_value=proc):
+        with mock.patch("cquarry_cli.run.capture", return_value=proc):
             dups = _screen_duplicates([hit, clean], self.db_path, refusals=refusals)
         self.assertEqual(dups, {hit})
         self.assertEqual(
@@ -1948,7 +1871,7 @@ class TestPhase1Seams(RunCase):
         ]
         proc = mock.Mock(returncode=1, stdout=json.dumps(report), stderr="")
         refusals: dict = {}
-        with mock.patch("cquarry_cli.run._run", return_value=proc):
+        with mock.patch("cquarry_cli.run.capture", return_value=proc):
             dups = _screen_duplicates([hit], self.db_path, refusals=refusals)
         self.assertEqual(dups, {hit})
         self.assertEqual(
@@ -3975,6 +3898,12 @@ class TestRunPhase3(RunCase):
         pg = mock.patch("cquarry_cli.run.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
+        self.capture = self.enterContext(
+            mock.patch(
+                "cquarry_cli.run.capture",
+                return_value=mock.Mock(returncode=0, stderr="", stdout=""),
+            )
+        )
 
     def _ready_manifest(self, imported_ids):
         man = manifest.new_manifest(self.downloads)
@@ -4067,18 +3996,18 @@ class TestRunPhase3(RunCase):
         self.assertEqual(publisher, "Ace")
         driven = [" ".join(c.args[0][:2]) for c in run_mock.call_args_list]
         self.assertIn("bindery run", driven)
-        self.assertTrue(
-            any(
-                "reconcile_file_metadata.py" in " ".join(c.args[0])
-                for c in run_mock.call_args_list
-            )
+        reconcile, validate = self.capture.call_args_list
+        self.assertEqual(
+            reconcile.args[0].__module__, "cquarry_cli.intake.reconcile_file_metadata"
         )
-        self.assertTrue(
-            any(
-                "validate_metadata.py" in " ".join(c.args[0])
-                for c in run_mock.call_args_list
-            )
+        self.assertEqual(
+            reconcile.args[1],
+            [self.db_path, "--apply", "--repair-pdf", "--id", "10,11"],
         )
+        self.assertEqual(
+            validate.args[0].__module__, "cquarry_cli.intake.validate_metadata"
+        )
+        self.assertEqual(validate.args[1], [self.db_path])
         records = os.listdir(os.path.join(self.library, ".claude"))
         self.assertTrue(any(n.startswith("project_import_") for n in records))
 
@@ -4252,7 +4181,7 @@ class TestRunPhase3(RunCase):
         ]
         with (
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
-            mock.patch("cquarry_cli.run._run", side_effect=procs),
+            mock.patch("cquarry_cli.run._run", return_value=procs[0]),
         ):
             rc = run_phase3(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 1)
@@ -4272,6 +4201,10 @@ class TestRunPhase3(RunCase):
         # fails the verb. (The which patch restores the bindery probe the
         # suite hermetically blanks; without it the pre-check refuses
         # first and the test would pass for the wrong reason.)
+        self.capture.side_effect = [
+            mock.Mock(returncode=0, stderr="", stdout=""),
+            mock.Mock(returncode=1, stderr="", stdout=""),
+        ]
         with (
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
             mock.patch(
@@ -4302,9 +4235,10 @@ class TestRunPhase3(RunCase):
             ),
             mock.Mock(returncode=0, stderr="", stdout=""),
         ]
+        self.capture.side_effect = procs[1:]
         with (
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
-            mock.patch("cquarry_cli.run._run", side_effect=procs),
+            mock.patch("cquarry_cli.run._run", return_value=procs[0]),
         ):
             rc = run_phase3(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 1)

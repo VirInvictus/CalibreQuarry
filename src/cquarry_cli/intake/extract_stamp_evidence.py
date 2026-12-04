@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """extract_stamp_evidence: the stamp-research pass's evidence feeder.
 
 One JSON row per wave file (field set fixed 2026-10-14, issue #24, after
@@ -61,40 +60,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
 
-try:
-    from version_guard import announce
-except ImportError:  # a lone deployed copy: no siblings beside it
+def _provenance_from_filename(path: str) -> str:
+    from cquarry_cli.run import _provenance_from_filename as provenance
 
-    def announce(stream=None):
-        pass
-
-
-try:
-    from version_guard import imported_version, version_tuple
-
-    from cquarry_cli.run import _provenance_from_filename
-
-    # The bare-name Z-Lib default landed in 3.66.0: a stale user-site
-    # module (the issue-#20 skew) still seeds None and would silently
-    # hollow the provenance field out, so anything below the floor runs
-    # the vendored fallback below instead.
-    if (version_tuple(imported_version("cquarry_cli")) or ()) < (3, 66, 0):
-        raise ImportError
-except Exception:
-    _PROVENANCE_PATTERNS = (
-        (re.compile(r"anna[’']s\s+archive", re.IGNORECASE), "Anna's Archive"),
-        (re.compile(r"\b(?:z[\s_-]?lib(?:rary)?|1lib)\b", re.IGNORECASE), "Z-Lib"),
-        (re.compile(r"\blibgen\b", re.IGNORECASE), "Library Genesis"),
-    )
-
-    def _provenance_from_filename(path: str) -> str:
-        stem = posixpath.splitext(posixpath.basename(path))[0]
-        for pattern, source in _PROVENANCE_PATTERNS:
-            if pattern.search(stem):
-                return source
-        return "Z-Lib"
+    return provenance(path)
 
 
 #: The scanned extensions: run.py's _EBOOK_EXTS. Keep the two in step.
@@ -421,11 +391,14 @@ def _check_out_path(out: Path, files: list[Path], dirs: list[Path]) -> str | Non
     return None
 
 
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry stamp evidence"):
     parser = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="Extract one JSON evidence row per file for the "
         "stamp-research pass (reads only; the thin-front census is the "
-        "extraction's quality gate)."
+        "extraction's quality gate).",
     )
     parser.add_argument(
         "inputs",
@@ -445,9 +418,14 @@ def main() -> int:
         help="front shorter than this many characters is census-flagged "
         "(default: 200; exit 1)",
     )
-    args = parser.parse_args()
+    return parser
 
-    announce()
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def execute(args) -> int:
 
     try:
         files, dirs = _collect_files(args.inputs)

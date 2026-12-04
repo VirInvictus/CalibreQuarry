@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """screen_duplicate: screen loose downloads against the library (and each other).
 
 Phase 1 § 3's duplicate screen as a tool. Reads each candidate file's embedded
@@ -165,15 +164,9 @@ import subprocess
 import sys
 import unicodedata
 from pathlib import Path
+from vir_tui import core as ui
 
-sys.path.insert(0, str(Path(__file__).parent))
-
-try:
-    from version_guard import announce
-except ImportError:  # a lone deployed copy: no siblings beside it
-
-    def announce(stream=None):
-        pass
+from cquarry_cli.intake.common import resolve_db_path
 
 
 EBOOK_EXTENSIONS = {".epub", ".pdf", ".mobi", ".azw3"}
@@ -293,19 +286,6 @@ def _isbn_pair_basis(a: str, b: str) -> str:
         thirteen, ten = b, a
     return f"isbn {thirteen}, 13-form of {ten}"
 
-
-try:
-    from vir_tui import core as ui
-except ImportError:  # standalone fallback without vir-tui
-
-    class _FallbackUI:
-        BOLD = YELLOW = RED = CYAN = GREEN_DIM = ""
-
-        @staticmethod
-        def color(text: str, _code: str = "") -> str:
-            return text
-
-    ui = _FallbackUI()
 
 YELLOW = ui.BOLD + ui.YELLOW
 RED = ui.BOLD + ui.RED
@@ -1497,19 +1477,13 @@ def _print_report(records: list[dict[str, object]], skipped: list[str]) -> None:
     print(f"\n{len(records)} file(s) screened, {candidates} candidate pair(s).")
 
 
-def _resolve_db(path: str | None) -> Path | None:
-    """Accept a library directory or a metadata.db path, like the sibling scripts."""
-    p = Path(path).expanduser() if path else Path.cwd()
-    if p.is_dir():
-        candidate = p / "metadata.db"
-        return candidate if candidate.exists() else None
-    return p if p.exists() else None
-
-
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry screen"):
     parser = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="Screen loose ebook files against the Calibre library "
-        "(and within the batch) for duplicates. Read-only; report-only."
+        "(and within the batch) for duplicates. Read-only; report-only.",
     )
     parser.add_argument(
         "paths",
@@ -1518,6 +1492,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--db",
+        default=argparse.SUPPRESS,
         help="library directory or metadata.db (default: saved config / discovery)",
     )
     parser.add_argument(
@@ -1526,9 +1501,14 @@ def main() -> int:
         default="text",
         help="report format (json is the batch-report shape)",
     )
-    args = parser.parse_args()
+    return parser
 
-    announce()
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def execute(args) -> int:
 
     files, skipped = _scan_files(args.paths)
     if not files:
@@ -1542,8 +1522,8 @@ def main() -> int:
         # An EXPLICIT --db that resolves to nothing is a usage refusal,
         # never a silent fallback to the configured default library
         # (issue #89); the fallback is only for a missing flag.
-        if args.db is not None:
-            db_path = _resolve_db(args.db)
+        if getattr(args, "db", None) is not None:
+            db_path = resolve_db_path(getattr(args, "db", None))
             if db_path is None:
                 print(f"ERROR: no metadata.db found at {args.db}", file=sys.stderr)
                 return 2

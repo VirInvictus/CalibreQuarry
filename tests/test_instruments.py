@@ -7,10 +7,13 @@ shape or exit contract fails here before it fails a real run.
 
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from unittest import mock
+from pathlib import Path
 
 from cquarry_cli.run import _drm_verdicts, _pdf_battery
 
@@ -85,6 +88,33 @@ class TestRealInstruments(unittest.TestCase):
         verdicts = _drm_verdicts(self.downloads)
         self.assertEqual(verdicts[dead].partition(":")[0], "ERROR")
         self.assertIn("bad zip", verdicts[dead])
+
+    def test_intake_command_help_works_outside_the_checkout(self):
+        commands = (
+            ("audit", "drm"),
+            ("check", "pdf"),
+            ("screen",),
+            ("reconcile",),
+            ("validate",),
+            ("stamp", "evidence"),
+            ("stamp", "epub"),
+            ("stamp", "pdf"),
+            ("stamp", "drive"),
+        )
+        src = str(Path(__file__).resolve().parent.parent / "src")
+        for command in commands:
+            with self.subTest(command=command):
+                proc = subprocess.run(
+                    [sys.executable, "-m", "cquarry_cli", *command, "--help"],
+                    cwd=self.temp_dir,
+                    env={**os.environ, "PYTHONPATH": src},
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn(f"cquarry {' '.join(command)}", proc.stdout)
 
 
 class TestDispatchRunWiring(unittest.TestCase):

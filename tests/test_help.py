@@ -42,7 +42,7 @@ class TestIntercept(unittest.TestCase):
     def test_unknown_topic_is_a_usage_error_naming_the_topics(self):
         code, text = handle_help(["--help", "nope"])
         self.assertEqual(code, 2)
-        self.assertIn("read, write, set, run, plugin, examples, all, json", text)
+        self.assertIn(", ".join(TOPICS), text)
 
     def test_topic_beats_following_flags(self):
         # help exits first, exactly like argparse's own action
@@ -393,7 +393,7 @@ class TestJsonTopic(unittest.TestCase):
         # omitted from the overview's deep-dive line, the parser epilog,
         # the complete flag reference, and the machine surface.
         overview = helpcli.overview(build_parser())
-        self.assertIn("read|write|set|run|plugin|examples|all|json", overview)
+        self.assertIn("|".join(TOPICS), overview)
         all_page = helpcli.topic_all(build_parser())
         self.assertIn("plugin add:", all_page)
         self.assertIn("--no-install", all_page)
@@ -408,6 +408,28 @@ class TestJsonTopic(unittest.TestCase):
             ["add", "install", "list", "remove", "run", "update", "verify"],
         )
         self.assertTrue(data["plugin"]["groups"])
+
+    def test_intake_machine_help_lists_commands_flags_and_exits(self):
+        import json
+
+        data = json.loads(handle_help(["--help", "json"])[1])
+        self.assertEqual(
+            set(data["intake"]),
+            {
+                "audit drm",
+                "check pdf",
+                "screen",
+                "reconcile",
+                "validate",
+                "stamp evidence",
+                "stamp epub",
+                "stamp pdf",
+                "stamp drive",
+            },
+        )
+        reconcile = data["intake"]["reconcile"]
+        self.assertIn("1 drift or apply failure", reconcile["exits"])
+        self.assertIn("--backup-dir", [flag["flags"][0] for flag in reconcile["flags"]])
 
 
 class TestOverviewSurface(unittest.TestCase):

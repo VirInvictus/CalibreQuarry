@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """drive_stamps: the wave stamp driver (issue #29's tool-owned shape).
 
 Loads a researched stamps map (filename basename -> {title, authors,
@@ -47,23 +46,16 @@ fired, backup dir inside the target, results path inside the target).
 import argparse
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-
-try:
-    from version_guard import announce
-except ImportError:  # a lone deployed copy: no siblings beside it
-
-    def announce(stream=None):
-        pass
+from cquarry_cli.intake import stamp_epub, stamp_pdf
+from cquarry_cli.intake.common import capture
 
 
 #: Ext -> the stamp tool that owns it. Everything else in the map is a
 #: named skip, never a silent one.
-_STAMP_TOOLS = {".epub": "stamp_epub.py", ".pdf": "stamp_pdf.py"}
+_STAMP_TOOLS = {".epub": stamp_epub, ".pdf": stamp_pdf}
 
 #: The on-disk enumeration set (the hand-rolled drivers' set: the screen's
 #: EBOOK_EXTENSIONS plus DJVU). Top-level files only, like every wave
@@ -74,8 +66,6 @@ _EBOOK_EXTS = (".epub", ".pdf", ".mobi", ".azw3", ".djvu")
 #: notes ride for the record. An unknown field is a warning, never a
 #: silent drop.
 _KNOWN_FIELDS = frozenset({"title", "authors", "publisher", "isbn", "cut", "notes"})
-
-_PER_FILE_TIMEOUT = 300
 
 
 def _absent(value: object) -> bool:
@@ -167,23 +157,6 @@ def _on_disk(target: Path) -> set[str]:
     }
 
 
-def _spawn(cmd: list[str]) -> tuple[int | None, str]:
-    """One stamp-tool invocation, decoded with errors="replace" (the
-    tree-wide decode blanket). Returns (returncode, first diagnostic)."""
-    try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=_PER_FILE_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return None, f"timed out after {_PER_FILE_TIMEOUT}s"
-    detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-    return proc.returncode, (detail[0][:160] if detail else "")
-
-
 def _outside(child: Path, parent: Path) -> bool:
     """True when child is not parent or inside it (the backup-dir rule).
     Fail-closed: a path that cannot resolve is treated as inside."""
@@ -198,12 +171,15 @@ def _outside(child: Path, parent: Path) -> bool:
     )
 
 
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry stamp drive"):
     parser = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="Drive stamp_epub/stamp_pdf over a researched stamps map "
         "(coverage-asserted against the target directory first; dry-run by "
         "default). Mechanics only: choosing the values is the research step "
-        "per the phase-1 skill."
+        "per the phase-1 skill.",
     )
     parser.add_argument("stamps", help="the stamps JSON map (filename -> stamp row)")
     parser.add_argument("target", help="the directory holding the files it names")
@@ -239,9 +215,14 @@ def main() -> int:
         help="the results JSON path (default: stamp_results.json beside the "
         "stamps file; refused inside the target directory)",
     )
-    args = parser.parse_args()
+    return parser
 
-    announce()
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def execute(args) -> int:
 
     stamps_path = Path(args.stamps).expanduser()
     target = Path(args.target).expanduser()
@@ -336,7 +317,6 @@ def main() -> int:
         )
         return 2
 
-    scripts_dir = Path(__file__).parent
     done: list[str] = []
     failed: list[dict] = []
     skipped: list[dict] = []
@@ -367,21 +347,24 @@ def main() -> int:
             )
             continue
         flags = _stamp_args(row)
-        cmd = [sys.executable, str(scripts_dir / tool), path, *flags]
+        argv = [path, *flags]
         if backup_dir is not None:
-            cmd += ["--backup-dir", str(backup_dir)]
+            argv += ["--backup-dir", str(backup_dir)]
         if args.apply:
-            cmd.append("--apply")
+            argv.append("--apply")
         mode = "APPLY" if args.apply else "DRY"
-        print(f"[{index}/{total}] {mode} {tool} {fname[:56]}", flush=True)
+        print(f"[{index}/{total}] {mode} stamp {ext[1:]} {fname[:56]}", flush=True)
         print(f"    {' '.join(flags)}", flush=True)
-        rc, detail = _spawn(cmd)
+        result = capture(tool.main, argv)
+        rc = result.returncode
         if rc == 0:
             done.append(fname)
         else:
+            lines = (result.stderr or result.stdout).strip().splitlines()
+            detail = lines[0][:160] if lines else ""
             failed.append({"file": fname, "detail": detail})
             print(
-                f"[{index}/{total}] FAIL ({tool} rc {rc}) {fname[:56]} :: {detail}",
+                f"[{index}/{total}] FAIL (stamp {ext[1:]} rc {rc}) {fname[:56]} :: {detail}",
                 flush=True,
             )
 

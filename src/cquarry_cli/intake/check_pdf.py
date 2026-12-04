@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 check_pdf.py: the per-file PDF/DJVU battery from the phase-1 skill, as a
 standing tool (Phase 17's last hand-assembled check, retired from prose).
@@ -31,15 +30,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent))
-
-try:
-    from version_guard import announce
-except ImportError:  # a lone deployed copy: no siblings beside it
-
-    def announce(stream=None):
-        pass
 
 
 _PDF_MAGIC = b"%PDF-"
@@ -352,10 +342,13 @@ def _expand_targets(paths: list[str]) -> list[str]:
     return out
 
 
-def main() -> int:
+def build_parser(*, add_help=True, prog="cquarry check pdf"):
     ap = argparse.ArgumentParser(
+        add_help=add_help,
+        prog=prog,
+        allow_abbrev=False,
         description="The phase-1 PDF/DJVU battery: header, page count, "
-        "qpdf --check (real-vs-benign), fonts, text layer, images. Read-only."
+        "qpdf --check (real-vs-benign), fonts, text layer, images. Read-only.",
     )
     ap.add_argument(
         "files",
@@ -366,9 +359,14 @@ def main() -> int:
     ap.add_argument(
         "--quiet", action="store_true", help="suppress the per-file progress lines"
     )
-    args = ap.parse_args()
+    return ap
 
-    announce()
+
+def main(argv=None) -> int:
+    return execute(build_parser().parse_args(argv))
+
+
+def execute(args) -> int:
 
     targets = _expand_targets(args.files)
     if not targets:

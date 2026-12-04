@@ -1,0 +1,47 @@
+"""Shared invocation and database resolution for the intake commands."""
+
+from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+from typing import NamedTuple
+
+from cquarry.helpers import find_db
+from cquarry_cli.output import OutputRefusedError
+
+
+class ToolResult(NamedTuple):
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+def capture(tool: Callable[[list[str]], int], argv: list[str]) -> ToolResult:
+    """Capture a command called by the acquisition pipeline."""
+    with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+        rc = invoke(tool, argv)
+    return ToolResult(rc, out.getvalue(), err.getvalue())
+
+
+def invoke(tool, args) -> int:
+    try:
+        return tool(args)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 1
+    except OutputRefusedError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, sqlite3.Error, subprocess.TimeoutExpired) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+def resolve_db_path(path: str | None) -> Path | None:
+    """Resolve an explicit database or use metadata.db in the current directory."""
+    try:
+        return Path(find_db(path or "."))
+    except FileNotFoundError:
+        return None

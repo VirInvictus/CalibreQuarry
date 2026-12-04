@@ -26,6 +26,6 @@ jobs:
       - run: pip install "git+https://github.com/VirInvictus/cquarry.git@main"
       - run: pip install .
       - run: pip install ruff==0.15.20
-      - run: ruff check src tests scripts
-      - run: ruff format --check src tests scripts
+      - run: ruff check src tests
+      - run: ruff format --check src tests
       - run: PYTHONPATH=src python -m unittest discover -s tests

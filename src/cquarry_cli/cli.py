@@ -121,10 +121,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="cquarry",
         description="Calibre library toolkit: catalog, stats, audit, export",
         usage="cquarry [--db DB] [--restrict SEARCH] MODE [mode flags]"
-        " | cquarry run VERB [verb flags]",
+        " | cquarry COMMAND [command flags]",
         epilog=(
             "two-level help:\n"
-            "  cquarry --help read|write|set|run|plugin|examples|all|json\n"
+            "  cquarry --help read|write|set|run|plugin|intake|examples|all|json\n"
             "  cquarry run --help VERB          per-verb detail"
             " (e.g. run --help phase2)\n"
             "\n"
@@ -2021,9 +2021,12 @@ def _validate_mode_io(args) -> str | None:
 
 
 def _attach_subcommands(p: argparse.ArgumentParser) -> None:
+    from cquarry_cli.intake.commands import attach as attach_intake
+
     sub = p.add_subparsers(dest="subcommand")
     _build_run_subparser(sub)
     _build_plugin_subparser(sub)
+    attach_intake(sub)
 
 
 def _preapply_theme(argv: list[str]) -> None:
@@ -2082,6 +2085,16 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if getattr(args, "intake_handler", None):
+            if picked or args.restrict:
+                print(
+                    "ERROR: the intake command takes its own arguments.",
+                    file=sys.stderr,
+                )
+                return 2
+            from cquarry_cli.intake.common import invoke
+
+            return invoke(args.intake_handler, args)
         if getattr(args, "subcommand", None) == "run":
             from cquarry_cli.run import dispatch_run
 

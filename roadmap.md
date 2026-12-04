@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v3.103.1.
+What's done, what's next. Updated as of v4.0.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -32,6 +32,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Installed intake tools (v4.0.0)**: package the acquisition tools,
+  retire the standalone script entry points, and document the nine plugin
+  replacements (#101).
 
 - [x] **Reconcile correctness (v3.103.1)**: accept single-quoted container paths and prefixed OPF metadata, and synchronize stored format sizes under the database write rails (#114, #115).
 - [x] **Plugin migration APIs (v3.103.0)**: bounded logged network reads and

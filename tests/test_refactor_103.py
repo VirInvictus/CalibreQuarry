@@ -184,6 +184,10 @@ class TestPhase3ThroughWriteops(unittest.TestCase):
                     return_value=mock.Mock(returncode=0, stdout="", stderr=""),
                 ),
                 mock.patch(
+                    "cquarry_cli.run.capture",
+                    return_value=mock.Mock(returncode=0, stderr="", stdout=""),
+                ),
+                mock.patch(
                     "cquarry_cli.writeops.run_write_batch",
                     wraps=writeops.run_write_batch,
                 ) as batch_spy,

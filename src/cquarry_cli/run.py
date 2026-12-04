@@ -46,6 +46,15 @@ from pathlib import Path
 from typing import Any
 
 from cquarry_cli import guards, manifest, opf_apply, writeops
+from cquarry_cli.intake import (
+    audit_drm,
+    check_pdf,
+    reconcile_file_metadata,
+    screen_duplicate,
+    stamp_pdf,
+    validate_metadata,
+)
+from cquarry_cli.intake.common import capture
 from cquarry_cli.coverfind import declared_epub_cover
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
 
@@ -71,30 +80,6 @@ _SCREEN_EXTS = (".epub", ".pdf", ".mobi", ".azw3")
 #: what an unstamped import would do. The seeds are mechanical and the
 #: manifest review corrects them before signing either way.
 _FILENAME_STAMP = re.compile(r"^(?P<author>.+?)\s+-\s+(?P<title>.+?)$")
-
-
-def _scripts_dir() -> Path:
-    """The checkout's scripts/ directory (run verbs drive its tools).
-    Both candidates are absolute: the cwd fallback is joined against
-    Path.cwd() at lookup time because the verbs pass cwd=library_dir to
-    their subprocesses, and a bare relative Path("scripts") would resolve
-    against the LIBRARY once the subprocesses start (issue #72)."""
-    candidates = [
-        Path(__file__).resolve().parent.parent.parent / "scripts",
-    ]
-    try:
-        candidates.append(Path.cwd() / "scripts")
-    except OSError:
-        # A deleted cwd: the checkout candidate above still stands, and
-        # the named end-error below survives (review finding, 3.96.3).
-        pass
-    for candidate in candidates:
-        if (candidate / "validate_metadata.py").exists():
-            return candidate
-    raise FileNotFoundError(
-        "companion scripts not found next to this checkout; the run verbs "
-        "drive scripts/*.py and need the repository layout"
-    )
 
 
 def _run(
@@ -356,10 +341,7 @@ def _screen_duplicates(
     #30)."""
     if not files:
         return set()
-    script = _scripts_dir() / "screen_duplicate.py"
-    proc = _run(
-        [sys.executable, str(script), *files, "--db", db_path, "--format", "json"]
-    )
+    proc = capture(screen_duplicate.main, [*files, "--db", db_path, "--format", "json"])
     if proc.returncode not in (0, 1):
         raise RuntimeError(f"screen_duplicate failed: {proc.stderr.strip()}")
     try:
@@ -434,12 +416,8 @@ def _drm_verdicts(downloads_dir: str) -> dict[str, str]:
     can name the cause; issue #15's live class was a 0-byte download
     whose dead-file truth was dropped here and the file surfaced as the
     misleading `DRM: ERROR`. Every other status stays the bare class."""
-    script = _scripts_dir() / "audit_drm.py"
     csv_path = Path(downloads_dir) / "_drm_audit.csv"
-    proc = _run(
-        [sys.executable, str(script), downloads_dir, "--csv", str(csv_path)],
-        timeout=1800,
-    )
+    proc = capture(audit_drm.main, [downloads_dir, "--csv", str(csv_path)])
     verdicts: dict[str, str] = {}
     if csv_path.exists():
         import csv as _csv
@@ -467,16 +445,7 @@ def _pdf_battery(files: list[str]) -> dict[str, Any]:
     fd, out = tempfile.mkstemp(prefix="cq-pdf-battery-", suffix=".json")
     os.close(fd)
     try:
-        proc = _run(
-            [
-                sys.executable,
-                str(_scripts_dir() / "check_pdf.py"),
-                *targets,
-                "--json",
-                out,
-            ],
-            timeout=1800,
-        )
+        proc = capture(check_pdf.main, [*targets, "--json", out])
         # Exit codes are check_pdf's: 0 clean, 1 structural findings (the
         # normal trouble outcome, report still written), 2 a file it
         # could not read at all.
@@ -833,9 +802,7 @@ def _drive_stamp(files: list[str], backups: str) -> list[str]:
         stamps = _stamps_from_filename(path)
         if not stamps.get("authors"):
             continue
-        cmd = [
-            sys.executable,
-            str(_scripts_dir() / "stamp_pdf.py"),
+        argv = [
             path,
             "--title",
             stamps["title"],
@@ -844,8 +811,8 @@ def _drive_stamp(files: list[str], backups: str) -> list[str]:
             backups,
         ]
         for author in stamps["authors"]:
-            cmd += ["--author", author]
-        proc = _run(cmd, timeout=600)
+            argv += ["--author", author]
+        proc = capture(stamp_pdf.main, argv)
         if proc.returncode == 0:
             stamped.append(path)
         else:
@@ -1948,7 +1915,6 @@ def run_phase3(
         if rc != 0:
             return rc
 
-    scripts = _scripts_dir()
     library_dir = os.path.dirname(db_path)
     if imported_ids:
         ids_csv = ",".join(str(i) for i in imported_ids)
@@ -1972,29 +1938,22 @@ def run_phase3(
                 f"bindery run phase3 reported: {bindery.stderr.strip()}",
                 file=sys.stderr,
             )
-        reconcile = _run(
+        reconcile = capture(
+            reconcile_file_metadata.main,
             [
-                sys.executable,
-                str(scripts / "reconcile_file_metadata.py"),
-                library_dir,
+                db_path,
                 "--apply",
                 "--repair-pdf",
                 "--id",
                 ids_csv,
             ],
-            cwd=library_dir,
-            timeout=3600,
         )
         # Detail survives for ANY nonzero reconcile exit: a COMPLETED
         # WITH ERRORS run (its 1) fails the verb below, so its captured
         # detail must reach the console too.
         if reconcile.returncode != 0:
             print(f"reconcile reported: {reconcile.stderr.strip()}", file=sys.stderr)
-        validate = _run(
-            [sys.executable, str(scripts / "validate_metadata.py"), library_dir],
-            cwd=library_dir,
-            timeout=1800,
-        )
+        validate = capture(validate_metadata.validate_library, [db_path])
         validator_clean = validate.returncode == 0
         # Any nonzero bindery exit is mechanical trouble: 2 is bindery's
         # own "trouble found", and 1 is an invocation error (epubcheck

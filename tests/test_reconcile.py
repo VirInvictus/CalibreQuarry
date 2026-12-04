@@ -1,10 +1,8 @@
 """Tests for reconcile_file_metadata.py: normalisation, parsing, the
 per-format field diff, the post-embed EPUB passes, and main()'s wiring.
-The script lives in scripts/, so it is imported by path; the one
-subprocess in the file isolates the stale-module import seam."""
+The installed command shares the same helpers as Phase 3."""
 
 import contextlib
-import importlib.util
 import io
 import os
 import re
@@ -22,19 +20,10 @@ from unittest import mock
 
 from _fixtures import SCHEMA as _FIXTURE_SCHEMA
 
-_spec = importlib.util.spec_from_file_location(
-    "reconcile_file_metadata",
-    Path(__file__).resolve().parent.parent / "scripts" / "reconcile_file_metadata.py",
-)
-assert _spec and _spec.loader
-rfm = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(rfm)
-
-try:
-    from cquarry_cli import epubdates as epd
-except ImportError:
-    # the script's exec above already put the repo's src/ on sys.path
-    from cquarry_cli import epubdates as epd
+from cquarry.helpers import db_uri_ro
+from cquarry_cli import epubdates as epd
+from cquarry_cli.intake import reconcile_file_metadata as rfm
+from cquarry_cli.intake import validate_metadata as val
 
 
 def db_record(**over):
@@ -884,7 +873,7 @@ class TestVerifyWiring(unittest.TestCase):
             )
             con.commit()
             con.close()
-            con = sqlite3.connect(rfm.db_uri_ro(root / "metadata.db"), uri=True)
+            con = sqlite3.connect(db_uri_ro(str(root / "metadata.db")), uri=True)
             con.row_factory = sqlite3.Row
             try:
                 rec = rfm.db_record(con.cursor(), 1, root)
@@ -919,116 +908,6 @@ class TestCalibreRunningGuard(unittest.TestCase):
         ) as run:
             self.assertTrue(rfm.calibre_running())
         self.assertTrue(run.call_args.args[0][-1].startswith("^calibre"))
-
-
-class TestVersionFloor(unittest.TestCase):
-    """Issue #20's strong fix: main() refuses on an imported cquarry_cli
-    below the floor the script's EPUB passes assume (3.75.0, the NCX
-    dtb:uid sync and the well-formedness scar scan; the identifier
-    default-namespace synthesis moved the floor once before, 3.63.5),
-    naming the version found, the floor, and the fix -- before any tool
-    probe or library resolution. The honest version source is the imported
-    module's own __version__ (the captured module constant), never the
-    dist metadata, which can lag a checkout."""
-
-    def _run(self, version=None):
-        argv = ["reconcile_file_metadata.py", "/nonexistent-library"]
-        out, err = io.StringIO(), io.StringIO()
-        patches = [
-            mock.patch.object(sys, "argv", argv),
-            # Truthy which() results: the floor gate must decide before the
-            # tool probes do, on any machine (CI has no calibre binaries).
-            mock.patch.object(rfm, "shutil"),
-        ]
-        if version is not None:
-            patches.append(mock.patch.object(rfm, "_CQUARRY_CLI_VERSION", version))
-        with contextlib.ExitStack() as stack:
-            for p in patches:
-                stack.enter_context(p)
-            with (
-                contextlib.redirect_stdout(out),
-                contextlib.redirect_stderr(err),
-            ):
-                rc = rfm.main()
-        return rc, out.getvalue(), err.getvalue()
-
-    def test_stale_module_refuses_naming_both_versions_and_the_fix(self):
-        rc, out, err = self._run("3.74.0")
-        self.assertEqual(rc, 2, out + err)
-        self.assertIn("3.74.0", err)
-        self.assertIn("3.75.0+", err)
-        self.assertIn("pip install --user --upgrade calibrequarry", err)
-
-    def test_unreadable_version_refuses_fail_closed(self):
-        rc, out, err = self._run("")
-        self.assertEqual(rc, 2, out + err)
-        self.assertIn("unreadable", err)
-
-    def test_stale_module_with_repo_fallback_imports_the_checkout(self):
-        # The stale-module window this release widened (two new imported
-        # names): an installed cquarry_cli below the floor can SATISFY the
-        # first from-import yet lack the names, and the failure leaves the
-        # old module cached in sys.modules, so a bare retry returns the
-        # cached copy and fails identically -- a raw traceback instead of
-        # the floor refusal. The fallback evicts cquarry_cli* before
-        # retrying, so the checkout's src/ (inserted at sys.path[0])
-        # actually serves it. Proven in a subprocess over a stub package
-        # that carries the old five epubdates names and not the new two:
-        # the driver must print the checkout's VERSION, not crash.
-        with tempfile.TemporaryDirectory() as tmp:
-            stub_root = pathlib.Path(tmp)
-            pkg = stub_root / "cquarry_cli"
-            pkg.mkdir()
-            (pkg / "__init__.py").write_text('__version__ = "3.73.0"\n')
-            (pkg / "epubdates.py").write_text(
-                "FILE_ONLY_IDENTIFIERS = frozenset()\n"
-                "def canonical_date_target(v):\n    return v\n"
-                "def norm_date(v):\n    return v\n"
-                "def normalize_epub_dates(p, t):\n    return True\n"
-                "def normalize_epub_identifiers(p, i, u):\n    return True\n"
-            )
-            driver = stub_root / "driver.py"
-            repo = pathlib.Path(__file__).resolve().parent.parent
-            driver.write_text(
-                "import importlib.util, sys\n"
-                "from pathlib import Path\n"
-                "spec = importlib.util.spec_from_file_location(\n"
-                "    'rfm_stale',\n"
-                f"    str(Path({str(repo)!r}) / 'scripts' / "
-                "'reconcile_file_metadata.py'),\n"
-                ")\n"
-                "mod = importlib.util.module_from_spec(spec)\n"
-                "spec.loader.exec_module(mod)\n"
-                "import cquarry_cli\n"
-                "print(mod._CQUARRY_CLI_VERSION)\n"
-            )
-            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-            res = subprocess.run(
-                [sys.executable, str(driver)],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                env=env,
-                timeout=60,
-            )
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual(res.stdout.strip(), (repo / "VERSION").read_text().strip())
-
-    def test_passing_version_reaches_the_library_check(self):
-        # A version at/above the floor gets past the gate and stops on the
-        # missing library instead (exit 2, different refusal).
-        rc, out, err = self._run()
-        self.assertEqual(rc, 2, out + err)
-        self.assertIn("no metadata.db found", err)
-        self.assertNotIn("needs 3.75.0+", err)
-
-    def test_main_announces_the_toolchain(self):
-        # Direction 1 of issue #20: every run puts the toolchain split the
-        # repro compared (the binary's version vs the imported module's) on
-        # the record, one stderr line, from the top of the output.
-        _, _, err = self._run()
-        self.assertIn("toolchain:", err)
-        self.assertIn("cquarry_cli", err)
 
 
 class TestEmbedFailureCollection(unittest.TestCase):
@@ -2723,17 +2602,7 @@ class TestPipedAuthorUnpipe(unittest.TestCase):
         con.commit()
         return con
 
-    def _load(self, name):
-        spec = importlib.util.spec_from_file_location(
-            name,
-            pathlib.Path(__file__).resolve().parent.parent / "scripts" / f"{name}.py",
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-
     def test_db_record_unpipes_authors(self):
-        rfm = self._load("reconcile_file_metadata")
         tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_rec_"))
         self.addCleanup(shutil.rmtree, tmp, True)
         con = self._db_with_piped_author(tmp)
@@ -2744,7 +2613,6 @@ class TestPipedAuthorUnpipe(unittest.TestCase):
         self.assertEqual(rec["authors"], ["Martin Luther King, Jr.", "Other, Ann"])
 
     def test_validate_sanity_accepts_the_unpiped_shape(self):
-        val = self._load("validate_metadata")
         tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_val_"))
         self.addCleanup(shutil.rmtree, tmp, True)
         con = self._db_with_piped_author(tmp)
