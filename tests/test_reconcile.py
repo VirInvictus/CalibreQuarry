@@ -370,6 +370,10 @@ class TestVerifyWiring(unittest.TestCase):
     embed whose read-back still (or no longer) drifts, which is the
     #9177 shape the whole feature exists for."""
 
+    def setUp(self):
+        state = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}))
+
     def _library(self, tmp, fmt="EPUB"):
         root = pathlib.Path(tmp)
         con = sqlite3.connect(root / "metadata.db")
@@ -377,7 +381,7 @@ class TestVerifyWiring(unittest.TestCase):
             """
             CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT,
                 author_sort TEXT, timestamp TEXT, pubdate TEXT, series_index REAL,
-                path TEXT, uuid TEXT);
+                path TEXT, uuid TEXT, last_modified TEXT);
             CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT, link TEXT);
             CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INT, author INT);
             CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT);
@@ -421,7 +425,7 @@ class TestVerifyWiring(unittest.TestCase):
         )
         con.execute(
             "INSERT INTO data (book,format,name,uncompressed_size) "
-            f"VALUES (1,'{fmt}','The Hobbit',10)"
+            f"VALUES (1,'{fmt}','The Hobbit',4)"
         )
         con.commit()
         con.close()
@@ -499,6 +503,56 @@ class TestVerifyWiring(unittest.TestCase):
         self.assertEqual(embeds, 1)
         norm.assert_called_once()
         idents.assert_called_once()
+
+    def test_apply_syncs_final_size_even_after_a_partial_writer_failure(self):
+        for fmt, writer_ok in (("EPUB", True), ("PDF", False)):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "library"
+                root.mkdir()
+                self._library(root, fmt=fmt)
+                db_path = root / "metadata.db"
+                path = root / "a" / "b" / f"The Hobbit.{fmt.lower()}"
+                state = Path(tmp) / "state"
+
+                def rewrite(*args, **kwargs):
+                    path.write_bytes(b"partially or fully rewritten book")
+                    return writer_ok
+
+                writer = "embed_calibredb" if fmt == "EPUB" else "embed_pdf"
+                with (
+                    mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state)}),
+                    mock.patch.object(
+                        sys, "argv", [rfm.__name__, str(root), "--apply"]
+                    ),
+                    mock.patch.object(rfm.shutil, "which", return_value="/test/tool"),
+                    mock.patch.object(rfm, "calibre_running", return_value=False),
+                    mock.patch.object(
+                        rfm,
+                        "file_metadata",
+                        side_effect=[file_meta(title="Old"), file_meta()],
+                    ),
+                    mock.patch.object(rfm, writer, side_effect=rewrite),
+                    mock.patch.object(rfm, "normalize_epub_dates", return_value=True),
+                    mock.patch.object(
+                        rfm, "normalize_epub_identifiers", return_value=True
+                    ),
+                    mock.patch.object(rfm, "normalize_epub_ncx", return_value=True),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()) as err,
+                ):
+                    rc = rfm.main()
+                self.assertEqual(rc, 0 if writer_ok else 1, err.getvalue())
+                with contextlib.closing(sqlite3.connect(db_path)) as con:
+                    self.assertEqual(
+                        con.execute("SELECT uncompressed_size FROM data").fetchone()[0],
+                        path.stat().st_size,
+                    )
+                [backup] = state.rglob("metadata-*.db")
+                with contextlib.closing(sqlite3.connect(backup)) as con:
+                    self.assertEqual(
+                        con.execute("SELECT uncompressed_size FROM data").fetchone()[0],
+                        4,
+                    )
 
     def test_identifier_pass_targets_the_db_identifier_set(self):
         # The identifier pass rides the same post-embed seam with the
@@ -605,7 +659,7 @@ class TestVerifyWiring(unittest.TestCase):
             )
             con.execute(
                 "INSERT INTO data (book,format,name,uncompressed_size) "
-                "VALUES (2,'AZW3','Second Book',10)"
+                "VALUES (2,'AZW3','Second Book',4)"
             )
             con.commit()
             con.close()
@@ -2300,6 +2354,45 @@ class TestEpubParseScars(unittest.TestCase):
                 },
             )
             self.assertEqual(epd.epub_parse_errors(path), [])
+
+    def test_single_quoted_rootfile_is_shared_by_scan_and_rewriters(self):
+        specimen = TestEpubNcxNormalization
+        container = specimen.CONTAINER_XML.replace(
+            'full-path="OEBPS/content.opf"', "full-path='OEBPS/content.opf'"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._build_epub(
+                tmp,
+                {
+                    "META-INF/container.xml": container,
+                    "OEBPS/content.opf": specimen.NCX_OPF,
+                    "OEBPS/toc.ncx": specimen.NCX_TEXT,
+                },
+            )
+            self.assertEqual(epd.epub_parse_errors(path), [])
+            self.assertTrue(epd.normalize_epub_dates(path, "2001-02-03"))
+            self.assertTrue(epd.normalize_epub_identifiers(path, {}, "updated"))
+            self.assertTrue(epd.normalize_epub_ncx(path))
+
+    def test_prefixed_metadata_accepts_date_and_identifier_insertion(self):
+        opf = (
+            '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<opf:metadata xmlns:opf="http://www.idpf.org/2007/opf">'
+            "<dc:title>Sample</dc:title></opf:metadata></package>"
+        )
+        dated = epd.canonical_dc_dates(opf, "2001-02-03")
+        self.assertIsNotNone(dated)
+        rewritten = epd.canonical_dc_identifiers(dated, {"isbn": "9780000000001"}, "")
+        self.assertIsNotNone(rewritten)
+        self.assertIn("<dc:date>2001-02-03</dc:date>", rewritten)
+        self.assertIn(
+            '<dc:identifier opf:scheme="isbn">9780000000001</dc:identifier>', rewritten
+        )
+        self.assertEqual(
+            epd.canonical_dc_identifiers(rewritten, {"isbn": "9780000000001"}, ""),
+            rewritten,
+        )
 
     def test_not_a_zip_scans_empty(self):
         # An unreadable file is the read-back's residual, not a scar row:

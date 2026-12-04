@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 3.103.1 (2026-12-03)
+
+- Reconcile EPUBs whose container uses single quotes for the rootfile path
+  or whose OPF uses a namespace prefix on its metadata element (#114).
+- Refresh stale stored format sizes after reconciliation, including files
+  changed before a writer reported an error. Apply takes an out-of-library
+  database backup before writing and requires Calibre closed (#115).
+
 # 3.103.0 (2026-12-03)
 
 ### Host APIs for cquarry-plugins issues #1 and #8

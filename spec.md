@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 3.103.0
+**Version:** 3.103.1
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.33.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -328,6 +328,8 @@ The `scripts/` directory holds standalone maintenance tools that are **not** par
 | `comments_census.py` | The description field's mechanical-defect sweep (double hyphens, spaced-hyphen dashes, stray markdown bold, tag debris, body shape, soft hyphens, zero-width characters, mojibake, lost ligatures, duplicate bodies); the fix is phase 3's curated rewrite or `--set-comments`, never this script | No (`metadata.db` opened `mode=ro`) | none |
 | `db_util.py` | Shared import for the other scripts (not run directly): the read-only URI builder and the locked-database fallback that reads through a temp snapshot copy when Calibre holds the lock | No | none |
 | `version_guard.py` | Shared import for the other scripts (not run directly): the `toolchain:` announcement every entry point prints (imported-module `__version__` preferred, dist metadata fallback, `absent` for a package that is not installed) and the floor-refusal helper `reconcile_file_metadata.py` uses to refuse an imported `cquarry_cli` older than the identifier pass's 3.63.5 behavior (exit 2, both versions named, fail-closed on an unreadable version); a lone deployed copy without this file beside it runs unchanged (the announcement falls back to a no-op, and reconcile's skipped floor check says so on stderr) | No | none |
+
+Reconcile checks EPUB containers and OPF metadata with either XML quoting style and supports namespace-prefixed metadata elements. Before an apply that writes, it takes a timestamped database backup in the CalibreQuarry state directory (`$XDG_STATE_HOME/calibrequarry/backups`, defaulting to `~/.local/state/calibrequarry/backups`) or the out-of-library `--backup-dir`. It compares stored sizes with final file sizes and updates stale rows in one cquarry write batch, including when a writer changes a file before reporting a failure. A scoped apply also repairs size drift left by a previous pass. Calibre must be closed.
 
 Write capability is the reason these live outside the package: `compress_pdf.py`, `stamp_pdf.py --apply`, `stamp_epub.py --apply`, `reconcile_file_metadata.py --apply`, and `fetch_library_codes.py --apply` mutate things, which the `cquarry` core forbids. Keeping them adjacent but separate preserves the toolkit's read-only promise.
 

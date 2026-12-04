@@ -99,7 +99,12 @@ _WRITER_SCHEMES = frozenset({"calibre", "uuid"})
 _DC_DATE_SPAN = re.compile(
     r"<dc:date\b[^>]*>.*?</dc:date\s*>|<dc:date\b[^>]*/>", re.DOTALL
 )
-_METADATA_BLOCK = re.compile(r"<metadata\b.*?</metadata\s*>", re.DOTALL | re.IGNORECASE)
+_METADATA_TAG = r"(?:[A-Za-z_][\w.-]*:)?metadata"
+_METADATA_BLOCK = re.compile(
+    rf"<(?P<tag>{_METADATA_TAG})(?=[\s>]).*?</(?P=tag)\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+_METADATA_OPEN = re.compile(rf"<{_METADATA_TAG}(?=[\s>])[^>]*>", re.IGNORECASE)
 _DC_NS_BINDING = 'xmlns:dc="http://purl.org/dc/elements/1.1/"'
 # The OPF-namespace declaration the identifier surgery synthesizes on the
 # <metadata> opening tag when the document binds no prefix for it (a
@@ -438,7 +443,7 @@ def _declare_namespaces(block: str, bindings: list[str]) -> str:
     identifier span can be, and idempotent (the next pass finds the binding
     and synthesizes nothing). The self-closing shape has nothing to rewrite
     and never reaches here with bindings, but still comes out well-formed."""
-    m = re.match(r"<metadata\b[^>]*>", block, re.IGNORECASE)
+    m = _METADATA_OPEN.match(block)
     if m is None:  # unreachable: the block came from _METADATA_BLOCK
         return block
     core = m.group(0)[:-1].rstrip()
@@ -721,8 +726,15 @@ def _opf_entry_name(zf: zipfile.ZipFile) -> str | None:
         container = zf.read("META-INF/container.xml").decode("utf-8-sig")
     except KeyError, ValueError:
         return None
-    m = re.search(r'full-path\s*=\s*"([^"]+)"', container)
-    return m.group(1) if m else None
+    try:
+        return _container_opf_name(container)
+    except ET.ParseError:
+        return None
+
+
+def _container_opf_name(container: str) -> str | None:
+    rootfile = ET.fromstring(container).find("./{*}rootfiles/{*}rootfile")
+    return rootfile.get("full-path") if rootfile is not None else None
 
 
 def _rewrite_archive(path: Path, infos, payloads) -> bool:
@@ -983,10 +995,12 @@ def epub_parse_errors(path: Path) -> list[tuple[str, str]]:
                 return [("META-INF/container.xml", "absent from the archive")]
             except UnicodeDecodeError:
                 return [("META-INF/container.xml", "is not valid UTF-8 text")]
-            m = re.search(r'full-path\s*=\s*"([^"]+)"', container)
-            if m is None:
+            try:
+                opf_name = _container_opf_name(container)
+            except ET.ParseError as e:
+                return [("META-INF/container.xml", str(e))]
+            if not opf_name:
                 return [("META-INF/container.xml", "no rootfile entry")]
-            opf_name = m.group(1)
             try:
                 opf_bytes = zin.read(opf_name)
             except KeyError:

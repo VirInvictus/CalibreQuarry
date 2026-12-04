@@ -21,7 +21,9 @@ What it does:
     which fields differ. Fields a format cannot reliably carry are not compared,
     to keep the noise down (a PDF is not faulted for lacking your tag tree).
 
-With --apply (only the drifted books are touched):
+With --apply (metadata embeds are scoped to drifted books):
+  * Takes an out-of-library database backup before writes, then synchronizes
+    stored byte counts with the files after all writers have finished.
   * EPUB/MOBI/AZW3: `calibredb embed_metadata`, which writes the full record
     (and the cover) straight from the database. For EPUB, the OPF is then
     normalized to exactly one dc:date: the database pubdate's date at UTC
@@ -107,7 +109,7 @@ Usage:
     python3 reconcile_file_metadata.py --format epub   # only EPUB files
     python3 reconcile_file_metadata.py --apply          # embed DB metadata into drifted files
     python3 reconcile_file_metadata.py --apply --repair-pdf  # also qpdf-fix broken-xref PDFs
-    python3 reconcile_file_metadata.py --apply --force  # skip the "Calibre is running" guard
+    python3 reconcile_file_metadata.py --apply --backup-dir /path/to/backups
 
 Reading every file spawns a subprocess per file, so a full-library dry run is
 slow (tens of minutes for thousands of books). Scope with --sample / --id /
@@ -680,9 +682,7 @@ def calibre_running() -> bool:
         # let --apply proceed against a possibly-live Calibre.
         return True
     except subprocess.TimeoutExpired:
-        # Can't tell. This gates --apply, so the safe answer is "assume yes":
-        # refusing costs a re-run with --force, guessing wrong writes files
-        # underneath a live Calibre.
+        # Probe timeout is the same closed-Calibre refusal as an OS error.
         return True
 
 
@@ -904,6 +904,37 @@ def verify_embedded(
     return residuals
 
 
+def format_size_actions(db_path: Path, targets: dict[int, set[str]], embedded_ids):
+    """Plan updates from final disk lengths and current catalog rows."""
+    from cquarry.db import CalibreDB
+
+    from cquarry_cli.writeops import action_refresh_format_size
+
+    actions = []
+    embedded = set(embedded_ids)
+    with CalibreDB(str(db_path)) as db:
+        for book_id in sorted(targets.keys() | embedded):
+            for fmt, entry in db.get_formats(book_id).items():
+                # calibredb operates by book ID and can rewrite sibling formats.
+                if book_id not in embedded and fmt not in targets[book_id]:
+                    continue
+                try:
+                    size = Path(entry["path"]).stat().st_size
+                except FileNotFoundError:
+                    continue
+                if size == entry["size_bytes"]:
+                    continue
+                actions.append(
+                    (
+                        f"refresh {fmt} size on book {book_id}",
+                        action_refresh_format_size(
+                            book_id, fmt, entry["name"], size, quiet=True
+                        ),
+                    )
+                )
+    return actions
+
+
 # --- driver ----------------------------------------------------------------
 
 
@@ -972,7 +1003,12 @@ def main() -> int:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="with --apply, proceed even if Calibre is running",
+        help="deprecated compatibility flag; apply requires Calibre closed",
+    )
+    parser.add_argument(
+        "--backup-dir",
+        type=Path,
+        help="out-of-library database backups (default: XDG state directory)",
     )
     parser.add_argument(
         "--format", help="restrict to one format (epub, pdf, mobi, azw3, djvu)"
@@ -1052,9 +1088,9 @@ def main() -> int:
     library_root = db_path.parent
     fmt_filter = args.format.upper() if args.format else None
 
-    if args.apply and not args.force and calibre_running():
+    if args.apply and calibre_running():
         print(
-            f"{ui.color('REFUSING --apply', RED)}: Calibre is running. Close it, or pass --force.",
+            f"{ui.color('REFUSING --apply', RED)}: Calibre is running. Close it before applying.",
             file=sys.stderr,
         )
         return 2
@@ -1073,6 +1109,7 @@ def main() -> int:
     calibredb_rows: list[tuple[dict, Path, str]] = []
     drifted_pdf: list[tuple[dict, Path]] = []
     drifted_djvu: list[tuple[dict, Path]] = []
+    size_targets: dict[int, set[str]] = {}
     n_checked = n_insync = n_missing = 0
     drift_rows: list[tuple[int, str, str, list[str]]] = []
 
@@ -1088,6 +1125,8 @@ def main() -> int:
             if fm is None:
                 n_missing += 1
                 continue
+            if args.apply:
+                size_targets.setdefault(rec["id"], set()).add(fmt)
             drift = diff_fields(rec, fm, fmt)
             if not drift:
                 n_insync += 1
@@ -1144,6 +1183,30 @@ def main() -> int:
             )
         return 0
 
+    from cquarry_cli.backups import make_backup
+    from cquarry_cli.writeops import run_write_batch
+
+    unique_ids = sorted(set(drifted_calibredb))
+    rewrites = bool(unique_ids or drifted_pdf or drifted_djvu)
+    actions = []
+    if not rewrites and size_targets:
+        try:
+            actions = format_size_actions(db_path, size_targets, ())
+        except (OSError, sqlite3.Error, ValueError) as e:
+            print(f"ERROR: could not check stored format sizes: {e}", file=sys.stderr)
+            return 1
+    if rewrites or actions:
+        state_dir = Path(
+            os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+        )
+        backup_dir = args.backup_dir or state_dir / "calibrequarry" / "backups"
+        try:
+            backup = make_backup(str(db_path), str(backup_dir))
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+        print(f"Database backup: {backup}")
+
     # apply (only drifted)
     print(f"\n{ui.color('Applying', BOLD)} (database -> file)...")
     ok = True
@@ -1161,7 +1224,6 @@ def main() -> int:
     # drift left for the refused pass to close; on a residual file it is a
     # failure, a candidate cause of the drift that remains.
     normalization_failed: list[tuple[dict, Path, str]] = []
-    unique_ids = sorted(set(drifted_calibredb))
     if unique_ids:
         print(f"  embedding {len(unique_ids)} book(s) via calibredb...")
         ok = embed_calibredb(unique_ids, library_root, failures) and ok
@@ -1230,6 +1292,23 @@ def main() -> int:
             verify_rows.append((rec, fpath, "DJVU"))
         else:
             ok = False
+
+    try:
+        if rewrites:
+            actions = format_size_actions(db_path, size_targets, unique_ids)
+        if actions:
+            if calibre_running():
+                raise ValueError(
+                    "Calibre opened during the pass; close it and rerun --apply"
+                )
+            if run_write_batch(str(db_path), actions, quiet=True):
+                raise ValueError("the database update failed")
+            print(f"Synchronized {len(actions)} stored format size(s).")
+    except (OSError, sqlite3.Error, ValueError) as e:
+        line = f"Could not synchronize stored format sizes: {e}"
+        print(line, file=sys.stderr)
+        failures.append(line)
+        ok = False
 
     residuals = verify_embedded(verify_rows) if verify_rows else []
     # Arbitrate the held normalization refusals by the read-back (the
