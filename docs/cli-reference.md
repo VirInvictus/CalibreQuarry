@@ -1,26 +1,11 @@
 # CalibreQuarry CLI reference
 
-The deep CLI reference, split out of README.md on 2026-11-24. The README links
-here instead of carrying the blocks inline.
-
-The "Full help output" block below is a paste of the bare `cquarry --help`
-overview: regenerate it whenever the overview rendering changes, and verify
-byte-identity against live `--help` after any helpcli.py change (the doc-drift
-audit on 2026-11-24 verified the paste byte-identical at 3.96.1).
+Run `cquarry --help` for the overview below. Add a topic for the relevant flags
+and examples: `cquarry --help read|write|set|run|plugin|intake|examples|all|json`.
+For an individual operation, use `cquarry run --help VERB`, for example
+`cquarry run --help phase2`. The `json` topic describes the CLI for scripts.
 
 ## Full help output
-
-`--help` is two-level by design: the bare flag prints the compact
-overview below, `--help read|write|set|run|plugin|intake|examples|all|json` prints the
-focused deep dives (flag tables generated from the live parser, so they
-cannot drift from the real flags), and `run --help VERB` prints a
-per-verb page for each of the 25 run verbs. `--help json` dumps the
-complete parser surface (every group and flag, every run verb with its
-claimed flags and prose) as machine-readable JSON, generated from the
-live parser and never colored. On a terminal the output is
-ANSI-colored through `vir_tui.core` (plain when piped; `--theme`,
-`VIR_TUI_THEME`, `NO_COLOR`, `PYTHON_COLORS=0`, `FORCE_COLOR`, and
-`tui_active()` are honored).
 
 ```
 cquarry - Calibre library toolkit: catalog, stats, audit, export,

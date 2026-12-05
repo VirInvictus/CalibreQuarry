@@ -462,20 +462,25 @@ class TestOverviewSurface(unittest.TestCase):
 
 
 class TestDocsPins(unittest.TestCase):
-    """The docs audit's structural ask: the hand-written mode tables
-    (README Features, spec Modes) cannot silently drop a shipped mode.
-    Presence-only pin: each parser mode flag string must appear in both
-    files."""
+    """Keep the complete mode inventory in the CLI reference and spec."""
 
     def _mode_flags(self):
         parser = build_parser()
         modes = next(g for g in parser._action_groups if g.title == helpcli.MODES_TITLE)
         return [a.option_strings[0] for a in modes._group_actions]
 
-    def test_readme_features_table_lists_every_mode(self):
-        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+    def test_cli_reference_overview_matches_live_help(self):
+        root = Path(__file__).resolve().parent.parent
+        reference = (root / "docs/cli-reference.md").read_text(encoding="utf-8")
+        overview = reference.split("\n```\n")[1].rstrip("\n")
+        self.assertEqual(overview, helpcli.overview(build_parser()).rstrip("\n"))
         for flag in self._mode_flags():
-            self.assertIn(flag, readme, flag)
+            self.assertIn(flag, overview, flag)
+
+    def test_readme_links_to_cli_reference(self):
+        root = Path(__file__).resolve().parent.parent
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("docs/cli-reference.md", readme)
 
     def test_spec_modes_table_lists_every_mode(self):
         spec = (Path(__file__).resolve().parent.parent / "spec.md").read_text()
