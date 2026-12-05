@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.0 (2026-12-04)
+
+- Add gated book-path repair for plugins through `PlanGate.plan_update_path`
+  and adopt `cquarry >= 1.34.0` (issue #113).
+- Let plugins suppress per-action text when applying a plan with JSON
+  output. Category-note normalization remains open under #113.
+
 # 4.0.0 (2026-12-03)
 
 ### Installed intake commands (#101)

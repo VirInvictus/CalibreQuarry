@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.0.0.
+What's done, what's next. Updated as of v4.1.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -32,6 +32,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Quality Check host support (v4.1.0)**: add gated path repair
+  and quiet action planning (#113). Category-note normalization remains open.
 
 - [x] **Installed intake tools (v4.0.0)**: package the acquisition tools,
   retire the standalone script entry points, and document the nine plugin

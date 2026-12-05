@@ -264,11 +264,11 @@ class PlanGate:
         return f"set identifier {id_type}={value} on book {book_id}", action
 
     def plan_add_format(
-        self, book_id: int, fmt: str, name: str, size: int
+        self, book_id: int, fmt: str, name: str, size: int, *, quiet: bool = False
     ) -> tuple[str, object]:
         """Register a format row (the FILE is the plugin's responsibility:
         copy it into the keeper's directory before the batch runs)."""
-        action = writeops.action_add_format(book_id, fmt, name, size)
+        action = writeops.action_add_format(book_id, fmt, name, size, quiet=quiet)
         return f"add format {fmt} ({name}) on book {book_id}", action
 
     def plan_replace_format(
@@ -307,58 +307,82 @@ class PlanGate:
         )
         return f"set page count of book {book_id} to {pages}", action
 
-    def plan_remove_format(self, book_id: int, fmt: str) -> tuple[str, object]:
-        action = writeops.action_remove_format(book_id, fmt)
+    def plan_remove_format(
+        self, book_id: int, fmt: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_remove_format(book_id, fmt, quiet=quiet)
         return f"remove format {fmt} from book {book_id}", action
 
-    def plan_rename_entity(self, kind: str, old: str, new: str) -> tuple[str, object]:
-        action = writeops.action_rename_entity(kind, old, new)
+    def plan_rename_entity(
+        self, kind: str, old: str, new: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_rename_entity(kind, old, new, quiet=quiet)
         return f"rename {kind} {old!r} -> {new!r}", action
 
-    def plan_remove_entity(self, kind: str, name: str) -> tuple[str, object]:
-        action = writeops.action_remove_entity(kind, name)
+    def plan_remove_entity(
+        self, kind: str, name: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_remove_entity(kind, name, quiet=quiet)
         return f"remove {kind} {name!r} everywhere", action
 
-    def plan_set_authors(self, book_id: int, names: list[str]) -> tuple[str, object]:
-        action = writeops.action_set_authors(book_id, names)
+    def plan_set_authors(
+        self, book_id: int, names: list[str], *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_authors(book_id, names, quiet=quiet)
         return f"set authors on book {book_id} to {names}", action
 
-    def plan_add_tags(self, book_id: int, tags: list[str]) -> tuple[str, object]:
-        action = writeops.action_add_tag(book_id, tags)
+    def plan_add_tags(
+        self, book_id: int, tags: list[str], *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_add_tag(book_id, tags, quiet=quiet)
         return f"add tags {tags} to book {book_id}", action
 
-    def plan_set_languages(self, book_id: int, codes: list[str]) -> tuple[str, object]:
-        action = writeops.action_set_languages(book_id, codes)
+    def plan_set_languages(
+        self, book_id: int, codes: list[str], *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_languages(book_id, codes, quiet=quiet)
         return f"set languages on book {book_id} to {codes}", action
 
-    def plan_set_rating(self, book_id: int, stars: int) -> tuple[str, object]:
-        action = writeops.action_set_rating(book_id, stars)
+    def plan_set_rating(
+        self, book_id: int, stars: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_rating(book_id, stars, quiet=quiet)
         return f"set rating on book {book_id} to {stars}", action
 
-    def plan_set_pubdate(self, book_id: int, value: str) -> tuple[str, object]:
-        action = writeops.action_set_pubdate(book_id, value)
+    def plan_set_pubdate(
+        self, book_id: int, value: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_pubdate(book_id, value, quiet=quiet)
         return f"set pubdate on book {book_id} to {value!r}", action
 
-    def plan_set_publisher(self, book_id: int, name: str) -> tuple[str, object]:
-        action = writeops.action_set_publisher(book_id, name)
+    def plan_set_publisher(
+        self, book_id: int, name: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_publisher(book_id, name, quiet=quiet)
         return f"set publisher on book {book_id} to {name!r}", action
 
-    def plan_set_comments(self, book_id: int, value: str) -> tuple[str, object]:
-        action = writeops.action_set_comments(book_id, value)
+    def plan_set_comments(
+        self, book_id: int, value: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_comments(book_id, value, quiet=quiet)
         return f"set comments on book {book_id}", action
 
-    def plan_set_author_sort(self, book_id: int, value: str) -> tuple[str, object]:
+    def plan_set_author_sort(
+        self, book_id: int, value: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
         """(issue #102 part 4: quality_check's fix verb needs the sort
         setters; the actions already existed for the CLI verbs.)"""
-        action = writeops.action_set_author_sort(book_id, value)
+        action = writeops.action_set_author_sort(book_id, value, quiet=quiet)
         return f"set author_sort on book {book_id}", action
 
-    def plan_set_title_sort(self, book_id: int, value: str) -> tuple[str, object]:
-        action = writeops.action_set_title_sort(book_id, value)
+    def plan_set_title_sort(
+        self, book_id: int, value: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_title_sort(book_id, value, quiet=quiet)
         return f"set title_sort on book {book_id}", action
 
     def plan_refresh_format_size(
-        self, book_id: int, fmt: str, name: str, size: int
+        self, book_id: int, fmt: str, name: str, size: int, *, quiet: bool = False
     ) -> tuple[str, object]:
         """Re-register a format row from the file's on-disk truth
         (upstream's stored-size repair): the plugin stats the real file
@@ -366,40 +390,65 @@ class PlanGate:
         data truthful and queues the FTS/pages follow-ups even on an
         identical row (cquarry >= 1.29.8). The FILE is the plugin's
         responsibility, exactly like plan_add_format."""
-        action = writeops.action_refresh_format_size(book_id, fmt, name, size)
+        action = writeops.action_refresh_format_size(
+            book_id, fmt, name, size, quiet=quiet
+        )
         return (
             f"refresh stored size of {fmt} on book {book_id} ({name}, {size} bytes)",
             action,
         )
 
-    def plan_set_title(self, book_id: int, title: str) -> tuple[str, object]:
-        action = writeops.action_set_title(book_id, title)
+    def plan_set_title(
+        self, book_id: int, title: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_title(book_id, title, quiet=quiet)
         return f"set title on book {book_id} to {title!r}", action
 
-    def plan_clear_pubdate(self, book_id: int) -> tuple[str, object]:
-        action = writeops.action_set_pubdate(book_id, None)
+    def plan_update_path(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_update_path(book_id, quiet=quiet)
+        return f"repair library path for book {book_id}", action
+
+    def plan_clear_pubdate(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_pubdate(book_id, None, quiet=quiet)
         return f"clear pubdate on book {book_id}", action
 
-    def plan_clear_comments(self, book_id: int) -> tuple[str, object]:
-        action = writeops.action_clear_comments(book_id)
+    def plan_clear_comments(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_clear_comments(book_id, quiet=quiet)
         return f"clear comments on book {book_id}", action
 
-    def plan_remove_tags(self, book_id: int, tags: list[str]) -> tuple[str, object]:
-        action = writeops.action_remove_tag(book_id, tags)
+    def plan_remove_tags(
+        self, book_id: int, tags: list[str], *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_remove_tag(book_id, tags, quiet=quiet)
         return f"remove tags {tags} from book {book_id}", action
 
-    def plan_clear_tags(self, book_id: int) -> tuple[str, object]:
-        action = writeops.action_clear_tags(book_id)
+    def plan_clear_tags(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_clear_tags(book_id, quiet=quiet)
         return f"clear tags on book {book_id}", action
 
-    def plan_clear_rating(self, book_id: int) -> tuple[str, object]:
-        action = writeops.action_clear_rating(book_id)
+    def plan_clear_rating(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_clear_rating(book_id, quiet=quiet)
         return f"clear rating on book {book_id}", action
 
     def plan_set_series(
-        self, book_id: int, name: str, index: float | None = None
+        self,
+        book_id: int,
+        name: str,
+        index: float | None = None,
+        *,
+        quiet: bool = False,
     ) -> tuple[str, object]:
-        action = writeops.action_set_series(book_id, name, index)
+        action = writeops.action_set_series(book_id, name, index, quiet=quiet)
         idx = f" #{index:g}" if index is not None else ""
         return f"set series on book {book_id} to {name!r}{idx}", action
 
@@ -432,44 +481,56 @@ class PlanGate:
         )
         return f"create {title!r} in {series!r} #{index:g}", action
 
-    def plan_clear_series(self, book_id: int) -> tuple[str, object]:
-        action = writeops.action_clear_series(book_id)
+    def plan_clear_series(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_clear_series(book_id, quiet=quiet)
         return f"clear series on book {book_id}", action
 
-    def plan_clear_publisher(self, book_id: int) -> tuple[str, object]:
-        action = writeops.action_clear_publisher(book_id)
+    def plan_clear_publisher(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_clear_publisher(book_id, quiet=quiet)
         return f"clear publisher on book {book_id}", action
 
-    def plan_clear_languages(self, book_id: int) -> tuple[str, object]:
-        action = writeops.action_clear_languages(book_id)
+    def plan_clear_languages(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_clear_languages(book_id, quiet=quiet)
         return f"clear languages on book {book_id}", action
 
-    def plan_clear_identifier(self, book_id: int, id_type: str) -> tuple[str, object]:
-        action = writeops.action_clear_identifier(book_id, id_type)
+    def plan_clear_identifier(
+        self, book_id: int, id_type: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_clear_identifier(book_id, id_type, quiet=quiet)
         return f"clear identifier {id_type} on book {book_id}", action
 
     def plan_set_column(
-        self, book_id: int, label: str, value: object
+        self, book_id: int, label: str, value: object, *, quiet: bool = False
     ) -> tuple[str, object]:
-        action = writeops.action_set_column(book_id, label, value)
+        action = writeops.action_set_column(book_id, label, value, quiet=quiet)
         return f"set #{str(label).lstrip('#')} on book {book_id}", action
 
-    def plan_clear_column(self, book_id: int, label: str) -> tuple[str, object]:
-        action = writeops.action_clear_column(book_id, label)
+    def plan_clear_column(
+        self, book_id: int, label: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_clear_column(book_id, label, quiet=quiet)
         return f"clear #{str(label).lstrip('#')} on book {book_id}", action
 
     def plan_add_column_value(
-        self, book_id: int, label: str, value: object
+        self, book_id: int, label: str, value: object, *, quiet: bool = False
     ) -> tuple[str, object]:
-        action = writeops.action_add_column_value(book_id, label, value)
+        action = writeops.action_add_column_value(book_id, label, value, quiet=quiet)
         return f"add value to #{str(label).lstrip('#')} on book {book_id}", action
 
-    def plan_set_cover(self, book_id: int, has_cover: bool) -> tuple[str, object]:
-        action = writeops.action_set_cover(book_id, has_cover)
+    def plan_set_cover(
+        self, book_id: int, has_cover: bool, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_cover(book_id, has_cover, quiet=quiet)
         return f"set cover flag on book {book_id} to {bool(has_cover)}", action
 
     def plan_remove_book(
-        self, book_id: int, *, delete_files: str | None = None
+        self, book_id: int, *, delete_files: str | None = None, quiet: bool = False
     ) -> tuple[str, object]:
         """Remove a book row (optionally moving files to ``.caltrash`` with
         ``delete_files="trash"``). Permanent deletion is refused at the
@@ -479,7 +540,7 @@ class PlanGate:
                 f"plan_remove_book delete_files must be None or 'trash', got {delete_files!r}"
             )
         action = writeops.action_remove_book(
-            book_id, confirm=True, delete_files=delete_files
+            book_id, confirm=True, delete_files=delete_files, quiet=quiet
         )
         tail = " (files -> trash)" if delete_files == "trash" else ""
         return f"remove book {book_id}{tail}", action

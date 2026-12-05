@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.0.0
+**Version:** 4.1.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 1.33.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 1.34.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,8 +22,9 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 1.33.0`; this section names the floor plus a short per-bump list, so it stops accreting a sentence that rots (the floor line itself went stale at 1.7, 1.14, 1.21, and 1.24). A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 1.34.0`; this section names the floor plus a short per-bump list, so it stops accreting a sentence that rots (the floor line itself went stale at 1.7, 1.14, 1.21, and 1.24). A test pins the floor against `pyproject.toml`.
 
+- **1.34.0**: transactional book-path repair through `WritableCalibreDB.update_path`.
 - **1.33.0**: gated replacement of verified files through `WritableCalibreDB.replace_format_file`.
 - **1.32.0**: issue #35 deepening completion and #36 mixin decomposition (CalibreQuarry #111). Composite custom columns wire into `custom_locations()` and evaluate lazily per book for `#label:query` and bare-term `all:` sweeps; `WritableCalibreDB.add_book(..., apply_defaults=True)` honors `preferences.new_book_tags` and editable non-composite custom-column `display.default_value` (phase 2's immediate `clear_tags` clears auto-applied tags while non-tag defaults land before `#source`/`#audience`); `_ascii_filename` applies NFKD diacritic decomposition before ASCII encoding (`Le Carré` becomes `Le Carre`); `helpers.title_sort()` uses Calibre's per-language article table and library preferences on read and write; author-like custom columns (`display.is_names`) split on `&` and compute author-sort keys; `get_annotations(..., sort_by_cfi=False)` and `export_annotations_markdown()` add reading-order CFI sorting and Markdown export; `get_categories()` gains `sort='name'|'popularity'|'rating'` and hierarchy-aware `.` -> `\t` sorting; and `db.py`/`write.py` decompose into private mixins with unchanged public imports. Pinned by `TestCquarry132Seam` (version-gated at 1.32.0).
 
@@ -374,6 +375,10 @@ configuration.
   These commit through the usual WriteGate backup and closed-Calibre checks.
   `network.fetch_bytes` reads raw response bytes with a caller-supplied limit
   and timeout through the same logged network capability gate.
+- Host 4.1.0 adds `PlanGate.plan_update_path(book_id)` for repairing a
+  library path through the standard write gates. Plan factories that
+  emit progress accept `quiet=True` to suppress their action messages.
+  Use this with `WriteGate.apply(quiet=True)` for JSON reports.
 - Exit contract: 0 clean; 1 a refused gate (an unapproved or re-gated write
   plugin, a floor block, a failed verify or probe, a dead source); 2 usage.
   The proof-of-concept ports live in the GPL-3 `cquarry-plugins`

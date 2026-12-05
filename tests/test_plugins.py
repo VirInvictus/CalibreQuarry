@@ -616,6 +616,64 @@ class TestWriteGateApply(unittest.TestCase):
     """The WriteGate's plan output must be consumable by run_write_batch:
     the (label, action) pair shape (the extract_isbn port's live find)."""
 
+    def test_quiet_plan_actions_keep_apply_stdout_empty(self) -> None:
+        import sqlite3
+        from unittest.mock import patch
+
+        from cquarry_cli.plugins.gates import _PLAN_GATE, _WRITE_GATE
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = build_scratch(Path(tmp) / "lib")
+            backup = Path(tmp) / "backup"
+            actions = [
+                _PLAN_GATE.plan_set_title(1, "Updated", quiet=True),
+                _PLAN_GATE.plan_set_author_sort(1, "Updated Sort", quiet=True),
+            ]
+            stdout = io.StringIO()
+            with (
+                patch("cquarry_cli.guards.calibre_running", return_value=False),
+                redirect_stdout(stdout),
+            ):
+                rc = _WRITE_GATE.apply(
+                    str(scratch), actions, backup_dir=backup, quiet=True
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertTrue(list(backup.glob("metadata-*.db")))
+            with contextlib.closing(sqlite3.connect(scratch)) as conn:
+                stored = conn.execute(
+                    "SELECT title, author_sort FROM books WHERE id = 1"
+                ).fetchone()
+            self.assertEqual(stored, ("Updated", "Updated Sort"))
+
+    def test_plan_update_path_repairs_a_scratch_library(self) -> None:
+        import sqlite3
+        from unittest.mock import patch
+
+        from cquarry_cli.plugins.gates import _PLAN_GATE, _WRITE_GATE
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = build_scratch(Path(tmp) / "lib")
+            old = scratch.parent / "Previous Author/Scratch One (1)"
+            old.mkdir(parents=True)
+            (old / "metadata.opf").write_bytes(b"sidecar")
+            with contextlib.closing(sqlite3.connect(scratch)) as conn, conn:
+                conn.execute(
+                    "UPDATE books SET path = ? WHERE id = 1",
+                    ("Previous Author/Scratch One (1)",),
+                )
+
+            action = _PLAN_GATE.plan_update_path(1)
+            self.assertTrue(old.exists())
+            with patch("cquarry_cli.guards.calibre_running", return_value=False):
+                rc = _WRITE_GATE.apply(
+                    str(scratch), [action], backup_dir=Path(tmp) / "backup"
+                )
+            self.assertEqual(rc, 0)
+            self.assertFalse(old.exists())
+            expected = scratch.parent / "Scratch, Author/Scratch One (1)/metadata.opf"
+            self.assertEqual(expected.read_bytes(), b"sidecar")
+
     def test_plan_identifier_yields_label_action_pairs(self) -> None:
         from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
         from cquarry_cli.plugins.scratch import build_scratch

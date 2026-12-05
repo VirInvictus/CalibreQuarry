@@ -165,6 +165,16 @@ def action_set_title(book_id, title, *, quiet=False):
     return _do
 
 
+def action_update_path(book_id, *, quiet=False):
+    def _do(wdb):
+        changed = wdb.update_path(book_id)
+        if changed and not quiet:
+            print(f"Repaired library path for book {book_id}.")
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
 def action_set_authors(book_id, names, *, quiet=False):
     def _do(wdb):
         changed = wdb.set_authors(book_id, names)

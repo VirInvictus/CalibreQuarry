@@ -67,6 +67,11 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **Quality Check host support (4.1.0, #113).** `plan_update_path` uses
+  the cquarry 1.34.0 transactional path repair through the existing write
+  gates. Factories with action output forward `quiet=True` so plugins
+  can emit a JSON report without capturing stdout.
+
 - **Installed intake tools (4.0.0, #101).** Nine commands live in
   `src/cquarry_cli/intake/`. The acquisition phases and stamp driver call
   the same tools in-process. External Calibre, bindery, and PDF/DJVU
