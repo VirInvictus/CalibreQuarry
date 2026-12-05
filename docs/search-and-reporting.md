@@ -1,0 +1,153 @@
+# Search and reporting
+
+[Back to the README](../README.md) · [CLI reference](cli-reference.md) · [Library maintenance](library-maintenance.md)
+
+Examples use a Unix-style shell. Point `db` at your own Calibre library before running them:
+
+```bash
+db="$HOME/Calibre Library"
+cquarry --db "$db" --stats
+```
+
+`--db` accepts the directory or its `metadata.db`. If omitted, CalibreQuarry checks its saved path and conventional locations, then prompts for a path if running interactively. An explicit `--db` is for that invocation; it doesn't change your saved default. Run `cquarry` for the interactive menu. In the terminal pager, use `/` to find text and `n` or `N` to move between matches. If curses is unavailable, the app can fall back to a plain-text menu.
+
+## Search syntax
+
+Single-quote the whole expression so your shell doesn't interpret operators. Use double quotes inside it for values containing spaces. Substitute the tag, author, or saved search from your own library.
+
+| To find… | Expression |
+| --- | --- |
+| Unrated books | `rating:false` |
+| Books rated at least four stars by an author | `author:"Ursula K. Le Guin" AND rating:>=4` |
+| Books under a tag and its dotted descendants | `tags:Fic.Fantasy` |
+| Only that exact tag | `tags:=Fic.Fantasy` |
+| Books with no cover | `cover:false` |
+| Books with PDF as their only format | `formats:PDF AND formats:#=1` |
+| Books with more than two formats | `formats:#>2` |
+| Books without an ISBN or without any identifiers | `NOT identifiers:isbn:true` or `identifiers:#=0` |
+| Books added in the past 30 days | `date:30daysago` |
+| Books published after 2015 | `pubdate:>2015` |
+| A virtual library or a saved search | `vl:"Sci-Fi Wing"` or `search:"Needs Filtering"` |
+
+Use `AND`, `OR`, `NOT`, and parentheses to combine terms. Spaces between terms imply `AND`. An empty **read** query, `--search ''`, returns the whole library. A blank `--from-search` for a bulk edit is rejected.
+
+Normal text matching is case- and accent-insensitive. `=` means exact; `~` means regular expression. Virtual library names and saved searches are resolved from the library's own definitions. Unknown names and recursive references are reported rather than silently treated as literal text. Query behavior is close to Calibre's but not identical: dotted tags match from the beginning of the tag, regular expressions use Python's `re`, and Calibre template searches (`@...:`) aren't evaluated. Saved-search references are supported.
+
+### Custom columns
+
+`--search` uses the lookup name shown in Calibre's **Add your own columns** settings, prefixed with `#`. `--show-custom` accepts a display name or lookup name. Use `cquarry --db "$db" --columns` to see what your library calls each column.
+
+```bash
+cquarry --db "$db" --search '#reading_status:=Read'
+cquarry --db "$db" --search '#reading_status:"=To Read"'
+cquarry --db "$db" --catalog --show-custom "Status"
+```
+
+Without `=`, `#reading_status:Read` can also match `Reading` and `To Read`.
+
+## Catalogs, audits, and reading reports
+
+```bash
+cquarry --db "$db" --wings
+cquarry --db "$db" --catalog --wing "Sci-Fi Wing" --show-tags --output scifi.txt
+cquarry --db "$db" --all-wings --outdir ./catalogs
+cquarry --db "$db" --all-saved-searches --outdir ./saved-search-catalogs
+cquarry --db "$db" --catalog --show-id --primary-only
+cquarry --db "$db" --recent 10
+cquarry --db "$db" --series
+cquarry --db "$db" --audit --output audit.csv
+cquarry --db "$db" --stats --restrict 'vl:"Sci-Fi Wing"'
+cquarry --db "$db" --analytics pace --pace-granularity year
+cquarry --db "$db" --analytics genres --genre-depth 2
+cquarry --db "$db" --analytics reading
+```
+
+- Catalogs group titles by author. Add `--show-id` for Calibre book IDs, `--show-tags` to see tags instead of ratings, `--show-author-details` for author sort names and links, or `--plugin-data goodreads_id` for recorded plugin values. `--primary-only` lists each book under its first author.
+- Start with `--health` for counts. `--audit` writes the detailed CSV, including missing or low-resolution covers, unrated or untagged books, duplicate groups, series gaps, and discrepancies between the catalog and files on disk. `--health --fail-on-findings` is an opt-in exit status for scripted checks.
+- `--restrict` scopes supported reports. For example, scope a stats report to a virtual library or an audit to a dotted tag. It isn't a write selector, and the trash listing stays library-wide.
+
+### Reading the results
+
+A catalog is useful for browsing or feeding other tools; the book IDs it prints refer to this library. The stats report groups formats, ratings, authors, and tags. The series report lists titles by series position and flags gaps. A gap is a prompt to check the series, not proof that a book is missing from your collection.
+
+For detail on a known book, try `--book 42`; it can show identifiers, format files, comments, custom fields, annotations, and recorded reading progress. Other useful starting points are `--info` for a library overview, `--tags` for tag counts, and `--identifierless` for books with no identifiers.
+
+## Full-text search and exports
+
+```bash
+cquarry --db "$db" --fts "the spice must flow"
+cquarry --db "$db" --fts-status
+cquarry --db "$db" --search 'tags:Fic.Fantasy' --format ai --output fantasy.txt
+cquarry --db "$db" --export --format csv --output library.csv
+cquarry --db "$db" --search 'date:>=2026-01-01' --exportlt
+cquarry --db "$db" --export-annotations --id 42 --format md --output notes.md
+```
+
+`--fts` searches book text rather than metadata. It needs the full-text index built by Calibre. `--fts-status` shows missing or stale entries and extraction errors. An empty result doesn't rule out unindexed formats.
+
+Whole-library export offers JSON, CSV, and compact `ai` text. Search also offers Markdown. Use `--exportlt` for LibraryThing CSVs rather than a generic CSV export. Annotation export accepts JSON, Markdown, or plain text; use `--id` to limit it to one book. Formats vary by command; check `cquarry --help read` before scripting against an output format.
+
+## When a report doesn't work
+
+- **Wrong library:** give the exact path with `--db`. On a terminal you can also change the library from the interactive menu.
+- **Empty virtual library or saved search:** check its spelling and capitalization and quote names that contain spaces. `--wings` lists the virtual libraries CalibreQuarry can see.
+- **Database locked:** read commands open the database read-only and can attempt a temporary SQLite snapshot when the library is locked. If that also fails, close Calibre and retry.
+- **Unreadable terminal symbols:** use a terminal font with Unicode glyphs. Set `NO_COLOR=1` to disable ANSI colors. For plain automation output, choose an output format supported by the command.
+
+## Sample output
+
+These examples show the shape of the reports. Column widths, labels, and counts depend on your library and terminal.
+
+### Catalog (`--catalog`)
+
+```
+Calibre Library Export: 2026-03-27 19:38 [The Tabletop]
+========================================================
+
+[Avery Alder]
+-------------
+  * The Quiet Year [PDF]
+
+[Emmy Allen]
+------------
+  * The Gardens of Ynn [PDF]
+  * The Stygian Library [PDF]
+
+[Aaron Allston]
+---------------
+  * Dungeons and Dragons Rules Cyclopedia [PDF] [★★★★☆ 4.0/5]
+```
+
+### Statistics (`--stats`)
+
+```
+=== Library Statistics (3853 books) ===
+
+Formats:
+  EPUB    2571  ██████████████████████████
+  PDF     1208  ████████████
+  DJVU      65
+  MOBI       8
+  AZW3       3
+
+Ratings:
+  ★★★   (3.0)     81  █
+  ★★★★  (4.0)   2031  ████████████████████████████████████████
+  ★★★★★ (5.0)    135  ██
+  Unrated:        1579  (41.0%)
+
+Tag taxonomy (392 tags):
+  NonFic: 276 tags
+  Fic: 98 tags
+  Gaming: 17 tags
+```
+
+### Series (`--series`)
+
+```
+  A Song of Ice and Fire: 5 of 5 (complete)
+  Asian Saga: Chronological Order: 4 of 6 (incomplete)  ⚠ missing: 2, 3
+  Aubrey-Maturin: 20 of 20 (complete)
+  Discworld: 41 of 41 (complete)
+  Parker: 10 of 18 (incomplete)  ⚠ missing: 8, 9, 10, 11, 12, 13, 14, 15
+```

@@ -84,6 +84,8 @@ cquarry --help examples
 cquarry run --help phase2
 ```
 
+- [Search and reporting](docs/search-and-reporting.md): query syntax, catalogs, exports, and sample output.
+- [Library maintenance](docs/library-maintenance.md): edits, backups, conversion, and reviewed imports.
 - [CLI reference](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/cli-reference.md) and [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md)
 - [Release notes](https://github.com/VirInvictus/CalibreQuarry/blob/main/patchnotes.md) and [issue tracker](https://github.com/VirInvictus/CalibreQuarry/issues)
 

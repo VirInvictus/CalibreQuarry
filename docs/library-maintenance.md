@@ -1,0 +1,67 @@
+# Library maintenance
+
+[Back to the README](../README.md) · [Search and reporting](search-and-reporting.md) · [CLI reference](cli-reference.md) · [Intake guide](companion-scripts.md)
+
+Read reports first. Close Calibre before editing a library, and back up the library folder before changing book files. A backup of `metadata.db` alone doesn't include the EPUBs, covers, or other files.
+
+```bash
+db="$HOME/Calibre Library"
+backup="$HOME/calibre-backups"
+```
+
+Use your own paths. The backup directory must be outside the library. Display the relevant flags and requirements with `cquarry --help write`, `cquarry --help set`, `cquarry --help run`, or `cquarry run --help VERB`.
+
+## Edit one book or a whole set
+
+Single-book flags such as `--set-title`, `--set-rating`, and `--add-tag` are edits, not previews. A title change updates its sort key and queues an OPF refresh. Removing a book is separate: `--remove-book` previews by default and requires `--confirm-remove` to do it. The interactive menu also has an edit menu and a guarded removal flow.
+
+For a bulk edit, select the books, preview the changes, and inspect the book IDs before applying. This example adds a tag to two known books:
+
+```bash
+cquarry --db "$db" --ids 42,43 --batch-add-tag "Needs Review"
+cquarry --db "$db" --ids 42,43 --batch-add-tag "Needs Review" --apply --backup-dir "$backup"
+```
+
+Other selectors include `--from-search`, `--from-untagged`, and `--from-manifest`. Bulk changes normally use one transaction. With `--commit-per-book`, successful books can commit even if another book fails. The report distinguishes applied, already-correct, and failed changes; use `--format json` to save or process the report. Bulk rating clears are restricted to books imported by an approved, sealed manifest. The protected reading-status fields aren't editable through these commands.
+
+Custom-column, saved-search, and virtual-library changes also preview first. They require `--apply`, Calibre closed, and an external backup directory to write. Removing a custom column marks it for deletion; Calibre finishes the removal the next time it starts. Renaming a saved search or virtual library won't overwrite an existing name.
+
+## Work with book files and indexes
+
+The following examples are inspection or preview commands. Read the help for that verb before applying it; Calibre tools and other prerequisites differ by operation.
+
+```bash
+cquarry run convert --db "$db" --search 'formats:PDF AND formats:#=1' --to EPUB
+cquarry run merge --db "$db" --keeper 42 --duplicate 43
+cquarry run flush --db "$db"
+cquarry run backup-metadata --db "$db"
+cquarry run fts-index --db "$db" --fts-status
+cquarry run trash --db "$db"
+```
+
+| When you want to… | What to know |
+| --- | --- |
+| Convert or polish books | `run convert` skips a book that already has the target format. `run polish` handles EPUB polishing. See their help for originals and backup options. |
+| Find missing covers | `run cover-source` previews candidates from embedded covers, PDF or DJVU renderings, or a covered sibling where applicable. Its offline preview helps you see where the candidates come from. |
+| Merge duplicates | `run merge` previews moving unique formats to the keeper. An applied merge moves the duplicate to the library's trash; inspect it before expiring anything. |
+| Sync changed metadata | `run flush` works on queued embedded metadata; `run backup-metadata` works on per-book `metadata.opf` sidecars. A plain run previews. `run backup-metadata --all` widens the selection beyond the queue. |
+| Rebuild or clone | `run restore-database --target DIR` rebuilds from the OPFs; it can't recover items like saved searches, plugboards, or conversion overrides. Back up first; overwriting an existing database requires `--force`. `run clone --target DIR` copies the library schema and settings, not books. |
+| Refresh the full-text index | `run fts-index` can queue Calibre's extractor. Use `--fts-status` to check the index, or `cquarry --fts-status` for CalibreQuarry's coverage report. |
+| Manage trash | `run trash` lists entries by default. Check the restore and expiry flags before applying; expiry and permanent deletion are different from recoverable trash. |
+
+## Use Calibre tools without the GUI
+
+- `run customize --list-plugins` lists Calibre's installed plugins. For a local Calibre plugin ZIP, see `run --help customize`. CalibreQuarry plugins use the separate `cquarry plugin` commands instead.
+- `run debug-tools` exposes a subset of Calibre's format tools, including EPUB explode/implode, comparison, and Kepub conversion. It doesn't expose arbitrary script execution.
+- `run device --device-ls /` lists a supported USB mass-storage device. This interface isn't for MTP or wireless devices. Inspect the transfer flags and path before applying writes.
+- `run catalog-epub` and `run catalog-bibtex` use Calibre's catalog plugins; match the file extension to the format. The BibTeX plugin can omit records missing required bibliographic fields.
+- `run news --list` lists recipes from the installed Calibre. Use `--recipe TITLE` to choose one; fetching needs `--apply`. Downloads aren't automatically imported.
+
+## Review downloads before importing
+
+1. **Screen:** `cquarry run phase1 DIR --db "$db"` screens the downloads and writes a manifest. It checks for duplicates and file problems and suggests metadata from existing files or filenames. Suggestions aren't proof. Normally it leaves the ebook files alone; options such as `--stamp`, `--apply-lossy`, and `--quarantine` explicitly change that.
+2. **Review and sign:** check the manifest and its per-file decisions. If you changed a decision, use `cquarry run approve --manifest FILE` to reconcile the approved set. Then use `cquarry run sign --manifest FILE`. If you edit it after signing, sign it again before importing.
+3. **Import:** after closing Calibre, `cquarry run phase2 --manifest FILE --db "$db" --backup-dir "$backup"` imports approved files. Phase 2 is an import, not a dry run: the signed manifest is the consent gate. It takes a database backup and imports as one batch. Check the report for items that need manual attention.
+4. **Curate:** use `cquarry run --help phase3` for the optional follow-up. Phase 3 can apply reviewed metadata answers with `--answer-file`; keep Calibre closed.
+
+The [intake guide](companion-scripts.md) covers individual commands such as `screen`, `check pdf`, `reconcile`, and `validate`, the old-script migration map, and the optional tools needed for particular formats. For EPUB repairs outside this workflow, see [bindery-cli](https://github.com/VirInvictus/bindery-cli).
