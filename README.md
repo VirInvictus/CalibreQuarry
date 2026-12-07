@@ -75,6 +75,14 @@ A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag an
 
 Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds tools for ISBN checks, duplicates, and metadata cleanup. Use `cquarry --help plugin` to get started. [bindery-cli](https://github.com/VirInvictus/bindery-cli) handles EPUB repair. If you're writing Python code against a Calibre library, use the separate [cquarry library](https://github.com/VirInvictus/cquarry).
 
+## Engineering reference
+
+CalibreQuarry separates library inspection from explicit mutation, with database access provided by [cquarry](https://github.com/VirInvictus/cquarry).
+
+- [Specification](spec.md) and [contract notes](docs/contract-notes.md): intended behavior and compatibility.
+- [CLI reference](docs/cli-reference.md) and [maintenance guide](docs/library-maintenance.md): operational interfaces.
+- [Regression tests](tests/): search, reporting, schema writes, and command behavior.
+
 ## More help
 
 ```bash
