@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from cquarry_cli.cli import build_parser, main
 from cquarry_cli.plugins import gitops
@@ -530,6 +531,23 @@ class TestVerbs(PluginHomeCase):
         self.assertNotIn("example_echo", Registry.load().plugins)
         self.assertEqual(main(["plugin", "remove", "--source", "example_echo"]), 0)
         self.assertEqual(Registry.load().sources, [])
+
+    def test_uninstalled_sources_are_reserved_for_verification(self) -> None:
+        self.assertEqual(main(["plugin", "add", str(EXAMPLE)]), 0)
+        self.assertEqual(main(["plugin", "remove", "example_echo"]), 0)
+        self.assertTrue(Registry.load().sources)
+        scratch = build_scratch(self.home / "run-scratch")
+        err = io.StringIO()
+        with (
+            contextlib.redirect_stderr(err),
+            mock.patch("cquarry_cli.plugins.verbs.run_plugin_verb") as invoke,
+        ):
+            code = main(
+                ["plugin", "run", "--library", str(scratch), "example_echo", "hello"]
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("cquarry plugin install example_echo", err.getvalue())
+        invoke.assert_not_called()
 
     def test_verify_records_approval_for_write_plugins(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

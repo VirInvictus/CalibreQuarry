@@ -56,8 +56,12 @@ class _ArgError(ValueError):
 FORBIDDEN_COLUMNS = ("reading_status", "status", "date_read")
 
 
+def is_forbidden_column(label: str) -> bool:
+    return str(label).strip().lstrip("#").strip().casefold() in FORBIDDEN_COLUMNS
+
+
 def _refuse_forbidden_column(label, verb: str) -> None:
-    if str(label).lstrip("#").casefold() in FORBIDDEN_COLUMNS:
+    if is_forbidden_column(label):
         raise _ArgError(
             f"#{str(label).lstrip('#')} is banned for column writes "
             "(library NON-NEGOTIABLES: reading_status, status, and "
@@ -76,6 +80,10 @@ def run_write(db_path: str, action) -> int:
 
     from cquarry.write import WritableCalibreDB
 
+    rc, _ = guards.preflight_write_rails(None, context_label="writing to the library")
+    if rc:
+        return rc
+
     try:
         with WritableCalibreDB(db_path) as wdb:
             # The same batch semantics the batched paths have: an
@@ -93,7 +101,9 @@ def run_write(db_path: str, action) -> int:
         return 1
 
 
-def run_write_batch(db_path: str, actions, *, quiet: bool = False) -> int:
+def run_write_batch(
+    db_path: str, actions, *, quiet: bool = False, check_calibre: bool = True
+) -> int:
     """Execute several verbs in ONE WritableCalibreDB inside one batch().
 
     All-or-nothing: a failure anywhere rolls back every action in the pass
@@ -106,6 +116,12 @@ def run_write_batch(db_path: str, actions, *, quiet: bool = False) -> int:
     import sqlite3 as _sqlite3
 
     from cquarry.write import WritableCalibreDB
+
+    rc, _ = guards.preflight_write_rails(
+        None, check_calibre=check_calibre, context_label="writing to the library"
+    )
+    if rc:
+        return rc
 
     try:
         results: list[tuple[str, str]] = []

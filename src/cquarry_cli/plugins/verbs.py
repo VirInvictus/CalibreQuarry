@@ -490,9 +490,11 @@ def cmd_run(args) -> int:
     from cquarry_cli.plugins.manifest import MANIFEST_NAME
 
     registry = Registry.load()
-    plugin_dir = _resolve_plugin(args.plugin_name, registry)
-    if plugin_dir is None:
-        return _usage(f"unknown plugin: {args.plugin_name}")
+    name = args.plugin_name
+    installed = registry.plugins.get(name)
+    if installed is None:
+        return _usage(f"{name} is not installed; run cquarry plugin install {name}")
+    plugin_dir = Path(installed["dir"])
     manifest = load_manifest(plugin_dir / MANIFEST_NAME)
     try:
         check_floors(manifest)

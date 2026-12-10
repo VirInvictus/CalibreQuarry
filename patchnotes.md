@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.1 (2026-12-10)
+
+- Refuse protected custom-column labels consistently across schema edits,
+  single-book edits, set edits, and acquisition answers (#119).
+- Require an installed plugin for `plugin run`. Registered source plugins
+  remain available to verify and install (#120).
+- Refuse single-book CLI and TUI edits while Calibre is running. Unconfirmed
+  book removal still previews the operation (#121).
+
 # 4.1.0 (2026-12-04)
 
 - Add gated book-path repair for plugins through `PlanGate.plan_update_path`

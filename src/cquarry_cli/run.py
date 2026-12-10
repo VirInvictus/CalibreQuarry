@@ -1810,7 +1810,7 @@ def run_phase3(
                 )
                 return 2
             for field in fixes or {}:
-                if str(field).lstrip("#").casefold() in _BANNED_ANSWER_FIELDS:
+                if writeops.is_forbidden_column(field):
                     print(
                         f"ERROR: answer file for book {book_id} names {field!r}: "
                         f"{'/'.join(_BANNED_ANSWER_FIELDS)} are never written "
@@ -1908,7 +1908,9 @@ def run_phase3(
 
     if actions:
         try:
-            rc = writeops.run_write_batch(db_path, actions, quiet=True)
+            rc = writeops.run_write_batch(
+                db_path, actions, quiet=True, check_calibre=False
+            )
         except Exception as e:
             print(f"ERROR: curation batch failed and rolled back: {e}", file=sys.stderr)
             return 1
