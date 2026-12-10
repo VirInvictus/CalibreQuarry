@@ -24,7 +24,7 @@ _SIDECARS = ("-wal", "-shm", "-journal")
 
 
 class OutputRefusedError(ValueError):
-    """An output target collides with the database; refused."""
+    """The requested output target cannot be used safely."""
 
 
 def refused_target(path: str, db_path: str | None) -> str | None:
@@ -51,8 +51,8 @@ def open_output(
 ) -> Iterator[tuple[IO, str | None]]:
     """Yield (stream, path) for one output file: stdout when ``output`` is
     falsy (path None), else a temp file replaced into place only after the
-    writer closed clean. Raises OutputRefusedError when the target is the
-    database or one of its sidecars."""
+    writer closed clean. Raises OutputRefusedError for the database,
+    its sidecars, directory targets, and parents that are regular files."""
     if not output:
         yield sys.stdout, None
         return
@@ -60,13 +60,24 @@ def open_output(
     reason = refused_target(out_path, db_path)
     if reason:
         raise OutputRefusedError(f"refusing to write the output: {reason}")
-    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    if os.path.isdir(out_path):
+        raise OutputRefusedError(f"output needs a file path, got directory: {output}")
+    parent = os.path.dirname(out_path) or "."
+    try:
+        os.makedirs(parent, exist_ok=True)
+    except (FileExistsError, NotADirectoryError) as e:
+        raise OutputRefusedError(f"output parent is not a directory: {parent}") from e
     tmp = out_path + ".cquarry-tmp"
     stream = open(tmp, "w", newline="", encoding="utf-8")
     try:
         yield stream, out_path
         stream.close()
-        os.replace(tmp, out_path)
+        try:
+            os.replace(tmp, out_path)
+        except IsADirectoryError as e:
+            raise OutputRefusedError(
+                f"output needs a file path, got directory: {output}"
+            ) from e
     finally:
         if not stream.closed:
             stream.close()

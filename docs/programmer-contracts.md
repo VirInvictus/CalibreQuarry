@@ -6,6 +6,12 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **Command and recovery fixes (4.1.4, #139, #141).** Help dispatch
+  uses the first positional argument. Command-family validation inspects
+  the top-level flags before opening any database. File output rejects
+  directory targets. Restore opens the destination through calibredb,
+  and data-file conflicts keep their JSON error payload.
+
 - **Acquisition checks (4.1.3, #140, #156).** Inventory prunes exact
   reserved child names. Bindery reports use the shared output guard.
   Copy-back uses a temporary sibling and a failed replacement leaves the

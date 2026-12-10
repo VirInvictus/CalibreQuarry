@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.1.3
+**Version:** 4.1.4
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.34.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -157,6 +157,12 @@ The path is saved to config on first successful resolution.
 | `--theme {default,hacker}` | Terminal color and TUI theme preset (overrides `VIR_TUI_THEME`; via `vir-tui >= 2.6.0`) |
 | `--restrict SEARCH` | Scope every read mode to the books matching a search expression (see §3.4) |
 
+`--wing NAME` generates a catalog of that virtual library, either on its
+own or with `--catalog`. To scope another read mode, use `--restrict` with
+a virtual-library expression. Read modes, write operations, and subcommands
+cannot be mixed. Flag names that a subcommand itself accepts still work
+after that subcommand.
+
 ### 3.2 Writes (opt-in)
 
 Single-book verbs: `--set-title`, `--set-authors`, `--set-rating` (0 remaps
@@ -237,6 +243,11 @@ staged repair as applied only after its file is in place. A matching
 `#source` default still satisfies the import when the provenance stamp can
 be confirmed. Phase 3 validates answer types before opening the writer,
 including a non-empty list of strings for `fixes.authors`.
+
+Database restore uses the explicit target's metadata sidecars and can plan
+or apply when its database is corrupt or missing. Apply requires Calibre
+closed. Data-file add and rename conflicts return exit 1 and include
+`plan`, `result`, and `detail` in JSON mode.
 
 ### 3.3 Read-surface output guard
 

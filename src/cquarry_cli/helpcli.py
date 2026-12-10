@@ -1106,15 +1106,46 @@ def _unknown_verb(verb: str) -> str:
     )
 
 
+def first_positional_index(parser, argv: list[str]) -> int | None:
+    """Walk the leading global options using the parser's own flag arity."""
+    index = 0
+    while index < len(argv):
+        if argv[index] in ("--help", "-h"):
+            return None
+        options = parser._parse_optional(argv[index])
+        if options is None:
+            return index
+        if len(options) != 1 or options[0][0] is None:
+            return None
+        action, _option, _separator, explicit = options[0]
+        index += 1
+        if explicit is not None:
+            continue
+        if action.nargs == "?":
+            if index < len(argv) and parser._parse_optional(argv[index]) is None:
+                index += 1
+        else:
+            index += 1 if action.nargs is None else action.nargs
+    return None
+
+
 def handle_help(argv: list[str]) -> tuple[int, str] | None:
     """The pre-parse help intercept. Returns (exit code, text) when this
     request is help's to answer, None to fall through to argparse (bare
     --help/-h lands on the parser's custom overview action)."""
-    if not argv:
+    if not ("--help" in argv or "-h" in argv):
         return None
-    if "run" in argv:
-        run_i = argv.index("run")
-        rest = argv[run_i + 1 :]
+    parser = _parser()
+    index = first_positional_index(parser, argv)
+    command = argv[index] if index is not None else None
+    subparsers = next(
+        action for action in parser._actions if action.dest == "subcommand"
+    )
+    if command in subparsers.choices and command != "run":
+        # Let argparse render command help and keep plugin argument tails intact.
+        return None
+    if command == "run":
+        rest = argv[index + 1 :]
         for h in ("--help", "-h"):
             if h in rest:
                 hi = rest.index(h)

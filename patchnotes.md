@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.4 (2026-12-10)
+
+- Route plugin help to the correct command. Reject mixed read, write, and
+  subcommand flags, empty wing names or FTS queries, and invalid output file
+  destinations. Use `--restrict` to scope reports outside catalogs (#139).
+- Restore a missing or corrupt database directly from metadata sidecars.
+  Return JSON for data-file add and rename conflicts in JSON mode (#141).
+
 # 4.1.3 (2026-12-10)
 
 - Protect acquisition report destinations and skip only reserved directories

@@ -1106,7 +1106,11 @@ def dispatch_integrate(args) -> int:
     require_backup = args.phase in needs_backup or (
         args.phase == "trash" and bool(getattr(args, "restore", None))
     )
-    db_path = find_db(getattr(args, "db", None))
+    # Restore is driven entirely by the target's sidecars, even when
+    # metadata.db is missing or unreadable.
+    db_path = (
+        None if args.phase == "restore-database" else find_db(getattr(args, "db", None))
+    )
     if apply:
         rc, _ = guards.preflight_write_rails(
             db_path,
@@ -1123,6 +1127,9 @@ def dispatch_integrate(args) -> int:
         )
         if rc:
             return rc
+
+    if args.phase == "restore-database":
+        return run_restore_database(None, args, apply=apply)
 
     def take_backup() -> int:
         """Called by the verbs AFTER plan validation, so an invocation
@@ -1150,7 +1157,6 @@ def dispatch_integrate(args) -> int:
             "flush": run_flush,
             "backfill": run_backfill,
             "backup-metadata": run_backup_metadata,
-            "restore-database": run_restore_database,
             "clone": run_clone,
             "fts-index": run_fts_index,
             "catalog-epub": run_catalog,

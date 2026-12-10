@@ -88,7 +88,8 @@ scoping:
                             audit, analytics, exports, catalogs, and the rest compute
                             over the restricted set only. Refused with write verbs, the
                             run verbs, and --book/--id
-  --wing WING               Filter to a specific virtual library wing
+  --wing WING               Catalog a virtual library wing (other read modes use
+                            --restrict)
 
 also:
   write verbs   --set-title, --add-tag, ... per-book edits            (see: --help write)

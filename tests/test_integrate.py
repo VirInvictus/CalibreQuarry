@@ -1819,6 +1819,34 @@ class TestRestoreDatabase(_IntegrateCase):
             (d / "metadata.db").write_bytes(b"corrupt")
         return d
 
+    def test_restore_uses_opfs_without_resolving_or_opening_a_database(self):
+        target = self._target(db=True)
+        with (
+            mock.patch(
+                "cquarry_cli.cli.find_db",
+                side_effect=AssertionError("resolved library"),
+            ),
+            mock.patch(
+                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
+            ),
+            mock.patch(
+                "subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ) as restore,
+        ):
+            code, out, _ = self.run_cli(
+                "run", "restore-database", "--target", str(target), "--force"
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("2 OPF-bearing", out)
+            restore.assert_not_called()
+            code, out, _ = self.run_cli(
+                "run", "restore-database", "--target", str(target), "--force", "--apply"
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("Restored a database", out)
+            restore.assert_called_once()
+
     def test_missing_target_is_a_usage_error(self):
         code, _, err = self.run_cli(
             "run", "restore-database", "--db", str(self.db_path)

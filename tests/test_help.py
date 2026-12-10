@@ -4,6 +4,7 @@ build_parser()'s argument groups, so these pins guard the curated layer:
 the verb claim map (every run flag claimed by some verb), the topic
 registry, the mode table, and the group assignment the topics render."""
 
+import io
 import os
 import re
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from cquarry_cli import helpcli
-from cquarry_cli.cli import build_parser
+from cquarry_cli.cli import build_parser, main
 from cquarry_cli.helpcli import (
     RUN_VERBS,
     SHARED_RUN_FLAGS,
@@ -50,6 +51,31 @@ class TestIntercept(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("write verbs", text)
 
+    def test_plugin_run_uses_its_own_help_and_passes_verb_help_through(self):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            with self.assertRaises(SystemExit) as exit_context:
+                main(["plugin", "run", "--help"])
+        self.assertEqual(exit_context.exception.code, 0)
+        self.assertIn("plugin run", out.getvalue())
+        self.assertIn("plugin_name", out.getvalue())
+        with mock.patch(
+            "cquarry_cli.plugins.dispatch_plugin", return_value=0
+        ) as dispatch:
+            self.assertEqual(
+                main(["plugin", "run", "sample_plugin", "--help", "read"]), 0
+            )
+        self.assertEqual(dispatch.call_args.args[0].plugin_args, ["--help", "read"])
+
+    def test_global_option_value_named_run_does_not_capture_help(self):
+        code, text = handle_help(["--db", "run", "--help", "write"])
+        self.assertEqual(code, 0)
+        self.assertIn("write verbs", text)
+        code, text = handle_help(
+            ["--theme", "hacker", "--db", "run", "run", "--help", "phase2"]
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("phase2", text)
+
     def test_run_overview_when_no_verb_is_named(self):
         code, text = handle_help(["run", "--help"])
         self.assertEqual(code, 0)
@@ -73,6 +99,55 @@ class TestIntercept(unittest.TestCase):
         code, text = handle_help(["run", "--help", "wat"])
         self.assertEqual(code, 2)
         self.assertIn("phase1", text)
+
+
+class TestFamilyValidation(unittest.TestCase):
+    def test_conflicting_families_are_refused_before_dispatch(self):
+        for argv in (
+            ["--set-title", "1", "New", "--stats"],
+            ["--stats", "plugin", "list"],
+            ["--restrict", "tags:Fic", "plugin", "list"],
+            ["--set-title", "1", "New", "run", "phase1", "fixtures"],
+            ["--stats", "audit", "drm", "fixtures"],
+        ):
+            with (
+                self.subTest(argv=argv),
+                mock.patch(
+                    "cquarry_cli.cli.find_db",
+                    side_effect=AssertionError("opened library"),
+                ),
+                mock.patch("cquarry_cli.plugins.dispatch_plugin", return_value=0),
+                mock.patch("cquarry_cli.run.dispatch_run", return_value=0),
+                mock.patch("cquarry_cli.intake.common.invoke", return_value=0),
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err,
+            ):
+                self.assertEqual(main(argv), 2)
+                self.assertIn("ERROR:", err.getvalue())
+
+    def test_run_search_operand_is_kept_with_its_verb(self):
+        with mock.patch("cquarry_cli.run.dispatch_run", return_value=0) as dispatch:
+            self.assertEqual(
+                main(["run", "export", "--search", "title:Fixture", "--dest", "/tmp"]),
+                0,
+            )
+        self.assertEqual(dispatch.call_args.args[0].search, "title:Fixture")
+
+    def test_unsupported_wing_and_empty_queries_fail_before_reading(self):
+        for argv, hint in (
+            (["--stats", "--wing", "SciFi"], "--restrict vl:SciFi"),
+            (["--wing", " "], "wing name"),
+            (["--fts", "", "--format", "csv"], "search query"),
+        ):
+            with (
+                self.subTest(argv=argv),
+                mock.patch(
+                    "cquarry_cli.cli.find_db",
+                    side_effect=AssertionError("opened library"),
+                ),
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err,
+            ):
+                self.assertEqual(main(argv), 2)
+                self.assertIn(hint, err.getvalue())
 
 
 class TestHelpPins(unittest.TestCase):
