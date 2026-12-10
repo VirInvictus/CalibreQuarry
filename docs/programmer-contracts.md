@@ -6,6 +6,12 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **Write and plugin guards (4.1.1, #119, #120, #121).** All column write
+  doors share `writeops.is_forbidden_column`. The single and batched
+  write executors check that Calibre is closed before opening the writer.
+  Phase 3 and plugin apply use their own preflight checks. Plugin execution
+  reads its install entry directly from the registry.
+
 - **Quality Check host support (4.1.0, #113).** `plan_update_path` uses
   the cquarry 1.34.0 transactional path repair through the existing write
   gates. Factories with action output forward `quiet=True` so plugins

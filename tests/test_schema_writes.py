@@ -384,6 +384,13 @@ class TestSavedSearchWrites(_SchemaWriteCase):
         self.assertEqual(code, 2)
         self.assertIn("no custom column named", err)
 
+    def test_blank_remove_column_fails_argument_validation(self):
+        code, _, err = self.run_cli(
+            "--remove-custom-column", "  ", "--db", self.db_path
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("empty name", err)
+
     def test_forbidden_labels_refused_at_both_doors(self):
         for flag, argv in (
             ("--add-custom-column", ["reading_status", "Status", "text"]),

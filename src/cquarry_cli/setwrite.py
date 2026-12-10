@@ -41,12 +41,6 @@ from pathlib import Path
 from cquarry_cli import guards, writeops
 from cquarry_cli.dests import BATCH_BOOL_DESTS, BATCH_VALUE_DESTS, SET_MODE_SOURCES
 
-# Labels no set-mode column verb may touch, however spelled (# prefix and
-# case fold away). The library NON-NEGOTIABLES outrank every convenience.
-# The canonical tuple lives in writeops (the action-builder chokepoint
-# every door shares); this alias keeps set mode's entrance check naming.
-_FORBIDDEN_LABELS = writeops.FORBIDDEN_COLUMNS
-
 # Set mode's target sources and verb dests come from dests.py, the one
 # shared source for every parallel dest list (restrict's refusal gate
 # counts the same tuples; a new verb lands once, not three times).
@@ -135,7 +129,7 @@ def _reject_empty(value, flag: str) -> None:
 
 
 def _check_forbidden_label(label: str, flag: str) -> None:
-    if label.lstrip("#").casefold() in _FORBIDDEN_LABELS:
+    if writeops.is_forbidden_column(label):
         raise _UsageError(
             f"{flag}: #{label.lstrip('#')} is banned for set writes "
             "(library NON-NEGOTIABLES: reading_status, status, and date_read "

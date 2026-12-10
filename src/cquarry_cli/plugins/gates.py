@@ -567,7 +567,9 @@ class WriteGate(PlanGate):
         if guards.calibre_running():
             raise PermissionError("Calibre is running; close it before an apply pass")
         make_backup(db_path, str(backup_dir))
-        return writeops.run_write_batch(db_path, actions, quiet=quiet)
+        return writeops.run_write_batch(
+            db_path, actions, quiet=quiet, check_calibre=False
+        )
 
 
 _PLAN_GATE = PlanGate()

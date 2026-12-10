@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.1.0
+**Version:** 4.1.1
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.34.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -171,7 +171,8 @@ to a true clear since 3.29.0), `--set-pubdate`/`--clear-pubdate`,
 (everywhere, merging into an existing row) and `--set-author-sort` /
 `--set-title-sort BOOK SORT` (verbatim passthroughs a later
 `--set-authors`/`--set-title` recomputes over). Several verbs in one invocation share one `batch()`
-transaction.
+transaction. Single-book CLI and TUI mutations exit 1 if Calibre is
+running. The unconfirmed remove-book preview remains read-only.
 
 Set mode: exactly one target source per invocation (`--ids`,
 `--from-search` resolved read-only, `--from-untagged`, `--from-manifest`;
@@ -226,7 +227,9 @@ the old name exactly then case-insensitively and refuses to overwrite an
 existing name, where upstream's `saved_searches add` silently replaces; the
 column doors refuse the NON-NEGOTIABLES labels (`#reading_status`, `status`,
 `date_read`) at the argument layer, because deleting the column is the
-biggest write to it there is.
+biggest write to it there is. The shared check ignores surrounding
+whitespace, a leading `#`, and letter case. An empty removal label is a
+usage error.
 
 ### 3.3 Read-surface output guard
 
@@ -379,6 +382,8 @@ configuration.
   library path through the standard write gates. Plan factories that
   emit progress accept `quiet=True` to suppress their action messages.
   Use this with `WriteGate.apply(quiet=True)` for JSON reports.
+- `plugin run` requires an installed plugin. Registered source plugins can
+  still be verified and installed by name.
 - Exit contract: 0 clean; 1 a refused gate (an unapproved or re-gated write
   plugin, a floor block, a failed verify or probe, a dead source); 2 usage.
   The proof-of-concept ports live in the GPL-3 `cquarry-plugins`

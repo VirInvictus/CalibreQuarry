@@ -22,7 +22,7 @@ from cquarry_cli.dests import (
     SET_MODE_SOURCES,
     SINGLE_BOOK_DESTS,
 )
-from cquarry_cli.writeops import FORBIDDEN_COLUMNS
+from cquarry_cli.writeops import is_forbidden_column
 
 #: The datatypes cquarry's create_custom_column accepts (upstream's set).
 _COLUMN_DATATYPES = (
@@ -59,7 +59,7 @@ def _reject_empty(values, flag: str) -> None:
 def _check_column_label(label: str, flag: str) -> None:
     """The NON-NEGOTIABLES by label, at the schema doors too: deleting the
     reading_status column would be the biggest write to it there is."""
-    if str(label).lstrip("#").casefold() in FORBIDDEN_COLUMNS:
+    if is_forbidden_column(label):
         raise _UsageError(
             f"{flag}: #{str(label).lstrip('#')} is banned (library "
             "NON-NEGOTIABLES: reading_status, status, and date_read are "
@@ -71,7 +71,7 @@ def _check_column_label(label: str, flag: str) -> None:
 def dispatch_schema_write(args, db_path: str) -> int | None:
     """Dispatch the library-schema writes; None when none is present (the
     caller falls through). Returns the process exit code otherwise."""
-    present = [d for d in SCHEMA_WRITE_DESTS if getattr(args, d, None)]
+    present = [d for d in SCHEMA_WRITE_DESTS if getattr(args, d, None) is not None]
     if not present:
         return None
     try:
@@ -105,8 +105,8 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
 
         if verb == "add_custom_column":
             label, name, datatype = args.add_custom_column
-            _check_column_label(label, "--add-custom-column")
             label = label.strip()
+            _check_column_label(label, "--add-custom-column")
             # cquarry's rule (upstream's): \w+ starting with a letter,
             # lowercase throughout.
             if (
@@ -142,9 +142,9 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             )
         elif verb == "remove_custom_column":
             # metavar LABEL with no nargs: a plain string.
-            label = args.remove_custom_column
+            label = args.remove_custom_column.strip()
+            _reject_empty((label.lstrip("#"),), "--remove-custom-column")
             _check_column_label(label, "--remove-custom-column")
-            label = label.strip()
 
             def action(wdb):
                 return wdb.delete_custom_column(label)

@@ -78,6 +78,42 @@ class _TempDBCase(unittest.TestCase):
         os.remove(self.db_path)
 
 
+class TestWritePreflight(_TempDBCase):
+    def test_column_policy_normalizes_labels(self):
+        for name in writeops.FORBIDDEN_COLUMNS:
+            for label in (name, f" #{name.upper()} ", f"# {name}"):
+                with self.subTest(label=label):
+                    self.assertTrue(writeops.is_forbidden_column(label))
+        self.assertFalse(writeops.is_forbidden_column(" #genre "))
+
+    @mock.patch("cquarry_cli.guards.calibre_running", return_value=True)
+    @mock.patch("cquarry.write.WritableCalibreDB")
+    def test_cli_writes_refuse_before_opening_the_writer(self, writer, probe):
+        for verbs in (
+            ["--set-title", "1", "Renamed"],
+            ["--set-title", "1", "Renamed", "--set-rating", "1", "4"],
+        ):
+            with self.subTest(verbs=verbs):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(main(["--db", self.db_path, *verbs]), 1)
+                self.assertIn("Calibre is running", err.getvalue())
+        writer.assert_not_called()
+        self.assertEqual(probe.call_count, 2)
+
+    @mock.patch("cquarry_cli.guards.calibre_running", return_value=True)
+    @mock.patch("cquarry.write.WritableCalibreDB")
+    def test_tui_write_wrapper_refuses_and_remove_preview_stays_read_only(
+        self, writer, probe
+    ):
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(writeops.op_set_title(self.db_path, 1, "Renamed"), 1)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(writeops.op_remove_book(self.db_path, 1, confirm=False), 0)
+        writer.assert_not_called()
+        probe.assert_called_once()
+
+
 class TestSetTitleWriteFlow(_TempDBCase):
     def test_rename_updates_sort_and_queues_opf_regen(self):
         out, err = io.StringIO(), io.StringIO()
