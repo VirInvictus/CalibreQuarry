@@ -118,6 +118,9 @@ class Registry:
                 return entry
         return None
 
+    def source_for_url(self, url: str) -> dict | None:
+        return next((entry for entry in self.sources if entry["url"] == url), None)
+
     def add_source(self, slug: str, url: str, kind: str, path: str) -> dict:
         entry = {
             "slug": slug,

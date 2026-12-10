@@ -895,7 +895,7 @@ def _response(data: bytes, ctype: str = "image/png"):
 class TestUrlRung(CoverSourceCase):
     def test_dry_run_touches_no_network(self):
         guard = mock.Mock(side_effect=AssertionError("network in a dry run"))
-        with mock.patch("urllib.request.urlopen", guard):
+        with mock.patch("cquarry_cli.httpfetch.open_http", guard):
             code, out, _ = self.run_cli(
                 "run",
                 "cover-source",
@@ -919,7 +919,7 @@ class TestUrlRung(CoverSourceCase):
             sent.append(req.full_url)
             return _response(art)
 
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        with mock.patch("cquarry_cli.httpfetch.open_http", side_effect=fake_urlopen):
             code, out, _ = self.run_cli(
                 "run",
                 "cover-source",
@@ -954,7 +954,7 @@ class TestUrlRung(CoverSourceCase):
                 else _response(art, "image/jpeg")
             )
 
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        with mock.patch("cquarry_cli.httpfetch.open_http", side_effect=fake_urlopen):
             code, _out, _ = self.run_cli(
                 "run",
                 "cover-source",
@@ -984,7 +984,7 @@ class TestUrlRung(CoverSourceCase):
             sent.append(req.full_url)
             return _response(html, "text/html") if len(sent) == 1 else _response(art)
 
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        with mock.patch("cquarry_cli.httpfetch.open_http", side_effect=fake_urlopen):
             code, _out, _ = self.run_cli(
                 "run",
                 "cover-source",
@@ -1003,7 +1003,7 @@ class TestUrlRung(CoverSourceCase):
 
     def test_not_an_image_and_not_html_is_a_failed_row(self):
         with mock.patch(
-            "urllib.request.urlopen",
+            "cquarry_cli.httpfetch.open_http",
             return_value=_response(b"\x00\x01binary junk", "application/octet-stream"),
         ):
             code, out, _ = self.run_cli(
@@ -1033,7 +1033,7 @@ class TestUrlRung(CoverSourceCase):
                 side_effect=self._fake_text(""),
             ):
                 with mock.patch(
-                    "urllib.request.urlopen",
+                    "cquarry_cli.httpfetch.open_http",
                     return_value=_response(art),
                 ):
                     code, out, _ = self.run_cli(
@@ -1064,7 +1064,7 @@ class TestUrlRung(CoverSourceCase):
                 side_effect=self._fake_text(""),
             ):
                 with mock.patch(
-                    "urllib.request.urlopen",
+                    "cquarry_cli.httpfetch.open_http",
                     return_value=_response(art),
                 ):
                     buf = io.StringIO()
@@ -1108,7 +1108,7 @@ class TestUrlRung(CoverSourceCase):
             sent.append(req.full_url)
             return _response(page, "text/html") if len(sent) == 1 else _response(art)
 
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        with mock.patch("cquarry_cli.httpfetch.open_http", side_effect=fake_urlopen):
             code, _out, _ = self.run_cli(
                 "run",
                 "cover-source",
@@ -1137,7 +1137,7 @@ class TestUrlRung(CoverSourceCase):
             sent.append(req.full_url)
             return _response(page, "text/html") if len(sent) == 1 else _response(art)
 
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        with mock.patch("cquarry_cli.httpfetch.open_http", side_effect=fake_urlopen):
             code, _out, _ = self.run_cli(
                 "run",
                 "cover-source",
@@ -1161,7 +1161,7 @@ class TestUrlRung(CoverSourceCase):
         broken.read = mock.Mock(
             side_effect=http.client.IncompleteRead(b"partial chunk")
         )
-        with mock.patch("urllib.request.urlopen", return_value=broken):
+        with mock.patch("cquarry_cli.httpfetch.open_http", return_value=broken):
             code, out, err = self.run_cli(
                 "run",
                 "cover-source",
@@ -1769,7 +1769,7 @@ class TestUrlSchemeGuard(CoverSourceCase):
             return cm
 
         with mock.patch(
-            "cquarry_cli.coversource.urllib.request.urlopen",
+            "cquarry_cli.httpfetch.open_http",
             side_effect=fake_urlopen,
         ):
             with self.assertRaises(_FetchError) as caught:

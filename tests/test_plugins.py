@@ -175,6 +175,26 @@ class TestVersionFloors(unittest.TestCase):
         self.assertEqual(_version_tuple("1.29.2"), (1, 29, 2))
         self.assertEqual(_floor_tuple(">=3.94.0"), (3, 94, 0))
 
+    def test_numeric_floors_use_release_order_for_installed_versions(self):
+        from dataclasses import replace
+
+        manifest = replace(
+            load_manifest(EXAMPLE / "cquarry-plugin.toml"), requires_cquarry=">=1.0.0"
+        )
+        for version in ("1", "1.0", "1.0.0.post1", "1.0.0.post1.dev1", "1.0.1.dev1"):
+            with self.subTest(version=version):
+                with mock.patch(
+                    "cquarry_cli.plugins.manifest.engine_version", return_value=version
+                ):
+                    check_floors(manifest)
+        for version in ("1.0.dev0", "1.0rc1", "unavailable"):
+            with self.subTest(version=version):
+                with mock.patch(
+                    "cquarry_cli.plugins.manifest.engine_version", return_value=version
+                ):
+                    with self.assertRaisesRegex(FloorError, "fix:"):
+                        check_floors(manifest)
+
     def test_unreachable_host_floor_refuses_with_the_fix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             plugin = _write_plugin(Path(tmp), "future_plugin", host_floor=">=99.0.0")
@@ -269,6 +289,9 @@ class TestGitops(unittest.TestCase):
         self.assertEqual(gitops.slug_for("https://github.com/x/repo.git"), "repo")
         self.assertEqual(gitops.slug_for("https://github.com/x/repo/"), "repo")
 
+    def test_scp_remote_uses_the_repository_name(self):
+        self.assertEqual(gitops.slug_for("git@example.invalid:repo.git"), "repo")
+
 
 class TestVerify(PluginHomeCase):
     def test_example_verifies_with_its_probe(self) -> None:
@@ -308,6 +331,20 @@ class TestVerbs(PluginHomeCase):
         code = main(["plugin", "add", str(EXAMPLE)])
         self.assertEqual(code, 0)
         self.assertEqual(len(Registry.load().sources), 1)
+
+    def test_different_source_with_same_basename_is_refused(self):
+        first = _git_source(self.home / "first", "shared")
+        second = _git_source(self.home / "second", "shared")
+        self.assertEqual(main(["plugin", "add", first, "--no-install"]), 0)
+        registered = Registry.load().sources
+        self.assertEqual(main(["plugin", "add", first, "--force", "--no-install"]), 0)
+        message = io.StringIO()
+        with contextlib.redirect_stderr(message):
+            self.assertEqual(
+                main(["plugin", "add", second, "--force", "--no-install"]), 2
+            )
+        self.assertIn("different source", message.getvalue())
+        self.assertEqual(Registry.load().sources, registered)
 
     def test_list_renders_text_and_json(self) -> None:
         main(["plugin", "add", str(EXAMPLE)])
@@ -1110,6 +1147,24 @@ class TestNetworkSeam(unittest.TestCase):
 
         return PluginContext(plugin_name="n", capabilities=caps, dry_run=True)
 
+    def test_shared_redirect_handler_uses_the_web_scheme_policy(self):
+        import urllib.error
+        import urllib.request
+
+        from cquarry_cli.httpfetch import _WebRedirectHandler
+
+        handler = _WebRedirectHandler()
+        req = urllib.request.Request("https://example.invalid/original")
+        allowed_url = "https://example.invalid/cover.jpg"
+        redirected = handler.redirect_request(req, None, 302, "Found", {}, allowed_url)
+        self.assertEqual(redirected.full_url, allowed_url)
+        for scheme in ("ftp", "file"):
+            with self.subTest(scheme=scheme):
+                with self.assertRaisesRegex(urllib.error.URLError, "only http/https"):
+                    handler.redirect_request(
+                        req, None, 302, "Found", {}, f"{scheme}://example.invalid/book"
+                    )
+
     def test_fetch_requires_the_capability(self) -> None:
         ctx = self._context(("read",))
         with self.assertRaises(PermissionError):
@@ -1119,7 +1174,7 @@ class TestNetworkSeam(unittest.TestCase):
         from unittest.mock import patch
 
         ctx = self._context(("network",))
-        with patch("urllib.request.urlopen") as opener:
+        with patch("cquarry_cli.httpfetch.open_http") as opener:
             for url in ("file:///etc/passwd", "ftp://example.invalid/x", "/no/scheme"):
                 with self.assertRaises(PermissionError):
                     ctx.network.fetch(url)
@@ -1131,7 +1186,7 @@ class TestNetworkSeam(unittest.TestCase):
         ctx = self._context(("network",))
         resp = MagicMock()
         resp.__enter__.return_value.read.return_value = b"payload"
-        with patch("urllib.request.urlopen", return_value=resp) as opener:
+        with patch("cquarry_cli.httpfetch.open_http", return_value=resp) as opener:
             body = ctx.network.fetch("https://example.invalid/x")
         self.assertEqual(body, "payload")
         opener.assert_called_once()
@@ -1146,7 +1201,7 @@ class TestNetworkSeam(unittest.TestCase):
         response = MagicMock()
         body = response.__enter__.return_value
         body.read.return_value = b"\xffabcd"
-        with patch("urllib.request.urlopen", return_value=response) as opener:
+        with patch("cquarry_cli.httpfetch.open_http", return_value=response) as opener:
             with self.assertRaisesRegex(ValueError, "4 bytes"):
                 ctx.network.fetch_bytes(
                     "https://example.invalid/x", timeout=3, max_bytes=4
@@ -1157,6 +1212,19 @@ class TestNetworkSeam(unittest.TestCase):
 
 
 class TestPortWriteActions(unittest.TestCase):
+    def test_quiet_is_accepted_by_all_port_factories(self):
+        from cquarry_cli.plugins.gates import PlanGate
+
+        plan = PlanGate()
+        for label, action in (
+            plan.plan_replace_format(1, "EPUB", "example.epub", quiet=True),
+            plan.plan_set_pages(1, 80, quiet=True),
+            plan.plan_set_custom_series(1, "series_label", "Series", 1, quiet=True),
+            plan.plan_create_series_book("Title", ["Author"], "Series", 2, quiet=True),
+        ):
+            self.assertTrue(label)
+            self.assertTrue(callable(action))
+
     def test_planned_replacement_uses_the_scratch_library_and_backup(self) -> None:
         from unittest.mock import patch
 
