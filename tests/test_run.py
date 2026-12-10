@@ -25,6 +25,7 @@ import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+from pathlib import Path
 from unittest import mock
 
 from cquarry_cli import manifest
@@ -204,6 +205,53 @@ class TestProvenanceSeeds(unittest.TestCase):
 
 
 class TestRunPhase1(RunCase):
+    def test_inventory_only_prunes_exact_directory_names_under_the_root(self):
+        root = Path(self.downloads) / "completed" / "_quarantine" / "batch"
+        expected = []
+        for name, keep in (
+            ("ordinary", True),
+            ("completed_books", True),
+            ("completed", False),
+            ("one/_quarantine", False),
+            ("_stamp_backups", False),
+        ):
+            path = root / name / "Fixture.epub"
+            path.parent.mkdir(parents=True)
+            path.touch()
+            if keep:
+                expected.append(str(path))
+        self.assertEqual(_inventory(str(root)), sorted(expected))
+
+    def test_report_target_is_checked_before_inventory_or_writes(self):
+        with mock.patch("cquarry_cli.run._inventory", return_value=[]) as inventory:
+            rc = main(
+                [
+                    "--db",
+                    self.db_path,
+                    "run",
+                    "phase1",
+                    self.downloads,
+                    "--bindery-report",
+                    self.db_path,
+                ]
+            )
+        self.assertEqual(rc, 2)
+        inventory.assert_not_called()
+
+    def test_bindery_report_creates_parent_directories(self):
+        self._make_file("Fixture.epub")
+        report = Path(self.temp_dir) / "reports" / "summary.json"
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={"books": []}),
+        ):
+            self.assertEqual(
+                run_phase1(self.downloads, self.db_path, bindery_report=str(report)), 0
+            )
+        self.assertEqual(json.loads(report.read_text()), {"books": []})
+
     def test_vets_creates_manifest_quarantines_and_flags(self):
         good = self._make_file("Ann Leckie - Fifth Head of Data.epub")
         bad = self._make_file("locked.pdf")
@@ -3056,6 +3104,31 @@ class TestRunPhase2(RunCase):
             )
         )
 
+    def test_source_default_matching_the_manifest_imports(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE custom_columns SET display=? WHERE label='source'",
+                (
+                    json.dumps(
+                        {
+                            "enum_values": ["Standard Ebooks"],
+                            "default_value": "Standard Ebooks",
+                        }
+                    ),
+                ),
+            )
+        path = self._make_file("Fixture.epub")
+        man_path = self._manifest(path)
+        self.assertEqual(self._import(man_path)[0], 0)
+        imported_id = manifest.load(man_path)["files"][0]["import"]["imported_id"]
+        self.assertIsNotNone(imported_id)
+        from cquarry.db import CalibreDB
+
+        with CalibreDB(self.db_path) as db:
+            self.assertEqual(
+                db.load_custom_column("#source")[imported_id], "Standard Ebooks"
+            )
+
     def test_silent_source_stamp_failure_rolls_the_batch_back(self):
         # The 2026-09-18/19 cc6 observations: a #source stamp that writes
         # no state must fail the batch, never land an import whose
@@ -3486,6 +3559,41 @@ class TestRunPhase2(RunCase):
         ):
             rc, _ = self._import(man_path)
         return rc, seen
+
+    def test_copy_back_failure_leaves_the_repair_pending(self):
+        path = self._make_file("Fixture.epub")
+        man_path = self._manifest(path)
+        man = manifest.load(man_path)
+        entry = manifest.file_by_path(man, path)
+        entry["lossy"]["repairs"].append(
+            {
+                "tool": "bindery",
+                "summary": "add-img-alt:4",
+                "applied": False,
+                "lossy": False,
+            }
+        )
+        manifest.save(man, man_path)
+        copy = shutil.copy2
+
+        def fail_copy_back(src, dst, *args, **kwargs):
+            if os.fspath(src) != path:
+                raise OSError("copy-back fixture failure")
+            return copy(src, dst, *args, **kwargs)
+
+        with mock.patch("cquarry_cli.run.shutil.copy2", side_effect=fail_copy_back):
+            self.assertEqual(self._re_drive_import(man_path)[0], 1)
+        man = manifest.load(man_path)
+        self.assertFalse(
+            manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
+        )
+        self.assertEqual(Path(path).read_bytes(), b"EPUBDATA")
+        self.assertTrue(
+            any(
+                d["kind"] == "manual_repair" and d["file"] == path
+                for d in man["decisions_needed"]
+            )
+        )
 
     def test_re_drive_is_scoped_to_the_manifests_own_files(self):
         # #108: bindery's sweep walks whatever tree it is handed, so the
@@ -4091,6 +4199,19 @@ class TestRunPhase3(RunCase):
         rc = self._run_phase3_with(answers)
         self.assertEqual(rc, 2)
         self.assertEqual(self._tags_of(11), ["Fic.SciFi"])
+
+    def test_authors_in_fixes_must_be_a_nonempty_string_list(self):
+        answers = self._answers_raw(
+            {
+                "10": {"comments_html": "<p>Keep pending</p>"},
+                "11": {"fixes": {"authors": "Sample Author"}},
+            }
+        )
+        with mock.patch(
+            "cquarry_cli.writeops.run_write_batch", return_value=0
+        ) as writer:
+            self.assertEqual(self._run_phase3_with(answers), 2)
+        writer.assert_not_called()
 
     def test_non_string_comments_refused(self):
         answers = self._answers_raw({"10": {"comments_html": 42}})

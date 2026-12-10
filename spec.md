@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.1.2
+**Version:** 4.1.3
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.34.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -230,6 +230,13 @@ column doors refuse the NON-NEGOTIABLES labels (`#reading_status`, `status`,
 biggest write to it there is. The shared check ignores surrounding
 whitespace, a leading `#`, and letter case. An empty removal label is a
 usage error.
+
+Phase 1 skips reserved directories below the acquisition root and checks
+`--bindery-report` against the database and its sidecars. Phase 2 records a
+staged repair as applied only after its file is in place. A matching
+`#source` default still satisfies the import when the provenance stamp can
+be confirmed. Phase 3 validates answer types before opening the writer,
+including a non-empty list of strings for `fixes.authors`.
 
 ### 3.3 Read-surface output guard
 
