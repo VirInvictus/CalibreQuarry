@@ -500,6 +500,39 @@ class TestFacetsAndCategories(unittest.TestCase):
 
 
 class TestDataFilesAndTrashLifecycle(unittest.TestCase):
+    def test_data_file_conflicts_emit_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = _make_library(root, with_files=True)
+            source = root / "attachment.txt"
+            source.write_text("fixture", encoding="utf-8")
+            common = [
+                "run",
+                "data-files",
+                "--db",
+                str(db_path),
+                "--book",
+                "1",
+                "--apply",
+                "--format",
+                "json",
+            ]
+            with mock.patch(
+                "cquarry_cli.integrate._calibre_running", return_value=False
+            ):
+                self.assertEqual(_run_cli([*common, "--add", str(source)])[0], 0)
+                for args, action in (
+                    (["--add", str(source)], "add"),
+                    (["--rename", "missing.txt", "renamed.txt"], "rename"),
+                ):
+                    with self.subTest(action=action):
+                        rc, out, _ = _run_cli([*common, *args])
+                        self.assertEqual(rc, 1)
+                        payload = json.loads(out)
+                        self.assertEqual(payload["plan"]["action"], action)
+                        self.assertEqual(payload["result"], "failed")
+                        self.assertTrue(payload["detail"])
+
     def test_run_data_files_lifecycle_and_book_surface(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

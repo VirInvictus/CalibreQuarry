@@ -8,6 +8,8 @@ exit 2; lock/write and validation errors exit 1; read-surface parse
 failures exit 1."""
 
 import argparse
+import json
+import shlex
 import sys
 
 from cquarry.db import CalibreDB
@@ -16,6 +18,7 @@ from cquarry.integrity import find_untagged
 from vir_tui import available_themes, configure_theme
 
 from cquarry_cli import VERSION
+from cquarry_cli.dests import WRITE_FLAG_DESTS
 from cquarry_cli.helpcli import (
     DISPLAY_TITLE,
     MODES_TITLE,
@@ -495,7 +498,9 @@ def build_parser() -> argparse.ArgumentParser:
         "and --book/--id",
     )
     scope.add_argument(
-        "--wing", default=None, help="Filter to a specific virtual library wing"
+        "--wing",
+        default=None,
+        help="Catalog a virtual library wing (other read modes use --restrict)",
     )
     out.add_argument("--output", default=None, help="Output file path")
     out.add_argument(
@@ -1865,7 +1870,7 @@ def _build_plugin_subparser(sub) -> None:
     )
     prun_p = psub.add_parser(
         "run",
-        help="invoke a registered plugin verb (dry-run default; --apply executes)",
+        help="invoke an installed plugin verb (dry-run default; --apply executes)",
     )
     prun_p.add_argument("plugin_name", help="the installed plugin's name")
     prun_p.add_argument(
@@ -1967,7 +1972,7 @@ def _active_read_mode(args) -> str | None:
         return "facets"
     if args.categories:
         return "categories"
-    if args.fts:
+    if args.fts is not None:
         return "fts"
     if args.fts_status:
         return "fts_status"
@@ -1989,7 +1994,7 @@ def _active_read_mode(args) -> str | None:
         return "columns"
     if args.info:
         return "info"
-    if args.wing:
+    if args.wing is not None:
         return "wing"
     return None
 
@@ -2045,12 +2050,17 @@ def _preapply_theme(argv: list[str]) -> None:
                 return
 
 
+def _supplied(args, dest: str) -> bool:
+    value = getattr(args, dest, None)
+    return value is not None and value is not False and value != []
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     argv = list(argv)
     _preapply_theme(argv)
-    from cquarry_cli.helpcli import handle_help
+    from cquarry_cli.helpcli import first_positional_index, handle_help
 
     helped = handle_help(argv)
     if helped is not None:
@@ -2072,12 +2082,16 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
         if args.theme is not None:
             configure_theme(preset=args.theme)
+        command = getattr(args, "subcommand", None)
+        root_args = args
+        if command:
+            position = first_positional_index(parser, argv)
+            if position is not None:
+                # Some verbs own a flag also used as a top-level read mode
+                # (for example run export --search). Only inspect the prefix.
+                root_args = parser.parse_args(argv[:position])
         modes_group = next(g for g in parser._action_groups if g.title == MODES_TITLE)
-        picked = [
-            a
-            for a in modes_group._group_actions
-            if getattr(args, a.dest, None) not in (None, False, [], ())
-        ]
+        picked = [a for a in modes_group._group_actions if _supplied(root_args, a.dest)]
         if len(picked) > 1:
             print(
                 "ERROR: modes are mutually exclusive; pick one of: "
@@ -2085,13 +2099,53 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        if getattr(args, "intake_handler", None):
-            if picked or args.restrict:
+        read_mode = _active_read_mode(root_args)
+        writes = [dest for dest in WRITE_FLAG_DESTS if _supplied(root_args, dest)]
+        if command:
+            if root_args.restrict is not None:
                 print(
-                    "ERROR: the intake command takes its own arguments.",
+                    f"ERROR: --restrict scopes read modes only. Remove it when invoking {command} verbs.",
                     file=sys.stderr,
                 )
                 return 2
+            conflicts = [action.option_strings[0] for action in picked]
+            conflicts.extend("--" + dest.replace("_", "-") for dest in writes)
+            for dest in ("wing", "untagged"):
+                if _supplied(root_args, dest):
+                    conflicts.append("--" + dest)
+            if conflicts:
+                print(
+                    f"ERROR: {command} takes its own arguments. Remove "
+                    + ", ".join(conflicts)
+                    + ".",
+                    file=sys.stderr,
+                )
+                return 2
+        elif read_mode and writes:
+            print(
+                "ERROR: read modes cannot be combined with write flags.",
+                file=sys.stderr,
+            )
+            return 2
+        wing = root_args.wing
+        if wing is not None:
+            if not wing.strip():
+                print("ERROR: --wing needs a non-empty wing name.", file=sys.stderr)
+                return 2
+            if read_mode not in ("catalog", "wing"):
+                operand = (
+                    wing if wing.isalnum() else json.dumps(wing, ensure_ascii=False)
+                )
+                restrict = shlex.quote(f"vl:{operand}")
+                print(
+                    f"ERROR: --wing is for catalogs. Use --restrict {restrict} to scope this read mode.",
+                    file=sys.stderr,
+                )
+                return 2
+        if root_args.fts is not None and not root_args.fts.strip():
+            print("ERROR: --fts needs a non-empty search query.", file=sys.stderr)
+            return 2
+        if getattr(args, "intake_handler", None):
             from cquarry_cli.intake.common import invoke
 
             return invoke(args.intake_handler, args)
@@ -2408,7 +2462,7 @@ def main(argv: list[str] | None = None) -> int:
                     quiet=args.quiet,
                 )
 
-            if args.fts:
+            if args.fts is not None:
                 return run_fts_search(
                     db,
                     args.fts,
@@ -2506,7 +2560,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
             # If --wing was given without a mode, default to catalog
-            if args.wing:
+            if args.wing is not None:
                 output = args.output or "catalog.txt"
                 return write_catalog(
                     db,

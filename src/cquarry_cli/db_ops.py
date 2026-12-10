@@ -757,6 +757,19 @@ def run_trash(db_path: str, args, *, apply: bool, take_backup=None) -> int:
     return 0
 
 
+def _data_file_conflict(plan: dict, detail: str, *, as_json: bool) -> int:
+    if as_json:
+        print(
+            json.dumps(
+                {"plan": plan, "result": "failed", "detail": detail},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    print(f"ERROR: {detail}", file=sys.stderr)
+    return 1
+
+
 def run_data_files(db, args, *, apply: bool, take_backup=None) -> int:
     """`run data-files`: list or manage extra files under a book's ``data/`` folder.
 
@@ -863,12 +876,12 @@ def run_data_files(db, args, *, apply: bool, take_backup=None) -> int:
             print(f"ERROR: failed to add data file: {e}", file=sys.stderr)
             return 1
         if written is None:
-            print(
-                f"ERROR: data/{target_rel} already exists on book #{book_id} "
+            return _data_file_conflict(
+                plan,
+                f"data/{target_rel} already exists on book #{book_id} "
                 "(pass --replace to overwrite).",
-                file=sys.stderr,
+                as_json=as_json,
             )
-            return 1
         if as_json:
             print(
                 json.dumps(
@@ -916,12 +929,12 @@ def run_data_files(db, args, *, apply: bool, take_backup=None) -> int:
             print(f"ERROR: failed to rename data file: {e}", file=sys.stderr)
             return 1
         if not ok:
-            print(
-                f"ERROR: could not rename data/{old_rel} -> data/{new_rel} "
+            return _data_file_conflict(
+                plan,
+                f"could not rename data/{old_rel} -> data/{new_rel} "
                 "(missing source or destination exists without --replace).",
-                file=sys.stderr,
+                as_json=as_json,
             )
-            return 1
         if as_json:
             print(
                 json.dumps(

@@ -155,6 +155,13 @@ class TestEnsureOutputDir(_LibraryCase):
 
 
 class TestOpenOutputPin(_LibraryCase):
+    def test_file_output_refuses_directories_and_non_directory_parents(self):
+        for target in (self.lib, os.path.join(self.db_path, "report.json")):
+            with self.subTest(target=target):
+                with self.assertRaises(OutputRefusedError), open_output(target, None):
+                    self.fail("invalid output reached the writer")
+                self.assertFalse(os.path.exists(target + ".cquarry-tmp"))
+
     def test_file_target_into_the_library_subdir_still_writes(self):
         # Not #93's scope (directory exporters), pinned so a later
         # widening of the guard is a deliberate decision, not an
