@@ -353,7 +353,7 @@ def action_set_series(book_id, name, index=None, *, quiet=False):
     return _do
 
 
-def action_set_custom_series(book_id, label, name, index):
+def action_set_custom_series(book_id, label, name, index, *, quiet=False):
     _refuse_forbidden_column(label, "--set-column")
 
     def _do(wdb):
@@ -365,7 +365,7 @@ def action_set_custom_series(book_id, label, name, index):
 
 
 def action_create_series_book(
-    title, authors, series, index, *, label=None, pubdate=None
+    title, authors, series, index, *, label=None, pubdate=None, quiet=False
 ):
     if label is not None:
         _refuse_forbidden_column(label, "--set-column")
@@ -501,7 +501,7 @@ def action_remove_format(book_id, fmt, *, quiet=False):
 
 
 def action_replace_format(
-    book_id, fmt, source, *, expected_digest=None, preserve_original=False
+    book_id, fmt, source, *, expected_digest=None, preserve_original=False, quiet=False
 ):
     def _do(wdb):
         wdb.replace_format_file(
@@ -516,7 +516,9 @@ def action_replace_format(
     return _do
 
 
-def action_set_pages(book_id, pages, *, algorithm=0, format="", format_size=0):
+def action_set_pages(
+    book_id, pages, *, algorithm=0, format="", format_size=0, quiet=False
+):
     def _do(wdb):
         changed = wdb.set_pages(
             book_id,

@@ -1,5 +1,16 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.2 (2026-12-10)
+
+- Accept `quiet=True` on the remaining plugin plan factories.
+- Refuse colliding plugin source names and keep cache operations inside
+  the cache directory.
+- Limit redirects to HTTP and HTTPS for plugin fetches and cover sourcing.
+- Compare plugin version floors correctly when the running version has
+  a release suffix or omitted trailing zeros.
+
+All four fixes address #143.
+
 # 4.1.1 (2026-12-10)
 
 - Refuse protected custom-column labels consistently across schema edits,

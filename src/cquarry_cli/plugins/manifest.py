@@ -21,6 +21,19 @@ SCHEMA = 1
 CAPABILITIES = frozenset({"read", "write", "network"})
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 FLOOR_RE = re.compile(r"^>=(\d+)(\.(\d+))?(\.(\d+))?$")
+# Installed versions may carry PEP 440 suffixes. Plugin requirements remain
+# inclusive floors with a numeric final release and implicit epoch zero.
+_INSTALLED_VERSION_RE = re.compile(
+    r"""
+    v?(?:(?P<epoch>[0-9]+)!)?
+    (?P<release>[0-9]+(?:\.[0-9]+)*)
+    (?P<pre>[-_.]?(?:alpha|beta|preview|pre|rc|a|b|c)[-_.]?[0-9]*)?
+    (?P<post>-[0-9]+|[-_.]?(?:post|rev|r)[-_.]?[0-9]*)?
+    (?P<dev>[-_.]?dev[-_.]?[0-9]*)?
+    (?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?
+    """,
+    re.IGNORECASE | re.ASCII | re.VERBOSE,
+)
 ENTRY_RE = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$"
 )
@@ -62,12 +75,33 @@ class Manifest:
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in text.split("."))
+    version = _INSTALLED_VERSION_RE.fullmatch(text.strip())
+    if version is None:
+        raise ValueError(f"invalid version: {text!r}")
+    return tuple(int(part) for part in version["release"].split("."))
 
 
 def _floor_tuple(floor: str) -> tuple[int, ...]:
     """'>=1.29.2' -> (1, 29, 2); the floor shape is validated before this runs."""
     return _version_tuple(floor.removeprefix(">="))
+
+
+def _satisfies_floor(text: str, floor: str) -> bool:
+    version = _INSTALLED_VERSION_RE.fullmatch(text.strip())
+    if version is None:
+        return False
+    try:
+        release = _version_tuple(text)
+        minimum = _floor_tuple(floor)
+        if int(version["epoch"] or "0"):
+            return True
+    except ValueError:
+        return False
+    width = max(len(release), len(minimum))
+    release += (0,) * (width - len(release))
+    minimum += (0,) * (width - len(minimum))
+    at_least_final = not version["pre"] and (not version["dev"] or version["post"])
+    return release > minimum or (release == minimum and bool(at_least_final))
 
 
 def host_version() -> str:
@@ -118,13 +152,13 @@ def check_floors(manifest: Manifest) -> None:
             f"{manifest.name}: requires {manifest.requires_cquarry} but the cquarry "
             "engine is not importable; fix: pip install --user cquarry"
         )
-    if _version_tuple(engine) < _floor_tuple(manifest.requires_cquarry):
+    if not _satisfies_floor(engine, manifest.requires_cquarry):
         raise FloorError(
             f"{manifest.name}: requires {manifest.requires_cquarry} but the imported "
             f"engine is {engine}; fix: pip install --user --upgrade cquarry"
         )
     host = host_version()
-    if _version_tuple(host) < _floor_tuple(manifest.requires_calibrequarry):
+    if not _satisfies_floor(host, manifest.requires_calibrequarry):
         raise FloorError(
             f"{manifest.name}: requires {manifest.requires_calibrequarry} but this "
             f"host is {host}; fix: pip install --user --upgrade calibrequarry"

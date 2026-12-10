@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.1.1
+**Version:** 4.1.2
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.34.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -383,7 +383,12 @@ configuration.
   emit progress accept `quiet=True` to suppress their action messages.
   Use this with `WriteGate.apply(quiet=True)` for JSON reports.
 - `plugin run` requires an installed plugin. Registered source plugins can
-  still be verified and installed by name.
+  still be verified and installed by name. Different sources with the same
+  cache name are refused, including during forced rediscovery.
+- Host 4.1.2 accepts `quiet=True` on every planning factory. Plugin and
+  cover-source fetches follow only HTTP and HTTPS redirects. Runtime
+  version floors compare zero-padded release numbers and recognize
+  pre-release, development, and post-release versions.
 - Exit contract: 0 clean; 1 a refused gate (an unapproved or re-gated write
   plugin, a floor block, a failed verify or probe, a dead source); 2 usage.
   The proof-of-concept ports live in the GPL-3 `cquarry-plugins`

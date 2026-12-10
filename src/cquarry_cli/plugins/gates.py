@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from cquarry_cli import guards, writeops
+from cquarry_cli import guards, httpfetch, writeops
 
 
 @dataclass
@@ -236,7 +236,7 @@ class _NetworkLog:
         import urllib.request
 
         request = url if method == "GET" else urllib.request.Request(url, method=method)
-        with urllib.request.urlopen(request, timeout=timeout) as resp:  # noqa: S310 (declared plugin fetch)
+        with httpfetch.open_http(request, timeout=timeout) as resp:
             if max_bytes is None:
                 return resp.read()
             data = resp.read(max_bytes + 1)
@@ -279,6 +279,7 @@ class PlanGate:
         *,
         expected_digest: str | None = None,
         preserve_original: bool = False,
+        quiet: bool = False,
     ) -> tuple[str, object]:
         action = writeops.action_replace_format(
             book_id,
@@ -286,6 +287,7 @@ class PlanGate:
             source,
             expected_digest=expected_digest,
             preserve_original=preserve_original,
+            quiet=quiet,
         )
         return f"replace {fmt.upper()} on book {book_id}", action
 
@@ -297,6 +299,7 @@ class PlanGate:
         algorithm: int = 0,
         format: str = "",
         format_size: int = 0,
+        quiet: bool = False,
     ) -> tuple[str, object]:
         action = writeops.action_set_pages(
             book_id,
@@ -304,6 +307,7 @@ class PlanGate:
             algorithm=algorithm,
             format=format,
             format_size=format_size,
+            quiet=quiet,
         )
         return f"set page count of book {book_id} to {pages}", action
 
@@ -453,9 +457,11 @@ class PlanGate:
         return f"set series on book {book_id} to {name!r}{idx}", action
 
     def plan_set_custom_series(
-        self, book_id: int, label: str, name: str, index: float
+        self, book_id: int, label: str, name: str, index: float, *, quiet: bool = False
     ) -> tuple[str, object]:
-        action = writeops.action_set_custom_series(book_id, label, name, index)
+        action = writeops.action_set_custom_series(
+            book_id, label, name, index, quiet=quiet
+        )
         return (
             f"set #{label.lstrip('#')} on book {book_id} to {name!r} #{index:g}",
             action,
@@ -470,6 +476,7 @@ class PlanGate:
         *,
         label: str | None = None,
         pubdate: str | None = None,
+        quiet: bool = False,
     ) -> tuple[str, object]:
         action = writeops.action_create_series_book(
             title,
@@ -478,6 +485,7 @@ class PlanGate:
             index,
             label=label,
             pubdate=pubdate,
+            quiet=quiet,
         )
         return f"create {title!r} in {series!r} #{index:g}", action
 

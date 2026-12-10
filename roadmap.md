@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.1.1.
+What's done, what's next. Updated as of v4.1.2.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -32,6 +32,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Plugin host fixes (v4.1.2, 2026-12-10)**. Complete quiet planning
+  support and enforce the source, redirect, and version checks (#143).
 
 - [x] **Write and plugin guards (v4.1.1, 2026-12-10)**. Share protected-label
   checks, require plugin installation to run, and refuse edits while

@@ -106,28 +106,41 @@ def cmd_add(args) -> int:
     registry = Registry.load()
     approvals = Approvals.load()
     local_root = Path(target).expanduser()
-    if local_root.is_dir():
-        kind, slug, root = "local", gitops.slug_for(target), local_root.resolve()
-        if registry.source(slug) and not args.force:
-            print(f"source {slug} already registered; --force re-discovers")
-            return 0
-        commit = ""
+    is_local = local_root.is_dir()
+    kind = "local" if is_local else "git"
+    url = str(local_root.resolve()) if is_local else target
+    known = registry.source_for_url(url)
+    try:
+        slug = known["slug"] if known else gitops.slug_for(url)
+    except ValueError as e:
+        return _usage(f"invalid source: {e}")
+    if known is None and registry.source(slug) is not None:
+        return _usage(f"source name {slug!r} belongs to a different source")
+    if known and not args.force:
+        print(f"source {slug} already registered; --force re-discovers")
+        return 0
+    commit = ""
+    if is_local:
+        root = Path(url)
     else:
-        kind = "git"
-        slug = gitops.slug_for(target)
-        known = registry.source(slug)
-        if known and known.get("url") == target and not args.force:
-            print(f"source {slug} already registered; --force re-discovers")
-            return 0
-        root = cache_root() / slug
-        if root.exists() and args.force:
+        cache = cache_root().resolve()
+        root = cache / slug
+        if root.is_symlink() or root.resolve().parent != cache:
+            return _usage(f"invalid cache directory for source {slug!r}")
+        if root.exists():
+            if not args.force:
+                return _usage(
+                    f"cache dir {root} already exists; --force re-discovers it"
+                )
+            try:
+                same_origin = gitops.origin_url(root) == url
+            except gitops.GitError:
+                same_origin = False
+            if not same_origin:
+                return _usage(f"cache dir {root} belongs to a different source")
             commit = gitops.sync(root)
-        elif root.exists():
-            return _usage(
-                f"cache dir {root} already exists for {slug}; --force re-discovers it"
-            )
         else:
-            commit = gitops.clone(target, root)
+            commit = gitops.clone(url, root)
     try:
         source: Source = discover(root)
     except Exception as e:
@@ -139,11 +152,7 @@ def cmd_add(args) -> int:
             f"  {manifest.name} {manifest.version} "
             f"[{'/'.join(manifest.capabilities)}] {manifest.description}"
         )
-    entry = registry.source(slug)
-    if entry is None:
-        entry = registry.add_source(
-            slug, target if kind == "git" else str(root), kind, str(root)
-        )
+    entry = known or registry.add_source(slug, url, kind, str(root))
     entry["last_commit"] = commit
     if args.no_install:
         registry.save()
@@ -246,10 +255,14 @@ def cmd_install(args) -> int:
 def cmd_remove(args) -> int:
     registry = Registry.load()
     if args.source:
-        slug = gitops.slug_for(args.source)
-        entry = registry.source(slug)
+        entry = registry.source(args.source) or registry.source_for_url(args.source)
         if entry is None:
-            return _usage(f"unknown source: {slug}")
+            entry = registry.source_for_url(
+                str(Path(args.source).expanduser().resolve())
+            )
+        if entry is None:
+            return _usage(f"unknown source: {args.source}")
+        slug = entry["slug"]
         dropped = registry.drop_source(slug)
         registry.save()
         print(f"removed source {slug} and {dropped} plugin(s) it provided")

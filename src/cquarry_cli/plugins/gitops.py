@@ -8,8 +8,10 @@ timeout so a wedged remote can never hang the verb.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 GIT_TIMEOUT = 120
 
@@ -46,6 +48,13 @@ def clone(url: str, dest: Path) -> str:
     # parsing as a git option.
     _run(["clone", "--quiet", "--", url, str(dest)])
     return _run(["rev-parse", "HEAD"], cwd=dest)
+
+
+def origin_url(path: Path) -> str:
+    root = _run(["rev-parse", "--show-toplevel"], cwd=path)
+    if Path(root).resolve() != path.resolve():
+        raise GitError(f"{path} is not a repository root")
+    return _run(["config", "--local", "--get", "remote.origin.url"], cwd=path)
 
 
 def fetch(path: Path) -> None:
@@ -87,7 +96,8 @@ def is_repo(path: Path) -> bool:
 
 def slug_for(url: str) -> str:
     """A cache-directory slug from a git URL or local path's basename."""
-    tail = url.rstrip("/").rsplit("/", 1)[-1]
-    if tail.endswith(".git"):
-        tail = tail[: -len(".git")]
-    return tail or "source"
+    if "://" in url:
+        url = urlsplit(url).path
+    tail = url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    slug = re.sub(r"[^A-Za-z0-9_.-]", "-", tail.removesuffix(".git"))
+    return slug if slug and slug not in (".", "..") else "source"

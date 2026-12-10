@@ -6,6 +6,12 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **Plugin host fixes (4.1.2, #143).** Existing registry names are read
+  by their recorded source URL. Source collisions and mismatched cache
+  origins refuse. Covers and plugins share the HTTP redirect handler.
+  Numeric plugin floors keep their manifest syntax and compare against
+  the version the process imported. All plan factories accept `quiet`.
+
 - **Write and plugin guards (4.1.1, #119, #120, #121).** All column write
   doors share `writeops.is_forbidden_column`. The single and batched
   write executors check that Calibre is closed before opening the writer.

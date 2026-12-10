@@ -85,6 +85,7 @@ import zlib
 from cquarry.helpers import sniff_image_format
 from cquarry.write import WritableCalibreDB
 
+from cquarry_cli import httpfetch
 from cquarry_cli.coverfind import declared_epub_cover
 from cquarry_cli.style import progress_bar
 
@@ -617,7 +618,7 @@ def _http_get(url: str, timeout: int) -> tuple[bytes, str]:
         )
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as resp:
+        with httpfetch.open_http(request, timeout=timeout) as resp:
             ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
             data = resp.read(_MAX_FETCH_BYTES + 1)
     except (
