@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.3 (2026-12-10)
+
+- Protect acquisition report destinations and skip only reserved directories
+  inside the batch root. Keep a repair pending when the repaired file cannot
+  be copied back. Validate curation answers before writing (#140).
+- Import successfully when the default `#source` already matches the manifest
+  provenance. Keep the other library defaults and roll back on an unconfirmed
+  provenance stamp (#156).
+
 # 4.1.2 (2026-12-10)
 
 - Accept `quiet=True` on the remaining plugin plan factories.

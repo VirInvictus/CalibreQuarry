@@ -57,6 +57,7 @@ from cquarry_cli.intake import (
 from cquarry_cli.intake.common import capture
 from cquarry_cli.coverfind import declared_epub_cover
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
+from cquarry_cli.output import open_output, refused_target
 
 #: The library NON-NEGOTIABLES columns (single source of truth in writeops).
 _BANNED_ANSWER_FIELDS = writeops.FORBIDDEN_COLUMNS
@@ -106,16 +107,11 @@ def _now_stamp() -> str:
 
 def _inventory(downloads_dir: str) -> list[str]:
     files = []
-    root = os.path.abspath(downloads_dir).replace(os.sep, "/")
-    for dirpath, _dirnames, filenames in os.walk(downloads_dir):
-        rel = os.path.abspath(dirpath).replace(os.sep, "/")
-        if "/_quarantine" in rel or "/_stamp_backups" in rel:
-            continue
-        # completed/ is the staging dir: its files belong to the signed
-        # mint over completed/ itself, never this vetting pass (issue #32;
-        # the root is exempt so that mint still inventories its own tree).
-        if rel != root and "/completed" in rel:
-            continue
+    excluded = {"_quarantine", "_stamp_backups", "completed"}
+    for dirpath, dirnames, filenames in os.walk(downloads_dir):
+        # Prune reserved children. A batch rooted in one of these directories
+        # still vets its own files.
+        dirnames[:] = [name for name in dirnames if name not in excluded]
         for name in sorted(filenames):
             if os.path.splitext(name)[1].lower() in _EBOOK_EXTS:
                 files.append(os.path.join(dirpath, name))
@@ -845,6 +841,14 @@ def run_phase1(
     if not os.path.isdir(downloads_dir):
         print(f"ERROR: no such directory: {downloads_dir}", file=sys.stderr)
         return 2
+    if bindery_report:
+        reason = refused_target(bindery_report, db_path)
+        if reason:
+            print(
+                f"ERROR: refusing to write the bindery report: {reason}",
+                file=sys.stderr,
+            )
+            return 2
     library_dir = os.path.dirname(db_path)
     files = _inventory(downloads_dir)
     if not files:
@@ -981,9 +985,8 @@ def run_phase1(
 
     bindery_shape = _bindery_phase1(downloads_dir, apply_lossy=apply_lossy)
     if bindery_report:
-        Path(bindery_report).write_text(
-            json.dumps(bindery_shape, indent=1), encoding="utf-8"
-        )
+        with open_output(bindery_report, db_path) as (stream, _):
+            json.dump(bindery_shape, stream, indent=1)
 
     # EPUB slice verdicts feed the checks; clean files become approved.
     # Bindery's own trouble rollup (status problem/error: corrupt
@@ -1326,7 +1329,7 @@ def run_phase2(
         # collide), bindery drives that slice only, and the repaired bytes
         # copy back onto the real files before the flip gate judges them.
         staged: dict[str, str] = {}
-        copy_failed: list[str] = []
+        copy_failed: set[str] = set()
         flip_set = pending | (lossy_consents & approved)
         with tempfile.TemporaryDirectory(prefix="cquarry-redrive-") as stage:
             for i, path in enumerate(sorted(flip_set)):
@@ -1348,9 +1351,15 @@ def run_phase2(
             # record says.
             for staged_path, real in staged.items():
                 try:
-                    shutil.copy2(staged_path, real)
+                    destination = Path(real).resolve()
+                    with tempfile.TemporaryDirectory(
+                        prefix=".cquarry-repair-", dir=destination.parent
+                    ) as temp_dir:
+                        temp_file = Path(temp_dir) / destination.name
+                        shutil.copy2(staged_path, temp_file)
+                        os.replace(temp_file, destination)
                 except OSError as e:
-                    copy_failed.append(real)
+                    copy_failed.add(real)
                     print(
                         f"ERROR: could not copy the repaired file back to "
                         f"{os.path.basename(real)}: {e}",
@@ -1376,9 +1385,12 @@ def run_phase2(
         # means the consented strip never landed), so it refuses like
         # any other unapplied repair.
         failed: list[str] = []
-        flip_set = pending | (lossy_consents & approved)
         for path in sorted(flip_set):
-            book = books_by_path.get(os.path.abspath(path))
+            absolute = os.path.abspath(path)
+            if absolute in copy_failed:
+                failed.append(path)
+                continue
+            book = books_by_path.get(absolute)
             repair = book.get("repair") if isinstance(book, dict) else None
             book_clean = isinstance(book, dict) and book.get("status") == "clean"
             nochange = isinstance(repair, dict) and repair.get("status") == "nochange"
@@ -1395,10 +1407,6 @@ def run_phase2(
             entry = manifest.file_by_path(man, path)
             for record in entry["lossy"]["repairs"]:
                 record["applied"] = True
-        # A staged repair that could not copy back did not land (#108's
-        # staging seam): it fails the pass with its own decision,
-        # whatever its record says.
-        failed = sorted(set(failed) | set(copy_failed))
         if failed:
             # Durable before the exit: the succeeded files' strips
             # already happened on disk, so their flips record, and each
@@ -1531,15 +1539,17 @@ def run_phase2(
                     )
                     provenance = entry.get("provenance")
                     if provenance:
-                        # The in-batch cc6-vs-manifest check (the
-                        # 2026-09-18/19 observations): a fresh book's
-                        # first #source write must report changed, and
-                        # the setter validates the enum loudly; False
-                        # means the stamp silently landed nowhere, and
-                        # the batch rolls back rather than commit an
-                        # import whose provenance never reached the
-                        # column.
-                        if not wdb.set_custom_column(book_id, "#source", provenance):
+                        changed = wdb.set_custom_column(book_id, "#source", provenance)
+                        if not changed:
+                            # A matching add-book default is already in this
+                            # transaction. Clear just that value and require a
+                            # real write to prove the stamp landed.
+                            changed = wdb.set_custom_column(
+                                book_id, "#source", None
+                            ) and (
+                                wdb.set_custom_column(book_id, "#source", provenance)
+                            )
+                        if not changed:
                             raise RuntimeError(
                                 f"#source stamp {provenance!r} for book "
                                 f"{book_id} ({os.path.basename(path)}) "
@@ -1809,12 +1819,32 @@ def run_phase3(
                     file=sys.stderr,
                 )
                 return 2
-            for field in fixes or {}:
+            for field, value in (fixes or {}).items():
                 if writeops.is_forbidden_column(field):
                     print(
                         f"ERROR: answer file for book {book_id} names {field!r}: "
                         f"{'/'.join(_BANNED_ANSWER_FIELDS)} are never written "
                         "by tools (library NON-NEGOTIABLES).",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if field == "authors" and (
+                    not isinstance(value, list)
+                    or not value
+                    or any(not isinstance(author, str) for author in value)
+                ):
+                    print(
+                        f"ERROR: answer for book {book_id}: fixes.authors "
+                        "must be a non-empty list of strings.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if (
+                    field == "title"
+                    or (field in ("publisher", "pubdate") and value is not None)
+                ) and not isinstance(value, str):
+                    print(
+                        f"ERROR: answer for book {book_id}: fixes.{field} must be a string.",
                         file=sys.stderr,
                     )
                     return 2

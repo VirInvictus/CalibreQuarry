@@ -6,6 +6,13 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **Acquisition checks (4.1.3, #140, #156).** Inventory prunes exact
+  reserved child names. Bindery reports use the shared output guard.
+  Copy-back uses a temporary sibling and a failed replacement leaves the
+  repair pending. Phase 2 clears and restamps a matching source default
+  within the existing transaction. Phase 3 validates metadata fixes
+  before building actions.
+
 - **Plugin host fixes (4.1.2, #143).** Existing registry names are read
   by their recorded source URL. Source collisions and mismatched cache
   origins refuse. Covers and plugins share the HTTP redirect handler.
