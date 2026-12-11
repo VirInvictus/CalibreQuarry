@@ -8,7 +8,7 @@ CalibreQuarry is a terminal toolkit for your [Calibre](https://calibre-ebook.com
 
 The search, audit, and reporting commands open your library database read-only. Editing and importing are separate commands.
 
-[Install](#install) · [Get started](#get-started) · [Search](#search-and-export) · [Make changes](#make-changes) · [More help](#more-help)
+[Install](#install) · [Get started](#get-started) · [Search](#search-and-export) · [Make changes](#make-changes) · [More help](#more-help) · [Project overview](https://virinvictus.github.io/codex/calibrequarry/)
 
 ## Install
 
