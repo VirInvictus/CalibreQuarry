@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import count
+import shutil
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -45,3 +47,21 @@ def resolve_db_path(path: str | None) -> Path | None:
         return Path(find_db(path or "."))
     except FileNotFoundError:
         return None
+
+
+def backup_original(source: Path, directory: Path) -> Path:
+    """Reserve a backup name without replacing an earlier original."""
+    for index in count(1):
+        name = source.name if index == 1 else f"{source.stem}-{index}{source.suffix}"
+        target = directory / name
+        try:
+            with target.open("xb"):
+                pass
+        except FileExistsError:
+            continue
+        try:
+            shutil.copy2(source, target)
+        except OSError:
+            target.unlink()
+            raise
+        return target

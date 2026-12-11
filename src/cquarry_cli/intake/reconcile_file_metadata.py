@@ -58,7 +58,7 @@ With --apply (metadata embeds are scoped to drifted books):
     unchanged; exiftool wrote every PDF tested. A few PDFs have a damaged xref
     table that exiftool refuses; with `--repair-pdf` those are rebuilt in place
     by `qpdf --replace-input` (page count preserved) and the embed is retried.
-    The `.~qpdf-orig` backup qpdf leaves beside the file is deleted on success,
+    The `.~qpdf-orig` copy qpdf leaves beside the file is removed after each repair attempt,
     so these full-size copies do not accumulate in the (Calibre-scanned) tree.
   * DJVU: `djvused` sets the title and author (all DJVU's flat metadata holds);
     Calibre cannot embed DJVU.
@@ -137,7 +137,9 @@ import subprocess
 import tempfile
 from cquarry.db import CalibreDB
 from cquarry.helpers import unpipe_author
+from cquarry_cli.backups import make_backup, validate_backup_dir
 from cquarry_cli.guards import calibre_running
+from cquarry_cli.intake.stamp_pdf import _rebuild_in_place
 from cquarry_cli.intake.common import resolve_db_path
 
 
@@ -454,12 +456,19 @@ def read_pdf_meta(path: Path) -> dict[str, str] | None:
         data = json.loads(out.stdout)[0]
     except json.JSONDecodeError, IndexError:
         return None
+
+    def text(tag: str, separator: str = ", ") -> str:
+        value = data.get(tag, "")
+        if isinstance(value, list):
+            return separator.join(str(part) for part in value)
+        return str(value) if value is not None else ""
+
     return {
-        "title": str(data.get("Title", "")),
-        "author(s)": str(data.get("Author", "")),
-        "publisher": str(data.get("Publisher", "")),
+        "title": text("Title"),
+        "author(s)": text("Author", " & "),
+        "publisher": text("Publisher"),
         # exiftool dates are 'YYYY:MM:DD ...'; norm_date wants 'YYYY-MM-DD'
-        "published": str(data.get("Date", "")).replace(":", "-", 2),
+        "published": text("Date").replace(":", "-", 2),
     }
 
 
@@ -669,17 +678,14 @@ def _run_exiftool(db: dict, path: Path) -> subprocess.CompletedProcess:
         f"-Author={authors}",
         f"-XMP-dc:Creator={authors}",
     ]
-    if db["publisher"]:
-        # exactly one assignment: on PDFs exiftool maps bare -Publisher to
-        # XMP-dc:Publisher (a bag), so writing both tags appends two entries
-        # and the value never round-trips
-        args.append(f"-XMP-dc:Publisher={norm_text(db['publisher'])}")
-    date = norm_date(db["pubdate"])
-    if date:
-        args.append(f"-XMP-dc:Date={date}")
-    if db["tags"]:
-        args.append(f"-Keywords={'; '.join(db['tags'])}")
-        args.append(f"-XMP-dc:Subject={'; '.join(db['tags'])}")
+    # One Publisher assignment replaces the XMP bag or clears it.
+    tags = "; ".join(db["tags"])
+    args += [
+        f"-XMP-dc:Publisher={norm_text(db['publisher'])}",
+        f"-XMP-dc:Date={norm_date(db['pubdate']) or ''}",
+        f"-Keywords={tags}",
+        f"-XMP-dc:Subject={tags}",
+    ]
     args.append(str(path))
     try:
         return subprocess.run(
@@ -713,29 +719,25 @@ def embed_pdf(
     if res.returncode == 0:
         return True
     if repair and is_repairable_pdf_error(res.stderr):
-        try:
-            qpdf = subprocess.run(
-                ["qpdf", "--replace-input", str(path)],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=WRITE_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired:
-            qpdf = subprocess.CompletedProcess([], 1, "", "qpdf timed out")
-        if qpdf.returncode in (0, 3):  # 0 = clean, 3 = rebuilt with warnings
-            backup = path.with_name(path.name + ".~qpdf-orig")
+        with tempfile.TemporaryDirectory(prefix="cquarry-pdf-repair-") as tmp:
+            original = Path(tmp) / "original.pdf"
+            shutil.copy2(path, original)
             try:
-                backup.unlink()
-            except OSError:
-                pass
-            retry = _run_exiftool(db, path)
-            if retry.returncode == 0:
+                pages = _rebuild_in_place(path, original)
+            except subprocess.TimeoutExpired:
+                shutil.copy2(original, path)
+                pages = None
+                res = subprocess.CompletedProcess(
+                    [], 1, "", "qpdf timed out. Original restored."
+                )
+        if pages is not None:
+            res = _run_exiftool(db, path)
+            if res.returncode == 0:
                 print(
-                    f"  {ui.color('repaired xref', YELLOW)} on {path.name} (qpdf), embedded"
+                    f"  {ui.color('repaired xref', YELLOW)} on {path.name} "
+                    f"(qpdf, {pages} pages preserved), embedded"
                 )
                 return True
-            res = retry
     line = f"#{db['id']} [PDF] {path.name}: exiftool failed: {res.stderr.strip()[:160]}"
     print(f"  {ui.color(line, RED)}", file=sys.stderr)
     if failures is not None:
@@ -932,12 +934,23 @@ def execute(args) -> int:
     library_root = db_path.parent
     fmt_filter = args.format.upper() if args.format else None
 
-    if args.apply and calibre_running():
-        print(
-            f"{ui.color('REFUSING --apply', RED)}: Calibre is running. Close it before applying.",
-            file=sys.stderr,
+    backup_dir = None
+    if args.apply:
+        if calibre_running():
+            print(
+                f"{ui.color('REFUSING --apply', RED)}. Calibre is running. Close it before applying.",
+                file=sys.stderr,
+            )
+            return 1
+        state_dir = Path(
+            os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
         )
-        return 2
+        backup_dir = args.backup_dir or state_dir / "calibrequarry" / "backups"
+        try:
+            backup_dir = validate_backup_dir(str(db_path), str(backup_dir))
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
 
     try:
         with CalibreDB(str(db_path)) as db:
@@ -1026,10 +1039,16 @@ def execute(args) -> int:
             )
         return 0
 
-    from cquarry_cli.backups import make_backup
     from cquarry_cli.writeops import run_write_batch
 
-    unique_ids = sorted(set(drifted_calibredb))
+    ids_to_embed = set(drifted_calibredb)
+    unique_ids = sorted(ids_to_embed)
+    epub_rows = {rec["id"] for rec, _, fmt in calibredb_rows if fmt == "EPUB"}
+    for rec in records:
+        if rec["id"] in ids_to_embed - epub_rows:
+            epub = rec["formats"].get("EPUB")
+            if epub is not None and epub.is_file():
+                calibredb_rows.append((rec, epub, "EPUB"))
     rewrites = bool(unique_ids or drifted_pdf or drifted_djvu)
     actions = []
     if not rewrites and size_targets:
@@ -1039,10 +1058,6 @@ def execute(args) -> int:
             print(f"ERROR: could not check stored format sizes: {e}", file=sys.stderr)
             return 1
     if rewrites or actions:
-        state_dir = Path(
-            os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
-        )
-        backup_dir = args.backup_dir or state_dir / "calibrequarry" / "backups"
         try:
             backup = make_backup(str(db_path), str(backup_dir))
         except ValueError as e:
@@ -1144,7 +1159,7 @@ def execute(args) -> int:
                 raise ValueError(
                     "Calibre opened during the pass; close it and rerun --apply"
                 )
-            if run_write_batch(str(db_path), actions, quiet=True):
+            if run_write_batch(str(db_path), actions, quiet=True, check_calibre=False):
                 raise ValueError("the database update failed")
             print(f"Synchronized {len(actions)} stored format size(s).")
     except (OSError, sqlite3.Error, ValueError) as e:

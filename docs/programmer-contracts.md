@@ -6,6 +6,12 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **Intake file integrity (4.1.5, #123, #127).** Reconcile includes
+  sibling EPUBs in normalization and verification after book-wide embeds.
+  The PDF repair checks the page count before accepting a rebuilt file.
+  Both stampers reserve unique backup names and restore from those
+  backups after tool timeouts.
+
 - **Command and recovery fixes (4.1.4, #139, #141).** Help dispatch
   uses the first positional argument. Command-family validation inspects
   the top-level flags before opening any database. File output rejects

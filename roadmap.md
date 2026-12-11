@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.1.4.
+What's done, what's next. Updated as of v4.1.5.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -32,6 +32,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Intake file integrity (v4.1.5, 2026-12-10)**. Verify EPUB siblings,
+  preserve PDF page counts, and protect originals during stamping (#123, #127).
 
 - [x] **Command and recovery fixes (v4.1.4, 2026-12-10)**. Validate command
   combinations and output paths, recover databases from sidecars, and report

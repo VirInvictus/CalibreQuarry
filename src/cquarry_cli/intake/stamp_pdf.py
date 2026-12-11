@@ -74,6 +74,7 @@ import sys
 from pathlib import Path
 
 
+from cquarry_cli.intake.common import backup_original
 from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
@@ -224,11 +225,11 @@ def _rebuild_in_place(path: Path, backup: Path) -> int | None:
     leaves the file more broken than it was found."""
     if shutil.which("qpdf") is None:
         return None
-    before = _pdf_page_count(path)
-    if before is None:
-        return None
-    proc = _run_qpdf(["qpdf", "--replace-input", str(path)])
     try:
+        before = _pdf_page_count(path)
+        if before is None:
+            return None
+        proc = _run_qpdf(["qpdf", "--replace-input", str(path)])
         after = _pdf_page_count(path) if proc.returncode in (0, 3) else None
         if after != before:
             shutil.copy2(backup, path)
@@ -288,6 +289,7 @@ def _read_ebook_meta(path: Path) -> dict[str, str]:
 
 
 def _check_files(files: list[Path]) -> int | None:
+    seen = set()
     for f in files:
         if not f.is_file():
             print(f"ERROR: no such file: {f}", file=sys.stderr)
@@ -300,6 +302,11 @@ def _check_files(files: list[Path]) -> int | None:
                 file=sys.stderr,
             )
             return 2
+        path = f.resolve()
+        if path in seen:
+            print(f"ERROR: target named twice: {f}", file=sys.stderr)
+            return 2
+        seen.add(path)
     return None
 
 
@@ -384,7 +391,7 @@ def _verify(
     if publisher and readback.get("publisher") != publisher:
         failed.append("publisher")
     if isbn:
-        m = re.search(r"isbn:(\S+)", readback.get("identifiers") or "")
+        m = re.search(r"(?:^|,)\s*isbn:\s*([^\s,]+)", readback.get("identifiers") or "")
         if not m or m.group(1) != isbn:
             failed.append("isbn")
     return failed
@@ -530,6 +537,114 @@ def main(argv=None) -> int:
     return execute(build_parser().parse_args(argv))
 
 
+def _stamp_one(f: Path, backup: Path, args) -> bool:
+    need_sort_erase = bool(args.author) and _has_calibre_authorsort(f)
+    exif_args = _build_exiftool_args(args.title, args.author, args.publisher, args.isbn)
+    exif_args.append(str(f))
+    proc = _run_exiftool(exif_args)
+    if proc.returncode != 0 and (
+        _is_parse_crash(proc) or _is_xref_failure(proc) or _is_predictor_failure(proc)
+    ):
+        # The recoverable write-failure classes (one shot each):
+        # parse-crash, exiftool cannot even read the file (2026-09-26);
+        # bad-xref, the write refused over a damaged xref table
+        # (2026-10-14); refused-predictor, the write's object capture
+        # hit a FlateDecode stream predictor PDF.pm cannot decode
+        # (2026-10-31, issue #44). Same mechanical cure: a qpdf
+        # rebuild and exactly one retry; anything less clean stays a
+        # failure.
+        detail = _crash_detail(proc) or _xref_detail(proc) or _predictor_detail(proc)
+        print(
+            "  "
+            + ui.color(
+                f"exiftool failed on the file ({detail}); attempting one qpdf rebuild",
+                DIM,
+            )
+        )
+        pages = _rebuild_in_place(f, backup)
+        if pages is not None:
+            print(
+                "  "
+                + ui.color(
+                    f"rebuild verified ({pages} pages preserved); retrying the stamp once",
+                    DIM,
+                )
+            )
+            # The rebuild rewrote the packet: re-read the raw property
+            # instead of trusting the pre-write detection.
+            need_sort_erase = bool(args.author) and _has_calibre_authorsort(f)
+            proc = _run_exiftool(exif_args)
+        else:
+            print(
+                "  "
+                + ui.color(
+                    "rebuild refused or page count changed (backup restored); keeping the failure",
+                    DIM,
+                )
+            )
+    if proc.returncode != 0:
+        print(
+            "  "
+            + ui.color(
+                f"STAMP_FAILED (exiftool exited {proc.returncode}): {proc.stderr.strip()}",
+                RED,
+            )
+        )
+        return False
+
+    if need_sort_erase:
+        erase_args = _erase_ebook_meta_args(args.title, args.author, args.publisher)
+        erase_args.append(str(f))
+        proc = _run_ebook_meta(erase_args)
+        if proc.returncode != 0:
+            print(
+                "  "
+                + ui.color(
+                    f"STAMP_FAILED (calibre author_sort rewrite exited {proc.returncode}): {proc.stderr.strip()}",
+                    RED,
+                )
+            )
+            return False
+        print("  " + ui.color("cleared a stale calibre author_sort (XMP rewrite)", DIM))
+
+    readback = _read_ebook_meta(f)
+    failed_fields = _verify(
+        readback, args.title, args.author, args.publisher, args.isbn
+    )
+    if failed_fields:
+        # The read-back disagreed; arbitrate before declaring failure
+        # (issue #22): a direct exiftool read re-checks the disputed
+        # fields, and only the ones it ALSO fails to hold are real
+        # (the stubborn-XMP class — phase 3 fixes those in SQL). A
+        # field exiftool holds was a blind ebook-meta read; the stamp
+        # landed.
+        confirmed = _arbitrate_with_exiftool(
+            f, failed_fields, args.title, args.author, args.publisher, args.isbn
+        )
+        if confirmed:
+            print(
+                "  "
+                + ui.color(
+                    f"STAMP_FAILED: read-back and exiftool both disagree on: {', '.join(confirmed)}",
+                    RED,
+                )
+            )
+            return False
+        else:
+            print(
+                "  "
+                + ui.color(
+                    f"ebook-meta read back blind on: {', '.join(failed_fields)} "
+                    "(exiftool holds the stamped values)",
+                    DIM,
+                )
+            )
+            print(f"  {ui.color('stamped and verified', GREEN)} (backup: {backup})")
+    else:
+        print(f"  {ui.color('stamped and verified', GREEN)} (backup: {backup})")
+    return True
+
+
 def execute(args) -> int:
 
     files = [Path(f).expanduser() for f in args.files]
@@ -583,123 +698,24 @@ def execute(args) -> int:
             print("  " + ui.color("dry run — nothing written", DIM))
             continue
 
-        backup = backup_dir / f.name
-        shutil.copy2(f, backup)
-        need_sort_erase = bool(args.author) and _has_calibre_authorsort(f)
-        exif_args = _build_exiftool_args(
-            args.title, args.author, args.publisher, args.isbn
-        )
-        exif_args.append(str(f))
-        proc = _run_exiftool(exif_args)
-        if proc.returncode != 0 and (
-            _is_parse_crash(proc)
-            or _is_xref_failure(proc)
-            or _is_predictor_failure(proc)
-        ):
-            # The recoverable write-failure classes (one shot each):
-            # parse-crash, exiftool cannot even read the file (2026-09-26);
-            # bad-xref, the write refused over a damaged xref table
-            # (2026-10-14); refused-predictor, the write's object capture
-            # hit a FlateDecode stream predictor PDF.pm cannot decode
-            # (2026-10-31, issue #44). Same mechanical cure: a qpdf
-            # rebuild and exactly one retry; anything less clean stays a
-            # failure.
-            detail = (
-                _crash_detail(proc) or _xref_detail(proc) or _predictor_detail(proc)
-            )
-            print(
-                "  "
-                + ui.color(
-                    f"exiftool failed on the file ({detail}); attempting one qpdf rebuild",
-                    DIM,
-                )
-            )
-            pages = _rebuild_in_place(f, backup)
-            if pages is not None:
-                print(
-                    "  "
-                    + ui.color(
-                        f"rebuild verified ({pages} pages preserved); retrying the stamp once",
-                        DIM,
-                    )
-                )
-                # The rebuild rewrote the packet: re-read the raw property
-                # instead of trusting the pre-write detection.
-                need_sort_erase = bool(args.author) and _has_calibre_authorsort(f)
-                proc = _run_exiftool(exif_args)
-            else:
-                print(
-                    "  "
-                    + ui.color(
-                        "rebuild refused or page count changed (backup restored); keeping the failure",
-                        DIM,
-                    )
-                )
-        if proc.returncode != 0:
-            print(
-                "  "
-                + ui.color(
-                    f"STAMP_FAILED (exiftool exited {proc.returncode}): {proc.stderr.strip()}",
-                    RED,
-                )
-            )
+        try:
+            backup = backup_original(f, backup_dir)
+        except OSError as e:
+            print(f"  STAMP_FAILED (backup): {e}", file=sys.stderr)
             failed_any = True
             continue
-
-        if need_sort_erase:
-            erase_args = _erase_ebook_meta_args(args.title, args.author, args.publisher)
-            erase_args.append(str(f))
-            proc = _run_ebook_meta(erase_args)
-            if proc.returncode != 0:
-                print(
-                    "  "
-                    + ui.color(
-                        f"STAMP_FAILED (calibre author_sort rewrite exited {proc.returncode}): {proc.stderr.strip()}",
-                        RED,
-                    )
-                )
+        try:
+            if not _stamp_one(f, backup, args):
                 failed_any = True
-                continue
+        except subprocess.TimeoutExpired as e:
+            shutil.copy2(backup, f)
+            tool = (
+                Path(e.cmd[0]).name if isinstance(e.cmd, (list, tuple)) else str(e.cmd)
+            )
             print(
-                "  "
-                + ui.color("cleared a stale calibre author_sort (XMP rewrite)", DIM)
+                f"  STAMP_FAILED: {tool} timed out. Original restored.", file=sys.stderr
             )
-
-        readback = _read_ebook_meta(f)
-        failed_fields = _verify(
-            readback, args.title, args.author, args.publisher, args.isbn
-        )
-        if failed_fields:
-            # The read-back disagreed; arbitrate before declaring failure
-            # (issue #22): a direct exiftool read re-checks the disputed
-            # fields, and only the ones it ALSO fails to hold are real
-            # (the stubborn-XMP class — phase 3 fixes those in SQL). A
-            # field exiftool holds was a blind ebook-meta read; the stamp
-            # landed.
-            confirmed = _arbitrate_with_exiftool(
-                f, failed_fields, args.title, args.author, args.publisher, args.isbn
-            )
-            if confirmed:
-                print(
-                    "  "
-                    + ui.color(
-                        f"STAMP_FAILED: read-back and exiftool both disagree on: {', '.join(confirmed)}",
-                        RED,
-                    )
-                )
-                failed_any = True
-            else:
-                print(
-                    "  "
-                    + ui.color(
-                        f"ebook-meta read back blind on: {', '.join(failed_fields)} "
-                        "(exiftool holds the stamped values)",
-                        DIM,
-                    )
-                )
-                print(f"  {ui.color('stamped and verified', GREEN)} (backup: {backup})")
-        else:
-            print(f"  {ui.color('stamped and verified', GREEN)} (backup: {backup})")
+            failed_any = True
 
     if failed_any:
         print(

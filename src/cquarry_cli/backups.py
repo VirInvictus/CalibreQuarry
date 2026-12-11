@@ -19,6 +19,24 @@ from datetime import datetime
 from pathlib import Path
 
 
+def validate_backup_dir(db_path: str, backup_dir: str) -> Path:
+    """Validate the destination without creating a directory or backup."""
+    resolved = Path(backup_dir).expanduser().resolve()
+    lib_dir = Path(db_path).resolve().parent
+    if resolved == lib_dir or resolved.is_relative_to(lib_dir):
+        raise ValueError(
+            f"--backup-dir ({resolved}) must sit OUTSIDE the library "
+            f"directory ({lib_dir}): a backup beside metadata.db invites "
+            "re-import and shares the disk."
+        )
+    parent = next(path for path in (resolved, *resolved.parents) if path.exists())
+    if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+        raise ValueError(
+            f"could not write the backup: {parent} is not a writable directory"
+        )
+    return resolved
+
+
 def make_backup(db_path: str, backup_dir: str) -> str:
     """A pre-run backup that a second run cannot destroy: the copy is
     timestamped (a fixed name let a rerun overwrite the only restore
@@ -29,14 +47,7 @@ def make_backup(db_path: str, backup_dir: str) -> str:
     the loser takes the next suffix, never a shared destination (#96 --
     an exists-check plus connect let both report success while the
     later snapshot replaced the earlier one)."""
-    resolved = Path(backup_dir).expanduser().resolve()
-    lib_dir = Path(db_path).resolve().parent
-    if resolved == lib_dir or resolved.is_relative_to(lib_dir):
-        raise ValueError(
-            f"--backup-dir ({resolved}) must sit OUTSIDE the library "
-            f"directory ({lib_dir}): a backup beside metadata.db invites "
-            "re-import and shares the disk."
-        )
+    resolved = validate_backup_dir(db_path, backup_dir)
     try:
         os.makedirs(resolved, exist_ok=True)
         stem = Path(db_path).stem
