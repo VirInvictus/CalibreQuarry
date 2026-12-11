@@ -20,7 +20,9 @@ A CLI and TUI toolkit for Calibre users who treat their libraries as curated col
 
 Implementation or review alone is not release authorization. Confirm the branch, version, and which pushes, tags, publications, and issue closures are in scope. Verify CI on the exact release commit before tagging and verify publication before closing issues as shipped.
 
-Commit and push verified work (the standing push grant in the global file; force-pushes still need approval), wait for CI to go green, then tag: annotated `vX.Y.Z` at the release commit, message = that release's `# N.N.N` patchnotes entry verbatim (`--cleanup=verbatim`; the full tag procedure lives in `~/.zcode/AGENTS.md`). The tag drives `publish.yml` (PyPI), and the `release-tags-protected` ruleset means a bad pushed tag needs the documented force path, so verify the tag message (`git cat-file tag`) before pushing. Version carriers are pinned by `tests/test_version.py` per the Conventions above.
+1. Synchronize the version carriers and add a titled `# N.N.N (YYYY-MM-DD): Title` patchnotes entry. Verify both required CI checks on the landed release commit.
+2. Extract the full entry to a file. At that commit create an annotated tag with `git tag -a vX.Y.Z --cleanup=verbatim -F NOTES SHA`. Compare `git cat-file tag vX.Y.Z` with the entry before pushing.
+3. Push the verified tag. The publish workflow builds and publishes the wheel and source distribution and creates the GitHub Release. Check the published artifacts, release notes, and display title against the tag and patchnotes before closing issues.
 
 ## Standing contracts (the load-bearing digest)
 
@@ -38,6 +40,7 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   spec.md's cquarry floor == spec.md 2.1's floor sentence == roadmap.md's
   "Updated as of" stamp == the newest patchnotes.md heading. Bump all
   carriers in the same pass.
+- **Plugin compatibility.** The host supports plugin API versions 1 through 4. Plugin manifests declare the minimum cquarry and CalibreQuarry versions.
 - **Dependency policy.** cquarry and vir-tui ride PyPI floors (bump a floor
   deliberately when adopting a library feature; relock uv.lock in the same
   pass), never git deps; uv.lock stays untracked; CI pre-installs cquarry
@@ -70,8 +73,7 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 - **Docs discipline (2026-11-24 role split).** README is user-facing;
   spec.md is the contract and must never be stale; roadmap.md is collapsed
   into its ledger every pass; patchnotes.md is the versioned record tied to
-  the tags. New releases append contract notes at the TOP of this file;
-  keep the root digest focused on active rules; record detailed notes in
+  the tags. Keep the root digest focused on active rules. Record current release contracts in
   docs/programmer-contracts.md and preserve older material in docs/contract-notes.md. The README's help paste moved to docs/cli-reference.md (the
   regen duty is unchanged) and the intake migration and command reference to
   docs/companion-scripts.md.
@@ -80,7 +82,7 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 - `src/cquarry_cli/cli.py` & `tui.py`: Core CLI arguments and the Curses UI menu.
 - `src/cquarry_cli/modes/`: Implementations for each CLI flag (`catalog.py`, `export.py`, `stats.py`, `detail.py`, `info.py`, etc).
 - `src/cquarry_cli/writeops.py`: Shared write-verb plumbing: `run_write()` owns the WritableCalibreDB lifecycle; `dispatch_write()` maps CLI flags onto per-verb executors the TUI also calls.
-- `src/cquarry_cli/run.py`: The acquisition run verbs (Phase 17): `cquarry run phase1/sign/phase2/phase3` orchestrate the manifest (`manifest.py`, `acquisition-manifest/1`), the companion `scripts/` tools, bindery's run slices, and cquarry 1.14's `add_book` into the three-phase pathway. Phase 1 is read-only against `metadata.db`; `run sign` seals the reviewed manifest (structure checks only, so re-signing after a deliberate edit works); phase 2 requires a SIGNED, SEALED manifest, no blocking decisions, Calibre closed, and `--backup-dir`, then commits as ONE `batch()`; `metadata_download` decisions are phase 2's own product and never block a resume, every other kind blocks; phase 3 writes only what its answer sources decided, then re-validates to 0 errors or exits 1.
+- `src/cquarry_cli/run.py`: The acquisition run verbs (Phase 17): `cquarry run phase1/sign/phase2/phase3` orchestrate the manifest (`manifest.py`, `acquisition-manifest/1`), the installed `src/cquarry_cli/intake/` commands, bindery's run slices, and cquarry 1.14's `add_book` into the three-phase pathway. Phase 1 is read-only against `metadata.db`; `run sign` seals the reviewed manifest (structure checks only, so re-signing after a deliberate edit works); phase 2 requires a SIGNED, SEALED manifest, no blocking decisions, Calibre closed, and `--backup-dir`, then commits as ONE `batch()`; `metadata_download` decisions are phase 2's own product and never block a resume, every other kind blocks; phase 3 writes only what its answer sources decided, then re-validates to 0 errors or exits 1.
 - `src/cquarry_cli/setwrite.py`: Set-oriented writes (Phase 16): target-set resolution, `--batch-*` verbs over the writeops action builders, the dry-run/apply lifecycle, and the set-mode report (text + `--format json`). Write-path code; read modes never import it.
 - `src/cquarry_cli/output.py`: The read surface's output guard (`open_output`, `ensure_output_dir`, `OutputRefusedError`). Read-path code; see the 3.32.0 contract notes.
 - `tests/`: End-to-end integration tests using `cquarry_cli` directly against the database (the unit tests for `cquarry.db` and `cquarry.search` were moved to the `cquarry` library).

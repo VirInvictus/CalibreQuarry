@@ -4,8 +4,8 @@ Phase 17 (roadmap): Brandon's three-phase acquisition pathway as commands
 a user or an AI agent can run, surfacing judgment calls as structured
 manifest decisions instead of re-reading prose. The manifest
 (``acquisition-manifest/1``, :mod:`cquarry_cli.manifest`) is the hand-off;
-the companion ``scripts/`` tools and ``bindery run`` are the driven
-instruments. The 2026-09-06 decisions are encoded here:
+the installed intake commands and ``bindery run`` provide the checks.
+The 2026-09-06 decisions are encoded here:
 
 - phase 1 is READ-ONLY against ``metadata.db`` and dry against book files
   unless ``--stamp`` (PDF stamping), ``--apply-lossy`` (bindery's gated
@@ -23,11 +23,11 @@ instruments. The 2026-09-06 decisions are encoded here:
   the DB pass; a failure or ambiguity is a decision, never a guess.
 - phase 3 consumes the manifest, curates via prompts on a TTY or an
   ``--answer-file``, commits its fixes as ONE ``batch()``, then drives
-  ``bindery run phase3`` and ``reconcile_file_metadata.py`` and re-validates
+  ``bindery run phase3`` and ``cquarry reconcile`` and re-validates
   to 0 errors before emitting the prose batch record.
 
-Subprocess instruments are resolved from the checkout's ``scripts/``
-directory; the verbs are repo surfaces, not wheel data.
+Intake commands run in-process. External tools such as Bindery and
+Calibre run as subprocesses.
 """
 
 from __future__ import annotations
