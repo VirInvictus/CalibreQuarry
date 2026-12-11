@@ -1,6 +1,6 @@
 # CalibreQuarry Patch Notes
 
-# 4.1.4 (2026-12-10)
+# 4.1.4 (2026-12-10): Fix CLI routing and database recovery
 
 - Route plugin help to the correct command. Reject mixed read, write, and
   subcommand flags, empty wing names or FTS queries, and invalid output file
@@ -8,7 +8,7 @@
 - Restore a missing or corrupt database directly from metadata sidecars.
   Return JSON for data-file add and rename conflicts in JSON mode (#141).
 
-# 4.1.3 (2026-12-10)
+# 4.1.3 (2026-12-10): Protect acquisition repairs and provenance stamping
 
 - Protect acquisition report destinations and skip only reserved directories
   inside the batch root. Keep a repair pending when the repaired file cannot
@@ -17,7 +17,7 @@
   provenance. Keep the other library defaults and roll back on an unconfirmed
   provenance stamp (#156).
 
-# 4.1.2 (2026-12-10)
+# 4.1.2 (2026-12-10): Harden plugin planning and source handling
 
 - Accept `quiet=True` on the remaining plugin plan factories.
 - Refuse colliding plugin source names and keep cache operations inside
@@ -28,7 +28,7 @@
 
 All four fixes address #143.
 
-# 4.1.1 (2026-12-10)
+# 4.1.1 (2026-12-10): Enforce write and plugin guards
 
 - Refuse protected custom-column labels consistently across schema edits,
   single-book edits, set edits, and acquisition answers (#119).
