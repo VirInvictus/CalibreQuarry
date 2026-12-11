@@ -3328,6 +3328,17 @@ class TestRunPhase2(RunCase):
             man["files"][0]["import"]["download_outcome"], "deferred_to_phase3"
         )
 
+    def test_backup_cleans_up_a_reserved_name_when_the_engine_copy_fails(self):
+        bdir = Path(self.temp_dir) / "backups"
+        with mock.patch(
+            "cquarry.db.CalibreDB.backup_to",
+            side_effect=sqlite3.OperationalError("fixture backup failure"),
+        ) as copy:
+            with self.assertRaisesRegex(ValueError, "fixture backup failure"):
+                make_backup(self.db_path, str(bdir))
+        copy.assert_called_once()
+        self.assertEqual(list(bdir.iterdir()), [])
+
     def test_backup_survives_a_second_run(self):
         bdir = os.path.join(self.temp_dir, "backups")
         first = make_backup(self.db_path, bdir)

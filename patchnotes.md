@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.6 (2026-12-10): Require safer cquarry database and file writes
+
+- Require cquarry 1.34.3 for fixes to transaction rollback, trash restore,
+  extra files, path repair, and original-format preservation (#158).
+- Use the engine's atomic SQLite backup for pre-write snapshots while
+  preserving unique, out-of-library backup names.
+- Verify the supported minimum and cquarry 2.0.0. Entity renames still
+  use the engine's whole-library operation.
+
 # 4.1.5 (2026-12-10): Preserve book files during reconciliation and stamping
 
 - Normalize and verify sibling EPUBs after Calibre embeds book metadata.

@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
+
+from cquarry.db import CalibreDB
 
 
 def validate_backup_dir(db_path: str, backup_dir: str) -> Path:
@@ -42,7 +45,7 @@ def make_backup(db_path: str, backup_dir: str) -> str:
     timestamped (a fixed name let a rerun overwrite the only restore
     point) and taken through sqlite's backup API, so a hot journal can
     never leave the snapshot internally inconsistent. The timestamped
-    name is reserved atomically (O_EXCL) before any sqlite work: two
+    name is reserved atomically (O_EXCL) before opening the library: two
     writers that compute the same stamp collide on the reservation and
     the loser takes the next suffix, never a shared destination (#96 --
     an exists-check plus connect let both report success while the
@@ -72,25 +75,14 @@ def make_backup(db_path: str, backup_dir: str) -> str:
         if dest is None:
             raise OSError(f"could not reserve a backup name in {resolved}")
         try:
-            src = sqlite3.connect(db_path)
-            try:
-                dst = sqlite3.connect(str(dest))
-                try:
-                    with dst:
-                        src.backup(dst)
-                finally:
-                    dst.close()
-            finally:
-                src.close()
-        except OSError, sqlite3.Error:
-            # The reservation is ours alone (O_EXCL won it), so unlinking
-            # the partial is race-free: a failed attempt reports no
-            # snapshot and leaves no final-name database behind.
-            try:
-                os.unlink(dest)
-            except OSError:
-                pass
+            with CalibreDB(db_path) as db:
+                db.backup_to(str(dest))
+        except BaseException:
+            # The engine atomically publishes a complete copy at our
+            # reserved name. Clean up the reservation if the copy failed.
+            with suppress(OSError):
+                dest.unlink()
             raise
-    except (OSError, sqlite3.Error) as e:
+    except (OSError, sqlite3.Error, ValueError) as e:
         raise ValueError(f"could not write the backup: {e}") from None
     return str(dest)

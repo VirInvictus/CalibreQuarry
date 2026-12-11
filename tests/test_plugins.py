@@ -1226,6 +1226,7 @@ class TestPortWriteActions(unittest.TestCase):
             self.assertTrue(callable(action))
 
     def test_planned_replacement_uses_the_scratch_library_and_backup(self) -> None:
+        import errno
         from unittest.mock import patch
 
         from cquarry.write import WritableCalibreDB
@@ -1250,14 +1251,28 @@ class TestPortWriteActions(unittest.TestCase):
                 dry_run=False,
             ) as context:
                 target = context.format_paths(book_id)["EPUB"]
-                action = context.plan.plan_replace_format(book_id, "EPUB", updated)
+                action = context.plan.plan_replace_format(
+                    book_id, "EPUB", updated, preserve_original=True
+                )
                 self.assertEqual(target.read_bytes(), b"original")
-                with patch("cquarry_cli.guards.calibre_running", return_value=False):
+                with (
+                    patch("cquarry_cli.guards.calibre_running", return_value=False),
+                    patch(
+                        "cquarry._write_books.os.link",
+                        side_effect=OSError(
+                            errno.EOPNOTSUPP,
+                            "fixture filesystem does not support hard links",
+                        ),
+                    ),
+                ):
                     result = context.write.apply(
                         str(scratch), [action], backup_dir=root / "backup"
                     )
                 self.assertEqual(result, 0)
                 self.assertEqual(target.read_bytes(), b"replacement")
+                self.assertEqual(
+                    target.with_suffix(".original_epub").read_bytes(), b"original"
+                )
                 self.assertTrue(list((root / "backup").rglob("*.db")))
 
     def test_pages_custom_indices_and_empty_books_use_the_write_gate(self) -> None:
