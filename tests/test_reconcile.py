@@ -79,6 +79,22 @@ class TestNormalisation(unittest.TestCase):
 
 
 class TestParsing(unittest.TestCase):
+    def test_pdf_xmp_list_values_and_clears(self):
+        response = SimpleNamespace(
+            returncode=0,
+            stdout='[{"Author":["First Writer","Second Writer"],"Publisher":["A Press"]}]',
+        )
+        with mock.patch.object(rfm.subprocess, "run", return_value=response) as run:
+            meta = rfm.read_pdf_meta(Path("fixture.pdf"))
+            self.assertEqual(meta["author(s)"], "First Writer & Second Writer")
+            self.assertEqual(meta["publisher"], "A Press")
+            rfm._run_exiftool(
+                db_record(publisher=None, pubdate=None, tags=[]), Path("fixture.pdf")
+            )
+        args = run.call_args.args[0]
+        for tag in ("XMP-dc:Publisher", "XMP-dc:Date", "Keywords", "XMP-dc:Subject"):
+            self.assertIn(f"-{tag}=", args)
+
     def test_parse_series(self):
         self.assertEqual(rfm.parse_series("Card Mage #1"), ("card mage", "1"))
         self.assertEqual(rfm.parse_series("Foo #2.0"), ("foo", "2"))
@@ -293,14 +309,48 @@ class TestPdfRepairCleanup(unittest.TestCase):
                 backup.write_bytes(b"old broken copy")
             with (
                 mock.patch.object(rfm, "_run_exiftool", side_effect=exiftool_results),
+                mock.patch.object(rfm.shutil, "which", return_value="/test/qpdf"),
                 mock.patch.object(
                     rfm.subprocess,
                     "run",
-                    return_value=SimpleNamespace(returncode=qpdf_returncode, stderr=""),
+                    return_value=SimpleNamespace(
+                        returncode=qpdf_returncode, stdout="4", stderr=""
+                    ),
                 ),
             ):
                 ok = rfm.embed_pdf({"id": 1}, pdf, repair=True)
             return ok, backup.exists()
+
+    def test_page_count_change_restores_original_and_removes_qpdf_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "book.pdf"
+            original = b"%PDF-1.4 original fixture"
+            pdf.write_bytes(original)
+            duplicate = pdf.with_name(pdf.name + ".~qpdf-orig")
+
+            def qpdf(args, **_kwargs):
+                if "--show-npages" in args:
+                    pages = "2" if pdf.read_bytes() == original else "3"
+                    return SimpleNamespace(returncode=0, stdout=pages, stderr="")
+                duplicate.write_bytes(original)
+                pdf.write_bytes(b"%PDF-1.4 modified fixture")
+                return SimpleNamespace(returncode=3, stdout="", stderr="warnings")
+
+            with (
+                mock.patch.object(rfm.shutil, "which", return_value="/usr/bin/qpdf"),
+                mock.patch.object(rfm.subprocess, "run", side_effect=qpdf),
+                mock.patch.object(
+                    rfm,
+                    "_run_exiftool",
+                    return_value=SimpleNamespace(
+                        returncode=1, stderr="Error: Invalid xref table"
+                    ),
+                ) as writer,
+            ):
+                self.assertFalse(rfm.embed_pdf({"id": 1}, pdf, repair=True))
+            writer.assert_called_once()
+            self.assertEqual(pdf.read_bytes(), original)
+            self.assertFalse(duplicate.exists())
 
     def test_backup_removed_after_successful_repair(self):
         results = [
@@ -478,6 +528,70 @@ class TestVerifyWiring(unittest.TestCase):
         ):
             rc = rfm.main()
         return rc, out.getvalue(), embed.call_count, norm, idents, err.getvalue()
+
+    def test_azw3_embed_normalizes_and_verifies_the_sibling_epub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "library"
+            root.mkdir()
+            self._library(root, fmt="AZW3")
+            epub = root / "a" / "b" / "The Hobbit.epub"
+            epub.write_bytes(b"book")
+            with contextlib.closing(sqlite3.connect(root / "metadata.db")) as con:
+                con.execute(
+                    "INSERT INTO data (book,format,name,uncompressed_size) VALUES (1,'EPUB','The Hobbit',4)"
+                )
+                con.commit()
+            with (
+                mock.patch.object(rfm.shutil, "which", return_value="/test/tool"),
+                mock.patch.object(rfm, "calibre_running", return_value=False),
+                mock.patch.object(rfm, "embed_calibredb", return_value=True),
+                mock.patch.object(
+                    rfm,
+                    "file_metadata",
+                    side_effect=[file_meta(title="Old"), file_meta(), file_meta()],
+                ) as read,
+                mock.patch.object(
+                    rfm, "normalize_epub_dates", return_value=True
+                ) as dates,
+                mock.patch.object(
+                    rfm, "normalize_epub_identifiers", return_value=True
+                ) as ids,
+                mock.patch.object(rfm, "normalize_epub_ncx", return_value=True) as ncx,
+                mock.patch.object(rfm, "epub_parse_errors", return_value=[]) as scars,
+            ):
+                rc = rfm.main(
+                    [
+                        str(root),
+                        "--apply",
+                        "--format",
+                        "AZW3",
+                        "--backup-dir",
+                        str(Path(tmp) / "backup"),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            for call in (dates, ids, ncx, scars):
+                call.assert_called_once()
+                self.assertEqual(call.call_args.args[0], epub)
+            self.assertIn(mock.call(epub, "EPUB"), read.call_args_list)
+
+    def test_apply_checks_backup_and_live_calibre_before_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._library(tmp)
+            with (
+                mock.patch.object(rfm.shutil, "which", return_value="/test/tool"),
+                mock.patch.object(rfm, "calibre_running", return_value=False) as live,
+                mock.patch.object(rfm, "file_metadata") as read,
+            ):
+                self.assertEqual(
+                    rfm.main(
+                        [str(root), "--apply", "--backup-dir", str(root / "backup")]
+                    ),
+                    2,
+                )
+                live.return_value = True
+                self.assertEqual(rfm.main([str(root), "--apply"]), 1)
+            read.assert_not_called()
 
     def test_in_sync_read_back_is_done(self):
         # First read (the drift scan) sees the old date; the post-embed

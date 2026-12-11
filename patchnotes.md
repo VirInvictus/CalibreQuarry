@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.5 (2026-12-10): Preserve book files during reconciliation and stamping
+
+- Normalize and verify sibling EPUBs after Calibre embeds book metadata.
+  Preserve PDF page counts during repair, clear stale XMP fields, and
+  validate backup destinations before scanning (#123).
+- Keep a distinct backup for each file. Restore the original after a
+  stamp timeout, preserve batch reporting, reject duplicate PDF
+  inputs, and read ISBNs from comma-delimited identifier lists (#127).
+
 # 4.1.4 (2026-12-10): Fix CLI routing and database recovery
 
 - Route plugin help to the correct command. Reject mixed read, write, and

@@ -70,6 +70,7 @@ import zipfile
 from pathlib import Path
 
 
+from cquarry_cli.intake.common import backup_original
 from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
@@ -394,13 +395,27 @@ def execute(args) -> int:
             print("  " + ui.color("dry run — nothing written", DIM))
             continue
 
-        backup = backup_dir / f.name
-        shutil.copy2(f, backup)
+        try:
+            backup = backup_original(f, backup_dir)
+        except OSError as e:
+            print(f"  STAMP_FAILED (backup): {e}", file=sys.stderr)
+            report.update(status="stamp_failed", error=str(e))
+            failed_any = True
+            break
         write_args = _build_ebook_meta_args(
             args.title, args.author, args.publisher, args.isbn
         )
         write_args.append(str(f))
-        proc = _run_ebook_meta(write_args)
+        try:
+            proc = _run_ebook_meta(write_args)
+            readback = _read_ebook_meta(f) if proc.returncode == 0 else None
+        except subprocess.TimeoutExpired:
+            shutil.copy2(backup, f)
+            error = "ebook-meta timed out. Original restored."
+            print(f"  STAMP_FAILED: {error}", file=sys.stderr)
+            report.update(status="stamp_failed", error=error)
+            failed_any = True
+            break
         if proc.returncode != 0:
             print(
                 "  "
@@ -414,7 +429,6 @@ def execute(args) -> int:
             failed_any = True
             break
 
-        readback = _read_ebook_meta(f)
         try:
             candidates = _opf_identifier_candidates(f)
         except Exception as e:  # malformed/absent OPF: the ISBN cannot verify

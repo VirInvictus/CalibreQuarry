@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.1.4
+**Version:** 4.1.5
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.34.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -248,6 +248,11 @@ Database restore uses the explicit target's metadata sidecars and can plan
 or apply when its database is corrupt or missing. Apply requires Calibre
 closed. Data-file add and rename conflicts return exit 1 and include
 `plan`, `result`, and `detail` in JSON mode.
+
+Reconcile normalizes and verifies sibling EPUBs after a book-wide embed.
+PDF repair verifies the page count before accepting a rebuilt file.
+The stampers reserve separate backups and restore an original if its
+stamping or read-back tool times out.
 
 ### 3.3 Read-surface output guard
 

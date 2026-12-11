@@ -2408,6 +2408,61 @@ class TestStampPdfGuards(unittest.TestCase):
         ):
             return stamp_pdf.main(), buf.getvalue()
 
+    def test_pdf_duplicate_and_comma_delimited_isbn(self):
+        rc, out = self._run_main(str(self.pdf), "--title", "Fixture")
+        self.assertEqual(rc, 2)
+        self.assertIn("twice", out)
+        self.assertEqual(
+            stamp_pdf._verify(
+                {"identifiers": "isbn:9780140445688, mobi-asin:fixture"},
+                "",
+                [],
+                "",
+                "9780140445688",
+            ),
+            [],
+        )
+
+    def test_pdf_timeout_restores_failed_file_and_keeps_batch_running(self):
+        failed = self.dir / "bad" / "same.pdf"
+        good = self.dir / "good" / "same.pdf"
+        for path in (failed, good):
+            path.parent.mkdir()
+            path.write_bytes(path.parent.name.encode())
+        backup_dir = self.dir / "backups"
+
+        def stamp(args):
+            path = Path(args[-1])
+            path.write_bytes(b"changed")
+            if path == failed:
+                raise subprocess.TimeoutExpired(cmd=args, timeout=1)
+            return mock.Mock(returncode=0, stderr="")
+
+        with (
+            mock.patch.object(stamp_pdf.shutil, "which", return_value="/tool"),
+            mock.patch.object(stamp_pdf, "_run_exiftool", side_effect=stamp),
+            mock.patch.object(
+                stamp_pdf, "_read_ebook_meta", return_value={"title": "Fixture"}
+            ),
+        ):
+            rc = stamp_pdf.main(
+                [
+                    str(failed),
+                    str(good),
+                    "--title",
+                    "Fixture",
+                    "--apply",
+                    "--backup-dir",
+                    str(backup_dir),
+                ]
+            )
+        self.assertEqual(rc, 1)
+        self.assertEqual(failed.read_bytes(), b"bad")
+        self.assertEqual(good.read_bytes(), b"changed")
+        self.assertEqual(
+            {f.read_bytes() for f in backup_dir.iterdir()}, {b"bad", b"good"}
+        )
+
     def test_invalid_isbn_is_refused(self):
         # The 2026-09-19 roadmap case: the WPN-listed Arcana number fails
         # its check digit and rode past the tool into Keywords.
@@ -3474,6 +3529,42 @@ class TestStampEpubMain(unittest.TestCase):
             contextlib.redirect_stderr(buf),
         ):
             return stamp_epub.main(), buf.getvalue()
+
+    def test_epub_timeout_restores_and_reports_unstamped_remainder(self):
+        second = self.dir / "second" / self.epub.name
+        second.parent.mkdir()
+        second.write_bytes(b"unstamped")
+        report = self.dir / "report.json"
+        backup = self.backup
+        self.addCleanup(shutil.rmtree, backup, True)
+        original = self.epub.read_bytes()
+
+        def timeout(args):
+            self.epub.write_bytes(b"changed")
+            raise subprocess.TimeoutExpired(cmd=args, timeout=1)
+
+        with (
+            mock.patch.object(stamp_epub.shutil, "which", return_value="/tool"),
+            mock.patch.object(stamp_epub, "_run_ebook_meta", side_effect=timeout),
+        ):
+            rc, _ = self._run_main(
+                "--title",
+                "Fixture",
+                "--apply",
+                "--backup-dir",
+                str(backup),
+                "--json",
+                str(report),
+                files=[self.epub, second],
+            )
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.epub.read_bytes(), original)
+        self.assertEqual(second.read_bytes(), b"unstamped")
+        rows = json.loads(report.read_text())["files"]
+        self.assertEqual(
+            [row["status"] for row in rows], ["stamp_failed", "left_unstamped"]
+        )
+        self.assertIn("timed out", rows[0]["error"])
 
     def test_invalid_isbn_is_refused(self):
         # The tool-boundary checksum guard, same shape as stamp_pdf 3.52.0.
@@ -5618,6 +5709,47 @@ class TestDriveStamps(unittest.TestCase):
 class TestStampPdfQpdfContract(unittest.TestCase):
     """#90: qpdf exits 3 on every damaged-xref success, and
     --replace-input leaves a .~qpdf-orig beside the file."""
+
+    def test_qpdf_timeout_restores_original_and_removes_temporary_copy(self):
+        sp = _load("stamp_pdf")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            source.mkdir()
+            pdf = source / "book.pdf"
+            pdf.write_bytes(b"original")
+            leftover = pdf.with_name(pdf.name + ".~qpdf-orig")
+
+            def qpdf(args):
+                pdf.write_bytes(b"partial")
+                leftover.write_bytes(b"original")
+                raise subprocess.TimeoutExpired(cmd=args, timeout=1)
+
+            with (
+                mock.patch.object(sp.shutil, "which", return_value="/tool"),
+                mock.patch.object(sp, "_run_qpdf", side_effect=qpdf),
+                mock.patch.object(sp, "_pdf_page_count", return_value=2),
+                mock.patch.object(
+                    sp,
+                    "_run_exiftool",
+                    return_value=mock.Mock(
+                        returncode=1, stdout="", stderr="Error: Invalid xref table"
+                    ),
+                ),
+            ):
+                rc = sp.main(
+                    [
+                        str(pdf),
+                        "--title",
+                        "Fixture",
+                        "--apply",
+                        "--backup-dir",
+                        str(root / "backups"),
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertEqual(pdf.read_bytes(), b"original")
+            self.assertFalse(leftover.exists())
 
     def test_page_count_accepts_exit_3(self):
         sp = _load("stamp_pdf")
