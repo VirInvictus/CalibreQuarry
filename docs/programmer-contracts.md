@@ -6,6 +6,12 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 plugin-era notes folded to docs/contract-notes.md on 2026-12-01, the
 ~10-section threshold)
 
+- **cquarry write safety (4.1.6, #158).** Backups reserve a unique name,
+  then delegate the atomic SQLite copy to `CalibreDB.backup_to`. The
+  cquarry 1.34.3 floor covers the current host's file and database
+  operations. cquarry 2.0.0 changes the scoped rename form, and all host
+  rename callers use the whole-library form.
+
 - **Intake file integrity (4.1.5, #123, #127).** Reconcile includes
   sibling EPUBs in normalization and verification after book-wide embeds.
   The PDF repair checks the page count before accepting a rebuilt file.
