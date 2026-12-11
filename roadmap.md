@@ -16,10 +16,9 @@ Standing rules, unchanged:
 - **Version sync is test-guarded** (`tests/test_version.py`): VERSION ==
   pyproject == `__init__`, the spec's cquarry floor line, the newest patchnotes
   heading, and this file's "Updated as of" stamp all move together.
-- **Frontend-only split:** no new read APIs here, they belong to cquarry. Write
-  verbs ride `cquarry.write`; the one non-cquarry mutation in the tree is
-  `scripts/compress_pdf.py`'s size resync (a recorded script-side exception,
-  outside the package contract).
+- **Frontend-only split.** Shared database APIs belong to cquarry.
+  Database write verbs use `cquarry.write`. The separate `compress_pdf`
+  plugin uses the host's guarded format replacement action.
 - **The NON-NEGOTIABLES hold at every door:** `#reading_status`, `status`, and
   `date_read` are refused by label in single-book, set, and run verbs
   (`writeops.FORBIDDEN_COLUMNS`).
@@ -200,7 +199,4 @@ Standing rules, unchanged:
 
 The decisions and standing rulings (the plugin-lane rulings, the stamp
 convention, the acquisition policy answers, the lossy records, the screener
-classification, the phase non-goals, and the rest) moved to AGENTS.md's
-"Decisions" section on 2026-11-24; that file is what every agent and
-programmer reads first, and this file keeps the ledger and the open work.
-docs/REPORT-12-Sept.md remains the Phase 19 provenance record.
+classification, and phase non-goals) live in [the programmer contracts](docs/programmer-contracts.md#decisions). The [Phase 19 comparison report](https://github.com/VirInvictus/CalibreQuarry/blob/3f566727dcbe00c675b2278e69bc2be869fd4d54/docs/REPORT-12-Sept.md) is preserved in Git history.

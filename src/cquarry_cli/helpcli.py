@@ -508,7 +508,7 @@ VERB_PROSE: dict[str, str] = {
         '(ebook-convert "<Recipe Title>.recipe" out.epub), into --dest DIR\n'
         "(default ./news/<date>/; one <title>.epub per recipe). The default\n"
         "batch is a CURATED SUBSET of free, subscription-free sources, not\n"
-        "--all: 1,099 recipes would be hours of fetches against sites that\n"
+        "--all: the installed recipe catalogue can take hours to fetch from sites that\n"
         "actively block automation. --recipe TITLE (exact; repeatable)\n"
         "overrides; --all floods deliberately; --list prints every title.\n"
         "ANTI-BOT CAVEATS: news sites treat scripted fetchers as bots;\n"

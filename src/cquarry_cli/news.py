@@ -17,8 +17,8 @@ The design decisions (recorded in spec.md's run news row):
   ``.recipe`` file is the escape hatch for those); a curated default
   that went stale or ambiguous across a calibre upgrade is skipped
   with a warning, never fatal.
-- **The default batch is a curated subset, not --all.** 1,099 recipes
-  would be many hours of sequential fetches against sites that
+- **The default batch is a curated subset.** Fetching every installed
+  recipe can take hours of sequential requests to sites that
   actively block scripted fetchers. DEFAULT_RECIPES is the free,
   subscription-free, automation-tolerant subset; ``--recipe`` overrides
   and ``--all`` deliberately floods.

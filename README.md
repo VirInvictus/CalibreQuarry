@@ -34,7 +34,7 @@ cquarry --db "$db" --health
 
 `--stats` describes the collection. `--health` gives you a short count of problems. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
 
-Run `cquarry` with no arguments to open the interactive menu. If the CLI picks the wrong library, pass `--db` on the command you run.
+Run `cquarry` with no arguments to open the interactive menu. It includes Identifierless Books and Rename Entity, and the Edit Book menu can set author and title sort keys. Use the CLI for `--facets` and `--categories`. If the CLI picks the wrong library, pass `--db` on the command you run.
 
 <details>
 <summary>See a sample statistics report</summary>
@@ -60,7 +60,8 @@ cquarry --db "$db" --export --format csv --output library.csv
 | List virtual libraries or make a catalog for each | `--wings` or `--all-wings --outdir ./catalogs` |
 | Run a saved search | `--search 'search:"Search Name"'` |
 | Limit a report to part of the library | `--restrict 'vl:"Wing Name"'` on a supported read command |
-| Search the text inside books | `--fts QUERY`, using Calibre's existing full-text index |
+| Search the text inside books | `--fts QUERY` over Calibre's index. Use `--fmt FORMAT` to narrow the formats or `--snippets` to include excerpts. |
+| Browse metadata values and counts | `--facets` or `--categories` |
 | Export highlights and notes | `--export-annotations --format md --output highlights.md` |
 
 A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag and its dotted children; `tags:=Fic.Fantasy` matches only that tag. For a custom column, use its lookup name, for example `#reading_status:=Read`. That exact match excludes `Reading` and `To Read`. Calibre's template searches aren't evaluated here.
@@ -69,11 +70,13 @@ A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag an
 
 - **Single-book edits can write immediately.** Don't use `--set-title`, `--set-authors`, or similar flags to preview an edit. Close Calibre first and keep a backup of your library.
 - **For bulk or schema changes**, review the dry run before adding `--apply`. Applying those changes requires Calibre closed and a database backup directory outside the library. A backup of `metadata.db` isn't a backup of your book files.
-- **For conversion, file operations, and imports**, check the specific command's help. The acquisition workflow uses a reviewed, signed manifest for import rather than an `--apply` switch. See `cquarry --help run` for the sequence and the [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md) for setup and file checks.
+- **For conversion, file operations, and imports**, check the specific command's help. The acquisition workflow uses a reviewed, signed manifest for import rather than an `--apply` switch. Use `run approve` to rebuild the approved set from reviewed verdicts before signing. See `cquarry --help run` for the sequence and the [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md) for setup and file checks.
+
+- **To manage book files**, use `run data-files` for supplemental files and `run trash` to inspect trashed items, restore them with `--restore`, or delete them with `--delete`. Conversion and polishing support `--save-original` and `--restore-original`.
 
 ## Plugins and related tools
 
-Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds tools for ISBN checks, duplicates, and metadata cleanup. Use `cquarry --help plugin` to get started. [bindery-cli](https://github.com/VirInvictus/bindery-cli) handles EPUB repair. If you're writing Python code against a Calibre library, use the separate [cquarry library](https://github.com/VirInvictus/cquarry).
+Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds tools for ISBN checks, duplicates, and metadata cleanup. Use `cquarry --help plugin` to get started. The plugin commands are `add`, `list`, `install`, `remove`, `update`, `verify`, and `run`. The intake commands are `audit drm`, `check pdf`, `screen`, `reconcile`, `validate`, and `stamp evidence`, `stamp epub`, `stamp pdf`, and `stamp drive`. [bindery-cli](https://github.com/VirInvictus/bindery-cli) handles EPUB repair. If you're writing Python code against a Calibre library, use the separate [cquarry library](https://github.com/VirInvictus/cquarry).
 
 ## Engineering reference
 
@@ -81,7 +84,7 @@ CalibreQuarry separates library inspection from explicit mutation, with database
 
 - [Specification](spec.md) and [contract notes](docs/contract-notes.md): intended behavior and compatibility.
 - [CLI reference](docs/cli-reference.md) and [maintenance guide](docs/library-maintenance.md): operational interfaces.
-- [Regression tests](tests/): search, reporting, schema writes, and command behavior.
+- [Regression tests](tests/) cover search, reporting, schema writes, and command behavior. Run `./run_tests.sh` with the package dependencies installed. Pass a database path, or set `CQUARRY_SMOKE_DB`, to add a few read-only CLI smoke checks. The suite runs without a Calibre library configured.
 
 ## More help
 

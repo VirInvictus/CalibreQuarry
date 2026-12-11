@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Example opinionated taxonomy for validate_metadata.py. Copy this to 'taxonomy.json' next to your library (or pass --taxonomy) and edit it to match your own tree. When a taxonomy is loaded, validate_metadata.py runs the opinionated, spec-driven checks (TAG_IN_SPEC, PUBLISHER_NOT_CONSOLIDATED, FORMAT_FICTION_PDF) in addition to the always-on integrity checks. A single-tag-per-book, hierarchical model is assumed: 'Fic.Fantasy.Epic'. A branch is a valid tag on its own only when its 'bare_allowed' is true; otherwise only its leaves are valid.",
+  "description": "Example opinionated taxonomy for cquarry validate. Copy this to 'taxonomy.json' next to your library (or pass --taxonomy) and edit it to match your own tree. When a taxonomy is loaded, cquarry validate runs the opinionated, spec-driven checks (TAG_IN_SPEC, PUBLISHER_NOT_CONSOLIDATED, FORMAT_FICTION_PDF) in addition to the always-on integrity checks. A single-tag-per-book, hierarchical model is assumed: 'Fic.Fantasy.Epic'. A branch is a valid tag on its own only when its 'bare_allowed' is true; otherwise only its leaves are valid.",
 
   "tree": [
     {
