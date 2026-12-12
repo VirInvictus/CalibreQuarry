@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.7 (2026-12-12): Make duplicate screening reliable on incomplete scans
+
+- Screen overlapping paths only once, so a file cannot match itself.
+- Escape backslashes and quotes before querying library metadata.
+- Report failed or timed-out metadata reads and continue screening other
+  files. An incomplete scan exits 2 so intake cannot treat it as clean (#129).
+
+Thanks to @mikeyerke for the duplicate-screening fixes in #169.
+
 # 4.1.6 (2026-12-10): Require safer cquarry database and file writes
 
 - Require cquarry 1.34.3 for fixes to transaction rollback, trash restore,
