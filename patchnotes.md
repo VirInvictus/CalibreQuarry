@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 4.1.8 (2026-12-12): Allow plugins to rename entities on selected books
+
+- Pass selected book IDs through `PlanGate` to the engine's guarded rename
+  action so plugins can leave other books' entity links alone
+  (cquarry-plugins #45).
+- Require cquarry 2.0.0 or newer for selected-book renames. The
+  whole-library rename still works with the host's existing engine floor.
+
 # 4.1.7 (2026-12-12): Make duplicate screening reliable on incomplete scans
 
 - Screen overlapping paths only once, so a file cannot match itself.

@@ -6,11 +6,15 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Selected-book entity renames (4.1.8, cquarry-plugins #45).**
+  `PlanGate.plan_rename_entity` passes the selected IDs to the engine
+  through the existing write batch. Planning with a selection requires
+  cquarry 2.0.0 or newer. CLI and TUI renames remain library-wide.
+
 - **cquarry write safety (4.1.6, #158).** Backups reserve a unique name,
   then delegate the atomic SQLite copy to `CalibreDB.backup_to`. The
   cquarry 1.34.3 floor covers the current host's file and database
-  operations. cquarry 2.0.0 changes the scoped rename form, and all host
-  rename callers use the whole-library form.
+  operations. Whole-library renames continue to work at that floor.
 
 - **Intake file integrity (4.1.5, #123, #127).** Reconcile includes
   sibling EPUBs in normalization and verification after book-wide embeds.

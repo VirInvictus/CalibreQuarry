@@ -565,20 +565,29 @@ def action_set_cover(book_id, has_cover, *, quiet=False):
 RENAME_ENTITY_KINDS = ("authors", "series", "publishers", "tags")
 
 
-def action_rename_entity(kind, old, new, *, quiet=False):
+def action_rename_entity(kind, old, new, *, restrict_to_book_ids=None, quiet=False):
     if kind not in RENAME_ENTITY_KINDS:
         raise _ArgError(
             f"unknown rename kind {kind!r} (known: {', '.join(RENAME_ENTITY_KINDS)})"
         )
 
+    rename_scope = (
+        {}
+        if restrict_to_book_ids is None
+        else {"restrict_to_book_ids": list(restrict_to_book_ids)}
+    )
+
     def _do(wdb):
-        moved = wdb.rename_entity(kind, old, new)
+        moved = wdb.rename_entity(kind, old, new, **rename_scope)
         if not quiet:
-            tail = (
-                f"{moved} book(s) affected"
-                if moved
-                else "no book carried it (spelling already current)"
-            )
+            if moved:
+                tail = f"{moved} book(s) affected"
+            else:
+                tail = (
+                    "no selected book changed"
+                    if rename_scope
+                    else "no book carried it (spelling already current)"
+                )
             print(f"Renamed {kind} {old!r} -> {new!r}: {tail}.")
         # A merge (new already existed) moves books too, so the count is
         # the honest changed signal; 0 means the rename was a no-op.

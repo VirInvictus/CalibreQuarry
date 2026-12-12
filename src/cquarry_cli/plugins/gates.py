@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from cquarry_cli import guards, httpfetch, writeops
+from cquarry_cli.plugins.manifest import require_engine
 
 
 @dataclass
@@ -318,10 +319,23 @@ class PlanGate:
         return f"remove format {fmt} from book {book_id}", action
 
     def plan_rename_entity(
-        self, kind: str, old: str, new: str, *, quiet: bool = False
+        self,
+        kind: str,
+        old: str,
+        new: str,
+        *,
+        restrict_to_book_ids: list[int] | None = None,
+        quiet: bool = False,
     ) -> tuple[str, object]:
-        action = writeops.action_rename_entity(kind, old, new, quiet=quiet)
-        return f"rename {kind} {old!r} -> {new!r}", action
+        """Plan a whole-library or selected-book entity rename."""
+        label = f"rename {kind} {old!r} -> {new!r}"
+        if restrict_to_book_ids is not None:
+            require_engine("scoped entity rename", ">=2.0.0")
+            label += " on selected books"
+        action = writeops.action_rename_entity(
+            kind, old, new, restrict_to_book_ids=restrict_to_book_ids, quiet=quiet
+        )
+        return label, action
 
     def plan_remove_entity(
         self, kind: str, name: str, *, quiet: bool = False

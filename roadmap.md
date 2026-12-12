@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.1.7.
+What's done, what's next. Updated as of v4.1.8.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Selected-book entity renames (v4.1.8, 2026-12-12)**. Pass plugin
+  selections to the guarded rename action on cquarry 2.0.0 or newer
+  (cquarry-plugins #45).
 
 - [x] **Duplicate screening (v4.1.7, 2026-12-12)**. Deduplicate input paths,
   escape search values, and fail closed on incomplete metadata reads (#129).

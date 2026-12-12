@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.1.7
+**Version:** 4.1.8
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 1.34.3), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -421,6 +421,10 @@ configuration.
   cover-source fetches follow only HTTP and HTTPS redirects. Runtime
   version floors compare zero-padded release numbers and recognize
   pre-release, development, and post-release versions.
+- Host 4.1.8 accepts `restrict_to_book_ids` on
+  `PlanGate.plan_rename_entity`. A list limits the rename to those books
+  and requires cquarry 2.0.0 or newer. An empty list selects no books.
+  Omit the argument or pass `None` for a whole-library rename.
 - Exit contract: 0 clean; 1 a refused gate (an unapproved or re-gated write
   plugin, a floor block, a failed verify or probe, a dead source); 2 usage.
   The proof-of-concept ports live in the GPL-3 `cquarry-plugins`
