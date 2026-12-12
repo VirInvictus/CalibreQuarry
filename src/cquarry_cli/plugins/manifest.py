@@ -133,6 +133,21 @@ def engine_version() -> str | None:
     return None
 
 
+def require_engine(label: str, floor: str) -> None:
+    """Require an importable engine that satisfies the supplied floor."""
+    engine = engine_version()
+    if engine is None:
+        raise FloorError(
+            f"{label}: requires {floor} but the cquarry "
+            "engine is not importable; fix: pip install --user cquarry"
+        )
+    if not _satisfies_floor(engine, floor):
+        raise FloorError(
+            f"{label}: requires {floor} but the imported "
+            f"engine is {engine}; fix: pip install --user --upgrade cquarry"
+        )
+
+
 def check_floors(manifest: Manifest) -> None:
     """Raise FloorError unless the running stack satisfies the manifest.
 
@@ -146,17 +161,7 @@ def check_floors(manifest: Manifest) -> None:
             f"{manifest.name}: manifest api_version {manifest.api_version} exceeds "
             f"this host's plugin API ({_HOST_API_VERSION}); fix: upgrade calibrequarry"
         )
-    engine = engine_version()
-    if engine is None:
-        raise FloorError(
-            f"{manifest.name}: requires {manifest.requires_cquarry} but the cquarry "
-            "engine is not importable; fix: pip install --user cquarry"
-        )
-    if not _satisfies_floor(engine, manifest.requires_cquarry):
-        raise FloorError(
-            f"{manifest.name}: requires {manifest.requires_cquarry} but the imported "
-            f"engine is {engine}; fix: pip install --user --upgrade cquarry"
-        )
+    require_engine(manifest.name, manifest.requires_cquarry)
     host = host_version()
     if not _satisfies_floor(host, manifest.requires_calibrequarry):
         raise FloorError(

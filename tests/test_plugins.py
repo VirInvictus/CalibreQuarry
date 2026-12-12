@@ -763,6 +763,48 @@ class TestWriteGateApply(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_plan_rename_entity_refuses_unsupported_scoped_engine(self) -> None:
+        from cquarry_cli.plugins.gates import PlanGate
+
+        for version in ("1.34.3", "2.0.0rc1", None):
+            with (
+                self.subTest(version=version),
+                mock.patch(
+                    "cquarry_cli.plugins.manifest.engine_version",
+                    return_value=version,
+                ),
+                self.assertRaisesRegex(ValueError, r"requires >=2\.0\.0"),
+            ):
+                PlanGate().plan_rename_entity(
+                    "tags", "Before", "After", restrict_to_book_ids=[1]
+                )
+
+    def test_plan_rename_entity_forwards_scope_and_preserves_global_call(self) -> None:
+        from cquarry_cli.plugins.gates import PlanGate
+
+        gate = PlanGate()
+        for scope in ([2, 4], [], None):
+            with (
+                self.subTest(scope=scope),
+                mock.patch(
+                    "cquarry_cli.plugins.manifest.engine_version",
+                    return_value="2.0.0" if scope is not None else "1.34.3",
+                ),
+            ):
+                writer = mock.Mock()
+                writer.rename_entity.return_value = 1
+                kwargs = {} if scope is None else {"restrict_to_book_ids": list(scope)}
+                label, apply = gate.plan_rename_entity(
+                    "tags", "Before", "After", restrict_to_book_ids=scope, quiet=True
+                )
+                if scope is not None:
+                    scope.append(8)
+                    self.assertIn("selected books", label)
+                self.assertEqual(apply(writer), (0, "applied"))
+                writer.rename_entity.assert_called_once_with(
+                    "tags", "Before", "After", **kwargs
+                )
+
     def test_action_gate_pairs(self) -> None:
         """The action-class gates: every plan_* returns the (label, action)
         pair and every action runs through run_write_batch."""
