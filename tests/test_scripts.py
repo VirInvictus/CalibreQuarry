@@ -690,6 +690,69 @@ class TestScreenDuplicateMatching(unittest.TestCase):
         self.db.close()
         shutil.rmtree(self.temp_dir)
 
+    def _screen_cli(self, paths):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = screen_duplicate.main(
+                [*map(str, paths), "--db", self.temp_dir, "--format", "json"]
+            )
+        return status, out.getvalue(), err.getvalue()
+
+    def test_screen_overlapping_paths(self):
+        book = Path(self.temp_dir) / "book.epub"
+        book.touch()
+        with (
+            mock.patch("shutil.which", return_value="/bin/ebook-meta"),
+            mock.patch.object(
+                screen_duplicate,
+                "_ebook_meta",
+                return_value={"title": "Unlisted Book", "author(s)": "Someone Else"},
+            ) as read,
+        ):
+            status, out, err = self._screen_cli([book, book, self.temp_dir])
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(json.loads(out)), 1)
+        read.assert_called_once_with(book)
+
+    def test_screen_literal_backslashes(self):
+        for title in ["Foo\\", 'Foo\\"Bar', "Foo\\Bar"]:
+            quoted = screen_duplicate._search_escape(title)
+            self.assertEqual(list(self.db.search_books(f"title:{quoted}")), [])
+
+    def test_screen_requires_ebook_meta(self):
+        book = Path(self.temp_dir) / "book.epub"
+        book.touch()
+        with mock.patch("shutil.which", return_value=None):
+            status, _, err = self._screen_cli([book])
+        self.assertEqual(status, 2)
+        self.assertIn("ebook-meta", err)
+
+    def test_screen_reports_failed_reads_and_continues(self):
+        books = [
+            Path(self.temp_dir) / name for name in ("bad.epub", "slow.epub", "ok.epub")
+        ]
+        for book in books:
+            book.touch()
+        with (
+            mock.patch("shutil.which", return_value="/bin/ebook-meta"),
+            mock.patch.object(
+                subprocess,
+                "run",
+                side_effect=[
+                    subprocess.CompletedProcess(
+                        [], 1, stdout="Title : Partial", stderr="bad"
+                    ),
+                    subprocess.TimeoutExpired("ebook-meta", 120),
+                    subprocess.CompletedProcess([], 0, stdout="Title : Unlisted Book"),
+                ],
+            ),
+        ):
+            status, out, err = self._screen_cli(books)
+        self.assertEqual(status, 2)
+        self.assertIn("bad.epub", err)
+        self.assertIn("slow.epub", err)
+        self.assertEqual([r["file"] for r in json.loads(out)], [str(books[-1])])
+
     def test_exact_isbn_hit(self):
         fields = {
             "file": "/dl/x.epub",

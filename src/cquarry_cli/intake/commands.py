@@ -15,7 +15,11 @@ from cquarry_cli.intake import (
 COMMANDS = (
     ("audit drm", audit_drm, "0 clear, 1 DRM or scan errors, 2 setup error"),
     ("check pdf", check_pdf, "0 clean, 1 structural findings, 2 unreadable input"),
-    ("screen", screen_duplicate, "0 clear, 1 duplicates or advisories, 2 setup error"),
+    (
+        "screen",
+        screen_duplicate,
+        "0 clear, 1 duplicates or advisories, 2 setup error or incomplete scan",
+    ),
     (
         "reconcile",
         reconcile_file_metadata,

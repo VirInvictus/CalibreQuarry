@@ -154,12 +154,13 @@ Report-only: nothing is deleted or moved here. Removing a library duplicate
 needs Brandon's explicit OK in phase 3; loose-file removal is his too.
 
 Exit codes: 0 = no candidates, 1 = duplicate or related candidates found,
-2 = setup error.
+2 = setup error or incomplete metadata scan.
 """
 
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import unicodedata
@@ -307,6 +308,7 @@ def _ebook_meta(path: Path) -> dict[str, str]:
         errors="replace",
         timeout=120,
     )
+    proc.check_returncode()
     out: dict[str, str] = {}
     for line in proc.stdout.splitlines():
         if ":" not in line:
@@ -910,8 +912,8 @@ def _filename_seed(rec: dict[str, object]) -> dict[str, object] | None:
 
 
 def _search_escape(value: str) -> str:
-    """Quote a value for Calibre's search grammar, escaping inner quotes."""
-    return '"' + value.replace('"', r"\"") + '"'
+    """Quote a value for Calibre's search grammar, escaping backslashes before quotes."""
+    return '"' + value.replace("\\", "\\\\").replace('"', r"\"") + '"'
 
 
 def _library_hits(
@@ -1075,15 +1077,26 @@ def _scan_files(paths: list[str]) -> tuple[list[Path], list[str]]:
             files.append(p)
         else:
             skipped.append(raw)
-    return files, skipped
+    unique: dict[Path, Path] = {}
+    for path in files:
+        unique.setdefault(path.resolve(), path)
+    return list(unique.values()), skipped
 
 
-def _screen(files: list[Path], db) -> list[dict[str, object]]:
+def _screen(
+    files: list[Path], db, errors: list[str] | None = None
+) -> list[dict[str, object]]:
     """Per-file candidate report: library hits, related library candidates,
     and the within-batch duplicate / related / volume-set cross-reference."""
     records: list[dict[str, object]] = []
     for f in files:
-        rec = _embedded_fields(f)
+        try:
+            rec = _embedded_fields(f)
+        except (OSError, subprocess.SubprocessError) as exc:
+            if errors is None:
+                raise
+            errors.append(f"ebook-meta failed for {f}: {exc}")
+            continue
         hits, related = _library_hits(db, rec)
         rec["library_hits"] = [_describe(b) for b in hits]
         if related:
@@ -1529,13 +1542,18 @@ def execute(args) -> int:
                 return 2
         else:
             db_path = find_db()
+        if not shutil.which("ebook-meta"):
+            print("ERROR: ebook-meta not found on PATH.", file=sys.stderr)
+            return 2
+
         db = CalibreDB(str(db_path))
     except Exception as e:
         print(f"ERROR: cannot open the library: {e}", file=sys.stderr)
         return 2
 
+    errors: list[str] = []
     try:
-        records = _screen(files, db)
+        records = _screen(files, db, errors)
     finally:
         db.close()
 
@@ -1543,6 +1561,12 @@ def execute(args) -> int:
         print(json.dumps(records, indent=2, ensure_ascii=False))
     else:
         _print_report(records, skipped)
+
+    # The intake driver treats both 0 and 1 as complete screens.
+    if errors:
+        for message in errors:
+            print(f"ERROR: {message}", file=sys.stderr)
+        return 2
 
     found = any(
         r["library_hits"]
