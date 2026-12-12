@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.1.6.
+What's done, what's next. Updated as of v4.1.7.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Duplicate screening (v4.1.7, 2026-12-12)**. Deduplicate input paths,
+  escape search values, and fail closed on incomplete metadata reads (#129).
 
 - [x] **cquarry write safety (v4.1.6, 2026-12-10)**. Require cquarry 1.34.3
   and use the engine's atomic backup API (#158).

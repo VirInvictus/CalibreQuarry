@@ -1794,24 +1794,38 @@ class TestPhase1Seams(RunCase):
         )
 
     def test_screen_duplicates_against_the_real_script(self):
-        # The instrument itself over the fixture library, no mocks: the
-        # real bare-list report flows through the seam. (The screen tool's
-        # filename fallback reads "A - B" as title A / author B — the
-        # reverse of run.py's stamp parser — so the seeded match mirrors
-        # that split; with embedded metadata the real fields come from
-        # ebook-meta and no fallback happens.)
+        # Use real embedded metadata; invalid payload bytes are now
+        # reported as incomplete rather than guessed from the filename.
         if self._real_which("ebook-meta") is None:
             self.skipTest("needs Calibre's ebook-meta on PATH")
-        epub = self._make_file("Seeded Author - Seeded Title.epub")
+        epub = _write_epub(
+            os.path.join(self.downloads, "Seeded Title.epub"),
+            "<package xmlns='http://www.idpf.org/2007/opf' version='2.0' "
+            "unique-identifier='book-id'>"
+            "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'>"
+            "<dc:identifier id='book-id'>urn:uuid:fixture</dc:identifier>"
+            "<dc:title>Seeded Title</dc:title>"
+            "<dc:creator>Seeded Author</dc:creator>"
+            "<dc:language>en</dc:language></metadata>"
+            "<manifest><item id='chapter' href='chapter.xhtml' "
+            "media-type='application/xhtml+xml'/></manifest>"
+            "<spine><itemref idref='chapter'/></spine></package>",
+            {
+                "OEBPS/chapter.xhtml": (
+                    b"<html xmlns='http://www.w3.org/1999/xhtml'>"
+                    b"<head><title>Fixture</title></head><body><p>Test</p></body></html>"
+                ),
+            },
+        )
         con = sqlite3.connect(self.db_path)
         from cquarry.write import register_udfs
 
         register_udfs(con)
         book = con.execute(
-            "INSERT INTO books (title) VALUES ('Seeded Author')"
+            "INSERT INTO books (title) VALUES ('Seeded Title')"
         ).lastrowid
         author = con.execute(
-            "INSERT INTO authors (name) VALUES ('Seeded Title')"
+            "INSERT INTO authors (name) VALUES ('Seeded Author')"
         ).lastrowid
         con.execute(
             "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
@@ -1820,9 +1834,11 @@ class TestPhase1Seams(RunCase):
         con.commit()
         con.close()
         refusals: dict = {}
-        self.assertEqual(
-            _screen_duplicates([epub], self.db_path, refusals=refusals), {epub}
-        )
+        # This test opts the real executable discovery back in.
+        with mock.patch("shutil.which", side_effect=self._real_which):
+            self.assertEqual(
+                _screen_duplicates([epub], self.db_path, refusals=refusals), {epub}
+            )
         # The refusal evidence rides out of the same real run (issue #18):
         # a library hit, described by the descriptor the detail quotes.
         (lib,) = refusals[epub]["library"]

@@ -111,8 +111,11 @@ spill), surface as related advisories naming their basis instead of
 refusing distinct files (since 3.92.0). `--format json` emits the bare list of
 per-file records the `run phase1` seam consumes (only records with
 `library_hits`/`batch_duplicates` are duplicates; advisories ride into the
-manifest's `checks`). Exit codes: 0 clean, 1 candidates found, 2 setup
-error. Report-only, always.
+manifest's `checks`). Overlapping paths are screened once. Exit codes:
+`0` clean, `1` candidates found, `2` setup error or incomplete metadata scan.
+If a read fails or times out, the screen names that file on stderr and
+reports the files it could read. Do not treat the partial report as a
+clean batch. Report-only, always.
 
 ### `cquarry reconcile` sync DB metadata into book files (writes with `--apply`)
 
