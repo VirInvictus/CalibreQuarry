@@ -24,9 +24,8 @@ class CatalogFlagTests(_TempDBCase):
 
     def setUp(self):
         super().setUp()
-        self.out_path = os.path.join(
-            tempfile.mkdtemp(prefix="cquarry_flag_"), "cat.txt"
-        )
+        outdir = self.enterContext(tempfile.TemporaryDirectory(prefix="cquarry_flag_"))
+        self.out_path = os.path.join(outdir, "cat.txt")
 
     def _catalog(self, *extra):
         out, err = io.StringIO(), io.StringIO()

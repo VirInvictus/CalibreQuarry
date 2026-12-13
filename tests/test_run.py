@@ -23,7 +23,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -3192,7 +3192,7 @@ class TestRunPhase2(RunCase):
         )
 
     def test_source_default_matching_the_manifest_imports(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 "UPDATE custom_columns SET display=? WHERE label='source'",
                 (

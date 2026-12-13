@@ -20,6 +20,10 @@ REGISTRY_SCHEMA = 1
 APPROVALS_SCHEMA = 1
 
 
+class StoreError(ValueError):
+    """An unreadable or malformed registry or approvals file."""
+
+
 def plugin_home() -> Path:
     """The base directory for the registry, approvals, and clone cache."""
     override = os.environ.get("CQUARRY_PLUGIN_HOME")
@@ -74,10 +78,16 @@ def _now() -> str:
 
 
 def _read_json(path: Path, default: dict) -> dict:
-    if not path.exists():
+    try:
+        with path.open(encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
         return default
-    with path.open(encoding="utf-8") as fh:
-        return json.load(fh)
+    except (OSError, ValueError) as e:
+        raise StoreError(f"cannot read {path}: {e}") from e
+    if not isinstance(data, dict):
+        raise StoreError(f"{path}: expected a JSON object")
+    return data
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -97,10 +107,20 @@ class Registry:
 
     @classmethod
     def load(cls) -> "Registry":
+        path = registry_path()
         data = _read_json(
-            registry_path(), {"schema": REGISTRY_SCHEMA, "sources": [], "plugins": {}}
+            path, {"schema": REGISTRY_SCHEMA, "sources": [], "plugins": {}}
         )
-        return cls(sources=data.get("sources", []), plugins=data.get("plugins", {}))
+        sources, plugins = data.get("sources", []), data.get("plugins", {})
+        if not isinstance(sources, list) or any(
+            not isinstance(row, dict) for row in sources
+        ):
+            raise StoreError(f"{path}: sources must be a list of objects")
+        if not isinstance(plugins, dict) or any(
+            not isinstance(row, dict) for row in plugins.values()
+        ):
+            raise StoreError(f"{path}: plugins must map names to objects")
+        return cls(sources=sources, plugins=plugins)
 
     def save(self) -> None:
         _write_json(
@@ -147,10 +167,16 @@ class Approvals:
 
     @classmethod
     def load(cls) -> "Approvals":
-        data = _read_json(
-            approvals_path(), {"schema": APPROVALS_SCHEMA, "approvals": {}}
-        )
-        return cls(entries=data.get("approvals", {}))
+        path = approvals_path()
+        data = _read_json(path, {"schema": APPROVALS_SCHEMA, "approvals": {}})
+        entries = data.get("approvals", {})
+        if not isinstance(entries, dict) or any(
+            not isinstance(history, list)
+            or any(not isinstance(row, dict) for row in history)
+            for history in entries.values()
+        ):
+            raise StoreError(f"{path}: approvals must map names to lists of objects")
+        return cls(entries=entries)
 
     def save(self) -> None:
         _write_json(

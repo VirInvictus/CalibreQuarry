@@ -108,9 +108,9 @@ class TestManifestSchema(unittest.TestCase):
     def test_load_rejects_tampered_manifest(self):
         path = os.path.join(self.temp_dir, "m.json")
         manifest.save(self.manifest, path)
-        data = json.load(open(path))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         data["files"][0]["verdict"] = "invented"
-        json.dump(data, open(path, "w"))
+        Path(path).write_text(json.dumps(data), encoding="utf-8")
         with self.assertRaises(ValueError):
             manifest.load(path)
 

@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.2.3
+**Version:** 4.2.4
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -420,8 +420,13 @@ configuration.
 
 - The registry (`~/.config/cquarry/plugins.json`) and the approvals ledger
   (`~/.config/cquarry/plugin-approvals.json`) are the durable records; the
-  clone cache lives under `~/.local/share/cquarry/plugins/`. The base
+  clone cache lives under `~/.config/cquarry/cache/`. Invalid stores and
+  missing installed manifests produce an error. Removing a registered Git
+  source also removes its verified cache clone. The base
   directory moves with `CQUARRY_PLUGIN_HOME` (the suite's isolation seam).
+- Verification accepts a JSON object with a `probes` array of command
+  strings. Quoted arguments remain together. Each probe runs against a
+  fresh scratch library that the host removes after verification.
 - Three version gates check fail-closed at add, install, update, verify,
   and run, each naming the version found, the floor required, and the fix:
   `api_version` against the host contract, `requires.cquarry` against the

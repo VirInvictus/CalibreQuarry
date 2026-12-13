@@ -16,6 +16,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
 from cquarry.db import CalibreDB
 
@@ -257,7 +258,7 @@ class TestRestrictModes(_TempDBCase):
             path,
         )
         self.assertEqual(code, 0)
-        data = json.load(open(path))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         self.assertEqual([b["id"] for b in data], [3])
 
     def test_search_intersects(self):
@@ -287,7 +288,7 @@ class TestRestrictModes(_TempDBCase):
             path,
         )
         self.assertEqual(code, 0)
-        text = open(path).read()
+        text = Path(path).read_text(encoding="utf-8")
         self.assertIn("Neuromancer", text)
         self.assertNotIn("Dune", text)
         self.assertIn("Total: 1 books", text)

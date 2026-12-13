@@ -7,6 +7,7 @@ flip the cached order and fail the assertion.
 """
 
 import contextlib
+from pathlib import Path
 import csv
 import io
 import json
@@ -615,7 +616,7 @@ class TestCatalogMarkdown(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "catalog.md")
             write_catalog(self.db, out, fmt="md", quiet=True)
-            text = open(out).read()
+            text = Path(out).read_text(encoding="utf-8")
         self.assertIn("# Calibre Library Export", text)
         self.assertIn("## Frank Herbert", text)
         self.assertIn("- **Dune**", text)
@@ -627,7 +628,7 @@ class TestCatalogMarkdown(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "catalog.txt")
             write_catalog(self.db, out, quiet=True)
-            text = open(out).read()
+            text = Path(out).read_text(encoding="utf-8")
         self.assertIn("[Frank Herbert]", text)
         self.assertIn("  * Dune", text)
         self.assertIn("Total: 1 books", text)
@@ -650,7 +651,7 @@ class TestCatalogMarkdown(unittest.TestCase):
                     ]
                 )
             self.assertEqual(code, 0)
-            self.assertIn("- **Dune**", open(out).read())
+            self.assertIn("- **Dune**", Path(out).read_text(encoding="utf-8"))
 
     def test_wing_sweep_writes_md_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -665,7 +666,8 @@ class TestCatalogMarkdown(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(os.listdir(tmp), ["Wing_Library.md"])
             self.assertIn(
-                "- **Dune**", open(os.path.join(tmp, "Wing_Library.md")).read()
+                "- **Dune**",
+                (Path(tmp) / "Wing_Library.md").read_text(encoding="utf-8"),
             )
 
 
@@ -716,7 +718,9 @@ class TestJsonOutputPaths(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertTrue(os.path.exists(target))
-        self.assertEqual(json.loads(open(target).read())[0]["title"], "Dune")
+        self.assertEqual(
+            json.loads(Path(target).read_text(encoding="utf-8"))[0]["title"], "Dune"
+        )
         self.assertNotIn("Dune", out)  # stdout stays clean
 
     def test_health_json_output_writes_the_file(self):
@@ -726,7 +730,9 @@ class TestJsonOutputPaths(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertTrue(os.path.exists(target))
-        self.assertIn("library_uuid", json.loads(open(target).read()))
+        self.assertIn(
+            "library_uuid", json.loads(Path(target).read_text(encoding="utf-8"))
+        )
 
     def test_book_json_output_writes_the_file(self):
         target = self._target()
@@ -735,7 +741,9 @@ class TestJsonOutputPaths(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertTrue(os.path.exists(target))
-        self.assertEqual(json.loads(open(target).read())[0]["book"]["id"], 1)
+        self.assertEqual(
+            json.loads(Path(target).read_text(encoding="utf-8"))[0]["book"]["id"], 1
+        )
 
     def test_export_forwards_show_author_details(self):
         # #95: run_export accepted author_details and implemented it;
@@ -751,7 +759,7 @@ class TestJsonOutputPaths(unittest.TestCase):
             self.db_path,
         )
         self.assertEqual(code, 0, err)
-        payload = json.loads(open(self._target()).read())
+        payload = json.loads(Path(self._target()).read_text(encoding="utf-8"))
         self.assertIn("author_sorts", payload[0])
         self.assertIn("author_links", payload[0])
 

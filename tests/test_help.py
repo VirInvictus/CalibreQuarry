@@ -234,8 +234,10 @@ class TestColor(unittest.TestCase):
             return handle_help(argv)[1]
 
     def test_piped_output_stays_plain(self):
-        # tests run piped; no forcing env in play
-        with mock.patch.dict(os.environ, {}, clear=False):
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch("sys.stdout.isatty", return_value=False),
+        ):
             os.environ.pop("FORCE_COLOR", None)
             os.environ.pop("NO_COLOR", None)
             code, text = handle_help(["--help", "write"])

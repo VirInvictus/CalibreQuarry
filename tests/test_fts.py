@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
 from cquarry.db import CalibreDB
 
@@ -149,7 +150,7 @@ class TestFtsSearch(_FtsCase):
             self.db_path,
         )
         self.assertEqual(code, 0)
-        data = json.load(open(path))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         self.assertEqual(len(data), 1)
         self.assertEqual(data[0]["id"], 1)
         self.assertEqual(data[0]["formats"], ["EPUB"])

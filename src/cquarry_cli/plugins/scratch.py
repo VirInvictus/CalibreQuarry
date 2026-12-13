@@ -1,11 +1,8 @@
 """The scratch library: a throwaway Calibre-shaped database for plugin verify.
 
-The verify harness runs plugin probes against a scratch, never the live
-library. The schema here is the same canonical Calibre shape the test
-suite's ``tests/_fixtures.py`` builds (kept in step with it; the fixture
-module is the canonical copy and this one documents the dependency), so a
-plugin's probes exercise real tables without calibre binaries or the real
-library.
+The verify harness and ``tests/_fixtures.py`` use the same Calibre-shaped
+schema. Plugin probes exercise these tables without Calibre binaries or
+a configured library.
 """
 
 from __future__ import annotations
@@ -30,20 +27,35 @@ CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INT, series INT,
 CREATE TABLE ratings (id INTEGER PRIMARY KEY, rating INT, link TEXT);
 CREATE TABLE books_ratings_link (id INTEGER PRIMARY KEY, book INT, rating INT,
     UNIQUE (book, rating));
-CREATE TABLE identifiers (id INTEGER PRIMARY KEY, book INT NOT NULL, type TEXT
-    NOT NULL, val TEXT NOT NULL, UNIQUE (book, type));
-CREATE TABLE comments (id INTEGER PRIMARY KEY, book INT, text TEXT);
 CREATE TABLE publishers (id INTEGER PRIMARY KEY, name TEXT, sort TEXT, link TEXT);
-CREATE TABLE books_publishers_link (id INTEGER PRIMARY KEY, book INT, publisher
-    INT, UNIQUE (book, publisher));
-CREATE TABLE data (id INTEGER PRIMARY KEY, book INT, format TEXT UNCHECKED,
-    uncompressed_size INT, name TEXT, UNIQUE (book, format));
-CREATE TABLE preferences (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE,
-    val TEXT);
+CREATE TABLE books_publishers_link (id INTEGER PRIMARY KEY, book INT, publisher INT,
+    UNIQUE (book, publisher));
+CREATE TABLE languages (id INTEGER PRIMARY KEY, lang_code TEXT, link TEXT);
+CREATE TABLE books_languages_link (id INTEGER PRIMARY KEY, book INT, lang_code INT,
+    item_order INT, UNIQUE (book, lang_code));
+CREATE TABLE data (id INTEGER PRIMARY KEY, book INT, format TEXT, name TEXT,
+    uncompressed_size INT);
+CREATE TABLE identifiers (id INTEGER PRIMARY KEY, book INT, type TEXT, val TEXT,
+    UNIQUE (book, type));
+CREATE TABLE comments (id INTEGER PRIMARY KEY, book INT, text TEXT, UNIQUE (book));
+CREATE TABLE annotations (id INTEGER PRIMARY KEY, book INT, format TEXT,
+    user_type TEXT, user TEXT, timestamp TEXT, annot_id TEXT, annot_type TEXT,
+    annot_data TEXT);
+CREATE TABLE last_read_positions (id INTEGER PRIMARY KEY, book INT, format TEXT,
+    user TEXT, device TEXT, cfi TEXT, epoch INT, pos_frac REAL);
+CREATE TABLE books_pages_link (book INTEGER PRIMARY KEY, pages INTEGER,
+    algorithm INTEGER, format TEXT, format_size INTEGER, timestamp TEXT,
+    needs_scan INTEGER);
+CREATE TABLE preferences (id INTEGER PRIMARY KEY, key TEXT NOT NULL,
+    val TEXT NOT NULL, UNIQUE (key));
+-- The modern custom_columns shape the column writers require
+-- (editable/display/normalized are cquarry's create minimum;
+-- mark_for_delete is the delete flag).
 CREATE TABLE custom_columns (id INTEGER PRIMARY KEY, label TEXT UNIQUE, name TEXT,
-    datatype TEXT, mark_for_delete BOOL DEFAULT 0, is_multiple BOOL NOT NULL
-    DEFAULT 0);
-
+    datatype TEXT, is_multiple BOOL, editable BOOL DEFAULT 1,
+    display TEXT DEFAULT '{}', normalized BOOL, mark_for_delete BOOL DEFAULT 0);
+CREATE TABLE metadata_dirtied (id INTEGER PRIMARY KEY, book INTEGER NOT NULL,
+    UNIQUE(book));
 CREATE TRIGGER books_delete_trg AFTER DELETE ON books
 BEGIN
     DELETE FROM books_authors_link WHERE book = OLD.id;
@@ -56,9 +68,6 @@ BEGIN
     DELETE FROM comments WHERE book = OLD.id;
     DELETE FROM identifiers WHERE book = OLD.id;
 END;
-CREATE TABLE languages (id INTEGER PRIMARY KEY, lang_code TEXT);
-CREATE TABLE books_languages_link (id INTEGER PRIMARY KEY, book INT, lang_code
-    INT, UNIQUE (book, lang_code));
 """
 
 
@@ -79,6 +88,7 @@ def build_scratch(root: Path) -> Path:
     conn = sqlite3.connect(db_path)
     try:
         conn.executescript(SCRATCH_SCHEMA)
+        conn.execute("CREATE UNIQUE INDEX scratch_format_book ON data (book, format)")
         conn.execute(
             "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
             " has_cover, last_modified, series_index, path, uuid)"
