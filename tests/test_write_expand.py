@@ -85,6 +85,40 @@ class _TempDBCase(unittest.TestCase):
             con.close()
 
 
+class TestWriteInput(_TempDBCase):
+    def test_invalid_single_and_set_arguments(self):
+        for args, message in [
+            *(
+                ([flag, ""], "BOOK_ID must be an integer")
+                for flag in (
+                    "--clear-pubdate",
+                    "--clear-comments",
+                    "--clear-series",
+                    "--clear-publisher",
+                    "--clear-languages",
+                )
+            ),
+            (["--confirm-remove"], "--confirm-remove requires --remove-book"),
+            (["--set-authors", "1", ";"], "at least one author"),
+            (["--ids", "1", "--batch-set-authors", ";"], "at least one author"),
+        ]:
+            with self.subTest(args=args):
+                rc, _, err = self._run(args)
+                self.assertEqual(rc, 2)
+                self.assertIn("ERROR: ", err)
+                self.assertIn(message, err)
+
+    @patch("cquarry_cli.guards.calibre_running", return_value=False)
+    @patch(
+        "cquarry.write.WritableCalibreDB.set_languages",
+        side_effect=OSError("unavailable fixture path"),
+    )
+    def test_single_book_os_error_is_a_runtime_failure(self, _setter, _probe):
+        rc, _, err = self._run(["--set-languages", "1", "English"])
+        self.assertEqual(rc, 1)
+        self.assertIn("ERROR: unavailable fixture path", err)
+
+
 class TestTagVerbs(_TempDBCase):
     def test_add_tag_creates_link_then_is_idempotent(self):
         rc, _, _ = self._run(["--add-tag", "1", "Audited"])

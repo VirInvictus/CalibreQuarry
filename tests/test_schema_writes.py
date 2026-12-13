@@ -66,6 +66,30 @@ class _SchemaWriteCase(unittest.TestCase):
 
 
 class TestSavedSearchWrites(_SchemaWriteCase):
+    def test_schema_preflight_rejects_invalid_targets(self):
+        for args, message in [
+            (["--saved-search-delete", ""], "empty name"),
+            (["--vl-delete", ""], "empty name"),
+            (["--saved-search-delete", "Missing"], "no saved search"),
+            (["--saved-search-rename", "Missing", "New"], "no saved search"),
+            (["--saved-search-rename", "Recent", "SciFi Picks"], "already exists"),
+            (
+                [
+                    "--add-custom-column",
+                    "myint",
+                    "My Int",
+                    "int",
+                    "--column-is-multiple",
+                ],
+                "text and composite",
+            ),
+        ]:
+            with self.subTest(args=args):
+                code, _, err = self.run_cli(*args, "--db", self.db_path)
+                self.assertEqual(code, 2)
+                self.assertIn(message, err)
+        self.assertEqual(self.stored(), _SEED_SEARCHES)
+
     def test_dry_run_shows_the_plan_and_the_current_set(self):
         code, out, _ = self.run_cli(
             "--saved-search-add", "Fic", "tags:Fic", "--db", self.db_path

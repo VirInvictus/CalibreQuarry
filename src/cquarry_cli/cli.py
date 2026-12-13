@@ -2147,6 +2147,9 @@ def main(argv: list[str] | None = None) -> int:
         if root_args.fts is not None and not root_args.fts.strip():
             print("ERROR: --fts needs a non-empty search query.", file=sys.stderr)
             return 2
+        if root_args.confirm_remove and root_args.remove_book is None:
+            print("ERROR: --confirm-remove requires --remove-book.", file=sys.stderr)
+            return 2
         if getattr(args, "intake_handler", None):
             from cquarry_cli.intake.common import invoke
 

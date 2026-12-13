@@ -1,5 +1,16 @@
 # CalibreQuarry Patch Notes
 
+# 4.2.1 (2026-12-12): Preserve acquisition retries and report write failures
+
+- Record a consented repair as satisfied when the phase-2 recheck finds a
+  clean EPUB, so a later database failure can be retried (#122).
+- Keep existing authors when a downloaded OPF lists only non-author
+  contributors. When authors are present, omit editors, translators, and
+  other explicitly credited contributors from the author list (#136).
+- Reject malformed write arguments and validate saved-search targets in
+  dry runs. Report file I/O failures and keep earlier book results in the
+  report when a later per-book commit fails (#144).
+
 # 4.2.0 (2026-12-12): Support mixed search sorting and fix language parity
 
 - Require cquarry 2.1.0. Use a search such as

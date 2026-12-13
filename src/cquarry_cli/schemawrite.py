@@ -77,7 +77,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
     try:
         combos = (
             [d for d in SET_MODE_SOURCES if getattr(args, d, None)]
-            + [d for d in SINGLE_BOOK_DESTS if getattr(args, d, None)]
+            + [d for d in SINGLE_BOOK_DESTS if getattr(args, d, None) is not None]
             + [
                 d
                 for d in BATCH_VALUE_DESTS + BATCH_BOOL_DESTS
@@ -125,6 +125,10 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 raise _UsageError(
                     f"--add-custom-column: {datatype!r} is not a supported "
                     f"datatype (available: {', '.join(_COLUMN_DATATYPES)})"
+                )
+            if column_multiple and datatype not in ("text", "composite"):
+                raise _UsageError(
+                    "--column-is-multiple supports text and composite only."
                 )
             _reject_empty((name,), "--add-custom-column")
 
@@ -239,11 +243,26 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             db = CalibreDB(db_path)
             try:
                 if verb.startswith("saved_search"):
-                    names = sorted(db.get_saved_searches())
+                    searches = db.get_saved_searches()
+                    names = sorted(searches)
                     print(
                         "Saved searches now: "
                         f"{', '.join(names) if names else '(none)'}."
                     )
+                    if verb == "saved_search_delete" and name.strip() not in searches:
+                        raise _UsageError(
+                            f"no saved search named {name.strip()!r}; nothing to delete"
+                        )
+                    if verb == "saved_search_rename":
+                        old_name, new_name = old_name.strip(), new_name.strip()
+                        if old_name not in searches:
+                            raise _UsageError(
+                                f"no saved search named {old_name!r}; nothing to rename"
+                            )
+                        if new_name in searches and new_name != old_name:
+                            raise _UsageError(
+                                f"saved search {new_name!r} already exists; refusing to overwrite"
+                            )
                 elif verb.startswith("vl_"):
                     vls = db.get_virtual_libraries()
                     names = sorted(vls)

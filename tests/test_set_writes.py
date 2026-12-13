@@ -15,7 +15,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from unittest import mock
 
 from cquarry_cli import writeops
@@ -706,6 +706,56 @@ class TestCommitPerBook(_TempDBCase):
             return real(bid, tags, quiet=quiet)
 
         return mock.patch.object(writeops, "action_add_tag", side_effect=flaky)
+
+    def test_lock_at_commit_reports_the_earlier_book(self):
+        from cquarry.write import WritableCalibreDB
+
+        batch = WritableCalibreDB.batch
+        calls = 0
+
+        @contextmanager
+        def lock_second_commit(writer):
+            nonlocal calls
+            calls += 1
+            with batch(writer):
+                yield
+                if calls == 2:
+                    raise sqlite3.OperationalError("fixture lock")
+
+        backup_dir = tempfile.mkdtemp(prefix="cquarry_bak_")
+        self.addCleanup(shutil.rmtree, backup_dir, True)
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(WritableCalibreDB, "batch", lock_second_commit),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            rc = main(
+                [
+                    "--ids",
+                    "1,2",
+                    "--batch-add-tag",
+                    "Batch",
+                    "--apply",
+                    "--commit-per-book",
+                    "--backup-dir",
+                    backup_dir,
+                    "--format",
+                    "json",
+                    "--db",
+                    self.db_path,
+                ]
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("fixture lock", err.getvalue())
+        result = json.loads(out.getvalue())
+        self.assertFalse(result["committed"])
+        self.assertEqual(
+            {row["id"]: row["book_committed"] for row in result["results"]},
+            {1: True, 2: False},
+        )
+        self.assertEqual(self._tag_map()[1], ["Batch", "Curated"])
+        self.assertEqual(self._tag_map()[2], [])
 
     def test_failing_book_rolls_back_alone_and_the_rest_commit(self):
         backup_dir = tempfile.mkdtemp(prefix="cquarry_bak_")
