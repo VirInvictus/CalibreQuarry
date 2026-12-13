@@ -99,6 +99,9 @@ def run_write(db_path: str, action) -> int:
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
         return 1
+    except OSError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
 
 
 def run_write_batch(
@@ -851,13 +854,20 @@ def _collect_set_authors(args, quiet):
     if not getattr(args, "set_authors", None):
         return []
     book_id = _require_id(args.set_authors[0])
-    names = [n.strip() for n in args.set_authors[1].split(";") if n.strip()]
+    names = parse_author_names(args.set_authors[1], "--set-authors")
     return [
         (
             f"set authors of book {book_id}",
             action_set_authors(book_id, names, quiet=quiet),
         )
     ]
+
+
+def parse_author_names(raw: str, flag: str) -> list[str]:
+    names = [name.strip() for name in raw.split(";") if name.strip()]
+    if not names:
+        raise _ArgError(f"{flag} requires at least one author.")
+    return names
 
 
 def parse_cover_state(raw) -> bool:
@@ -908,7 +918,7 @@ def _collect_set_pubdate(args, quiet):
 
 
 def _collect_clear_pubdate(args, quiet):
-    if not getattr(args, "clear_pubdate", None):
+    if getattr(args, "clear_pubdate", None) is None:
         return []
     book_id = _require_id(args.clear_pubdate)
     return [
@@ -932,7 +942,7 @@ def _collect_set_comments(args, quiet):
 
 
 def _collect_clear_comments(args, quiet):
-    if not getattr(args, "clear_comments", None):
+    if getattr(args, "clear_comments", None) is None:
         return []
     book_id = _require_id(args.clear_comments)
     return [
@@ -1039,7 +1049,7 @@ def _collect_set_series(args, quiet):
 
 
 def _collect_clear_series(args, quiet):
-    if not getattr(args, "clear_series", None):
+    if getattr(args, "clear_series", None) is None:
         return []
     book_id = _require_id(args.clear_series)
     return [
@@ -1063,7 +1073,7 @@ def _collect_set_publisher(args, quiet):
 
 
 def _collect_clear_publisher(args, quiet):
-    if not getattr(args, "clear_publisher", None):
+    if getattr(args, "clear_publisher", None) is None:
         return []
     book_id = _require_id(args.clear_publisher)
     return [
@@ -1087,7 +1097,7 @@ def _collect_set_languages(args, quiet):
 
 
 def _collect_clear_languages(args, quiet):
-    if not getattr(args, "clear_languages", None):
+    if getattr(args, "clear_languages", None) is None:
         return []
     book_id = _require_id(args.clear_languages)
     return [

@@ -1394,9 +1394,8 @@ def run_phase2(
             repair = book.get("repair") if isinstance(book, dict) else None
             book_clean = isinstance(book, dict) and book.get("status") == "clean"
             nochange = isinstance(repair, dict) and repair.get("status") == "nochange"
-            if book_clean and (repair is None or nochange):
-                continue
-            if (
+            already_clean = book_clean and (repair is None or nochange)
+            if not already_clean and (
                 not isinstance(repair, dict)
                 or not repair.get("applied")
                 or repair.get("status") not in ("accept", "partial")

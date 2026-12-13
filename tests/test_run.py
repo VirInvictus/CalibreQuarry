@@ -2250,6 +2250,44 @@ class TestApplyOpfWritesNoReaderCuratedFields(RunCase):
         "</metadata></package>"
     )
 
+    def test_creator_roles_apply_in_both_fetch_modes(self):
+        from cquarry.db import CalibreDB
+
+        from cquarry_cli.integrate import _apply_backfill
+
+        for backfill in (False, True):
+            for contributors_only in (False, True):
+                with self.subTest(
+                    backfill=backfill, contributors_only=contributors_only
+                ):
+                    book_id, opf = self._book_and_opf()
+                    self.assertTrue(_apply_opf(book_id, opf, self.db_path))
+                    creators = '<dc:creator opf:role="trl">Translator</dc:creator>'
+                    creators += '<dc:creator role="edt">Editor</dc:creator>'
+                    if not contributors_only:
+                        creators += '<dc:creator opf:role="AUT">New Author</dc:creator>'
+                        creators += "<dc:creator>Coauthor</dc:creator>"
+                    Path(opf).write_text(
+                        '<package xmlns="http://www.idpf.org/2007/opf" '
+                        'xmlns:opf="http://www.idpf.org/2007/opf">'
+                        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                        f"{creators}</metadata></package>",
+                        encoding="utf-8",
+                    )
+                    if backfill:
+                        with CalibreDB(self.db_path) as db:
+                            plan = {"book": book_id, "fields": ["authors"]}
+                            self.assertTrue(_apply_backfill(db, plan, opf, None), plan)
+                    else:
+                        self.assertTrue(_apply_opf(book_id, opf, self.db_path))
+                    with CalibreDB(self.db_path) as db:
+                        self.assertEqual(
+                            db.get_book(book_id)["authors"],
+                            ["Ann Leckie"]
+                            if contributors_only
+                            else ["New Author", "Coauthor"],
+                        )
+
     def _book_and_opf(self, curated=False):
         con = sqlite3.connect(self.db_path)
         from cquarry.write import register_udfs
@@ -2687,6 +2725,39 @@ class TestRunPhase2(RunCase):
         self.assertTrue(
             manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
         )
+
+    def test_clean_lossy_re_drive_resumes_after_database_failure(self):
+        for repair in (None, {"status": "nochange", "applied": False}):
+            with self.subTest(repair=repair):
+                variant = "without repair" if repair is None else "with nochange"
+                path = self._make_file(
+                    f"Already clean {variant}.epub", variant.encode()
+                )
+                man_path = self._lossy_manifest(path, resolved=True)
+                shape = {
+                    "apply_lossy": True,
+                    "books": [
+                        {"path": path, "status": "clean", "repair": repair},
+                    ],
+                }
+                with (
+                    mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+                    mock.patch(
+                        "cquarry.write.WritableCalibreDB.add_book",
+                        side_effect=sqlite3.OperationalError("fixture lock"),
+                    ),
+                ):
+                    self.assertEqual(self._import(man_path)[0], 1)
+                man = manifest.load(man_path)
+                self.assertTrue(
+                    manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
+                )
+                self.assertFalse(
+                    any(d["kind"] == "lossy_consent" for d in man["decisions_needed"])
+                )
+                with mock.patch("cquarry_cli.run._bindery_phase1") as bindery:
+                    self.assertEqual(self._import(man_path)[0], 0)
+                    bindery.assert_not_called()
 
     def test_partial_lossy_consent_refused_before_anything_runs(self):
         # Consent is all-or-nothing: bindery's re-drive applies every

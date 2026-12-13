@@ -103,18 +103,18 @@ def apply_opf_metadata(
                 return (el.text or "").strip()
         return None
 
-    def all_texts(tag: str) -> list[str]:
+    def author_creators() -> list[str]:
         if require_metadata_elem:
-            return [
-                c.text.strip()
-                for c in scope.findall(f"dc:{tag}", _NS_MAP)
-                if c.text and c.text.strip()
-            ]
-        return [
-            (el.text or "").strip()
-            for el in scope.iter()
-            if _local(el) == tag and (el.text or "").strip()
-        ]
+            elements = scope.findall("dc:creator", _NS_MAP)
+        else:
+            elements = (el for el in scope.iter() if _local(el) == "creator")
+        names = []
+        for element in elements:
+            role = element.get(f"{_OPF_NS}role") or element.get("role") or ""
+            name = (element.text or "").strip()
+            if name and role.strip().lower() in ("", "aut"):
+                names.append(name)
+        return names
 
     if writer_cls is None:
         from cquarry.write import WritableCalibreDB
@@ -130,7 +130,7 @@ def apply_opf_metadata(
                     if title:
                         wdb.update_title(book_id, title)
                 if wanted is None or "authors" in wanted:
-                    creators = all_texts("creator")
+                    creators = author_creators()
                     if creators:
                         wdb.set_authors(book_id, creators)
                 if wanted is None or "publisher" in wanted:

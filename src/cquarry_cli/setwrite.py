@@ -257,7 +257,9 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
             )
         )
     if args.batch_set_authors:
-        names = [n.strip() for n in args.batch_set_authors.split(";") if n.strip()]
+        names = writeops.parse_author_names(
+            args.batch_set_authors, "--batch-set-authors"
+        )
         specs.append(
             (
                 "set-authors",
@@ -415,7 +417,9 @@ def _validate(args) -> None:
             "--batch-* verbs need a target source: --ids, --from-search, "
             "--from-untagged, or --from-manifest."
         )
-    singles = [d for d in writeops.SINGLE_BOOK_DESTS if getattr(args, d, None)]
+    singles = [
+        d for d in writeops.SINGLE_BOOK_DESTS if getattr(args, d, None) is not None
+    ]
     if singles and (sources or _has_verbs(args)):
         raise _UsageError(
             "single-book write verbs cannot be combined with set mode "
@@ -661,8 +665,23 @@ def dispatch_set_write(args, db_path: str) -> int | None:
                                 _run_one(results, wdb, book_id, label, make)
                             if any(r["status"] == "failed" for r in results[start:]):
                                 raise _RollbackNeeded()
-                    except _RollbackNeeded:
+                    except (_RollbackNeeded, _sqlite3.OperationalError, OSError) as e:
                         rolled_back_books.append(book_id)
+                        if not isinstance(e, _RollbackNeeded):
+                            detail = (
+                                guards.format_lock_error(e).removeprefix("ERROR: ")
+                                if isinstance(e, _sqlite3.OperationalError)
+                                else str(e)
+                            )
+                            print(f"ERROR: book {book_id}: {detail}", file=sys.stderr)
+                            results.append(
+                                {
+                                    "id": book_id,
+                                    "verb": "commit book changes",
+                                    "status": "failed",
+                                    "detail": detail,
+                                }
+                            )
                         for r in results[start:]:
                             r["book_committed"] = False
                             if r["status"] in ("applied", "already-so"):
@@ -686,6 +705,9 @@ def dispatch_set_write(args, db_path: str) -> int | None:
         committed = False
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
         return 1
 
     if getattr(args, "format", None) == "json":

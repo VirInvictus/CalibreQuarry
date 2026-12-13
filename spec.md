@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.2.0
+**Version:** 4.2.1
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -178,6 +178,11 @@ after that subcommand.
 
 ### 3.2 Writes (opt-in)
 
+Book IDs must be integers, author edits require at least one nonblank name,
+and `--confirm-remove` requires `--remove-book`. A file I/O error exits 1.
+With `--commit-per-book`, a failed book transaction leaves earlier
+commits in place and includes their results in the report.
+
 Single-book verbs: `--set-title`, `--set-authors`, `--set-rating` (0 remaps
 to a true clear since 3.29.0), `--set-pubdate`/`--clear-pubdate`,
 `--set-comments`/`--clear-comments`,
@@ -226,6 +231,10 @@ results, committed, dry_run}`. Exit 0 committed/dry-run, 1 failures or
 lock, 2 usage.
 
 ### 3.2.1 Library-schema writes (saved searches, custom-column CRUD)
+
+Saved search delete and rename dry runs check that the source exists.
+Rename also checks that the destination name is available.
+`--column-is-multiple` is valid with `text` and `composite` only.
 
 `--saved-search-add NAME EXPR` / `--saved-search-delete NAME` /
 `--saved-search-rename OLD NEW` manage the saved searches Calibre's GUI reads,
@@ -347,6 +356,13 @@ Intake commands follow the read and apply contracts in §5.
 ---
 
 ## 5. Intake and integrity commands
+
+If a consented EPUB is already clean when phase 2 rechecks it, the
+manifest records the repair as satisfied before removing the consent.
+The import can resume after a later database failure. Metadata downloads
+and backfill accept unroled creators and creators with the author role
+(`aut`). An OPF with only non-author contributors leaves the existing
+authors in place.
 
 These commands ship in the `calibrequarry` wheel. The acquisition phases
 and stamp driver call their implementations directly. They still use the
