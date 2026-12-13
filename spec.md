@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.1.8
+**Version:** 4.2.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 1.34.3), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,14 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 1.34.3`; this section names the floor plus a short per-bump list, so it stops accreting a sentence that rots (the floor line itself went stale at 1.7, 1.14, 1.21, and 1.24). A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 2.1.0`. A test pins the floor against `pyproject.toml`.
+
+- **2.1.0**: search result sorting accepts `+` for ascending and `-` for
+  descending on each field. Unprefixed fields use the direction selected
+  by `--desc`. The 2.x engine also canonicalizes exact language searches,
+  treats explicit identifier matches for `true` and `false` as literal
+  values, and compares existing language links in Calibre display order
+  when deciding whether a write changes them (#168).
 
 - **1.34.1–1.34.3**: atomic SQLite backups, isolated setter rollbacks, safer
   trash restore and extra-file operations, transactional path repair, and

@@ -12,7 +12,8 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 from cquarry_cli.cli import main
 
@@ -183,6 +184,27 @@ class TestSeriesPublisherVerbs(_TempDBCase):
 
 
 class TestLanguageFormatCoverVerbs(_TempDBCase):
+    @patch("cquarry_cli.guards.calibre_running", return_value=False)
+    def test_set_languages_uses_calibre_display_order(self, _probe):
+        with closing(sqlite3.connect(self.db_path)) as con, con:
+            con.executemany(
+                "INSERT INTO languages (id, lang_code) VALUES (?, ?)",
+                [(1, "eng"), (2, "jpn")],
+            )
+            con.executemany(
+                "INSERT INTO books_languages_link (id, book, lang_code, item_order) "
+                "VALUES (?, 1, ?, ?)",
+                [(11, 1, 1), (12, 2, 0)],
+            )
+        order_query = (
+            "SELECT lang_code FROM books_languages_link WHERE book = 1 "
+            "ORDER BY item_order, id"
+        )
+        self.assertEqual(self._rows(order_query), [(2,), (1,)])
+        rc, _, err = self._run(["--set-languages", "1", "English, Japanese"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self._rows(order_query), [(1,), (2,)])
+
     def test_set_languages_canonicalizes_then_clear(self):
         rc, _, _ = self._run(["--set-languages", "1", "English, fra"])
         self.assertEqual(rc, 0)

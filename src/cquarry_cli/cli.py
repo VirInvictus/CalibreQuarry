@@ -261,13 +261,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="FIELD[,FIELD...]",
         help="With --search: sort results by field(s) (sort, title, timestamp, "
-        "pubdate, rating, series_index, author_sort, series, id)",
+        "pubdate, rating, series_index, author_sort, series, id). Prefix a field "
+        "with + for ascending or - for descending. Use --sort-by=-rating,+id "
+        "when the first field starts with -",
     )
     mods.add_argument(
         "--desc",
         dest="desc",
         action="store_true",
-        help="With --search: reverse sort order",
+        help="With --search: reverse sort order for unprefixed fields",
     )
     mods.add_argument(
         "--limit",

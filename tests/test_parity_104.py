@@ -245,6 +245,68 @@ def _seed_fts_sidecar(db_path: Path) -> None:
 
 
 class TestSearchListParity(unittest.TestCase):
+    def test_mixed_sort_directions_override_desc_on_ties(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.execute(
+                    "UPDATE books_ratings_link SET rating = "
+                    "(SELECT rating FROM books_ratings_link WHERE book = 2) "
+                    "WHERE book = 3"
+                )
+            rc, out, err = _run_cli(
+                [
+                    "--search",
+                    "",
+                    "--sort-by=-rating,+id",
+                    "--desc",
+                    "--ids-only",
+                    "--format",
+                    "json",
+                    "--db",
+                    str(db_path),
+                    "--quiet",
+                ]
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(out), [1, 2, 3])
+
+    def test_search_exact_language_and_literal_identifier_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.execute("INSERT INTO languages (id, lang_code) VALUES (1, 'jpn')")
+                con.execute(
+                    "INSERT INTO books_languages_link (book, lang_code, item_order) "
+                    "VALUES (1, 1, 0)"
+                )
+                con.executemany(
+                    "INSERT INTO identifiers (book, type, val) VALUES (?, 'custom', ?)",
+                    [(1, "true"), (2, "false"), (3, "other")],
+                )
+            cases = {
+                "languages:=ja": [1],
+                "identifiers:custom:=true": [1],
+                "identifiers:custom:=false": [2],
+                "identifiers:custom:true": [1, 2, 3],
+            }
+            for query, expected in cases.items():
+                with self.subTest(query=query):
+                    rc, out, err = _run_cli(
+                        [
+                            "--search",
+                            query,
+                            "--ids-only",
+                            "--format",
+                            "json",
+                            "--db",
+                            str(db_path),
+                            "--quiet",
+                        ]
+                    )
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(json.loads(out), expected)
+
     def test_sort_desc_limit_offset_and_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = _make_library(Path(tmp))

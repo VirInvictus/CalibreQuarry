@@ -78,10 +78,17 @@ For detail on a known book, try `--book 42`; it can show identifiers, format fil
 cquarry --db "$db" --fts "the spice must flow"
 cquarry --db "$db" --fts-status
 cquarry --db "$db" --search 'tags:Fic.Fantasy' --format ai --output fantasy.txt
+cquarry --db "$db" --search '' --sort-by=-rating,+id
 cquarry --db "$db" --export --format csv --output library.csv
 cquarry --db "$db" --search 'date:>=2026-01-01' --exportlt
 cquarry --db "$db" --export-annotations --id 42 --format md --output notes.md
 ```
+
+`--sort-by` accepts comma-separated fields. Prefix a field with `+` for
+ascending or `-` for descending. The example lists highest-rated books
+first, with ties ordered by ascending book ID. Use `--sort-by=...` when
+the first field starts with `-`. The `--desc` flag applies to unprefixed
+fields.
 
 `--fts` searches book text rather than metadata. It needs the full-text index built by Calibre. `--fts-status` shows missing or stale entries and extraction errors. An empty result doesn't rule out unindexed formats.
 

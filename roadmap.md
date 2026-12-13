@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.1.8.
+What's done, what's next. Updated as of v4.2.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Search sorting and language parity (v4.2.0, 2026-12-12)**.
+  Adopt cquarry 2.1.0 and pin the CLI search and language fixes (#168).
 
 - [x] **Selected-book entity renames (v4.1.8, 2026-12-12)**. Pass plugin
   selections to the guarded rename action on cquarry 2.0.0 or newer

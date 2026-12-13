@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 4.2.0 (2026-12-12): Support mixed search sorting and fix language parity
+
+- Require cquarry 2.1.0. Use a search such as
+  `--search '' --sort-by=-rating,+id` to sort by rating descending, then
+  by book ID ascending.
+- Match short language codes in exact searches and match explicit
+  identifier values such as `identifiers:isbn:=true` literally.
+- Compare and update book languages in Calibre display order (#168).
+
 # 4.1.8 (2026-12-12): Allow plugins to rename entities on selected books
 
 - Pass selected book IDs through `PlanGate` to the engine's guarded rename
