@@ -853,6 +853,9 @@ def build_parser(*, add_help=True, prog="cquarry reconcile"):
         help="library directory or metadata.db (default: ./metadata.db)",
     )
     parser.add_argument(
+        "--db", default=argparse.SUPPRESS, help="library directory or metadata.db"
+    )
+    parser.add_argument(
         "--apply",
         action="store_true",
         help="embed DB metadata into drifted files (default: dry run)",

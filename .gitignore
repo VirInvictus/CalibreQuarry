@@ -34,7 +34,7 @@ uv.lock
 *.json
 *.txt
 # ...but the shipped taxonomy template is config, not generated output
-!scripts/taxonomy.example.json
+!docs/examples/taxonomy.example.json
 
 # OS junk
 .DS_Store

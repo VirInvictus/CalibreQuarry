@@ -2168,16 +2168,22 @@ def dispatch_run(args) -> int:
         )
         return 2
 
-    if args.phase in ("customize", "debug-tools", "device", "news"):
-        # The no-library verbs: routed before any database resolution.
-        from cquarry_cli.headless import dispatch_headless
+    try:
+        if args.phase in ("customize", "debug-tools", "device", "news"):
+            # The no-library verbs route before any database resolution.
+            from cquarry_cli.headless import dispatch_headless
 
-        return dispatch_headless(args)
+            return dispatch_headless(args)
 
-    if args.phase in INTEGRATE_PHASES:
-        from cquarry_cli.integrate import dispatch_integrate
+        if args.phase in INTEGRATE_PHASES:
+            from cquarry_cli.integrate import dispatch_integrate
 
-        return dispatch_integrate(args)
+            return dispatch_integrate(args)
+    except subprocess.TimeoutExpired as e:
+        executable = e.cmd[0] if isinstance(e.cmd, (list, tuple)) and e.cmd else e.cmd
+        tool = Path(executable).name if isinstance(executable, str) else args.phase
+        print(f"ERROR: {tool} timed out after {e.timeout:g} seconds.", file=sys.stderr)
+        return 1
 
     quiet = bool(getattr(args, "quiet", False))
     # Usage guards precede the library resolution for every phase: a

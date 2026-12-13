@@ -371,13 +371,11 @@ class TestNewsApply(_NewsCase):
         self.assertTrue((dest / "CNN.epub").exists())
         conversions = [c for c in calls if "--list-recipes" not in c]
         self.assertEqual(
-            conversions[0],
-            [
-                "/opt/calibre/ebook-convert",
-                "BBC News.recipe",
-                str(dest / "BBC News.epub"),
-            ],
+            conversions[0][:2], ["/opt/calibre/ebook-convert", "BBC News.recipe"]
         )
+        self.assertEqual(Path(conversions[0][2]).name, "BBC News.epub")
+        self.assertEqual(Path(conversions[0][2]).parent.parent, dest)
+        self.assertFalse(Path(conversions[0][2]).exists())
         # strictly sequential: one spawn at a time, in plan order
         self.assertEqual([c[1] for c in conversions], ["BBC News.recipe", "CNN.recipe"])
 
@@ -553,6 +551,7 @@ class TestNewsApply(_NewsCase):
             if "BBC News.recipe" in cmd:
                 Path(cmd[2]).write_bytes(b"edition bytes" * 100)
                 return mock.Mock(returncode=0, stdout="", stderr="")
+            Path(cmd[2]).write_bytes(b"partial edition")
             raise KeyboardInterrupt()
 
         dest = self.tmpdir / "editions"
@@ -578,6 +577,10 @@ class TestNewsApply(_NewsCase):
         self.assertIn("Interrupted: 1 fetched", err)
         # the fetched edition stays; a resume skips it
         self.assertTrue((dest / "BBC News.epub").exists())
+        self.assertFalse((dest / "CNN.epub").exists())
+        self.assertEqual(
+            sorted(path.name for path in dest.iterdir()), ["BBC News.epub"]
+        )
 
     def test_empty_batch_after_curated_skips_is_an_honest_no_op(self):
         fake_run, _ = _fake_conversions()
@@ -596,6 +599,23 @@ class TestNewsApply(_NewsCase):
         self.assertEqual(code, 0)
         self.assertIn("No recipes to fetch.", out)
         self.assertIn("is not in this calibre's recipe list", err)
+
+    def test_empty_apply_json_and_nonpositive_timeout(self):
+        import json
+
+        with (
+            mock.patch("cquarry_cli.news.list_recipe_titles", return_value=[]),
+            mock.patch("cquarry_cli.news.DEFAULT_RECIPES", ("Unavailable",)),
+        ):
+            code, out, err = self.run_cli("run", "news", "--apply", "--format", "json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["results"], [])
+            self.assertIn("WARNING:", err)
+            for timeout in ("0", "-5"):
+                with self.subTest(timeout=timeout):
+                    code, _, err = self.run_cli("run", "news", "--timeout", timeout)
+                    self.assertEqual(code, 2)
+                    self.assertIn("positive", err)
 
 
 if __name__ == "__main__":

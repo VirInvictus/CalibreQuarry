@@ -23,7 +23,6 @@ from vir_tui import (
     flash,
     interactive_session,
     notify,
-    out_note,
     prompt_float,
     prompt_int,
     prompt_out,
@@ -383,7 +382,10 @@ def _edit_book_session(db_path: str) -> None:
             return
         idx = pick[-1]
         if 0 <= idx < len(_EDIT_BOOK_SPECS):
-            _EDIT_BOOK_SPECS[idx][1](db_path, bid)
+            try:
+                _EDIT_BOOK_SPECS[idx][1](db_path, bid)
+            except CancelledError:
+                continue
 
 
 def _remove_book_session(db_path: str) -> None:
@@ -452,7 +454,6 @@ def _action_catalog(db: CalibreDB, _db_path: str) -> None:
                 fmt="md" if m else None,
             )
         ),
-        footer=out_note(output),
     )
 
 
@@ -468,7 +469,6 @@ def _action_all_wings(db: CalibreDB, _db_path: str) -> None:
         lambda o=outdir, p=primary, t=tags, i=ids, m=md: write_all_wings(
             db, o, primary_only=p, show_tags=t, show_id=i, fmt="md" if m else None
         ),
-        footer=f"Wings written to {os.path.abspath(outdir)}",
     )
 
 
@@ -480,9 +480,7 @@ def _action_stats(db: CalibreDB, _db_path: str) -> None:
 def _action_audit(db: CalibreDB, _db_path: str) -> None:
     output = prompt_out("Output CSV", "audit.csv")
     reset_terminal()
-    run_with_capture(
-        "Audit", lambda o=output: run_audit(db, o), footer=out_note(output)
-    )
+    run_with_capture("Audit", lambda o=output: run_audit(db, o))
 
 
 def _action_search(db: CalibreDB, _db_path: str) -> None:
@@ -498,7 +496,6 @@ def _action_search(db: CalibreDB, _db_path: str) -> None:
         lambda q=query, o=output, sc=show_custom, pd=plugin_data: run_search_export(
             db, q, o, show_custom=sc, plugin_data=pd
         ),
-        footer=out_note(output),
     )
 
 
@@ -513,7 +510,6 @@ def _action_fts_search(db: CalibreDB, _db_path: str) -> None:
     run_with_capture(
         "FTS Content Search",
         lambda q=query, o=output, v=restricted: run_fts_search(v, q, o),
-        footer=out_note(output),
     )
 
 
@@ -527,7 +523,6 @@ def _action_saved_searches(db: CalibreDB, _db_path: str) -> None:
         lambda o=outdir, m=md, v=restricted: run_all_saved_searches(
             v, o, fmt="md" if m else None
         ),
-        footer=f"Saved-search catalogs written to {os.path.abspath(outdir)}",
     )
 
 
@@ -590,6 +585,9 @@ def _action_fts_status(db: CalibreDB, _db_path: str) -> None:
 
 def _action_recent(db: CalibreDB, _db_path: str) -> None:
     count = prompt_int("How many", 20)
+    if count <= 0:
+        _notify("Enter a positive book count.")
+        return
     reset_terminal()
     run_with_capture("Recently Added", lambda c=count: show_recent(db, c))
 
@@ -655,7 +653,6 @@ def _action_export_db(db: CalibreDB, _db_path: str) -> None:
     run_with_capture(
         "Export",
         lambda o=output, f=fmt: run_export(db, o, f),
-        footer=out_note(output),
     )
 
 
@@ -666,7 +663,6 @@ def _action_annotations(db: CalibreDB, _db_path: str) -> None:
     run_with_capture(
         "Annotations",
         lambda b=bid, o=output: run_annotations_export(db, b if b else None, o),
-        footer=out_note(output),
     )
 
 
@@ -676,7 +672,6 @@ def _action_librarything(db: CalibreDB, _db_path: str) -> None:
     run_with_capture(
         "LibraryThing Export",
         lambda o=outdir: run_librarything_export(db, o),
-        footer=f"CSV written to {os.path.abspath(outdir)}",
     )
 
 

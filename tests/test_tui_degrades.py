@@ -262,5 +262,43 @@ class TestRestrictedPrompt(unittest.TestCase):
         self.assertTrue(notify_mock.called)
 
 
+class TestMenuEdges(unittest.TestCase):
+    def test_catalog_menu_omits_unconditional_output_footer(self):
+        with (
+            mock.patch.object(tui, "ask", return_value=""),
+            mock.patch.object(tui, "ask_yn", return_value=False),
+            mock.patch.object(tui, "prompt_out", return_value="fixture.txt"),
+            mock.patch.object(tui, "reset_terminal"),
+            mock.patch.object(tui, "run_with_capture") as capture,
+        ):
+            tui._action_catalog(mock.Mock(), "fixture.db")
+        self.assertNotIn("footer", capture.call_args.kwargs)
+
+    def test_recent_rejects_nonpositive_counts(self):
+        for count in (0, -1):
+            with (
+                self.subTest(count=count),
+                mock.patch.object(tui, "prompt_int", return_value=count),
+                mock.patch.object(tui, "_notify") as notify,
+                mock.patch.object(tui, "reset_terminal"),
+                mock.patch.object(tui, "run_with_capture") as capture,
+            ):
+                tui._action_recent(mock.Mock(), "unused")
+                notify.assert_called_once()
+                capture.assert_not_called()
+
+    def test_cancelled_edit_returns_to_the_edit_book_menu(self):
+        cancelled = mock.Mock(side_effect=tui.CancelledError)
+        with (
+            mock.patch.object(tui, "_EDIT_BOOK_SPECS", [("Edit", cancelled)]),
+            mock.patch.object(tui, "prompt_int", return_value=7),
+            mock.patch.object(tui, "tui_select", side_effect=[(0, 0), None]) as select,
+            mock.patch.object(tui, "reset_terminal"),
+        ):
+            tui._edit_book_session("fixture.db")
+        self.assertEqual(select.call_count, 2)
+        cancelled.assert_called_once_with("fixture.db", 7)
+
+
 if __name__ == "__main__":
     unittest.main()

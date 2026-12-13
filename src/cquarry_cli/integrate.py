@@ -191,6 +191,11 @@ def run_convert(db, args, *, apply: bool, take_backup=None) -> int:
         return 2
     if not apply:
         return _print_plan(plans, args, "convert plan")
+    if any(p["action"] == "convert" for p in plans) and not shutil.which(
+        "ebook-convert"
+    ):
+        print("ERROR: ebook-convert is not on PATH.", file=sys.stderr)
+        return 2
     if take_backup and (rc := take_backup()):
         return rc
     applied = failed = 0
@@ -220,13 +225,17 @@ def run_convert(db, args, *, apply: bool, take_backup=None) -> int:
                 errors="replace",
                 timeout=1800,
             )
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
             # #86's convert half: a timeout fails the row and leaves no
             # partial output behind, the polish precedent.
             if not dst_preexisted:
                 Path(p["dst"]).unlink(missing_ok=True)
             p["result"] = "failed"
-            p["detail"] = "ebook-convert timed out"
+            p["detail"] = (
+                "ebook-convert timed out"
+                if isinstance(e, subprocess.TimeoutExpired)
+                else "ebook-convert was unavailable when conversion started"
+            )
             failed += 1
             continue
         if proc.returncode != 0 or not Path(p["dst"]).exists():
@@ -327,6 +336,9 @@ def run_polish(db, args, *, apply: bool, take_backup=None) -> int:
         return 2
     if not apply:
         return _print_plan(plans, args, "polish plan")
+    if any(p["action"] == "polish" for p in plans) and not shutil.which("ebook-polish"):
+        print("ERROR: ebook-polish is not on PATH.", file=sys.stderr)
+        return 2
     if take_backup and (rc := take_backup()):
         return rc
     applied = failed = 0
@@ -345,7 +357,6 @@ def run_polish(db, args, *, apply: bool, take_backup=None) -> int:
                 failed += 1
             continue
         if p["action"] != "polish":
-            failed += 1
             p["result"] = "skipped"
             continue
         before = os.path.getsize(p["src"]) if os.path.exists(p["src"]) else 0
@@ -372,10 +383,14 @@ def run_polish(db, args, *, apply: bool, take_backup=None) -> int:
                 errors="replace",
                 timeout=1800,
             )
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
             tmp.unlink(missing_ok=True)
             p["result"] = "failed"
-            p["detail"] = "ebook-polish timed out"
+            p["detail"] = (
+                "ebook-polish timed out"
+                if isinstance(e, subprocess.TimeoutExpired)
+                else "ebook-polish was unavailable when polishing started"
+            )
             failed += 1
             continue
         if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
@@ -652,6 +667,8 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
     """Headless OPF-queue flush: calibredb embed_metadata for the ids in
     metadata_dirtied (chunked; the reconcile precedent)."""
     ids = db.get_dirtied_books()
+    queued = len(ids)
+    as_json = getattr(args, "format", None) == "json"
     if getattr(args, "ids", None) or getattr(args, "search", None):
         try:
             selected = set(resolve_targets(db, args))
@@ -661,7 +678,7 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2
         ids = [i for i in ids if i in selected]
-    if not ids:
+    if not ids and not as_json:
         # Two different empty states, named apart (the flush-honesty fix):
         # an empty queue and an empty intersection with a target set read
         # as the same old line, which lied about the queue's state.
@@ -672,7 +689,6 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
         return 0
     chunk = max(1, args.chunk or 50)
     chunks = [ids[i : i + chunk] for i in range(0, len(ids), chunk)]
-    as_json = getattr(args, "format", None) == "json"
     if not apply:
         plan = {
             "plan": {
@@ -690,6 +706,8 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
                 f"chunk(s) of up to {chunk}: embed_metadata each"
             )
         return 0
+    if not ids:
+        return _print_flush_json(queue_remaining=queued)
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
@@ -784,20 +802,13 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
     # not silent.
     remaining = db.get_dirtied_books()
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "results": {
-                        "flushed": done,
-                        "epub_dates_normalized": normalized,
-                        "epub_identifiers_normalized": idents_normalized,
-                        "epub_ncx_normalized": ncx_normalized,
-                        "epub_sizes_resynced": len(resized),
-                        "queue_remaining": len(remaining),
-                    }
-                },
-                indent=1,
-            )
+        _print_flush_json(
+            flushed=done,
+            dates=normalized,
+            identifiers=idents_normalized,
+            ncx=ncx_normalized,
+            resized=len(resized),
+            queue_remaining=len(remaining),
         )
     else:
         line = f"Flushed {done} book(s): embedded metadata regenerated."
@@ -815,6 +826,27 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
                 f"Queue after flush: {len(remaining)} book(s) still queued "
                 "(the queue drains on Calibre's next start too)."
             )
+    return 0
+
+
+def _print_flush_json(
+    *, flushed=0, dates=0, identifiers=0, ncx=0, resized=0, queue_remaining=0
+) -> int:
+    print(
+        json.dumps(
+            {
+                "results": {
+                    "flushed": flushed,
+                    "epub_dates_normalized": dates,
+                    "epub_identifiers_normalized": identifiers,
+                    "epub_ncx_normalized": ncx,
+                    "epub_sizes_resynced": resized,
+                    "queue_remaining": queue_remaining,
+                }
+            },
+            indent=1,
+        )
+    )
     return 0
 
 
@@ -856,11 +888,11 @@ def run_backfill(db, args, *, apply: bool, take_backup=None) -> int:
         return 2
     if not apply:
         return _print_plan(plans, args, "backfill plan")
-    if take_backup and (rc := take_backup()):
-        return rc
     if not shutil.which("fetch-ebook-metadata"):
         print("ERROR: fetch-ebook-metadata is not on PATH.", file=sys.stderr)
         return 2
+    if take_backup and (rc := take_backup()):
+        return rc
     applied = failed = 0
     import tempfile
 

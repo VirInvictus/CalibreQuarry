@@ -121,14 +121,14 @@ clean batch. Report-only, always.
 
 Calibre's `metadata.db` is where you curate titles, authors, series, tags, publishers, dates, identifiers, and blurbs; the copy embedded *inside* each EPUB/MOBI/AZW3/PDF/DJVU is what travels with the book when it leaves the library. Those drift apart whenever you edit metadata in Calibre without re-exporting the file. This script finds that drift and, with `--apply`, closes it. The flow is always database to file; it never reads file metadata back into the database.
 
-It reads the database `mode=ro`, reads each file's embedded metadata with `ebook-meta` (EPUB/MOBI/AZW3), `exiftool` (PDF), or `djvused` (DJVU), and diffs a per-format set of fields so a format is never faulted for something it cannot carry (a PDF holds title/author/publisher/date, a DJVU only title/author, an EPUB the full record). Default is a dry-run report. `--apply` selects files with metadata drift and chooses a writer by format: `calibredb embed_metadata` for EPUB/MOBI/AZW3 (full record plus cover), `exiftool` for PDF (Info dict + XMP; calibredb is skipped for PDF because it silently leaves some PDFs unchanged, whereas exiftool wrote every PDF tested), and `djvused` for DJVU. Apply requires Calibre closed. `--apply` needs `calibredb` and `exiftool` on PATH (the dry run does not). After a Calibre embed, reconcile also normalizes and verifies sibling EPUBs for the same book. After an EPUB embed the OPF is normalized to one canonical `dc:date` and identifier set, and the EPUB2 NCX's `dtb:uid` is synced to the freshly embedded OPF identifier (calibre's writer updates the OPF slot and never the NCX, which used to leave every embedded EPUB failing epubcheck NCX-001). On an EPUB 3 package the identifier pass writes the EPUB 3 spellings (scheme-less elements whose values carry the scheme as a prefix (`urn:isbn:` for ISBN, `scheme:value` for the rest; the package slot holds the uuid bare), the forms calibre's reader parses back), because the embed-era `opf:scheme` attributes are illegal on EPUB 3 `dc:identifier` elements and EPUBCheck failed every reconciled EPUB 3 with RSC-005 (issue #78; verified live: the filed Bad Manners fixture goes from 4 RSC-005 errors to 0 and reads back its exact database set). A few PDFs carry a damaged cross-reference table that exiftool refuses to write; pass `--repair-pdf` to rebuild it in place with `qpdf --replace-input` and retry the embed only after confirming the page count. A failed check restores the original file. It is opt-in because it structurally rewrites the file.
+It reads the database `mode=ro`, reads each file's embedded metadata with `ebook-meta` (EPUB/MOBI/AZW3), `exiftool` (PDF), or `djvused` (DJVU), and diffs a per-format set of fields so a format is never faulted for something it cannot carry (a PDF holds title/author/publisher/date, a DJVU only title/author, an EPUB the full record). Default is a dry-run report. `--apply` selects files with metadata drift and chooses a writer by format: `calibredb embed_metadata` for EPUB/MOBI/AZW3 (full record plus cover), `exiftool` for PDF (Info dict + XMP; calibredb is skipped for PDF because it silently leaves some PDFs unchanged, whereas exiftool wrote every PDF tested), and `djvused` for DJVU. Apply requires Calibre closed. Scanning requires `ebook-meta`, `exiftool`, and `djvused` on PATH. Apply also requires `calibredb`. After a Calibre embed, reconcile also normalizes and verifies sibling EPUBs for the same book. After an EPUB embed the OPF is normalized to one canonical `dc:date` and identifier set, and the EPUB2 NCX's `dtb:uid` is synced to the freshly embedded OPF identifier (calibre's writer updates the OPF slot and never the NCX, which used to leave every embedded EPUB failing epubcheck NCX-001). On an EPUB 3 package the identifier pass writes the EPUB 3 spellings (scheme-less elements whose values carry the scheme as a prefix (`urn:isbn:` for ISBN, `scheme:value` for the rest; the package slot holds the uuid bare), the forms calibre's reader parses back), because the embed-era `opf:scheme` attributes are illegal on EPUB 3 `dc:identifier` elements and EPUBCheck failed every reconciled EPUB 3 with RSC-005 (issue #78; verified live: the filed Bad Manners fixture goes from 4 RSC-005 errors to 0 and reads back its exact database set). A few PDFs carry a damaged cross-reference table that exiftool refuses to write; pass `--repair-pdf` to rebuild it in place with `qpdf --replace-input` and retry the embed only after confirming the page count. A failed check restores the original file. It is opt-in because it structurally rewrites the file.
 
 
 Apply validates the backup destination before scanning and backs up the database before writing. Use `--backup-dir` to choose an out-of-library destination, or keep the default `$XDG_STATE_HOME/calibrequarry/backups` (`~/.local/state/calibrequarry/backups` when unset). After embedding, reconcile updates stored byte counts in one batch. To repair size drift from a prior pass, rerun apply with the same scope.
 
 ```bash
 cquarry reconcile                 # dry-run report, ./metadata.db
-cquarry reconcile ~/Calibre       # a library directory
+cquarry reconcile --db ~/Calibre  # a library directory
 cquarry reconcile --sample 50     # a random 50 books (quick look)
 cquarry reconcile --id 6688,6690  # specific books
 cquarry reconcile --format epub   # only EPUB files
@@ -159,7 +159,7 @@ Exit codes: `0` no drift (or `--apply` finished cleanly), `1` drift found (dry r
 
 ### `cquarry validate` lint database integrity (read-only)
 
-A linter for `metadata.db` with two layers. It is the database-side companion to `audit_drm.py`, and it is strictly `mode=ro`.
+A linter for `metadata.db` with two layers. It is the database-side companion to `cquarry audit drm`, and it is strictly `mode=ro`.
 
 **Integrity layer (always on, zero config).** Taxonomy-agnostic, schema-level problems the UI and `--audit` leave alone: books with no language, one ISBN attached to two books, placeholder (`0101-01-01`) or unparseable publication dates, junk identifier types (`url`, `uri`, `guid`, `isbn13`, ...), an ISBN-10 misfiled under `amazon`/`mobi-asin` (checksum-verified, so genuine ASINs are left alone), and custom-column link rows orphaned by deleted books. Safe to point at any library; needs no configuration.
 
@@ -169,7 +169,7 @@ Errors are bad data Calibre or tooling can trip on; warnings are hygiene.
 
 ```bash
 cquarry validate                   # integrity checks on ./metadata.db
-cquarry validate ~/Calibre         # a library directory
+cquarry validate --db ~/Calibre    # a library directory
 cquarry validate library/metadata.db
 cquarry validate --strict          # also flag non-canonical identifier types
 cquarry validate --quiet           # only problems; truncate long lists
@@ -228,7 +228,7 @@ thin-front rows to inspect, `2` usage error.
 
 ### `cquarry stamp epub` pre-stamp EPUB metadata for clean imports (writes with `--apply`)
 
-The EPUB sibling of `stamp_pdf.py`: one `ebook-meta` write puts
+The EPUB sibling of `cquarry stamp pdf`: one `ebook-meta` write puts
 Title/Author/Publisher and the ISBN into the OPF (Calibre rewrites it in
 place and REPLACES any existing isbn identifier, which is how a wrong
 embedded ISBN gets corrected). The `--isbn` checksum gate, the out-of-tree

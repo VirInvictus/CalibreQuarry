@@ -4629,6 +4629,15 @@ class TestDrmCsvCarriesNaRows(unittest.TestCase):
 
 
 class TestValidatorCoreChecks(unittest.TestCase):
+    def test_validate_and_reconcile_keep_db_before_or_after_the_verb(self):
+        from cquarry_cli.cli import build_parser
+
+        for verb in ("validate", "reconcile"):
+            before = build_parser().parse_args(["--db", "library.db", verb])
+            after = build_parser().parse_args([verb, "--db", "library.db"])
+            self.assertEqual(before.db, after.db)
+            self.assertEqual(after.db, "library.db")
+
     def test_taxonomy_requires_an_object_and_quiet_hides_header(self):
         from _fixtures import SCHEMA
 

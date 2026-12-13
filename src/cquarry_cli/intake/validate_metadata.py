@@ -504,6 +504,9 @@ def build_parser(*, add_help=True, prog="cquarry validate"):
         help="library directory or metadata.db (default: ./metadata.db)",
     )
     parser.add_argument(
+        "--db", default=argparse.SUPPRESS, help="library directory or metadata.db"
+    )
+    parser.add_argument(
         "--taxonomy", help="path to a taxonomy.json (enables opinionated checks)"
     )
     parser.add_argument(

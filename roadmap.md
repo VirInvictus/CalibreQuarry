@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.2.4.
+What's done, what's next. Updated as of v4.2.5.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Interactive and headless command fixes (v4.2.5, 2026-12-12)**.
+  Correct menu cancellation, empty reports, timeout handling, and
+  interrupted news fetches (#133, #134, #135).
 
 - [x] **Plugin lifecycle and verification (v4.2.4, 2026-12-12)**. Clean
   up failed clones and scratch libraries, report invalid manifests and
