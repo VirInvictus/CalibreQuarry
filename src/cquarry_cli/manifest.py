@@ -45,7 +45,9 @@ import hashlib
 import hmac
 import json
 import os
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 SCHEMA_NAME = "acquisition-manifest/1"
@@ -358,7 +360,11 @@ def validate(
             outcome = import_block.get("download_outcome")
             if outcome is not None and outcome not in DOWNLOAD_OUTCOMES:
                 errors.append(f"{path}: unknown download_outcome {outcome!r}")
-    for decision in data.get("decisions_needed", []):
+    decisions = data.get("decisions_needed", [])
+    if not isinstance(decisions, list):
+        errors.append("decisions_needed must be a list")
+        decisions = []
+    for decision in decisions:
         if not isinstance(decision, dict) or "kind" not in decision:
             errors.append("every decisions_needed entry needs a kind")
         elif decision["kind"] not in DECISION_KINDS:
@@ -397,12 +403,24 @@ def save(manifest: dict[str, Any], path: str) -> None:
     problems = validate(manifest)
     if problems:
         raise ValueError("refusing to save an invalid manifest: " + "; ".join(problems))
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".cquarry-tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=1)
-        f.write("\n")
-    os.replace(tmp, path)
+    destination = Path(path).absolute()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    f = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=destination.parent,
+        prefix=f".{destination.name}.",
+        suffix=".cquarry-tmp",
+        delete=False,
+    )
+    tmp = Path(f.name)
+    try:
+        with f:
+            json.dump(manifest, f, indent=1)
+            f.write("\n")
+        os.replace(tmp, destination)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def load(path: str) -> dict[str, Any]:

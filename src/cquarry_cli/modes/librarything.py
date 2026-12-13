@@ -148,11 +148,9 @@ def build_rows(
 
 def write_batches(rows: list, outdir: str, stem: str, size: int) -> list[str]:
     written = []
-    total = max(1, -(-len(rows) // size))
+    total = -(-len(rows) // size)
     for index in range(total):
         chunk = rows[index * size : (index + 1) * size]
-        if not chunk and index:
-            break
         name = f"{stem}.csv" if total == 1 else f"{stem}_{index + 1:02d}.csv"
         path = os.path.join(outdir, name)
         with open(path, "w", newline="", encoding="utf-8") as handle:

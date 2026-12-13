@@ -11,6 +11,7 @@ from cquarry.analytics import (
 )
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
+    SENTINEL_DATE_PREFIXES,
     normalize_author_display,
     tag_rollup,
     tags_to_tree,
@@ -250,6 +251,8 @@ def _parse_date(value) -> date | None:
     if value is None:
         return None
     text = str(value).strip()[:10]
+    if text in SENTINEL_DATE_PREFIXES:
+        return None
     try:
         return date.fromisoformat(text)
     except ValueError:

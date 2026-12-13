@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.2.1.
+What's done, what's next. Updated as of v4.2.2.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,11 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Read and export contracts (v4.2.2, 2026-12-12)**. Restore filtered
+  LibraryThing exports, restricted reads, empty output, and accurate
+  reports. Validate empty set arguments and manifest paths (#124, #125,
+  #128, #130, #142).
 
 - [x] **Resumable acquisition and write validation (v4.2.1, 2026-12-12)**.
   Record satisfied repairs before import, honor OPF author roles, and

@@ -158,8 +158,10 @@ def show_format_stats(
         }
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
         return
-    print(f"{'Format':<10}{'Books':>8}{'Bytes':>16}")
+    if not quiet:
+        print(f"{'Format':<10}{'Books':>8}{'Bytes':>16}")
     for fmt_name, s in sorted(stats.items()):
         print(f"{fmt_name:<10}{s['count']:>8}{s['bytes']:>16,}")
-    print("-" * 34)
-    print(f"{'TOTAL':<10}{count_total:>8}{total:>16,}")
+    if not quiet:
+        print("-" * 34)
+        print(f"{'TOTAL':<10}{count_total:>8}{total:>16,}")

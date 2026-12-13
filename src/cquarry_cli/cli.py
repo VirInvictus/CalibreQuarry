@@ -46,6 +46,7 @@ from cquarry_cli.modes.catalog import (
     write_catalog,
 )
 from cquarry_cli.modes.detail import show_book, show_book_json
+from cquarry_cli.modes.common import emit_json
 from cquarry_cli.modes.display import (
     show_entities,
     show_identifierless,
@@ -2094,7 +2095,7 @@ def main(argv: list[str] | None = None) -> int:
                 root_args = parser.parse_args(argv[:position])
         modes_group = next(g for g in parser._action_groups if g.title == MODES_TITLE)
         picked = [a for a in modes_group._group_actions if _supplied(root_args, a.dest)]
-        if len(picked) > 1:
+        if len(picked) > 1 and {a.dest for a in picked} != {"exportlt", "search"}:
             print(
                 "ERROR: modes are mutually exclusive; pick one of: "
                 + ", ".join("/".join(a.option_strings) for a in picked),
@@ -2297,6 +2298,7 @@ def main(argv: list[str] | None = None) -> int:
                     show_tags=args.show_tags,
                     show_id=args.show_id,
                     show_custom=args.show_custom,
+                    plugin_data=args.plugin_data,
                     author_details=args.show_author_details,
                     quiet=args.quiet,
                     fmt=args.format,
@@ -2513,7 +2515,15 @@ def main(argv: list[str] | None = None) -> int:
                         return 2
                     ids = find_untagged(db)
                     if not ids:
-                        print("No untagged books: the library is fully tagged.")
+                        if args.format == "json":
+                            emit_json([], args.output, db.db_path, quiet=args.quiet)
+                        if not args.quiet:
+                            print(
+                                "No untagged books: the library is fully tagged.",
+                                file=sys.stderr
+                                if args.format == "json"
+                                else sys.stdout,
+                            )
                         return 0
                 elif not args.book:
                     print(

@@ -154,6 +154,7 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
         ("--batch-set-publisher", args.batch_set_publisher),
         ("--batch-set-languages", args.batch_set_languages),
         ("--batch-set-series", args.batch_set_series),
+        ("--batch-set-cover", args.batch_set_cover),
         ("--batch-remove-format", args.batch_remove_format),
         ("--batch-clear-column", getattr(args, "batch_clear_column", None)),
         ("--batch-clear-identifier", getattr(args, "batch_clear_identifier", None)),
@@ -547,7 +548,11 @@ def dispatch_set_write(args, db_path: str) -> int | None:
         or getattr(args, "backup_dir", None)
         or getattr(args, "commit_per_book", False)
     )
-    if not any(getattr(args, s, None) for s in _SOURCES) and not _has_verbs(args):
+    if (
+        getattr(args, "from_search", None) is None
+        and not any(getattr(args, s, None) for s in _SOURCES)
+        and not _has_verbs(args)
+    ):
         if dangling:
             print(
                 "ERROR: --apply/--backup-dir/--commit-per-book need a target "

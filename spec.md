@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.2.1
+**Version:** 4.2.2
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -175,6 +175,14 @@ own or with `--catalog`. To scope another read mode, use `--restrict` with
 a virtual-library expression. Read modes, write operations, and subcommands
 cannot be mixed. Flag names that a subcommand itself accepts still work
 after that subcommand.
+
+`--exportlt --search QUERY` filters LibraryThing exports. A shelf with no
+matching books produces no CSV. Empty search, untagged, and annotation
+JSON exports write `[]` to their selected destination. Plain
+`--search --ids-only` writes an empty file if requested and sorts by book
+ID even with `--desc`. Markdown search output follows the requested sort
+and streams to stdout if `--output` is omitted. Wing and saved-search
+sweeps discard an old generated catalog when its scope becomes empty.
 
 ### 3.2 Writes (opt-in)
 

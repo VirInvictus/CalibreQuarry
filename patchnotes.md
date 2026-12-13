@@ -1,5 +1,23 @@
 # CalibreQuarry Patch Notes
 
+# 4.2.2 (2026-12-12): Fix scoped reads, empty exports, and audit reports
+
+- Allow filtered LibraryThing exports and omit empty CSV batches. Keep
+  book filters and caller-supplied ID order in restricted reads
+  (#124, #125, #130).
+- Write empty JSON arrays for search, untagged, and annotation exports.
+  Keep ID sorting numeric in both directions and clear the requested
+  text ID file on no matches. Markdown search streams to stdout unless
+  an output path is supplied and honors sort and detail options
+  (#128, #130, #142).
+- Report OPF and format-size drift in audit and health prose. Skip
+  undefined reading dates, keep the matched text in Unicode FTS
+  excerpts, and display missing entity ratings safely (#130, #142).
+- Forward plugin data to wing catalogs and remove old generated
+  catalogs when their wing or saved search becomes empty. Reject empty
+  set-write inputs and save manifests atomically from relative paths
+  (#130, #142).
+
 # 4.2.1 (2026-12-12): Preserve acquisition retries and report write failures
 
 - Record a consented repair as satisfied when the phase-2 recheck finds a

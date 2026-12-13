@@ -90,10 +90,12 @@ class RestrictedView(CalibreDB):
         offset: int = 0,
         limit: int | None = None,
     ) -> list[dict]:
-        scoped = set(self._ids) if ids is None else (set(ids) & self._ids)
+        scoped = (
+            sorted(self._ids) if ids is None else [i for i in ids if i in self._ids]
+        )
         return CalibreDB.list_books(
             self,
-            ids=sorted(scoped),
+            ids=scoped,
             sort=sort,
             descending=descending,
             offset=offset,
@@ -144,18 +146,36 @@ class RestrictedView(CalibreDB):
             return []
         return [
             row
-            for row in CalibreDB.get_conversion_profiles(self)
+            for row in CalibreDB.get_conversion_profiles(self, book_id)
             if row["book"] in self._ids
         ]
 
-    def get_last_read_positions(self, book_id: int | None = None) -> list[dict]:
+    def get_last_read_positions(
+        self,
+        book_id: int | None = None,
+        *,
+        fmt: str | None = None,
+        user: str | None = None,
+        order_by: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict]:
         if book_id is not None and book_id not in self._ids:
             return []
-        return [
+        rows = [
             row
-            for row in CalibreDB.get_last_read_positions(self)
+            for row in CalibreDB.get_last_read_positions(
+                self,
+                book_id,
+                fmt=fmt,
+                user=user,
+                order_by=order_by,
+                limit=limit if book_id is not None else None,
+            )
             if row["book"] in self._ids
         ]
+        if book_id is None and limit is not None and limit >= 0:
+            return rows[:limit]
+        return rows
 
     def get_annotations(
         self, book_id: int | None = None, *, sort_by_cfi: bool = False
@@ -202,7 +222,7 @@ class RestrictedView(CalibreDB):
             return []
         return [
             row
-            for row in CalibreDB.get_text_extractions(self)
+            for row in CalibreDB.get_text_extractions(self, book_id)
             if row["book"] in self._ids
         ]
 

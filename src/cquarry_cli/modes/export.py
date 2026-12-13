@@ -290,6 +290,17 @@ def run_search_export(
     if count_only and ids_only:
         print("ERROR: --count and --ids-only are mutually exclusive.", file=sys.stderr)
         return 2
+    if (count_only or ids_only) and fmt not in (None, "json"):
+        print(
+            "ERROR: --count and --ids-only support --format json only.", file=sys.stderr
+        )
+        return 2
+    if fields is not None and (fmt == "ai" or count_only or ids_only):
+        print(
+            "ERROR: --fields needs a search format that supports field selection.",
+            file=sys.stderr,
+        )
+        return 2
     if limit is not None and limit < 0:
         print(f"ERROR: --limit must be >= 0, got {limit}.", file=sys.stderr)
         return 2
@@ -328,14 +339,15 @@ def run_search_export(
         return 0
 
     if not matching_ids:
-        if ids_only:
-            if fmt == "json":
-                emit_json([], output, db.db_path, quiet=quiet, indent=2)
+        if fmt == "json":
+            emit_json([], output, db.db_path, quiet=quiet, indent=2)
+        elif ids_only:
+            if output:
+                with open_output(output, db.db_path):
+                    pass
             return 0
-        print(
-            f"No books matched the query: '{query}'. Nothing written.",
-            file=sys.stderr,
-        )
+        if not quiet:
+            print(f"No books matched the query: '{query}'.", file=sys.stderr)
         return 0
 
     # Use cquarry's list_books() whenever sorting/pagination/ids_only is requested;
@@ -346,7 +358,7 @@ def run_search_export(
             parsed = [s.strip() for s in sort_by.split(",") if s.strip()]
             sort_keys = parsed[0] if len(parsed) == 1 else parsed
         else:
-            sort_keys = "id" if ids_only and not desc else "sort"
+            sort_keys = "id" if ids_only else "sort"
         try:
             books = db.list_books(
                 ids=sorted(matching_ids),
@@ -371,20 +383,24 @@ def run_search_export(
                 stream.write(f"{bid}\n")
         return 0
 
-    custom_data = load_custom_map(db, show_custom)
-    if custom_data is None:
-        return 1
-    plugin_map = load_plugin_map(db, plugin_data)
-
     if fmt == "md":
         return write_catalog(
             db,
-            output or "search_results.md",
-            matching_ids={b["id"] for b in books},
+            output,
+            selected_books=books,
+            preserve_order=bool(sort_by or desc),
+            show_custom=show_custom,
+            plugin_data=plugin_data,
+            author_details=author_details,
             fmt="md",
             quiet=quiet,
             scope_note=f"search: {query}",
         )
+
+    custom_data = load_custom_map(db, show_custom)
+    if custom_data is None:
+        return 1
+    plugin_map = load_plugin_map(db, plugin_data)
 
     if fmt is not None and fmt not in ("json", "csv", "ai"):
         print(
@@ -577,7 +593,10 @@ def run_annotations_export(
 
     if not annotations:
         scope = f"book {book_id}" if book_id is not None else "the library"
-        print(f"No annotations found for {scope}.", file=sys.stderr)
+        if out_fmt == "json":
+            emit_json([], output, db.db_path, quiet=quiet)
+        if not quiet:
+            print(f"No annotations found for {scope}.", file=sys.stderr)
         return 0
 
     by_book: dict[int, dict] = {}

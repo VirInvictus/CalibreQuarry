@@ -12,6 +12,9 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import chdir
+from pathlib import Path
+from unittest.mock import patch
 
 from cquarry_cli import manifest
 
@@ -37,6 +40,22 @@ class TestManifestSchema(unittest.TestCase):
         self.assertEqual(manifest.validate(self.manifest), [])
         self.assertEqual(self.manifest["schema"], "acquisition-manifest/1")
         self.assertFalse(self.manifest["signed"])
+
+    def test_relative_save_and_failed_replacement(self):
+        with chdir(self.temp_dir):
+            manifest.save(self.manifest, "m.json")
+            previous = Path("m.json").read_bytes()
+            with patch.object(manifest.os, "replace", side_effect=OSError("fixture")):
+                with self.assertRaises(OSError):
+                    manifest.save(self.manifest, "m.json")
+            self.assertEqual(Path("m.json").read_bytes(), previous)
+            self.assertEqual([file.name for file in Path.cwd().iterdir()], ["m.json"])
+
+    def test_null_decisions_are_invalid(self):
+        self.manifest["decisions_needed"] = None
+        self.assertIn(
+            "decisions_needed must be a list", manifest.validate(self.manifest)
+        )
 
     def test_wrong_schema_name_rejected(self):
         self.manifest["schema"] = "acquisition-manifest/2"

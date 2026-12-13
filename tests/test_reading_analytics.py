@@ -8,11 +8,12 @@ stored directly.
 """
 
 import io
+import json
 import os
 import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 
 from cquarry_cli.cli import main
 
@@ -94,6 +95,23 @@ class _ReadingCase(unittest.TestCase):
 
 
 class TestReadingAnalytics(_ReadingCase):
+    def test_undefined_finish_dates_are_excluded_from_both_formats(self):
+        for value in ("0101-01-01", "0100-01-01"):
+            with self.subTest(value=value):
+                with closing(sqlite3.connect(self.db_path)) as con, con:
+                    con.execute(
+                        "UPDATE custom_column_2 SET value=? WHERE book=2", (value,)
+                    )
+                args = ["--analytics", "reading", "--db", self.db_path]
+                rc, text, err = self.run_cli(*args)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("Recently finished (1 with #date_read):", text)
+                rc, output, err = self.run_cli(*args, "--format", "json")
+                self.assertEqual(rc, 0, err)
+                report = json.loads(output)
+                self.assertEqual(len(report["finished"]), 1)
+                self.assertIsNone(report["days_to_read"]["pre_library"])
+
     def test_status_funnel_follows_enum_order(self):
         code, out, _ = self.run_cli("--analytics", "reading", "--db", self.db_path)
         self.assertEqual(code, 0)
