@@ -47,7 +47,7 @@ Checks (ERROR = bad data Calibre or tooling can trip on; WARNING = hygiene):
     ORPHAN_CC_LINKS           (W)  custom-column link rows pointing at deleted books
     AUTHOR_SORT_ORPHAN        (W)  author_sort matching none of the book's authors
     AUTHOR_SORT_NOT_INVERTED  (W)  author_sort identical to the display name (never inverted)
-    INVALID_ISBN              (W)  stored ISBN failing its check digit
+    INVALID_ISBN              (W)  stored ISBN placeholder or failed check digit
     PUBLISHER_NOT_CONSOLIDATED (W) an alias publisher should be merged into its canonical [opinionated]
     FORMAT_FICTION_PDF        (W)  a fiction book is PDF-only (no EPUB)            [opinionated]
 
@@ -69,7 +69,7 @@ import json
 import sqlite3
 from typing import Any
 from cquarry.db import CalibreDB
-from cquarry_cli.intake.common import resolve_db_path
+from cquarry_cli.intake.common import is_placeholder_isbn10, resolve_db_path
 
 
 from vir_tui import core as ui
@@ -165,11 +165,10 @@ class Reporter:
 
 
 def is_isbn10(value: str) -> bool:
-    """True if `value` is a valid ISBN-10 (checksum included). Strips hyphens
-    and spaces first. The checksum is what separates a real ISBN-10 from a
-    same-length Amazon ASIN (ASINs almost never satisfy it)."""
+    """Recognize a checksum-valid ISBN-10 after rejecting placeholders.
+    Strip hyphens and spaces before checking the number."""
     digits = value.replace("-", "").replace(" ", "")
-    if len(digits) != 10:
+    if len(digits) != 10 or is_placeholder_isbn10(digits):
         return False
     total = 0
     for i, ch in enumerate(digits):
@@ -378,7 +377,9 @@ def check_isbn_checksum(cur, report: Reporter) -> None:
         val = (r["val"] or "").strip()
         if not val:
             continue  # blank-ish is 'no ISBN', not an invalid one
-        if not isbn_check_digit_is_valid(val):
+        if is_placeholder_isbn10(val):
+            report.warning("INVALID_ISBN", f"#{r['book']} has placeholder isbn '{val}'")
+        elif not isbn_check_digit_is_valid(val):
             report.warning(
                 "INVALID_ISBN",
                 f"#{r['book']} has isbn '{val}' failing its check digit",

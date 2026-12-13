@@ -78,6 +78,11 @@ A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag an
 
 Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds tools for ISBN checks, duplicates, and metadata cleanup. Use `cquarry --help plugin` to get started. The plugin commands are `add`, `list`, `install`, `remove`, `update`, `verify`, and `run`. The intake commands are `audit drm`, `check pdf`, `screen`, `reconcile`, `validate`, and `stamp evidence`, `stamp epub`, `stamp pdf`, and `stamp drive`. [bindery-cli](https://github.com/VirInvictus/bindery-cli) handles EPUB repair. If you're writing Python code against a Calibre library, use the separate [cquarry library](https://github.com/VirInvictus/cquarry).
 
+`cquarry stamp evidence` checks the end of an EPUB or PDF when the front
+matter yields no ISBN. `reconcile --apply` and `run flush --apply` normalize
+EPUB dates, identifiers, and navigation UIDs together and preserve file
+permissions.
+
 ## Engineering reference
 
 CalibreQuarry separates library inspection from explicit mutation, with database access provided by [cquarry](https://github.com/VirInvictus/cquarry).

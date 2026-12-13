@@ -78,6 +78,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from html import unescape
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote
 from xml.sax.saxutils import escape as xml_escape
 
@@ -747,6 +748,7 @@ def _rewrite_archive(path: Path, infos, payloads) -> bool:
     """Write the whole archive back through a temp file + os.replace, entry
     order and per-entry zip metadata preserved, so a crash never leaves a
     half-written EPUB behind. The tail both pass rewrites share."""
+    mode = path.stat().st_mode & 0o777
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     try:
         with (
@@ -755,6 +757,7 @@ def _rewrite_archive(path: Path, infos, payloads) -> bool:
         ):
             for info in infos:
                 zout.writestr(info, payloads[info])
+        os.chmod(tmp_name, mode)
         os.replace(tmp_name, path)
     except BaseException:
         try:
@@ -763,6 +766,20 @@ def _rewrite_archive(path: Path, infos, payloads) -> bool:
             pass
         raise
     return True
+
+
+def _read_archive(path: Path):
+    with zipfile.ZipFile(path, "r", strict_timestamps=False) as archive:
+        infos = archive.infolist()
+        payloads = {info: archive.read(info) for info in infos}
+        container = payloads[archive.getinfo("META-INF/container.xml")].decode(
+            "utf-8-sig"
+        )
+        name = _container_opf_name(container)
+        if name is None:
+            raise ValueError("EPUB has no declared OPF")
+        opf = archive.getinfo(name)
+    return infos, payloads, opf, payloads[opf].decode("utf-8-sig")
 
 
 def _rewrite_opf(path: Path, surgery) -> bool:
@@ -774,16 +791,7 @@ def _rewrite_opf(path: Path, surgery) -> bool:
     and per-entry zip metadata preserved, so a crash never leaves a
     half-written EPUB behind."""
     try:
-        with zipfile.ZipFile(path, "r", strict_timestamps=False) as zin:
-            opf_name = _opf_entry_name(zin)
-            if opf_name is None:
-                return False
-            infos = zin.infolist()
-            payloads = {info: zin.read(info) for info in infos}
-        opf_info = next((i for i in reversed(infos) if i.filename == opf_name), None)
-        if opf_info is None:
-            return False
-        opf_text = payloads[opf_info].decode("utf-8-sig")
+        infos, payloads, opf_info, opf_text = _read_archive(path)
         new_text = surgery(opf_text)
         if new_text is None:
             return False
@@ -947,33 +955,98 @@ def normalize_epub_ncx(path: Path) -> bool:
     this cannot locate, a zip that cannot be rebuilt — the same refusal
     surface as the two OPF passes."""
     try:
-        with zipfile.ZipFile(path, "r", strict_timestamps=False) as zin:
-            opf_name = _opf_entry_name(zin)
-            if opf_name is None:
-                return False
-            infos = zin.infolist()
-            payloads = {info: zin.read(info) for info in infos}
-        opf_info = next((i for i in reversed(infos) if i.filename == opf_name), None)
-        if opf_info is None:
-            return False
-        opf_text = payloads[opf_info].decode("utf-8-sig")
-        uid = _opf_unique_identifier_value(opf_text)
-        if uid is None:
+        infos, payloads, opf_info, opf_text = _read_archive(path)
+        changed = _sync_ncx_payload(opf_text, opf_info.filename, payloads)
+        if not changed:
             return True
-        ncx_name = _ncx_entry_name(opf_text, opf_name, {i.filename for i in infos})
-        if ncx_name is None:
-            return True
-        ncx_info = next((i for i in reversed(infos) if i.filename == ncx_name), None)
-        if ncx_info is None:
-            return True
-        ncx_text = payloads[ncx_info].decode("utf-8-sig")
-        new_ncx = _ncx_with_synced_uid(ncx_text, uid)
-        if new_ncx is None or new_ncx == ncx_text:
-            return True
-        payloads[ncx_info] = new_ncx.encode("utf-8")
         return _rewrite_archive(path, infos, payloads)
     except Exception:
         return False
+
+
+def _sync_ncx_payload(opf_text: str, opf_name: str, payloads) -> bool:
+    """Update a stale NCX in the archive payloads and report the change."""
+    uid = _opf_unique_identifier_value(opf_text)
+    if uid is None:
+        return False
+    entries = {info.filename: info for info in payloads}
+    name = _ncx_entry_name(opf_text, opf_name, entries)
+    if name is None:
+        return False
+    entry = entries[name]
+    old = payloads[entry].decode("utf-8-sig")
+    new = _ncx_with_synced_uid(old, uid)
+    if new is None or new == old:
+        return False
+    payloads[entry] = new.encode("utf-8")
+    return True
+
+
+class EpubNormalization(NamedTuple):
+    """Success of each normalization step, including already-canonical files."""
+
+    dates: bool
+    identifiers: bool
+    ncx: bool
+
+
+def normalize_epub(
+    path: Path,
+    *,
+    date_target: str,
+    identifiers: dict[str, str] | None,
+    uuid: str,
+    stop_on_failure: bool = False,
+) -> EpubNormalization:
+    """Read and normalize the OPF and NCX together, then replace the ZIP once.
+
+    A refused edit leaves that part intact. Reconcile tries the other edits
+    before its read-back check. Flush stops at the first refusal.
+    """
+    try:
+        infos, payloads, opf, original = _read_archive(path)
+    except Exception:
+        return EpubNormalization(False, False, False)
+    try:
+        dated = canonical_dc_dates(original, date_target)
+    except Exception:
+        dated = None
+    dates_ok = dated is not None
+    opf_text = dated if dates_ok else original
+    dates_changed = opf_text != original
+
+    normalized = None
+    if dates_ok or not stop_on_failure:
+        try:
+            normalized = canonical_dc_identifiers(opf_text, identifiers, uuid)
+        except Exception:
+            pass
+    ids_ok = normalized is not None
+    ids_changed = ids_ok and normalized != opf_text
+    if ids_ok:
+        opf_text = normalized
+
+    ncx_ok = ncx_changed = False
+    if (dates_ok and ids_ok) or not stop_on_failure:
+        try:
+            ncx_changed = _sync_ncx_payload(opf_text, opf.filename, payloads)
+            ncx_ok = True
+        except Exception:
+            pass
+
+    if opf_text == original and not ncx_changed:
+        return EpubNormalization(dates_ok, ids_ok, ncx_ok)
+    try:
+        if opf_text != original:
+            payloads[opf] = opf_text.encode("utf-8")
+        saved = _rewrite_archive(path, infos, payloads)
+    except Exception:
+        saved = False
+    return EpubNormalization(
+        dates_ok and (saved or not dates_changed),
+        ids_ok and (saved or not ids_changed),
+        ncx_ok and (saved or not ncx_changed),
+    )
 
 
 def epub_parse_errors(path: Path) -> list[tuple[str, str]]:

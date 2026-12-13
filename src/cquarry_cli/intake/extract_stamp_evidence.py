@@ -15,14 +15,15 @@ isbn_snips widened and copyright_snips added 3.76.0, issue #41):
                             for a PDF -- widened to pages 1-12 when that
                             window carries no ISBN and no copyright
                             evidence (issue #70: a print-scan's copyright
-                            leaf sorts at pages 5-10); other formats
-                            carry no front
-  isbn_snips             -- ISBN-shaped snippets, labeled AND bare,
-                            from the FULL text of those front documents
-                            (<= 6); `front` stays the size-capped sample
+                            leaf sorts at pages 5-10); the capped sample
+                            can use tail text when the front is blank
+  isbn_snips             -- ISBN-shaped snippets, labeled and bare,
+                            from the full sampled text (<= 6), excluding
+                            known placeholder ISBN-10s
   copyright_snips        -- the copyright page's edition lines and LCCN
-                            from the same full text (<= 6); since 3.76.0
-                            (issue #41)
+                            from the same full text (<= 6). Both snippet
+                            fields include the last two unread pages or
+                            spine documents if the front yields no ISBN
   provenance             -- the filename marker's #source seed (the same
                             seeder phase 1 uses; since the standing
                             2026-10-12 ruling a bare name seeds Z-Lib)
@@ -53,6 +54,7 @@ import argparse
 import json
 import posixpath
 import re
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -61,7 +63,7 @@ import zipfile
 from pathlib import Path
 
 from cquarry_cli.epubdates import _container_opf_name
-from cquarry_cli.intake.common import file_operand
+from cquarry_cli.intake.common import file_operand, is_placeholder_isbn10
 
 
 def _provenance_from_filename(path: str) -> str:
@@ -81,6 +83,7 @@ _FRONT_DOC_COUNT = 4
 _FRONT_DOC_CHARS = 1500
 _EPUB_FRONT_CHARS = 4000
 _PDF_FRONT_CHARS = 3000
+_PDF_FRONT_LAST_PAGE = 4
 
 #: The seed labels this script lifts from ebook-meta's display output
 #: (lowercased). Deliberately the raw display fields: the research pass
@@ -148,9 +151,11 @@ def _run_ebook_meta(path: Path) -> subprocess.CompletedProcess:
     )
 
 
-def _run_pdftotext(path: Path, last: int = 4) -> subprocess.CompletedProcess:
+def _run_pdftotext(
+    path: Path, last: int = _PDF_FRONT_LAST_PAGE, *, first: int = 1
+) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["pdftotext", "-f", "1", "-l", str(last), file_operand(path), "-"],
+        ["pdftotext", "-f", str(first), "-l", str(last), file_operand(path), "-"],
         capture_output=True,
         text=True,
         errors="replace",
@@ -162,7 +167,9 @@ def _local_name(el: ET.Element) -> str:
     return el.tag.split("}")[-1]
 
 
-def _epub_front(path: Path) -> tuple[str, list[str], str]:
+def _epub_front(
+    path: Path, *, tail_on_isbn_miss: bool = False
+) -> tuple[str, list[str], str]:
     """(front sample, opf identifier values, full front text). The OPF
     manifest and spine are parsed with ElementTree: id and href are read
     as separate attributes of each <item> element, so attribute ORDER
@@ -171,7 +178,8 @@ def _epub_front(path: Path) -> tuple[str, list[str], str]:
     sample is the size-capped display shape; the third element is the
     SAME documents uncapped, the text the snip scans run over (issue
     #41: a copyright page's ISBN block can ride the tail its sample
-    truncates)."""
+    truncates). An ISBN miss can extend the evidence with the last two
+    spine documents while keeping the front display sample."""
     with zipfile.ZipFile(path) as z:
         container = z.read("META-INF/container.xml").decode("utf-8", "replace")
         try:
@@ -198,27 +206,41 @@ def _epub_front(path: Path) -> tuple[str, list[str], str]:
             elif local == "identifier" and el.text and el.text.strip():
                 opf_ids.append(el.text.strip())
         base = posixpath.dirname(opf_name)
-        texts: list[str] = []
-        full: list[str] = []
-        for ref in spine[:_FRONT_DOC_COUNT]:
-            href = manifest.get(ref)
-            if not href:
-                continue
-            member = posixpath.normpath(
-                posixpath.join(base, urllib.parse.unquote(href.partition("#")[0]))
-            )
-            try:
-                doc = z.read(member).decode("utf-8", "replace")
-            except KeyError:
-                continue
-            text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", doc))
-            full.append(text)
-            texts.append(text[:_FRONT_DOC_CHARS])
-    return (
-        " | ".join(texts)[:_EPUB_FRONT_CHARS],
-        opf_ids[:8],
-        " | ".join(full),
-    )
+        seen: set[str] = set()
+
+        def read_docs(refs, *, skip_seen=False):
+            for ref in refs:
+                href = manifest.get(ref)
+                if not href:
+                    continue
+                member = posixpath.normpath(
+                    posixpath.join(base, urllib.parse.unquote(href.partition("#")[0]))
+                )
+                if skip_seen and member in seen:
+                    continue
+                try:
+                    doc = z.read(member).decode("utf-8", "replace")
+                except KeyError:
+                    continue
+                except OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile:
+                    if not skip_seen:
+                        raise
+                    continue
+                seen.add(member)
+                yield re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", doc))
+
+        front_docs = list(read_docs(spine[:_FRONT_DOC_COUNT]))
+        sample = " | ".join(doc[:_FRONT_DOC_CHARS] for doc in front_docs)[
+            :_EPUB_FRONT_CHARS
+        ]
+        evidence = " | ".join(front_docs)
+        if tail_on_isbn_miss and not _isbn_snips(evidence):
+            tail = " | ".join(read_docs(spine[-2:], skip_seen=True))
+            if tail:
+                evidence = f"{evidence} | {tail}" if evidence else tail
+                if not sample.strip(" |"):
+                    sample = tail[:_EPUB_FRONT_CHARS]
+    return sample, opf_ids[:8], evidence
 
 
 def _pdf_front(path: Path) -> str:
@@ -256,6 +278,31 @@ def _widen_pdf_front(path: Path) -> tuple[str | None, str | None]:
     return re.sub(r"\s+", " ", proc.stdout), None
 
 
+def _pdf_tail(path: Path, first_unread_page: int) -> str:
+    """Find the last two unread pages using the installed PDF tools."""
+    pdfinfo = shutil.which("pdfinfo")
+    if not pdfinfo:
+        return ""
+    try:
+        info = subprocess.run(
+            [pdfinfo, file_operand(path)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+        )
+        match = re.search(r"^Pages:\s*(\d+)\s*$", info.stdout, re.MULTILINE)
+        if info.returncode or not match:
+            return ""
+        last = int(match.group(1))
+        if last < first_unread_page:
+            return ""
+        proc = _run_pdftotext(path, last, first=max(first_unread_page, last - 1))
+    except OSError, subprocess.TimeoutExpired:
+        return ""
+    return re.sub(r"\s+", " ", proc.stdout) if proc.returncode == 0 else ""
+
+
 def _seed(path: Path) -> tuple[dict | None, str | None]:
     """The ebook-meta display fields as the research seed. A read calibre
     itself refuses (a nonzero exit, or its own filename guess plus a
@@ -289,7 +336,9 @@ def _isbn_snips(text: str) -> list[str]:
     for regex, group in ((_ISBN_SNIP_RE, 1), (_ISBN_BARE_RE, 0)):
         for m in regex.finditer(text):
             value = m.group(group).strip()
-            per_key.setdefault(_snip_digits(value), set()).add(value)
+            digits = _snip_digits(value)
+            if not is_placeholder_isbn10(digits):
+                per_key.setdefault(digits, set()).add(value)
     return sorted(min(values) for values in per_key.values())[:_SNIP_CAP]
 
 
@@ -321,9 +370,12 @@ def _row(path: Path) -> dict:
     full_front = ""
     try:
         if fmt == "epub":
-            row["front"], row["opf_ids"], full_front = _epub_front(path)
+            row["front"], row["opf_ids"], full_front = _epub_front(
+                path, tail_on_isbn_miss=True
+            )
         elif fmt == "pdf":
             full_front = _pdf_front(path)
+            first_unread_page = _PDF_FRONT_LAST_PAGE + 1
             # Issue #70: a print-scan's copyright leaf sorts past the
             # 1-4 window. When that window carries no ISBN and no
             # copyright evidence, one widen spawn re-reads pages 1-12
@@ -337,7 +389,14 @@ def _row(path: Path) -> dict:
                     ) + f"widen: {reason}"
                 else:
                     full_front = widened
+                    first_unread_page = _PDF_WIDEN_LAST_PAGE + 1
             row["front"] = full_front[:_PDF_FRONT_CHARS]
+            if not _isbn_snips(full_front):
+                tail = _pdf_tail(path, first_unread_page)
+                if tail:
+                    if not row["front"].strip():
+                        row["front"] = tail[:_PDF_FRONT_CHARS]
+                    full_front += " | " + tail
     except Exception as e:  # one unreadable file never kills the run
         row["error"] = (row["error"] + "; " if row["error"] else "") + f"front: {e}"
     scan = full_front

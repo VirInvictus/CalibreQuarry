@@ -55,6 +55,14 @@ def file_operand(path: str | Path) -> str:
     return str(Path(name).absolute()) if name.startswith("-") else name
 
 
+def is_placeholder_isbn10(value: str) -> bool:
+    """Recognize repeated digits and the sequential ISBN-10 placeholder."""
+    digits = "".join(value.replace("-", "").split()).upper()
+    return digits == "0123456789" or (
+        len(digits) == 10 and digits[0] in "0123456789X" and digits == digits[0] * 10
+    )
+
+
 def backup_original(source: Path, directory: Path) -> Path:
     """Reserve a backup name without replacing an earlier original."""
     for index in count(1):

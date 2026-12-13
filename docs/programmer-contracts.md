@@ -6,6 +6,13 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **One EPUB normalization pass (4.4.0, #150).** Reconcile and
+  flush read the archive once after embedding, run date and identifier
+  surgery in order, then sync the NCX to the updated OPF. A changed
+  archive is replaced atomically with its original file permissions.
+  Flush stops at the first refusal. Reconcile verifies the read-back
+  before deciding whether to report a refusal as an error.
+
 - **Selected-book entity renames (4.1.8, cquarry-plugins #45).**
   `PlanGate.plan_rename_entity` passes the selected IDs to the engine
   through the existing write batch. Planning with a selection requires

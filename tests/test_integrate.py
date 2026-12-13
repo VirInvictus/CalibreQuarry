@@ -24,6 +24,7 @@ from cquarry.db import CalibreDB
 
 from cquarry_cli import integrate
 from cquarry_cli.cli import main
+from cquarry_cli.epubdates import EpubNormalization
 
 from _fixtures import SCHEMA as _SCHEMA
 
@@ -814,17 +815,15 @@ class TestCalibredbSeams(unittest.TestCase):
         self.tmpdir = Path(tempfile.mkdtemp(prefix="cquarry_int3_"))
         self.addCleanup(_rm, self.tmpdir)
         self.db_path = _build(self.tmpdir)
-        # The fixture EPUBs are fake bytes; flush's dc:date, identifier,
-        # and NCX dtb:uid passes are the caller's concern here, not this
-        # seam test's.
-        for name in (
-            "normalize_epub_dates",
-            "normalize_epub_identifiers",
-            "normalize_epub_ncx",
-        ):
-            p = mock.patch(f"cquarry_cli.integrate.{name}", return_value=True)
-            self.addCleanup(p.stop)
-            p.start()
+        # These fixtures use fake EPUB bytes. The normalization seam is
+        # exercised with real archives in test_reconcile.py.
+        self.enterContext(
+            mock.patch.object(
+                integrate,
+                "normalize_epub",
+                return_value=EpubNormalization(True, True, True),
+            )
+        )
 
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -1161,20 +1160,14 @@ class TestFlushIdTargets(unittest.TestCase):
         self.db_path = _build(self.tmpdir)
         self.backups = Path(tempfile.mkdtemp(prefix="cquarry_flush_bak_"))
         self.addCleanup(_rm, self.backups)
-        # The apply path ends with the dc:date, identifier, and NCX
-        # dtb:uid normalizations on real EPUBs; the fixture's are fake
-        # bytes, so every test here gets all three seams mocked green
-        # (the normalization tests below assert against them).
-        self.norm = mock.patch(
-            "cquarry_cli.integrate.normalize_epub_dates", return_value=True
-        ).start()
-        self.idents = mock.patch(
-            "cquarry_cli.integrate.normalize_epub_identifiers", return_value=True
-        ).start()
-        self.ncx = mock.patch(
-            "cquarry_cli.integrate.normalize_epub_ncx", return_value=True
-        ).start()
-        self.addCleanup(mock.patch.stopall)
+        # The fixture EPUBs contain fake bytes.
+        self.norm = self.enterContext(
+            mock.patch.object(
+                integrate,
+                "normalize_epub",
+                return_value=EpubNormalization(True, True, True),
+            )
+        )
 
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -1205,9 +1198,9 @@ class TestFlushIdTargets(unittest.TestCase):
         self._dirty(1)
         epub = self.tmpdir / "Auth A" / "Keeper Book (1)" / "Book1.epub"
 
-        def grow(fpath, target):
+        def grow(fpath, **kwargs):
             fpath.write_bytes(b"grown archive bytes " * 40)
-            return True
+            return EpubNormalization(True, True, True)
 
         with (
             mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
@@ -1218,7 +1211,7 @@ class TestFlushIdTargets(unittest.TestCase):
                 "subprocess.run",
                 return_value=mock.Mock(returncode=0, stdout="", stderr=""),
             ),
-            mock.patch("cquarry_cli.integrate.normalize_epub_dates", side_effect=grow),
+            mock.patch.object(integrate, "normalize_epub", side_effect=grow),
         ):
             code, out, _ = self.run_cli(
                 "run",
@@ -1243,11 +1236,11 @@ class TestFlushIdTargets(unittest.TestCase):
         self._dirty(1, 3)
         epub1 = self.tmpdir / "Auth A" / "Keeper Book (1)" / "Book1.epub"
 
-        def dates(fpath, target):
+        def normalize(fpath, **kwargs):
             if "Book1" in str(fpath):
                 fpath.write_bytes(b"grown before the failure " * 30)
-                return True
-            return False  # book 3's dates pass fails
+                return EpubNormalization(True, True, True)
+            return EpubNormalization(False, False, False)
 
         with (
             mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
@@ -1258,7 +1251,7 @@ class TestFlushIdTargets(unittest.TestCase):
                 "subprocess.run",
                 return_value=mock.Mock(returncode=0, stdout="", stderr=""),
             ),
-            mock.patch("cquarry_cli.integrate.normalize_epub_dates", side_effect=dates),
+            mock.patch.object(integrate, "normalize_epub", side_effect=normalize),
         ):
             code, out, _ = self.run_cli(
                 "run",
@@ -1459,7 +1452,8 @@ class TestFlushIdTargets(unittest.TestCase):
         names = sorted(c.args[0].name for c in self.norm.call_args_list)
         self.assertEqual(names, ["Book1.epub", "Book3.epub"])
         self.assertEqual(
-            {c.args[1] for c in self.norm.call_args_list}, {"2024-01-01T00:00:00Z"}
+            {c.kwargs["date_target"] for c in self.norm.call_args_list},
+            {"2024-01-01T00:00:00Z"},
         )
         self.assertIn("dc:date normalized in 2 EPUB file(s)", out)
 
@@ -1475,7 +1469,8 @@ class TestFlushIdTargets(unittest.TestCase):
                 return_value=mock.Mock(returncode=0, stdout="", stderr=""),
             ),
             mock.patch(
-                "cquarry_cli.integrate.normalize_epub_dates", return_value=False
+                "cquarry_cli.integrate.normalize_epub",
+                return_value=EpubNormalization(False, False, False),
             ),
         ):
             code, out, err = self.run_cli(
@@ -1543,11 +1538,12 @@ class TestFlushIdTargets(unittest.TestCase):
                 str(self.db_path),
             )
         self.assertEqual(code, 0, out)
-        names = sorted(c.args[0].name for c in self.idents.call_args_list)
+        names = sorted(c.args[0].name for c in self.norm.call_args_list)
         self.assertEqual(names, ["Book1.epub", "Book3.epub"])
-        for c in self.idents.call_args_list:
-            self.assertIsInstance(c.args[1], dict)
-            self.assertTrue(c.args[2])
+        for c in self.norm.call_args_list:
+            self.assertIsInstance(c.kwargs["identifiers"], dict)
+            self.assertTrue(c.kwargs["uuid"])
+            self.assertTrue(c.kwargs["stop_on_failure"])
         self.assertIn("identifiers normalized in 2 EPUB file(s)", out)
 
     def test_apply_json_carries_epub_identifiers_normalized(self):
@@ -1589,8 +1585,8 @@ class TestFlushIdTargets(unittest.TestCase):
                 return_value=mock.Mock(returncode=0, stdout="", stderr=""),
             ),
             mock.patch(
-                "cquarry_cli.integrate.normalize_epub_identifiers",
-                return_value=False,
+                "cquarry_cli.integrate.normalize_epub",
+                return_value=EpubNormalization(True, False, False),
             ),
         ):
             code, out, err = self.run_cli(
@@ -1632,7 +1628,7 @@ class TestFlushIdTargets(unittest.TestCase):
                 str(self.db_path),
             )
         self.assertEqual(code, 0, out)
-        names = sorted(c.args[0].name for c in self.ncx.call_args_list)
+        names = sorted(c.args[0].name for c in self.norm.call_args_list)
         self.assertEqual(names, ["Book1.epub", "Book3.epub"])
         self.assertIn("NCX dtb:uid normalized in 2 EPUB file(s)", out)
 
@@ -1674,7 +1670,11 @@ class TestFlushIdTargets(unittest.TestCase):
                 "subprocess.run",
                 return_value=mock.Mock(returncode=0, stdout="", stderr=""),
             ),
-            mock.patch("cquarry_cli.integrate.normalize_epub_ncx", return_value=False),
+            mock.patch.object(
+                integrate,
+                "normalize_epub",
+                return_value=EpubNormalization(True, True, False),
+            ),
         ):
             code, out, err = self.run_cli(
                 "run",
