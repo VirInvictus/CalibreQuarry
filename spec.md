@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.0
+**Version:** 4.4.1
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,10 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 2.1.0`. A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 2.1.1`. A test pins the floor against `pyproject.toml`.
+
+- **2.1.1**: cover audits report dimensions from valid JPEG headers and
+  skip malformed headers whose dimensions cannot be read (#180).
 
 - **2.1.0**: search result sorting accepts `+` for ascending and `-` for
   descending on each field. Unprefixed fields use the direction selected
