@@ -6,7 +6,9 @@ case-folded sort; a write_catalog that sorts the shared cache in place would
 flip the cached order and fail the assertion.
 """
 
+import base64
 import contextlib
+from importlib.metadata import version
 from pathlib import Path
 import csv
 import io
@@ -24,7 +26,7 @@ from cquarry_cli.cli import main
 from cquarry_cli.modes.audit import run_audit
 from cquarry_cli.modes.catalog import write_all_wings, write_catalog
 
-from _fixtures import SCHEMA as _SCHEMA
+from _fixtures import SCHEMA as _SCHEMA, seed_book
 
 _SCHEMA += """
 CREATE TABLE conversion_options (book INT, format TEXT, data BLOB);
@@ -252,6 +254,58 @@ class TestAuditCoverChecks(unittest.TestCase):
             issues = self._issues(db_path, tmp)[0]
             self.assertIn("no_cover", issues)
             self.assertNotIn("cover_file_missing", issues)
+
+    @unittest.skipUnless(
+        tuple(map(int, version("cquarry").split(".")[:3])) >= (2, 1, 1),
+        "requires cquarry >= 2.1.1 for bounded JPEG cover dimensions",
+    )
+    def test_cli_reports_valid_jpeg_dimensions_and_skips_malformed_headers(self):
+        # A complete 12x8 grayscale JPEG, plus a cover whose first image
+        # ends before any frame. The latter must not borrow the next dimensions.
+        jpeg = base64.b64decode(
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIf"
+            "IiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/wAALCAAIAAwBAREA/8QAFQABAQAAAAAA"
+            "AAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAA/ALMP/9k="
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = root / "library"
+            library.mkdir()
+            db_path = library / "metadata.db"
+            covers = {1: jpeg, 2: bytes.fromhex("ffd8ffd9") + jpeg}
+            with contextlib.closing(sqlite3.connect(db_path)) as con:
+                con.executescript(_SCHEMA)
+                for bid, payload in covers.items():
+                    folder = f"Author/Book ({bid})"
+                    seed_book(con, bid, f"Book {bid}", has_cover=1, path=folder)
+                    cover_path = library / folder / "cover.jpg"
+                    cover_path.parent.mkdir(parents=True)
+                    cover_path.write_bytes(payload)
+                con.commit()
+
+            before = db_path.read_bytes()
+            output = root / "audit.csv"
+            code = main(
+                ["--db", str(db_path), "--audit", "--quiet", "--output", str(output)]
+            )
+            self.assertEqual(code, 0)
+            with output.open(newline="", encoding="utf-8") as stream:
+                reader = csv.DictReader(stream)
+                self.assertEqual(
+                    reader.fieldnames, ["id", "title", "author", "issue_type", "issues"]
+                )
+                issues = {
+                    row["id"]: row["issues"]
+                    for row in reader
+                    if row["issue_type"] == "book"
+                }
+            self.assertIn("low_res_cover(12x8)", issues["1"])
+            self.assertNotIn("low_res_cover", issues["2"])
+            self.assertEqual(db_path.read_bytes(), before)
+            for bid, payload in covers.items():
+                self.assertEqual(
+                    (library / f"Author/Book ({bid})/cover.jpg").read_bytes(), payload
+                )
 
 
 class TestAuditConversionOverrides(unittest.TestCase):

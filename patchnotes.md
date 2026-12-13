@@ -1,5 +1,10 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.1 (2026-12-13): Skip malformed JPEG dimensions in cover audits
+
+- Require cquarry 2.1.1 so the cover audit skips malformed JPEG
+  headers and reports valid small covers at their true dimensions (#180).
+
 # 4.4.0 (2026-12-13): Normalize EPUBs in one pass and find back-matter ISBNs
 
 - Normalize EPUB dates, identifiers, and NCX UIDs together after
