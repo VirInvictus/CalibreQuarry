@@ -9,7 +9,9 @@ ledger and the registry are the durable records.
 from __future__ import annotations
 
 import json
+import shutil
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 from cquarry_cli.plugins import gitops
@@ -17,12 +19,14 @@ from cquarry_cli.plugins.discovery import Source, discover
 from cquarry_cli.plugins.gates import PluginContext
 from cquarry_cli.plugins.harness import payload_hash, verify
 from cquarry_cli.plugins.manifest import (
+    MANIFEST_NAME,
     FloorError,
     Manifest,
+    ManifestError,
     check_floors,
     load_manifest,
 )
-from cquarry_cli.plugins.store import Approvals, Registry, cache_root
+from cquarry_cli.plugins.store import Approvals, Registry, StoreError, cache_root
 
 
 def _err(message: str) -> None:
@@ -43,7 +47,10 @@ def _confirm(question: str, yes: bool) -> tuple[bool, str]:
             "non-interactive input: review the report above and re-run with "
             "--yes to record the approval"
         )
-    answer = input(f"{question} [y/N] ").strip().lower()
+    try:
+        answer = input(f"{question} [y/N] ").strip().lower()
+    except EOFError:
+        return False, "approval input ended"
     return answer in ("y", "yes"), ""
 
 
@@ -120,31 +127,44 @@ def cmd_add(args) -> int:
         print(f"source {slug} already registered; --force re-discovers")
         return 0
     commit = ""
-    if is_local:
-        root = Path(url)
-    else:
-        cache = cache_root().resolve()
-        root = cache / slug
-        if root.is_symlink() or root.resolve().parent != cache:
-            return _usage(f"invalid cache directory for source {slug!r}")
-        if root.exists():
-            if not args.force:
-                return _usage(
-                    f"cache dir {root} already exists; --force re-discovers it"
-                )
-            try:
-                same_origin = gitops.origin_url(root) == url
-            except gitops.GitError:
-                same_origin = False
-            if not same_origin:
-                return _usage(f"cache dir {root} belongs to a different source")
-            commit = gitops.sync(root)
+    with ExitStack() as cleanup:
+        if is_local:
+            root = Path(url)
         else:
-            commit = gitops.clone(url, root)
-    try:
-        source: Source = discover(root)
-    except Exception as e:
-        return _usage(f"source discovery failed for {slug}: {e}")
+            cache = cache_root().resolve()
+            root = cache / slug
+            if root.is_symlink() or root.resolve().parent != cache:
+                return _usage(f"invalid cache directory for source {slug!r}")
+            if root.exists():
+                if not args.force:
+                    return _usage(
+                        f"cache dir {root} already exists; --force re-discovers it"
+                    )
+                try:
+                    same_origin = gitops.origin_url(root) == url
+                except gitops.GitError:
+                    same_origin = False
+                if not same_origin:
+                    return _usage(f"cache dir {root} belongs to a different source")
+                commit = gitops.sync(root)
+            else:
+                cleanup.callback(_discard_clone, root)
+                commit = gitops.clone(url, root)
+        try:
+            source: Source = discover(root)
+        except Exception as e:
+            return _usage(f"source discovery failed for {slug}: {e}")
+        wanted = set(args.plugin) if args.plugin and not args.no_install else None
+        if wanted is not None:
+            unknown = wanted - set(source.names)
+            if unknown:
+                return _usage(
+                    f"--plugin names not in source {slug}: {', '.join(sorted(unknown))}"
+                )
+        entry = known or registry.add_source(slug, url, kind, str(root))
+        entry.update(url=url, kind=kind, path=str(root), last_commit=commit)
+        registry.save()
+        cleanup.pop_all()
     shape = "multi-plugin" if source.shape == "multi" else "single-plugin"
     print(f"source {slug} ({shape}): {len(source.plugins)} plugin(s)")
     for manifest in source.plugins:
@@ -152,19 +172,9 @@ def cmd_add(args) -> int:
             f"  {manifest.name} {manifest.version} "
             f"[{'/'.join(manifest.capabilities)}] {manifest.description}"
         )
-    entry = known or registry.add_source(slug, url, kind, str(root))
-    entry["last_commit"] = commit
     if args.no_install:
-        registry.save()
         print(f"registered {slug}; install with: cquarry plugin install <name>")
         return 0
-    wanted = set(args.plugin or []) if args.plugin else None
-    if wanted is not None:
-        unknown = wanted - set(source.names)
-        if unknown:
-            return _usage(
-                f"--plugin names not in source {slug}: {', '.join(sorted(unknown))}"
-            )
     exit_code = 0
     for manifest in source.plugins:
         if wanted is not None and manifest.name not in wanted:
@@ -174,36 +184,57 @@ def cmd_add(args) -> int:
         )
         print(message)
         exit_code = max(exit_code, code)
-    registry.save()
     return exit_code
+
+
+def _discard_clone(root: Path) -> None:
+    try:
+        shutil.rmtree(root)
+    except FileNotFoundError:
+        pass
 
 
 def cmd_list(args) -> int:
     registry = Registry.load()
     approvals = Approvals.load()
-    if args.format == "json":
-        payload = {"sources": registry.sources, "plugins": {}}
-        for name, entry in registry.plugins.items():
-            payload["plugins"][name] = {**entry, "approval": approvals.active(name)}
-        print(json.dumps(payload, indent=2, sort_keys=True))
-        return 0
-    if args.format is not None:
+    if args.format not in (None, "json"):
         return _usage("plugin list supports --format json only")
-    if not registry.sources and not registry.plugins:
-        print("no plugin sources registered (cquarry plugin add <git-url-or-path>)")
-        return 0
-    for source in registry.sources:
-        state = f"{source['kind']} source, last synced {source.get('last_commit')[:12] or '-'}"
-        print(f"source {source['slug']}: {source['url']} ({state})")
+    as_json = args.format == "json"
+    payload = {"sources": registry.sources, "plugins": {}}
+    if not as_json:
+        if not registry.sources and not registry.plugins:
+            print("no plugin sources registered (cquarry plugin add <git-url-or-path>)")
+            return 0
+        for source in registry.sources:
+            commit = (source.get("last_commit") or "")[:12] or "-"
+            state = f"{source['kind']} source, last synced {commit}"
+            print(f"source {source['slug']}: {source['url']} ({state})")
+    failed = False
     for name, entry in sorted(registry.plugins.items()):
-        live = payload_hash(Path(entry["dir"]))
+        active = approvals.active(name)
+        try:
+            plugin_dir = Path(entry["dir"])
+            manifest = load_manifest(plugin_dir / MANIFEST_NAME)
+        except (KeyError, TypeError, ManifestError) as e:
+            _err(f"{name}: could not read installed manifest: {e}")
+            if as_json:
+                payload["plugins"][name] = {
+                    **entry,
+                    "approval": active,
+                    "error": str(e),
+                }
+            failed = True
+            continue
+        if as_json:
+            payload["plugins"][name] = {**entry, "approval": active}
+            continue
+        live = payload_hash(plugin_dir)
         bits = [
-            f"plugin {name} {entry['version']} [{'/'.join(entry['capabilities'])}]",
+            f"plugin {name} {manifest.version} [{'/'.join(manifest.capabilities)}]",
             f"from {entry['source']}",
             f"payload {live[:12]}",
         ]
-        active = approvals.active(name)
-        if entry["capabilities"] and "write" in entry["capabilities"]:
+        if manifest.writes:
             if approvals.approves(name, live):
                 bits.append("approved")
             else:
@@ -212,14 +243,15 @@ def cmd_list(args) -> int:
                 )
         elif active:
             bits.append("approved")
-        manifest = load_manifest(Path(entry["dir"]) / "cquarry-plugin.toml")
         try:
             check_floors(manifest)
             bits.append("floors ok")
         except FloorError as e:
             bits.append(f"BLOCKED: {e}")
         print("  " + " | ".join(bits))
-    return 0
+    if as_json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    return 1 if failed else 0
 
 
 def cmd_install(args) -> int:
@@ -263,8 +295,25 @@ def cmd_remove(args) -> int:
         if entry is None:
             return _usage(f"unknown source: {args.source}")
         slug = entry["slug"]
+        clone = None
+        if entry["kind"] == "git":
+            cache = cache_root().resolve()
+            candidate = cache / slug
+            if (
+                candidate.is_dir()
+                and not candidate.is_symlink()
+                and candidate.resolve().parent == cache
+                and Path(entry["path"]).resolve() == candidate
+            ):
+                try:
+                    if gitops.origin_url(candidate) == entry["url"]:
+                        clone = candidate
+                except gitops.GitError as e:
+                    _err(f"could not identify the cached clone at {candidate}: {e}")
         dropped = registry.drop_source(slug)
         registry.save()
+        if clone is not None:
+            _discard_clone(clone)
         print(f"removed source {slug} and {dropped} plugin(s) it provided")
         return 0
     if args.name is None:
@@ -295,6 +344,13 @@ def cmd_update(args) -> int:
         return _usage("update wants plugin names or --all")
     exit_code = 0
     failures: list[str] = []
+
+    def rollback(slug: str, root: Path, commit: str) -> None:
+        try:
+            gitops.reset_to(root, commit)
+        except gitops.GitError as e:
+            failures.append(f"{slug}: could not restore the previous checkout: {e}")
+
     for slug in dict.fromkeys(slugs):
         source = registry.source(slug)
         if source is None:
@@ -306,6 +362,7 @@ def cmd_update(args) -> int:
             print(f"source {slug}: local source; nothing to fetch")
             continue
         try:
+            old_commit = source.get("last_commit") or gitops.head_commit(root)
             new_commit = gitops.sync(root)
         except gitops.GitError as e:
             failures.append(f"{slug}: {e}")
@@ -321,13 +378,12 @@ def cmd_update(args) -> int:
         # (issue #82: the sync used to land and last_commit used to
         # advance before the gates, stranding declined write plugins at
         # a false "up to date").
-        old_commit = source.get("last_commit", "")
         try:
             discovered = discover(root)
         except Exception as e:
             failures.append(f"{slug}: discovery failed after fetch: {e}")
             exit_code = 1
-            gitops.reset_to(root, old_commit)
+            rollback(slug, root, old_commit)
             continue
         installed_names = {
             n for n, p in registry.plugins.items() if p["source"] == slug
@@ -381,7 +437,7 @@ def cmd_update(args) -> int:
             # that are not on disk and a later `plugin update --yes`
             # re-gates from the same position instead of printing
             # "up to date".
-            gitops.reset_to(root, old_commit)
+            rollback(slug, root, old_commit)
             for held_back, _live in updates:
                 failures.append(
                     f"{held_back.name}: held back with its source (a sibling "
@@ -443,14 +499,15 @@ def cmd_verify(args) -> int:
         return _usage(
             f"{args.name} is neither installed nor provided by a registered source"
         )
-    spec_path = Path(args.spec) if args.spec else None
+    spec_path = Path(args.spec).expanduser() if args.spec else None
     if spec_path is not None and not spec_path.is_file():
         return _usage(f"--spec file not found: {spec_path}")
-    report, manifest, digest = verify(
-        plugin_dir, spec_path=spec_path, scratch_root=cache_root() / "verify-scratch"
-    )
+    report, manifest, digest = verify(plugin_dir, spec_path=spec_path)
     print(report.text(f"verify: {args.name}"))
     if not report.ok or manifest is None:
+        for line in report.lines:
+            if line.startswith("  FAIL: "):
+                _err(line.removeprefix("  FAIL: "))
         return 1
     if manifest.writes:
         active_ok = Approvals.load().approves(manifest.name, digest)
@@ -500,8 +557,6 @@ def _load(manifest: Manifest, context: PluginContext):
 
 
 def cmd_run(args) -> int:
-    from cquarry_cli.plugins.manifest import MANIFEST_NAME
-
     registry = Registry.load()
     name = args.plugin_name
     installed = registry.plugins.get(name)
@@ -563,7 +618,7 @@ def cmd_run(args) -> int:
 
 
 def dispatch_plugin(args) -> int:
-    return {
+    handler = {
         "add": cmd_add,
         "list": cmd_list,
         "install": cmd_install,
@@ -571,4 +626,9 @@ def dispatch_plugin(args) -> int:
         "update": cmd_update,
         "verify": cmd_verify,
         "run": cmd_run,
-    }[args.plugin_command](args)
+    }[args.plugin_command]
+    try:
+        return handler(args)
+    except (gitops.GitError, ManifestError, StoreError, OSError) as e:
+        _err(str(e))
+        return 1

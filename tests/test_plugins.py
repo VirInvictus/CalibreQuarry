@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -256,6 +257,16 @@ class TestPayloadHash(unittest.TestCase):
             (plugin / "example_plugin.py").write_text("# changed\n")
             self.assertNotEqual(first, payload_hash(plugin))
 
+    def test_git_named_ancestor_does_not_hide_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ordinary = _write_plugin(root / "ordinary", "plant")
+            nested = _write_plugin(root / ".git", "plant")
+            self.assertEqual(payload_hash(nested), payload_hash(ordinary))
+            old_hash = payload_hash(nested)
+            (nested / "example_plugin.py").write_text("# new payload\n")
+            self.assertNotEqual(payload_hash(nested), old_hash)
+
 
 class TestStore(PluginHomeCase):
     def test_registry_round_trip_and_drop(self) -> None:
@@ -294,6 +305,95 @@ class TestGitops(unittest.TestCase):
 
 
 class TestVerify(PluginHomeCase):
+    def test_scratch_library_supports_page_and_comment_plans(self):
+        import sqlite3
+
+        from cquarry.write import WritableCalibreDB
+
+        from cquarry_cli.plugins.gates import _PLAN_GATE
+
+        db = build_scratch(self.home / "scratch")
+        plans = (
+            _PLAN_GATE.plan_set_pages(1, 42, quiet=True),
+            _PLAN_GATE.plan_set_comments(1, "fixture", quiet=True),
+            _PLAN_GATE.plan_set_comments(1, "updated", quiet=True),
+        )
+        with WritableCalibreDB(str(db)) as writer, writer.batch():
+            for _label, action in plans:
+                self.assertEqual(action(writer)[0], 0)
+        with contextlib.closing(sqlite3.connect(db)) as con:
+            self.assertEqual(
+                con.execute(
+                    "SELECT pages FROM books_pages_link WHERE book=1"
+                ).fetchall(),
+                [(42,)],
+            )
+            self.assertEqual(
+                con.execute("SELECT text FROM comments WHERE book=1").fetchall(),
+                [("updated",)],
+            )
+
+    def test_bad_specs_exit_cleanly_before_approval(self):
+        spec = self.home / "spec.json"
+        for content in ("{", "[]", '{"probes": 3}', '{"probes": [42]}'):
+            with self.subTest(content=content):
+                spec.write_text(content, encoding="utf-8")
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = main(["plugin", "verify", str(EXAMPLE), "--spec", str(spec)])
+                self.assertIn(rc, (1, 2))
+                self.assertIn("ERROR:", err.getvalue())
+                self.assertIn("spec", err.getvalue().lower())
+
+    def test_quoted_probes_and_scratch_cleanup(self):
+        plugin = _write_plugin(self.home, "quoted")
+        (plugin / "example_plugin.py").write_text(
+            "def register(context):\n"
+            "    return {'check': lambda ctx, argv: 0 if argv == ['two words'] else 1}\n",
+            encoding="utf-8",
+        )
+        spec = self.home / "spec.json"
+        spec.write_text(json.dumps({"probes": ['check "two words"']}), encoding="utf-8")
+        with mock.patch.object(tempfile, "tempdir", str(self.home)):
+            report, _, _ = verify(plugin, spec_path=spec)
+        self.assertTrue(report.ok, report.lines)
+        self.assertEqual(list(self.home.glob("cquarry-verify-*")), [])
+
+    def test_failed_entry_import_is_removed_from_module_cache(self):
+        from cquarry_cli.plugins.gates import PluginContext
+        from cquarry_cli.plugins.harness import load_plugin
+
+        plugin = _write_plugin(self.home, "failed_import")
+        (plugin / "example_plugin.py").write_text(
+            'from . import sibling\nraise RuntimeError("fixture import")\n'
+        )
+        (plugin / "sibling.py").write_text("x = 1\n")
+        manifest = load_manifest(plugin / "cquarry-plugin.toml")
+        prefix = "cquarry_plugin_failed_import_example_plugin"
+        try:
+            with PluginContext(
+                plugin_name=manifest.name, capabilities=("read",)
+            ) as ctx:
+                with self.assertRaisesRegex(RuntimeError, "fixture import"):
+                    load_plugin(manifest, ctx)
+            self.assertFalse(any(name.startswith(prefix) for name in sys.modules))
+        finally:
+            for name in list(sys.modules):
+                if name.startswith(prefix):
+                    sys.modules.pop(name)
+
+    def test_engine_floor_is_checked_before_plugin_install(self):
+        plugin = _write_plugin(self.home, "engine_floor")
+        path = plugin / "cquarry-plugin.toml"
+        path.write_text(
+            path.read_text().replace('cquarry = ">=1.0.0"', 'cquarry = ">=99.0.0"')
+        )
+        report, _, _ = verify(plugin)
+        self.assertFalse(report.ok)
+        self.assertTrue(
+            any("cquarry" in line and "99.0.0" in line for line in report.lines)
+        )
+
     def test_example_verifies_with_its_probe(self) -> None:
         report, manifest, digest = verify(EXAMPLE)
         self.assertTrue(report.ok, report.lines)
@@ -319,6 +419,63 @@ class TestVerify(PluginHomeCase):
 
 
 class TestVerbs(PluginHomeCase):
+    def test_unreachable_sources_and_invalid_selectors_leave_no_clone(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(
+                main(["plugin", "add", (self.home / "missing").as_uri()]), 1
+            )
+        self.assertIn("ERROR:", err.getvalue())
+        source = _git_source(self.home, "reject")
+        self.assertEqual(main(["plugin", "add", source, "--plugin", "unknown"]), 2)
+        self.assertIsNone(Registry.load().source("reject"))
+        self.assertFalse((self.home / "cache" / "reject").exists())
+        with mock.patch(
+            "cquarry_cli.plugins.verbs.discover", side_effect=ValueError("fixture")
+        ):
+            self.assertEqual(main(["plugin", "add", source]), 2)
+        self.assertFalse((self.home / "cache" / "reject").exists())
+
+    def test_installed_missing_manifest_and_corrupt_registry_exit_cleanly(self):
+        plugin = _write_plugin(self.home, "local_plugin")
+        self.assertEqual(main(["plugin", "add", str(plugin)]), 0)
+        (plugin / "cquarry-plugin.toml").unlink()
+        for args in (["list"], ["list", "--format", "json"], ["run", "local_plugin"]):
+            with self.subTest(args=args):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(main(["plugin", *args]), 1)
+                self.assertIn("ERROR:", err.getvalue())
+                self.assertIn("manifest", err.getvalue())
+        for content in ("{", "[]", '{"sources": 3}'):
+            with self.subTest(content=content):
+                (self.home / "plugins.json").write_text(content)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(main(["plugin", "list"]), 1)
+                self.assertIn("plugins.json", err.getvalue())
+
+    def test_list_regates_on_live_write_capability(self):
+        plugin = _write_plugin(self.home, "changed_caps")
+        self.assertEqual(main(["plugin", "add", str(plugin)]), 0)
+        (plugin / "cquarry-plugin.toml").write_text(
+            _manifest_text("changed_caps", ("read", "write"))
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["plugin", "list"]), 0)
+        self.assertIn("[read/write]", out.getvalue())
+        self.assertIn("RE-GATED", out.getvalue())
+
+    def test_remove_git_source_cleans_its_clone(self):
+        url = _git_source(self.home, "removable")
+        self.assertEqual(main(["plugin", "add", url]), 0)
+        clone = Path(Registry.load().source("removable")["path"])
+        self.assertTrue(clone.is_dir())
+        self.assertEqual(main(["plugin", "remove", "--source", "removable"]), 0)
+        self.assertFalse(clone.exists())
+        self.assertTrue((self.home / "removable").is_dir())
+
     def test_add_local_single_installs_readonly_without_a_prompt(self) -> None:
         code = main(["plugin", "add", str(EXAMPLE)])
         self.assertEqual(code, 0)
@@ -893,12 +1050,17 @@ class TestConfigSeam(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_plugin(root, "packaged")
+            (root / "packaged" / "cquarry-plugin.toml").write_text(
+                _manifest_text("packaged").replace(
+                    "example_plugin:register", "plugin:register"
+                )
+            )
             (root / "packaged" / "packaged_helper.py").write_text(
                 "HELLO = 'from the helper'\n"
             )
             plugin_py = root / "packaged" / "plugin.py"
             plugin_py.write_text(
-                "from . import plugin_helper as _helper\n\n\n"
+                "from . import packaged_helper as _helper\n\n\n"
                 "def register(context):\n"
                 "    def hello(ctx, argv):\n"
                 "        print(_helper.HELLO)\n"
@@ -914,9 +1076,9 @@ class TestConfigSeam(unittest.TestCase):
                 plugin_name="packaged", capabilities=("read",), dry_run=True
             )
             _module, _register, verbs = load_plugin(manifest, context)
-            # the sibling import resolved: the module imported cleanly, so
-            # registration succeeded and the verbs dict carried hello
-            self.assertIn("hello", verbs)
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(verbs["hello"](context, []), 0)
+            self.assertEqual(out.getvalue(), "from the helper\n")
 
     def test_plan_seam_allows_dry_planning(self) -> None:
         """Contract 3: planning (label building) is allowed in dry runs;
@@ -1006,6 +1168,29 @@ class TestUpdateGateBeforeOverwrite(PluginHomeCase):
             capture_output=True,
         )
 
+    def test_legacy_source_without_commit_rolls_back_to_its_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "legacy_writer"
+            url = _git_source(
+                source.parent, source.name, capabilities=("read", "write")
+            )
+            self.assertEqual(main(["plugin", "add", url, "--yes"]), 0)
+            registry = Registry.load()
+            entry = registry.source("legacy_writer")
+            checkout = Path(entry["path"])
+            previous_head = gitops.head_commit(checkout)
+            entry["last_commit"] = ""
+            registry.save()
+            plugin = source / "example_plugin.py"
+            plugin.write_text(plugin.read_text() + "\n# next revision\n")
+            self._commit(source)
+            with (
+                mock.patch("sys.stdin.isatty", return_value=True),
+                mock.patch("builtins.input", side_effect=EOFError),
+            ):
+                self.assertEqual(main(["plugin", "update", "--all"]), 1)
+            self.assertEqual(gitops.head_commit(checkout), previous_head)
+
     def test_declined_update_rolls_the_tree_back(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             url = _git_source(Path(tmp), "writer_repo", capabilities=("read", "write"))
@@ -1020,7 +1205,8 @@ class TestUpdateGateBeforeOverwrite(PluginHomeCase):
             module_file.write_text(module_file.read_text() + "\n# v2\n")
             self._commit(repo)
             # No --yes: the approval declines, and nothing may land.
-            self.assertEqual(main(["plugin", "update", "--all"]), 1)
+            with mock.patch("sys.stdin.isatty", return_value=False):
+                self.assertEqual(main(["plugin", "update", "--all"]), 1)
             registry = Registry.load()
             source = registry.source(registry.plugins["writer_repo"]["source"])
             self.assertEqual(source["last_commit"], old_commit)
@@ -1252,6 +1438,29 @@ class TestNetworkSeam(unittest.TestCase):
         body.read.assert_called_once_with(5)
         self.assertEqual(len(ctx.log_lines), 1)
 
+    def test_byte_fetch_returns_original_bytes_without_network(self):
+        ctx = self._context(("network",))
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"\xff\x00"
+        with (
+            mock.patch(
+                "socket.socket.connect",
+                side_effect=AssertionError("unexpected network access"),
+            ),
+            mock.patch(
+                "socket.create_connection",
+                side_effect=AssertionError("unexpected network access"),
+            ),
+            mock.patch(
+                "cquarry_cli.httpfetch.open_http", return_value=response
+            ) as opener,
+        ):
+            payload = ctx.network.fetch_bytes(
+                "https://example.invalid/book", timeout=4, max_bytes=2
+            )
+        opener.assert_called_once_with("https://example.invalid/book", timeout=4)
+        self.assertEqual(payload, b"\xff\x00")
+
 
 class TestPortWriteActions(unittest.TestCase):
     def test_quiet_is_accepted_by_all_port_factories(self):
@@ -1318,7 +1527,6 @@ class TestPortWriteActions(unittest.TestCase):
                 self.assertTrue(list((root / "backup").rglob("*.db")))
 
     def test_pages_custom_indices_and_empty_books_use_the_write_gate(self) -> None:
-        import sqlite3
         from unittest.mock import patch
 
         from cquarry.write import WritableCalibreDB
@@ -1328,15 +1536,6 @@ class TestPortWriteActions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             scratch = build_scratch(root / "library")
-            with contextlib.closing(sqlite3.connect(scratch)) as con, con:
-                con.execute(
-                    "CREATE TABLE IF NOT EXISTS books_pages_link "
-                    "(book INTEGER PRIMARY KEY, pages INTEGER, algorithm INTEGER,"
-                    " format TEXT, format_size INTEGER, timestamp TEXT, needs_scan INTEGER)"
-                )
-                con.execute("ALTER TABLE custom_columns ADD editable BOOL DEFAULT 1")
-                con.execute("ALTER TABLE custom_columns ADD display TEXT DEFAULT '{}'")
-                con.execute("ALTER TABLE custom_columns ADD normalized BOOL DEFAULT 0")
             with WritableCalibreDB(str(scratch)) as writer:
                 writer.create_custom_column(
                     "cycle", "Cycle", "series", is_multiple=False, editable=True
@@ -1402,6 +1601,68 @@ class TestContextLifecycle(unittest.TestCase):
             plugin_name="c", capabilities=("read",), db_path="/tmp/lib/metadata.db"
         )
         self.assertEqual(ctx.library_dir.name, "lib")
+
+    def test_v4_context_cache_key_output_and_terminal_hooks(self):
+        import sqlite3
+
+        from cquarry_cli.output import OutputRefusedError
+        from cquarry_cli.plugins.gates import PluginContext
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scratch = build_scratch(root / "library")
+            with contextlib.closing(sqlite3.connect(scratch)) as con, con:
+                con.execute("CREATE TABLE library_id (uuid TEXT)")
+                con.execute("INSERT INTO library_id VALUES ('fixture-library-uuid')")
+            with (
+                mock.patch.dict(
+                    os.environ, {"CQUARRY_PLUGIN_HOME": str(root / "plugins")}
+                ),
+                PluginContext(
+                    plugin_name="fixture", capabilities=("read",), db_path=str(scratch)
+                ) as ctx,
+            ):
+                self.assertEqual(
+                    ctx.cache_dir(), root / "plugins" / "plugin-cache" / "fixture"
+                )
+                self.assertTrue(ctx.cache_dir().is_dir())
+                self.assertEqual(ctx.library_key(), "fixture-library-uuid")
+                with self.assertRaises(OutputRefusedError), ctx.open_output(scratch):
+                    self.fail("the database must never open as report output")
+                with ctx.open_output(root / "report.txt") as (stream, _path):
+                    stream.write("report")
+                self.assertEqual((root / "report.txt").read_text(), "report")
+                with mock.patch("cquarry_cli.style.progress_bar") as progress:
+                    self.assertIs(
+                        ctx.progress(2, "Verifying", quiet=True), progress.return_value
+                    )
+                    progress.assert_called_once_with(2, "Verifying", quiet=True)
+                with (
+                    mock.patch("vir_tui.tui_active", return_value=True),
+                    mock.patch("vir_tui.tui_page") as pager,
+                ):
+                    ctx.page("Fixture", "Body")
+                pager.assert_called_once_with("Fixture", "Body")
+
+    def test_plan_guards_columns_and_removal_mode(self):
+        from cquarry_cli.plugins.gates import _PLAN_GATE
+        from cquarry_cli.writeops import FORBIDDEN_COLUMNS
+
+        for label in FORBIDDEN_COLUMNS:
+            with self.subTest(label=label):
+                for factory, args in (
+                    (_PLAN_GATE.plan_set_column, (1, label, "ignored")),
+                    (_PLAN_GATE.plan_clear_column, (1, label)),
+                    (_PLAN_GATE.plan_add_column_value, (1, label, "ignored")),
+                ):
+                    with self.assertRaisesRegex(ValueError, "banned"):
+                        factory(*args)
+        with self.assertRaisesRegex(ValueError, "trash"):
+            _PLAN_GATE.plan_remove_book(1, delete_files="permanent")
+        writer = mock.Mock()
+        _label, trash = _PLAN_GATE.plan_remove_book(1, delete_files="trash", quiet=True)
+        self.assertEqual(trash(writer)[0], 0)
+        writer.remove_book.assert_called_once_with(1, delete_files="trash")
 
     def test_sort_setter_factories_run_through_the_gate(self) -> None:
         from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE

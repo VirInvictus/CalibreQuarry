@@ -1,5 +1,17 @@
 # CalibreQuarry Patch Notes
 
+# 4.2.4 (2026-12-12): Handle plugin failures and clean up verification files
+
+- Report dead sources, invalid installed manifests or stores, malformed
+  verify specs, and failed checkout restores. List live capabilities
+  when checking whether a plugin needs approval again (#126).
+- Clean up failed source clones and verification scratch libraries.
+  Preserve quoted probe arguments and hash payloads by their paths
+  within each plugin (#126).
+- Share the scratch schema with the test fixtures and exercise package
+  imports, plugin plans, and context helpers. Close test resources and
+  keep the update tests from prompting on interactive terminals (#132).
+
 # 4.2.3 (2026-12-12): Handle EPUB package variants and intake file arguments
 
 - Skip directories during ebook scans, expand `~` for explicit PDF

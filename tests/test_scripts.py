@@ -33,7 +33,7 @@ class TestFormatFictionPdf(unittest.TestCase):
     carrying two fiction tags was warned about twice, inflating the count)."""
 
     def test_crossover_book_reported_once(self):
-        con = sqlite3.connect(":memory:")
+        con = self.enterContext(contextlib.closing(sqlite3.connect(":memory:")))
         con.row_factory = sqlite3.Row
         cur = con.cursor()
         cur.executescript("""
@@ -4310,7 +4310,7 @@ class TestAuthorSortSanity(unittest.TestCase):
     option, never assumed to exist)."""
 
     def _run(self, rows):
-        con = sqlite3.connect(":memory:")
+        con = self.enterContext(contextlib.closing(sqlite3.connect(":memory:")))
         con.row_factory = sqlite3.Row
         cur = con.cursor()
         cur.executescript("""
@@ -4384,7 +4384,7 @@ class TestIsbnChecksum(unittest.TestCase):
     helper (the integer-constant case needs no file open)."""
 
     def _run(self, isbns):
-        con = sqlite3.connect(":memory:")
+        con = self.enterContext(contextlib.closing(sqlite3.connect(":memory:")))
         con.row_factory = sqlite3.Row
         cur = con.cursor()
         cur.executescript("CREATE TABLE identifiers (book INT, type TEXT, val TEXT)")
@@ -4664,7 +4664,7 @@ class TestValidatorCoreChecks(unittest.TestCase):
     and the Reporter's code lists."""
 
     def _cur(self, ddl, inserts=()):
-        con = sqlite3.connect(":memory:")
+        con = self.enterContext(contextlib.closing(sqlite3.connect(":memory:")))
         con.row_factory = sqlite3.Row
         cur = con.cursor()
         cur.executescript(ddl)

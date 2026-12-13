@@ -57,13 +57,9 @@ def _build(tmpdir: Path) -> Path:
             )
     con.commit()
     con.close()
+    paths_by_id = {book_id: rel for book_id, _title, rel in _BOOKS}
     for bid, fmts in ((1, ["EPUB"]), (2, ["PDF", "EPUB"]), (3, ["EPUB"])):
-        row = (
-            sqlite3.connect(db_path)
-            .execute("SELECT path FROM books WHERE id=?", (bid,))
-            .fetchone()[0]
-        )
-        d = tmpdir / row
+        d = tmpdir / paths_by_id[bid]
         d.mkdir(parents=True, exist_ok=True)
         for fmt in fmts:
             (d / f"Book{bid}.{fmt.lower()}").write_bytes(b"book bytes " * 10)
@@ -1121,13 +1117,10 @@ class TestFlushIdTargets(unittest.TestCase):
                 str(self.db_path),
             )
         self.assertEqual(code, 0, out)
-        row = (
-            sqlite3.connect(self.db_path)
-            .execute(
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            row = con.execute(
                 "SELECT uncompressed_size FROM data WHERE book=1 AND format='EPUB'"
-            )
-            .fetchone()
-        )
+            ).fetchone()
         self.assertEqual(row[0], epub.stat().st_size)
         self.assertIn("size re-synced", out)
 
@@ -1164,13 +1157,10 @@ class TestFlushIdTargets(unittest.TestCase):
                 str(self.db_path),
             )
         self.assertEqual(code, 1)
-        row = (
-            sqlite3.connect(self.db_path)
-            .execute(
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            row = con.execute(
                 "SELECT uncompressed_size FROM data WHERE book=1 AND format='EPUB'"
-            )
-            .fetchone()
-        )
+            ).fetchone()
         self.assertEqual(row[0], epub1.stat().st_size)
 
     def test_noncontiguous_queue_never_becomes_a_range(self):

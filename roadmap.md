@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.2.3.
+What's done, what's next. Updated as of v4.2.4.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Plugin lifecycle and verification (v4.2.4, 2026-12-12)**. Clean
+  up failed clones and scratch libraries, report invalid manifests and
+  stores, and exercise the real plugin loader and gates (#126, #132).
 
 - [x] **Intake file and report handling (v4.2.3, 2026-12-12)**. Fix PDF
   scan classification, prefixed EPUB package handling, stamp options,

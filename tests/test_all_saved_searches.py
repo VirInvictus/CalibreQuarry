@@ -13,6 +13,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from cquarry_cli.cli import main
@@ -135,7 +136,9 @@ class TestAllSavedSearches(unittest.TestCase):
             "--all-saved-searches", "--outdir", self.outdir, "--db", self.db_path
         )
         self.assertEqual(code, 0)
-        text = open(os.path.join(self.outdir, "SciFi_Picks_SavedSearch.txt")).read()
+        text = (Path(self.outdir) / "SciFi_Picks_SavedSearch.txt").read_text(
+            encoding="utf-8"
+        )
         self.assertIn('saved search "SciFi Picks": tags:Fic.SciFi', text)
         self.assertIn("Dune", text)
         self.assertIn("Neuromancer", text)
@@ -153,7 +156,9 @@ class TestAllSavedSearches(unittest.TestCase):
             self.db_path,
         )
         self.assertEqual(code, 0)
-        text = open(os.path.join(self.outdir, "SciFi_Picks_SavedSearch.txt")).read()
+        text = (Path(self.outdir) / "SciFi_Picks_SavedSearch.txt").read_text(
+            encoding="utf-8"
+        )
         self.assertIn("Dune", text)
         self.assertNotIn("Neuromancer", text)
 

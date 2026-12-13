@@ -33,64 +33,7 @@ registry rows it seeds.
 
 import sqlite3
 
-SCHEMA = """
-CREATE TABLE books (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, sort TEXT,
-    author_sort TEXT, timestamp TEXT, pubdate TEXT, has_cover INT,
-    last_modified TEXT, series_index REAL DEFAULT 1.0, path TEXT, uuid TEXT);
-CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT, link TEXT);
-CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INT, author INT,
-    UNIQUE (book, author));
-CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT, link TEXT);
-CREATE TABLE books_tags_link (id INTEGER PRIMARY KEY, book INT, tag INT,
-    UNIQUE (book, tag));
-CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT, sort TEXT, link TEXT);
-CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INT, series INT,
-    UNIQUE (book, series));
-CREATE TABLE ratings (id INTEGER PRIMARY KEY, rating INT, link TEXT);
-CREATE TABLE books_ratings_link (id INTEGER PRIMARY KEY, book INT, rating INT,
-    UNIQUE (book, rating));
-CREATE TABLE publishers (id INTEGER PRIMARY KEY, name TEXT, sort TEXT, link TEXT);
-CREATE TABLE books_publishers_link (id INTEGER PRIMARY KEY, book INT, publisher INT,
-    UNIQUE (book, publisher));
-CREATE TABLE languages (id INTEGER PRIMARY KEY, lang_code TEXT, link TEXT);
-CREATE TABLE books_languages_link (id INTEGER PRIMARY KEY, book INT, lang_code INT,
-    item_order INT, UNIQUE (book, lang_code));
-CREATE TABLE data (id INTEGER PRIMARY KEY, book INT, format TEXT, name TEXT,
-    uncompressed_size INT);
-CREATE TABLE identifiers (id INTEGER PRIMARY KEY, book INT, type TEXT, val TEXT,
-    UNIQUE (book, type));
-CREATE TABLE comments (id INTEGER PRIMARY KEY, book INT, text TEXT, UNIQUE (book));
-CREATE TABLE annotations (id INTEGER PRIMARY KEY, book INT, format TEXT,
-    user_type TEXT, user TEXT, timestamp TEXT, annot_id TEXT, annot_type TEXT,
-    annot_data TEXT);
-CREATE TABLE last_read_positions (id INTEGER PRIMARY KEY, book INT, format TEXT,
-    user TEXT, device TEXT, cfi TEXT, epoch INT, pos_frac REAL);
-CREATE TABLE books_pages_link (book INTEGER PRIMARY KEY, pages INTEGER,
-    algorithm INTEGER, format TEXT, format_size INTEGER, timestamp TEXT,
-    needs_scan INTEGER);
-CREATE TABLE preferences (id INTEGER PRIMARY KEY, key TEXT NOT NULL,
-    val TEXT NOT NULL, UNIQUE (key));
--- The modern custom_columns shape the column writers require
--- (editable/display/normalized are cquarry's create minimum;
--- mark_for_delete is the delete flag).
-CREATE TABLE custom_columns (id INTEGER PRIMARY KEY, label TEXT UNIQUE, name TEXT,
-    datatype TEXT, is_multiple BOOL, editable BOOL DEFAULT 1,
-    display TEXT DEFAULT '{}', normalized BOOL, mark_for_delete BOOL DEFAULT 0);
-CREATE TABLE metadata_dirtied (id INTEGER PRIMARY KEY, book INTEGER NOT NULL,
-    UNIQUE(book));
-CREATE TRIGGER books_delete_trg AFTER DELETE ON books
-BEGIN
-    DELETE FROM books_authors_link WHERE book = OLD.id;
-    DELETE FROM books_publishers_link WHERE book = OLD.id;
-    DELETE FROM books_ratings_link WHERE book = OLD.id;
-    DELETE FROM books_series_link WHERE book = OLD.id;
-    DELETE FROM books_tags_link WHERE book = OLD.id;
-    DELETE FROM books_languages_link WHERE book = OLD.id;
-    DELETE FROM data WHERE book = OLD.id;
-    DELETE FROM comments WHERE book = OLD.id;
-    DELETE FROM identifiers WHERE book = OLD.id;
-END;
-"""
+from cquarry_cli.plugins.scratch import SCRATCH_SCHEMA as SCHEMA
 
 
 def _entity_id(con, table, column, value, extra=""):

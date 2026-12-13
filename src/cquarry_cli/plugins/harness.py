@@ -15,7 +15,9 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import shlex
 import sys
+import tempfile
 from pathlib import Path
 
 from cquarry_cli.plugins.gates import PluginContext
@@ -40,14 +42,14 @@ def payload_hash(plugin_dir: Path) -> str:
     """
     digest = hashlib.sha256()
     for path in sorted(Path(plugin_dir).rglob("*")):
+        relative = path.relative_to(plugin_dir)
         if (
             path.is_file()
-            and "__pycache__" not in path.parts
-            and ".git" not in path.parts
+            and "__pycache__" not in relative.parts
+            and ".git" not in relative.parts
             and path.suffix not in (".pyc", ".pyo")
         ):
-            rel = path.relative_to(plugin_dir).as_posix()
-            digest.update(rel.encode("utf-8"))
+            digest.update(relative.as_posix().encode("utf-8"))
             digest.update(b"\0")
             digest.update(path.read_bytes())
             digest.update(b"\0")
@@ -84,15 +86,26 @@ def load_plugin(manifest: Manifest, context: PluginContext):
     )
     if spec is None or spec.loader is None:
         raise ImportError(f"could not build a loader for {module_file}")
+
+    def clear_package() -> None:
+        for name in list(sys.modules):
+            if name == spec.name or name.startswith(spec.name + "."):
+                sys.modules.pop(name, None)
+
+    clear_package()
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    register = getattr(module, function_name, None)
-    if register is None:
-        raise ImportError(
-            f"entry function {function_name!r} not found in module {module_name!r}"
-        )
-    verbs = register(context)
+    try:
+        spec.loader.exec_module(module)
+        register = getattr(module, function_name, None)
+        if register is None:
+            raise ImportError(
+                f"entry function {function_name!r} not found in module {module_name!r}"
+            )
+        verbs = register(context)
+    except BaseException:
+        clear_package()
+        raise
     return module, register, (verbs or {})
 
 
@@ -133,10 +146,12 @@ def _spec_probes(spec_path: Path | None) -> list[str]:
         return []
     with spec_path.open(encoding="utf-8") as fh:
         data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError(f"{spec_path}: expected a JSON object")
     probes = data.get("probes", [])
-    if not isinstance(probes, list):
+    if not isinstance(probes, list) or any(not isinstance(p, str) for p in probes):
         raise ValueError(f"{spec_path}: 'probes' must be a list of argv strings")
-    return [str(p) for p in probes]
+    return probes
 
 
 def run_probe(
@@ -149,7 +164,7 @@ def run_probe(
     """
     from cquarry_cli.plugins import verbs
 
-    argv = probe.split()
+    argv = shlex.split(probe)
     with PluginContext(
         plugin_name=manifest.name,
         capabilities=manifest.capabilities,
@@ -196,6 +211,11 @@ def verify(
         f"host {manifest.requires_calibrequarry}"
     )
     try:
+        probes = _manifest_probes(manifest) + _spec_probes(spec_path)
+    except (OSError, ValueError) as e:
+        report.bad(f"invalid verify spec: {e}")
+        return report, manifest, digest
+    try:
         with PluginContext(
             plugin_name=manifest.name,
             capabilities=manifest.capabilities,
@@ -210,26 +230,26 @@ def verify(
         "load + register ok"
         + (f" ({len(verbs)} verb(s): {', '.join(sorted(verbs))})" if verbs else "")
     )
-    probes = _manifest_probes(manifest) + _spec_probes(spec_path)
     if not probes:
         report.good("no probes declared; the load pass is the whole test")
         return report, manifest, digest
-    if scratch_root is None:
-        import tempfile
-
-        scratch_root = Path(tempfile.mkdtemp(prefix="cquarry-verify-"))
-    scratch_db = build_scratch(scratch_root)
-    for probe in probes:
-        try:
-            code, log_lines = run_probe(probe, manifest, scratch_db)
-        except Exception as e:
-            report.bad(f"probe {probe!r} raised: {e}")
-            continue
-        if code == 0:
-            report.good(
-                f"probe {probe!r} exited 0"
-                + (f" ({len(log_lines)} log lines)" if log_lines else "")
-            )
-        else:
-            report.bad(f"probe {probe!r} exited {code}")
+    if scratch_root is not None:
+        scratch_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        dir=scratch_root, prefix="cquarry-verify-"
+    ) as directory:
+        for probe in probes:
+            try:
+                scratch_db = build_scratch(Path(directory) / "library")
+                code, log_lines = run_probe(probe, manifest, scratch_db)
+            except Exception as e:
+                report.bad(f"probe {probe!r} raised: {e}")
+                continue
+            if code == 0:
+                report.good(
+                    f"probe {probe!r} exited 0"
+                    + (f" ({len(log_lines)} log lines)" if log_lines else "")
+                )
+            else:
+                report.bad(f"probe {probe!r} exited {code}")
     return report, manifest, digest
