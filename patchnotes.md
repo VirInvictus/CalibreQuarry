@@ -1,5 +1,16 @@
 # CalibreQuarry Patch Notes
 
+# 4.3.0 (2026-12-12): Allow repeatable set edits and expose plugin arguments
+
+- Repeat the batch column and identifier set or clear flags to edit
+  several fields in a single guarded pass.
+- List plugin arguments per verb in machine help. Reject invalid themes
+  before rendering help, report process-probe failures, and handle EOF
+  during phase 3 review (#146).
+- Remove dead help and format checks, single-caller aliases, and the
+  unused confirmation argument inside the removal action. The command
+  and plugin entry points still control removal (#155).
+
 # 4.2.5 (2026-12-12): Fix interactive reports and headless command recovery
 
 - Require a positive count in Recent, keep Esc inside the Edit Book

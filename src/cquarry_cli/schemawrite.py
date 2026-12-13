@@ -39,7 +39,7 @@ _COLUMN_DATATYPES = (
 )
 
 
-def _calibre_running() -> bool:
+def _calibre_running() -> bool | guards.CalibreProbeFailure:
     return guards.calibre_running()
 
 

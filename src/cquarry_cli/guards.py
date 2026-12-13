@@ -13,6 +13,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from cquarry_cli.backups import make_backup
 
@@ -21,7 +22,14 @@ from cquarry_cli.backups import make_backup
 _PGREP_TIMEOUT = 15
 
 
-def calibre_running(*, timeout: int = _PGREP_TIMEOUT) -> bool:
+@dataclass(frozen=True)
+class CalibreProbeFailure:
+    """A failed probe is truthy so every guard continues to refuse writes."""
+
+    detail: str
+
+
+def calibre_running(*, timeout: int = _PGREP_TIMEOUT) -> bool | CalibreProbeFailure:
     """True when any ``calibre*`` process is running (anchored NAME match).
 
     Never uses ``pgrep -f`` so unrelated command lines cannot trip the
@@ -30,18 +38,16 @@ def calibre_running(*, timeout: int = _PGREP_TIMEOUT) -> bool:
     database.
     """
     try:
-        return (
-            subprocess.run(
-                ["pgrep", "^calibre"],
-                capture_output=True,
-                timeout=timeout,
-            ).returncode
-            == 0
-        )
+        code = subprocess.run(
+            ["pgrep", "^calibre"], capture_output=True, timeout=timeout
+        ).returncode
     except subprocess.TimeoutExpired:
-        return True
-    except OSError:
-        return True
+        return CalibreProbeFailure(f"pgrep timed out after {timeout} seconds")
+    except OSError as e:
+        return CalibreProbeFailure(f"could not run pgrep: {e}")
+    if code in (0, 1):
+        return code == 0
+    return CalibreProbeFailure(f"pgrep exited {code}")
 
 
 def format_lock_error(exc: Exception) -> str:
@@ -59,7 +65,7 @@ def preflight_write_rails(
     require_backup: bool = False,
     check_calibre: bool = True,
     make_backup_now: bool = True,
-    calibre_probe: Callable[[], bool] | None = None,
+    calibre_probe: Callable[[], bool | CalibreProbeFailure] | None = None,
     context_label: str = "--apply",
     missing_backup_message: str | None = None,
 ) -> tuple[int, str | None]:
@@ -85,7 +91,15 @@ def preflight_write_rails(
 
     if check_calibre:
         probe = calibre_probe or calibre_running
-        if probe():
+        status = probe()
+        if isinstance(status, CalibreProbeFailure):
+            print(
+                f"ERROR: could not check whether Calibre is closed before "
+                f"{context_label} ({status.detail}).",
+                file=sys.stderr,
+            )
+            return 1, None
+        if status:
             print(
                 f"ERROR: Calibre is running; close it before {context_label}.",
                 file=sys.stderr,

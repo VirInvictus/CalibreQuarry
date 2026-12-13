@@ -55,7 +55,7 @@ class _RollbackNeeded(Exception):
     """Raised inside the batch when any row failed, so nothing commits."""
 
 
-def _calibre_running() -> bool:
+def _calibre_running() -> bool | guards.CalibreProbeFailure:
     return guards.calibre_running()
 
 
@@ -161,21 +161,12 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
     ):
         _reject_empty(value, flag)
     for flag, pairs in (
-        ("--batch-set-column", getattr(args, "batch_set_column", None)),
-        ("--batch-add-column-value", getattr(args, "batch_add_column_value", None)),
+        ("--batch-set-column", args.batch_set_column),
+        ("--batch-add-column-value", args.batch_add_column_value),
+        ("--batch-set-identifier", args.batch_set_identifier),
     ):
-        # A single (label, value) occurrence is a flat 2-tuple; repeated
-        # occurrences are a list of them.
-        if pairs:
-            if isinstance(pairs[0], str):
-                pairs = [pairs]
-            for label, value in pairs:
-                _reject_empty(label, flag)
-                _reject_empty(value, flag)
-    if getattr(args, "batch_set_identifier", None):
-        id_type, value = args.batch_set_identifier
-        _reject_empty(id_type, "--batch-set-identifier")
-        _reject_empty(value, "--batch-set-identifier")
+        for pair in pairs or ():
+            _reject_empty(pair, flag)
 
     if args.batch_add_tag:
         for tag in args.batch_add_tag:
@@ -211,8 +202,7 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
                 lambda bid: writeops.action_clear_rating(bid, quiet=True),
             )
         )
-    if args.batch_set_column:
-        label, value = args.batch_set_column
+    for label, value in args.batch_set_column or ():
         _check_forbidden_label(label, "--batch-set-column")
         specs.append(
             (
@@ -223,8 +213,7 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
                 ),
             )
         )
-    if args.batch_clear_column:
-        label = args.batch_clear_column
+    for label in args.batch_clear_column or ():
         _check_forbidden_label(label, "--batch-clear-column")
         specs.append(
             (
@@ -341,8 +330,7 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
                 lambda bid: writeops.action_clear_series(bid, quiet=True),
             )
         )
-    if args.batch_set_identifier:
-        id_type, value = args.batch_set_identifier
+    for id_type, value in args.batch_set_identifier or ():
         specs.append(
             (
                 "set-identifier",
@@ -352,13 +340,13 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
                 ),
             )
         )
-    if args.batch_clear_identifier:
+    for id_type in args.batch_clear_identifier or ():
         specs.append(
             (
                 "clear-identifier",
-                f"clear identifier {args.batch_clear_identifier!r}",
-                lambda bid, t=args.batch_clear_identifier: (
-                    writeops.action_clear_identifier(bid, t, quiet=True)
+                f"clear identifier {id_type!r}",
+                lambda bid, t=id_type: writeops.action_clear_identifier(
+                    bid, t, quiet=True
                 ),
             )
         )

@@ -957,18 +957,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--batch-set-column",
         dest="batch_set_column",
+        action="append",
         nargs=2,
         metavar=("LABEL", "VALUE"),
         default=None,
         help="Write a custom-column value on every targeted book "
-        "(#reading_status/#status/#date_read are refused)",
+        "(repeatable; #reading_status/#status/#date_read are refused)",
     )
     s.add_argument(
         "--batch-clear-column",
         dest="batch_clear_column",
+        action="append",
         metavar="LABEL",
         default=None,
-        help="Clear a custom-column value on every targeted book",
+        help="Clear a custom-column value on every targeted book (repeatable)",
     )
     s.add_argument(
         "--batch-add-column-value",
@@ -1049,17 +1051,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--batch-set-identifier",
         dest="batch_set_identifier",
+        action="append",
         nargs=2,
         metavar=("TYPE", "VALUE"),
         default=None,
-        help="Set an identifier (isbn, goodreads, ...) on every targeted book",
+        help="Set an identifier (isbn, goodreads, ...) on every targeted book (repeatable)",
     )
     s.add_argument(
         "--batch-clear-identifier",
         dest="batch_clear_identifier",
+        action="append",
         metavar="TYPE",
         default=None,
-        help="Clear an identifier type on every targeted book",
+        help="Clear an identifier type on every targeted book (repeatable)",
     )
     s.add_argument(
         "--batch-set-cover",
@@ -2038,19 +2042,25 @@ def _attach_subcommands(p: argparse.ArgumentParser) -> None:
 
 
 def _preapply_theme(argv: list[str]) -> None:
-    """Apply a valid ``--theme`` preset ahead of the pre-parse help
-    intercept so ``cquarry --theme hacker --help read`` paints in that
-    preset. Invalid theme names are left alone for argparse to refuse."""
-    valid = set(available_themes())
+    """Apply the root theme before rendering help."""
+    valid = available_themes()
+    selected = None
     for i, tok in enumerate(argv):
-        if tok == "--theme" and i + 1 < len(argv) and argv[i + 1] in valid:
-            configure_theme(preset=argv[i + 1])
-            return
-        if tok.startswith("--theme="):
+        if tok == "--":
+            break
+        if tok == "--theme":
+            val = argv[i + 1] if i + 1 < len(argv) else ""
+        elif tok.startswith("--theme="):
             val = tok.partition("=")[2]
-            if val in valid:
-                configure_theme(preset=val)
-                return
+        else:
+            continue
+        if val not in valid:
+            raise ValueError(
+                f"--theme {val!r} is invalid; available themes: {', '.join(valid)}"
+            )
+        selected = val
+    if selected is not None:
+        configure_theme(preset=selected)
 
 
 def _supplied(args, dest: str) -> bool:
@@ -2062,10 +2072,20 @@ def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     argv = list(argv)
-    _preapply_theme(argv)
     from cquarry_cli.helpcli import first_positional_index, handle_help
 
-    helped = handle_help(argv)
+    parser = None
+    if ("--help" in argv or "-h" in argv) and any(
+        arg == "--theme" or arg.startswith("--theme=") for arg in argv
+    ):
+        parser = build_parser()
+        position = first_positional_index(parser, argv)
+        try:
+            _preapply_theme(argv[:position])
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+    helped = handle_help(argv, parser=parser)
     if helped is not None:
         # text arrives final (painted by the intercept unless it is JSON)
         code, text = helped
@@ -2078,10 +2098,11 @@ def main(argv: list[str] | None = None) -> int:
         and argv[0].startswith("--theme=")
         and argv[0].partition("=")[2] in available_themes()
     ):
+        _preapply_theme(argv)
         return interactive_menu()
 
     try:
-        parser = build_parser()
+        parser = parser or build_parser()
         args = parser.parse_args(argv)
         if args.theme is not None:
             configure_theme(preset=args.theme)
@@ -2364,12 +2385,6 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
             if args.health:
-                if args.format is not None and args.format != "json":
-                    print(
-                        "ERROR: --health supports --format json only.",
-                        file=sys.stderr,
-                    )
-                    return 2
                 return show_health(
                     db,
                     quiet=args.quiet,
@@ -2387,14 +2402,6 @@ def main(argv: list[str] | None = None) -> int:
                 if args.recent <= 0:
                     print(
                         f"ERROR: --recent needs a positive count, got {args.recent}.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                if args.format is not None and args.format != "json":
-                    # The --health guard's shape (issue #59): a flag that
-                    # silently does nothing is worse than a refused flag.
-                    print(
-                        "ERROR: --recent supports --format json only.",
                         file=sys.stderr,
                     )
                     return 2
@@ -2537,12 +2544,6 @@ def main(argv: list[str] | None = None) -> int:
                     # Phase 17: machine-readable dossiers (phase 3's input).
                     ok = show_book_json(db, ids, quiet=args.quiet, output=args.output)
                     return 0 if ok else 1
-                if args.format in ("csv", "ai", "md"):
-                    print(
-                        "ERROR: --book supports --format json only.",
-                        file=sys.stderr,
-                    )
-                    return 2
                 ok = True
                 for i, book_id in enumerate(ids):
                     if i and not args.quiet:

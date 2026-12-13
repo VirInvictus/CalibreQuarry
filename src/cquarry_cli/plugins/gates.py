@@ -562,7 +562,7 @@ class PlanGate:
                 f"plan_remove_book delete_files must be None or 'trash', got {delete_files!r}"
             )
         action = writeops.action_remove_book(
-            book_id, confirm=True, delete_files=delete_files, quiet=quiet
+            book_id, delete_files=delete_files, quiet=quiet
         )
         tail = " (files -> trash)" if delete_files == "trash" else ""
         return f"remove book {book_id}{tail}", action
@@ -586,7 +586,12 @@ class WriteGate(PlanGate):
                 "out-of-tree backup rail (pass --backup-dir; the context "
                 "carries it)"
             )
-        if guards.calibre_running():
+        status = guards.calibre_running()
+        if isinstance(status, guards.CalibreProbeFailure):
+            raise PermissionError(
+                f"could not check whether Calibre is closed ({status.detail})"
+            )
+        if status:
             raise PermissionError("Calibre is running; close it before an apply pass")
         make_backup(db_path, str(backup_dir))
         return writeops.run_write_batch(

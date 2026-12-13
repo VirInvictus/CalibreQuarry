@@ -17,7 +17,7 @@ from pathlib import Path
 from cquarry_cli.plugins import gitops
 from cquarry_cli.plugins.discovery import Source, discover
 from cquarry_cli.plugins.gates import PluginContext
-from cquarry_cli.plugins.harness import payload_hash, verify
+from cquarry_cli.plugins.harness import load_plugin, payload_hash, verify
 from cquarry_cli.plugins.manifest import (
     MANIFEST_NAME,
     FloorError,
@@ -532,7 +532,7 @@ def cmd_verify(args) -> int:
 
 def run_plugin_verb(manifest: Manifest, context: PluginContext, argv: list[str]) -> int:
     """Load the plugin, pick the verb, run it; the probe and cmd_run seam."""
-    _module, _register, verbs = _load(manifest, context)
+    _module, _register, verbs = load_plugin(manifest, context)
     if not argv:
         if verbs:
             print(f"verbs for {manifest.name}: {', '.join(sorted(verbs))}")
@@ -548,12 +548,6 @@ def run_plugin_verb(manifest: Manifest, context: PluginContext, argv: list[str])
         return 2
     code = handler(context, tail)
     return int(code) if code is not None else 0
-
-
-def _load(manifest: Manifest, context: PluginContext):
-    from cquarry_cli.plugins.harness import load_plugin
-
-    return load_plugin(manifest, context)
 
 
 def cmd_run(args) -> int:

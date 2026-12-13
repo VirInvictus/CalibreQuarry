@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.2.5
+**Version:** 4.3.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -189,6 +189,12 @@ and streams to stdout if `--output` is omitted. Wing and saved-search
 sweeps discard an old generated catalog when its scope becomes empty.
 
 ### 3.2 Writes (opt-in)
+
+Repeat `--batch-set-column`, `--batch-clear-column`,
+`--batch-set-identifier`, and `--batch-clear-identifier` to plan several
+edits in one pass. Each occurrence is validated before a backup is taken.
+An error from the Calibre process check names the probe failure and refuses
+the write. EOF during phase 3 review exits 2 before the writer opens.
 
 Use `--remove-entity KIND NAME` to remove an entity and its book links
 through the guarded writer.
@@ -423,6 +429,9 @@ The [migration guide](docs/companion-scripts.md) maps the retired paths to
 these commands and to cquarry-plugins.
 
 ## 6. The plugin system (3.94.0)
+
+Machine help lists each plugin command's arguments in
+`plugin.verb_details`. `plugin.verbs` remains the list of verb names.
 
 `cquarry plugin` manages git-sourced plugins over a registry. A plugin
 declares itself in a `cquarry-plugin.toml` manifest: schema 1; a name equal

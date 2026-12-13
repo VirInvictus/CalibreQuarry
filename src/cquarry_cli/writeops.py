@@ -663,7 +663,7 @@ def _remove_book_dry_run(db_path: str, book_id: int) -> int:
     return 0
 
 
-def action_remove_book(book_id, *, confirm=False, delete_files=None, quiet=False):
+def action_remove_book(book_id, *, delete_files=None, quiet=False):
     if delete_files not in (None, "trash", "permanent"):
         raise _ArgError(
             f"delete_files must be None, 'trash', or 'permanent', got {delete_files!r}"
@@ -819,7 +819,7 @@ def op_set_title_sort(db_path, book_id, value, *, quiet=False) -> int:
 def op_remove_book(db_path, book_id, *, confirm=False, quiet=False) -> int:
     if not confirm:
         return _remove_book_dry_run(db_path, book_id)
-    return run_write(db_path, action_remove_book(book_id, confirm=True, quiet=quiet))
+    return run_write(db_path, action_remove_book(book_id, quiet=quiet))
 
 
 # ---------------------------------------------------------------------------
@@ -1165,7 +1165,7 @@ def _collect_remove_book(args, quiet):
     return [
         (
             f"remove book {book_id}",
-            action_remove_book(book_id, confirm=True, quiet=quiet),
+            action_remove_book(book_id, quiet=quiet),
         )
     ]
 
