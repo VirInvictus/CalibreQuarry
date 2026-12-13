@@ -31,6 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cquarry_cli.intake.common import file_operand
 
 _PDF_MAGIC = b"%PDF-"
 _DJVU_MAGIC = b"AT&TFORM"
@@ -206,6 +207,7 @@ def check_file(path: str) -> dict:
     """The full battery for one file; pure data out, no side effects."""
     kind = sniff_header(path)
     report: dict = {"path": path, "kind": kind, "findings": []}
+    path = file_operand(path)
     if kind == "unknown":
         report["findings"].append({"kind": "header", "detail": "unrecognized"})
         return report
@@ -325,7 +327,7 @@ def _expand_targets(paths: list[str]) -> list[str]:
     """files-or-dir: a directory argument expands to the PDF/DJVU files
     under it, recursive (audit_drm's directory-mode convention, so the two
     batteries of one pass cover the same population), sorted for stable
-    report order. Explicit file paths pass through unchanged: a non-PDF
+    report order. Explicit file paths expand a leading tilde. A non-PDF
     file named directly still reports its unknown header, exactly as
     before."""
     out: list[str] = []
@@ -334,11 +336,13 @@ def _expand_targets(paths: list[str]) -> list[str]:
         if p.is_dir():
             out.extend(
                 sorted(
-                    str(f) for f in p.rglob("*") if f.suffix.lower() in _BATTERY_EXTS
+                    str(f)
+                    for f in p.rglob("*")
+                    if f.suffix.lower() in _BATTERY_EXTS and f.is_file()
                 )
             )
         else:
-            out.append(raw)
+            out.append(str(p) if raw.startswith("~") else raw)
     return out
 
 

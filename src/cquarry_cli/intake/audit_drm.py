@@ -69,7 +69,7 @@ import struct
 import subprocess
 import zipfile
 from cquarry.db import CalibreDB
-from cquarry_cli.intake.common import resolve_db_path
+from cquarry_cli.intake.common import file_operand, resolve_db_path
 from cquarry_cli.output import open_output
 from xml.etree import ElementTree as ET
 
@@ -255,14 +255,15 @@ def _qpdf_classify_standard(path: Path) -> Verdict | None:
     qpdf = shutil.which("qpdf")
     if not qpdf:
         return None
+    operand = file_operand(path)
     try:
         enc = subprocess.run(
-            [qpdf, "--is-encrypted", str(path)], capture_output=True, timeout=60
+            [qpdf, "--is-encrypted", operand], capture_output=True, timeout=60
         )
     except OSError, subprocess.TimeoutExpired:
         return None
-    # --is-encrypted: 0 encrypted, 2 not encrypted, 3 not a pdf / error.
-    if enc.returncode == 2:
+    # qpdf can also exit 2 on a parse error. Only a silent 2 confirms clean.
+    if enc.returncode == 2 and not enc.stderr:
         return Verdict(CLEAN)
     if enc.returncode != 0:
         # qpdf could not parse the file at all: report "can't classify" so the
@@ -270,16 +271,18 @@ def _qpdf_classify_standard(path: Path) -> Verdict | None:
         return None
     try:
         needs = subprocess.run(
-            [qpdf, "--requires-password", str(path)], capture_output=True, timeout=60
+            [qpdf, "--requires-password", operand], capture_output=True, timeout=60
         )
     except OSError, subprocess.TimeoutExpired:
         return None
-    # --requires-password: 0 a password is required, 3 it is not.
+    # 3 confirms encryption with a usable password (the empty default).
     if needs.returncode == 0:
         return Verdict(DRM, "password-locked", "PDF requires a password to open")
-    return Verdict(
-        BENIGN, "permissions", "Standard encryption, opens without a password"
-    )
+    if needs.returncode == 3:
+        return Verdict(
+            BENIGN, "permissions", "Standard encryption, opens without a password"
+        )
+    return None
 
 
 _REACH_MAX_BYTES = 256 * (1 << 20)
@@ -594,7 +597,11 @@ def run_directory(
     if not directory.is_dir():
         print(ui.error(f"{directory} is not a directory."))
         return 2
-    files = sorted(p for p in directory.rglob("*") if p.suffix.lower() in SUPPORTED_EXT)
+    files = sorted(
+        p
+        for p in directory.rglob("*")
+        if p.suffix.lower() in SUPPORTED_EXT and p.is_file()
+    )
     if not files:
         print(ui.warn(f"No ebook files found under {directory}"))
         return 2

@@ -1,5 +1,19 @@
 # CalibreQuarry Patch Notes
 
+# 4.2.3 (2026-12-12): Handle EPUB package variants and intake file arguments
+
+- Skip directories during ebook scans, expand `~` for explicit PDF
+  checks, and pass leading-hyphen filenames safely to external tools.
+  A qpdf result that fails to confirm the encryption status stays
+  inconclusive (#131).
+- Normalize EPUB packages with prefixed elements or single-quoted
+  Dublin Core bindings. Stamp evidence reads the declared rootfile
+  and finds spine files with fragment references (#137).
+- Preserve leading hyphens in stamp metadata, check the results path
+  before stamping, and fail if the results cannot be saved. Reject
+  non-object taxonomies and suppress the validation banner under
+  `--quiet` (#138).
+
 # 4.2.2 (2026-12-12): Fix scoped reads, empty exports, and audit reports
 
 - Allow filtered LibraryThing exports and omit empty CSV batches. Keep

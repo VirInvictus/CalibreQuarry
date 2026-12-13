@@ -70,7 +70,7 @@ import zipfile
 from pathlib import Path
 
 
-from cquarry_cli.intake.common import backup_original
+from cquarry_cli.intake.common import backup_original, file_operand
 from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
@@ -102,7 +102,7 @@ def _run_ebook_meta(args: list[str]) -> subprocess.CompletedProcess:
 def _read_ebook_meta(path: Path) -> dict[str, str]:
     """ebook-meta read-back, parsed the same tolerant way for verification."""
     proc = subprocess.run(
-        ["ebook-meta", str(path)],
+        ["ebook-meta", file_operand(path)],
         capture_output=True,
         text=True,
         errors="replace",
@@ -405,7 +405,7 @@ def execute(args) -> int:
         write_args = _build_ebook_meta_args(
             args.title, args.author, args.publisher, args.isbn
         )
-        write_args.append(str(f))
+        write_args.append(file_operand(f))
         try:
             proc = _run_ebook_meta(write_args)
             readback = _read_ebook_meta(f) if proc.returncode == 0 else None

@@ -50,7 +50,8 @@ import sys
 from pathlib import Path
 
 from cquarry_cli.intake import stamp_epub, stamp_pdf
-from cquarry_cli.intake.common import capture
+from cquarry_cli.intake.common import capture, file_operand
+from cquarry_cli.output import OutputRefusedError, open_output
 
 
 #: Ext -> the stamp tool that owns it. Everything else in the map is a
@@ -136,15 +137,19 @@ def _row_problems(fname: str, row: object) -> list[str]:
 def _stamp_args(row: dict) -> list[str]:
     """The flag set for one row: NONE-family values OMIT the flag (the
     tools write exactly what they are passed)."""
+
+    def option(flag: str, value: str) -> list[str]:
+        return [f"{flag}={value}"] if value.startswith("-") else [flag, value]
+
     args: list[str] = []
     if not _absent(row.get("title")):
-        args += ["--title", str(row["title"])]
+        args += option("--title", str(row["title"]))
     for a in row.get("authors") or []:
-        args += ["--author", str(a)]
+        args += option("--author", str(a))
     if not _absent(row.get("publisher")):
-        args += ["--publisher", str(row["publisher"])]
+        args += option("--publisher", str(row["publisher"]))
     if not _absent(row.get("isbn")):
-        args += ["--isbn", str(row["isbn"])]
+        args += option("--isbn", str(row["isbn"]))
     return args
 
 
@@ -316,6 +321,14 @@ def execute(args) -> int:
             file=sys.stderr,
         )
         return 2
+    if results_path.is_dir():
+        print(f"ERROR: --results needs a file path: {results_path}", file=sys.stderr)
+        return 2
+    try:
+        results_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"ERROR: could not prepare the results directory: {e}", file=sys.stderr)
+        return 2
 
     done: list[str] = []
     failed: list[dict] = []
@@ -347,9 +360,9 @@ def execute(args) -> int:
             )
             continue
         flags = _stamp_args(row)
-        argv = [path, *flags]
+        argv = [file_operand(path), *flags]
         if backup_dir is not None:
-            argv += ["--backup-dir", str(backup_dir)]
+            argv += ["--backup-dir", file_operand(backup_dir)]
         if args.apply:
             argv.append("--apply")
         mode = "APPLY" if args.apply else "DRY"
@@ -379,17 +392,15 @@ def execute(args) -> int:
         "failed": failed,
         "skipped": skipped,
     }
+    results_written = False
     try:
-        results_path.write_text(
-            json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8"
-        )
-    except OSError as e:
-        # The stamps (if any) already ran; a dead results path loses the
-        # record, never the summary or the exit contract (setup trouble
-        # is a named error, never a traceback).
+        with open_output(str(results_path), None) as (stream, _):
+            json.dump(report, stream, indent=1, ensure_ascii=False)
+        results_written = True
+    except (OSError, OutputRefusedError) as e:
         print(f"ERROR: could not write the results file: {e}", file=sys.stderr)
     suffix = f", {len(skipped)} skipped" if skipped else ""
-    results_note = f"; results: {results_path}" if results_path.exists() else ""
+    results_note = f"; results: {results_path}" if results_written else ""
     print(
         f"\n{'stamped' if args.apply else 'previewed'} "
         f"{len(done)}, FAILED {len(failed)}{suffix}{results_note}",
@@ -397,7 +408,7 @@ def execute(args) -> int:
     )
     for entry in failed:
         print(f"  REMAINDER: {entry['file']}", flush=True)
-    return 1 if failed else 0
+    return 1 if failed or not results_written else 0
 
 
 if __name__ == "__main__":
