@@ -176,9 +176,20 @@ def _extract_snippet(text: str, query: str, *, radius: int = 80) -> str | None:
     idx = folded_text.find(folded_q)
     if idx < 0:
         return None
-    # Map roughly back into normalized collapsed whitespace for readability.
-    start = max(0, idx - radius)
-    end = min(len(text), idx + len(query.strip()) + radius)
+    match_start, match_end = idx, idx + len(folded_q)
+    if not text.isascii():
+        # A folded glyph can expand into several characters or disappear.
+        offset = 0
+        for source_idx, ch in enumerate(text):
+            width = len(_fold(ch))
+            if offset <= idx < offset + width:
+                match_start = source_idx
+            offset += width
+            if offset >= match_end:
+                match_end = source_idx + 1
+                break
+    start = max(0, match_start - radius)
+    end = min(len(text), match_end + radius)
     chunk = " ".join(text[start:end].split())
     prefix = "..." if start > 0 else ""
     suffix = "..." if end < len(text) else ""

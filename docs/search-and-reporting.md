@@ -94,6 +94,10 @@ fields.
 
 Whole-library export offers JSON, CSV, and compact `ai` text. Search also offers Markdown. Use `--exportlt` for LibraryThing CSVs rather than a generic CSV export. Annotation export accepts JSON, Markdown, or plain text; use `--id` to limit it to one book. Formats vary by command; check `cquarry --help read` before scripting against an output format.
 
+Use `--output search_results.md` to save a Markdown search report. Without
+`--output`, Markdown goes to stdout. Empty search, untagged, and annotation
+JSON exports write `[]` to the selected destination.
+
 ## When a report doesn't work
 
 - **Wrong library:** give the exact path with `--db`. On a terminal you can also change the library from the interactive menu.

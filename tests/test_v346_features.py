@@ -7,7 +7,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
 
 
@@ -29,16 +29,13 @@ class SearchMarkdownTests(_TempDBCase):
         self.assertIn("## Herbert, Frank", text)
         self.assertIn("**Dune**", text)
 
-    def test_md_without_output_uses_the_default_name(self):
-        cwd = os.getcwd()
-        os.chdir(tempfile.mkdtemp())
-        try:
+    def test_md_without_output_streams_to_stdout(self):
+        with tempfile.TemporaryDirectory() as temp_dir, chdir(temp_dir):
             _, out, _ = self._capture(
                 run_search_export, self.db, "tags:Fic.SciFi", None, fmt="md"
             )
-            self.assertTrue(os.path.exists("search_results.md"))
-        finally:
-            os.chdir(cwd)
+            self.assertIn("**Dune**", out)
+            self.assertFalse(os.path.exists("search_results.md"))
 
     def test_unknown_format_still_refused(self):
         _, _, err = self._capture(

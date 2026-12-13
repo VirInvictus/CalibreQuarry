@@ -439,6 +439,18 @@ def run_audit(db: CalibreDB, output: str, *, quiet: bool = False) -> None:
             if len(language_rows) > 10:
                 print(f"  ... and {len(language_rows) - 10} more")
 
+        for key, label in (
+            ("opf_drift_rows", "OPF drift"),
+            ("format_size_drift_rows", "Format size drift"),
+        ):
+            rows = extras[key]
+            if rows:
+                print("\n" + color(f"{label}: {len(rows)} finding(s)", C_WARN))
+                for issue in rows[:10]:
+                    print(f"  #{issue['id']} {issue['title']}: {issue['issues']}")
+                if len(rows) > 10:
+                    print(f"  ... and {len(rows) - 10} more")
+
         # Books whose sidecar .opf Calibre will regenerate at next startup
         # (its metadata_dirtied queue — external writes land here).
         dirtied = extras["dirtied"]
@@ -574,6 +586,8 @@ def show_health(
     print(f"  duplicate groups     : {by_type['duplicate']}")
     print(f"  series gaps          : {by_type['series_gap']}")
     print(f"  conversion overrides : {by_type['conversion_override']}")
+    print(f"  OPF drift            : {by_type['opf_drift']}")
+    print(f"  Format size drift    : {by_type['format_size_drift']}")
     print(
         f"  metadata quality     : {len(extras['uuid_rows'])}"
         f" invalid uuid(s), {len(extras['sentinel_rows'])} sentinel pubdate(s), "

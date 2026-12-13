@@ -2,6 +2,7 @@ import os
 import re
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
@@ -18,10 +19,12 @@ from cquarry_cli.style import C_HEADER, C_TITLE, color
 
 def write_catalog(
     db: CalibreDB,
-    output: str,
+    output: str | None,
     *,
     wing: str | None = None,
     matching_ids: set[int] | None = None,
+    selected_books: list[dict] | None = None,
+    preserve_order: bool = False,
     scope_note: str | None = None,
     primary_only: bool = False,
     show_tags: bool = False,
@@ -46,9 +49,9 @@ def write_catalog(
     md = fmt == "md"
     # Copy: get_all_books() hands out the shared cache, and the sort below
     # must not reorder it for every later consumer in the session.
-    books = list(db.get_all_books())
+    books = list(db.get_all_books() if selected_books is None else selected_books)
 
-    if wing:
+    if wing and matching_ids is None:
         try:
             valid_ids = db.resolve_vl(wing)
         except ValueError as e:
@@ -65,15 +68,16 @@ def write_catalog(
 
     if not books:
         if not quiet:
-            print("No books found.")
-        return
+            print("No books found.", file=sys.stderr if output is None else sys.stdout)
+        return 0
 
-    books.sort(
-        key=lambda b: (
-            author_sort_key(b["author_sort"], primary_only),
-            b["title_sort"] or "",
+    if not preserve_order:
+        books.sort(
+            key=lambda b: (
+                author_sort_key(b["author_sort"], primary_only),
+                b["title_sort"] or "",
+            )
         )
-    )
 
     custom_data = load_custom_map(db, show_custom)
     if custom_data is None:
@@ -179,9 +183,23 @@ def write_catalog(
             f.write(f"\n{'=' * 40}\n")
             f.write(f"Total: {book_count} books\n")
 
-    if not quiet:
+    if output and not quiet:
         print(f"Catalog written: {color(output, C_TITLE)} ({book_count} books)")
     return 0
+
+
+def _remove_stale_catalog(output: str, scope_prefix: str, library_uuid: str | None):
+    path = Path(output)
+    if path.is_symlink() or not path.is_file():
+        return
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        heading = stream.readline(4096).removeprefix("# ").rstrip("\n")
+    match = re.fullmatch(
+        r"Calibre Library Export: \d{4}-\d\d-\d\d \d\d:\d\d (.*)", heading
+    )
+    if match and match[1].startswith(scope_prefix):
+        if not library_uuid or heading.endswith(f"(library {library_uuid})"):
+            path.unlink(missing_ok=True)
 
 
 def write_all_wings(
@@ -228,19 +246,31 @@ def write_all_wings(
         output = os.path.join(outdir, f"{safe_name}_Library{ext}")
         if not quiet:
             print(f"\u2192 {color(name, C_HEADER)}")
-        rc = write_catalog(
-            db,
-            output,
-            wing=name,
-            primary_only=primary_only,
-            show_tags=show_tags,
-            show_id=show_id,
-            show_custom=show_custom,
-            plugin_data=plugin_data,
-            author_details=author_details,
-            quiet=True,
-            fmt=fmt,
-        )
+        try:
+            ids = db.resolve_vl(name)
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            rc = 2
+        else:
+            if not ids:
+                _remove_stale_catalog(output, f"[{name}]", db.get_library_uuid())
+                if not quiet:
+                    print("    (no books, no catalog written)")
+                continue
+            rc = write_catalog(
+                db,
+                output,
+                wing=name,
+                matching_ids=ids,
+                primary_only=primary_only,
+                show_tags=show_tags,
+                show_id=show_id,
+                show_custom=show_custom,
+                plugin_data=plugin_data,
+                author_details=author_details,
+                quiet=True,
+                fmt=fmt,
+            )
         if rc:
             # The wing's catalog failed (an unresolvable expression, an
             # unknown column): drop any stale file so it cannot stand
@@ -320,14 +350,15 @@ def run_all_saved_searches(
         used.add(safe_name.lower())
         if not quiet:
             print(f"\u2192 {color(name, C_HEADER)}: {len(ids)} book(s)")
+        ext = ".md" if fmt == "md" else ".txt"
+        output = os.path.join(outdir, f"{safe_name}_SavedSearch{ext}")
         if not ids:
-            # write_catalog writes nothing for an empty set; say so instead
-            # of counting a file that was never produced.
+            _remove_stale_catalog(
+                output, f'[saved search "{name}":', db.get_library_uuid()
+            )
             if not quiet:
                 print("    (no matches, no catalog written)")
             continue
-        ext = ".md" if fmt == "md" else ".txt"
-        output = os.path.join(outdir, f"{safe_name}_SavedSearch{ext}")
         rc = write_catalog(
             db,
             output,

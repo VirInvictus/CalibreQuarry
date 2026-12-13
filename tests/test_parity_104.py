@@ -28,6 +28,7 @@ from cquarry.db import CalibreDB
 
 from cquarry_cli.cli import main
 from cquarry_cli.plugins.gates import _PLAN_GATE
+from cquarry_cli.restrict import RestrictedView
 
 
 def _run_cli(argv: list[str]) -> tuple[int, str, str]:
@@ -245,6 +246,271 @@ def _seed_fts_sidecar(db_path: Path) -> None:
 
 
 class TestSearchListParity(unittest.TestCase):
+    def test_empty_json_read_modes_and_text_id_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = _make_library(root)
+            for flags in (
+                ["--search", "tags:Empty-Set"],
+                ["--book", "--untagged"],
+                ["--export-annotations"],
+            ):
+                for output in (None, root / "empty.json"):
+                    with self.subTest(flags=flags, output=output):
+                        if output:
+                            output.write_text("stale\n", encoding="utf-8")
+                        args = [*flags, "--db", str(db_path), "--format", "json"]
+                        if output:
+                            args.extend(("--output", str(output)))
+                        rc, out, err = _run_cli(args)
+                        self.assertEqual(rc, 0, err)
+                        self.assertEqual(
+                            output.read_text(encoding="utf-8") if output else out,
+                            "[]\n",
+                        )
+                        if output:
+                            self.assertEqual(out, "")
+                        self.assertTrue(err.strip())
+            output = root / "empty.ids"
+            output.write_text("stale\n", encoding="utf-8")
+            rc, _, err = _run_cli(
+                [
+                    "--search",
+                    "tags:Empty-Set",
+                    "--ids-only",
+                    "--output",
+                    str(output),
+                    "--db",
+                    str(db_path),
+                ]
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(output.read_bytes(), b"")
+
+    def test_id_default_descending_and_unsupported_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            base = ["--search", "", "--db", str(db_path), "--quiet"]
+            rc, out, err = _run_cli([*base, "--ids-only", "--desc"])
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out.splitlines(), ["3", "2", "1"])
+            for flags in (
+                ["--ids-only", "--format", "csv"],
+                ["--count", "--format", "md"],
+                ["--format", "ai", "--fields", "id"],
+            ):
+                with self.subTest(flags=flags):
+                    rc, _, err = _run_cli([*base, *flags])
+                    self.assertEqual(rc, 2, err)
+                    self.assertIn("ERROR:", err)
+
+    def test_search_markdown_streams_sorted_detail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.execute(
+                    "INSERT INTO custom_columns (id,label,name,datatype,is_multiple) "
+                    "VALUES (1,'flag','Flag','int',0)"
+                )
+                con.execute("CREATE TABLE custom_column_1 (book INT, value INT)")
+                con.execute("INSERT INTO custom_column_1 VALUES (3, 42)")
+                con.execute(
+                    "UPDATE authors SET sort = 'Gibson, William' WHERE name = 'William Gibson'"
+                )
+                con.execute(
+                    "CREATE TABLE books_plugin_data (book INT, name TEXT, val TEXT)"
+                )
+                con.execute(
+                    "INSERT INTO books_plugin_data VALUES (3, 'fixture', 'value')"
+                )
+            with contextlib.chdir(tmp):
+                rc, out, err = _run_cli(
+                    [
+                        "--search",
+                        "",
+                        "--db",
+                        str(db_path),
+                        "--format",
+                        "md",
+                        "--sort-by=-id",
+                        "--show-custom",
+                        "Flag",
+                        "--plugin-data",
+                        "fixture",
+                        "--show-author-details",
+                    ]
+                )
+            self.assertFalse((Path(tmp) / "search_results.md").exists())
+            self.assertEqual(rc, 0, err)
+            self.assertIn("<Flag: 42>", out)
+            self.assertIn("<fixture: value>", out)
+            self.assertIn("Gibson, William", out)
+            self.assertLess(out.index("Neuromancer"), out.index("Dune"))
+
+    def test_librarything_search_composes_with_only_that_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = _make_library(root)
+            base = ["--db", str(db_path), "--outdir", str(root / "export")]
+            rc, _, err = _run_cli([*base, "--exportlt", "--search", "tags:Fic.Fantasy"])
+            self.assertEqual(rc, 0, err)
+            with (root / "export" / "librarything_main.csv").open() as rows:
+                self.assertEqual(
+                    [row[0] for row in list(csv.reader(rows))[1:]],
+                    ["A Wizard of Earthsea"],
+                )
+            for flags in (["--exportlt", "--stats"], ["--search", "", "--catalog"]):
+                rc, _, err = _run_cli([*base, *flags])
+                self.assertEqual(rc, 2)
+                self.assertIn("mutually exclusive", err)
+
+    def test_wing_and_saved_search_sweeps_remove_stale_generated_catalogs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = _make_library(root)
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.execute(
+                    "INSERT INTO preferences (key,val) VALUES ('saved_searches',?)",
+                    (json.dumps({"SF": "tags:Fic.SciFi"}),),
+                )
+                con.execute(
+                    "CREATE TABLE books_plugin_data (book INT, name TEXT, val TEXT)"
+                )
+                con.execute(
+                    "INSERT INTO books_plugin_data VALUES (1, 'fixture', 'value')"
+                )
+            for flag, filename in (
+                ("--all-wings", "SciFi_Library.txt"),
+                ("--all-saved-searches", "SF_SavedSearch.txt"),
+            ):
+                with self.subTest(flag=flag):
+                    outdir = root / flag.removeprefix("--")
+                    args = [
+                        flag,
+                        "--db",
+                        str(db_path),
+                        "--outdir",
+                        str(outdir),
+                        "--plugin-data",
+                        "fixture",
+                    ]
+                    rc, _, err = _run_cli(args)
+                    self.assertEqual(rc, 0, err)
+                    output = outdir / filename
+                    self.assertIn(
+                        "<fixture: value>", output.read_text(encoding="utf-8")
+                    )
+                    rc, out, err = _run_cli([*args, "--restrict", "tags:Fic.Fantasy"])
+                    self.assertEqual(rc, 0, err)
+                    self.assertFalse(output.exists())
+                    self.assertIn("0 of 1", out)
+                    output.write_text("Hand-written report", encoding="utf-8")
+                    rc, out, err = _run_cli([*args, "--restrict", "tags:Fic.Fantasy"])
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(
+                        output.read_text(encoding="utf-8"), "Hand-written report"
+                    )
+                    self.assertIn("0 of 1", out)
+
+    def test_restricted_reads_keep_book_filters_and_id_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            _seed_fts_sidecar(db_path)
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.execute(
+                    "CREATE TABLE conversion_options (book INT, format TEXT, data BLOB)"
+                )
+                con.executemany(
+                    "INSERT INTO conversion_options VALUES (?, 'EPUB', X'01')",
+                    [(1,), (2,), (3,)],
+                )
+                con.executemany(
+                    "INSERT INTO last_read_positions (book,format,user,device,epoch,pos_frac) "
+                    "VALUES (?, ?, ?, 'fixture', ?, 0.5)",
+                    [
+                        (1, "PDF", "other", 4),
+                        (2, "EPUB", "fixture", 5),
+                        (3, "EPUB", "fixture", 6),
+                    ],
+                )
+            with (
+                contextlib.closing(
+                    sqlite3.connect(db_path.parent / "full-text-search.db")
+                ) as con,
+                con,
+            ):
+                con.execute("INSERT INTO books_text (book,format) VALUES (2, 'EPUB')")
+            with CalibreDB(str(db_path)) as db:
+                view = RestrictedView(db, {1, 2})
+                self.assertEqual(
+                    [row["id"] for row in view.list_books(ids=[2, 3, 1], sort="ids")],
+                    [2, 1],
+                )
+                for method in (
+                    view.get_conversion_profiles,
+                    view.get_last_read_positions,
+                    view.get_text_extractions,
+                ):
+                    self.assertEqual({row["book"] for row in method(1)}, {1})
+                    self.assertEqual(method(3), [])
+                self.assertEqual(
+                    [
+                        row["book"]
+                        for row in view.get_last_read_positions(
+                            fmt="epub", user="fixture", order_by="epoch", limit=1
+                        )
+                    ],
+                    [2],
+                )
+                self.assertEqual(
+                    view.get_last_read_positions(1, fmt="EPUB", user="fixture"), []
+                )
+
+    def test_empty_catalog_and_set_verb_inputs_report_correct_statuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            base = ["--db", str(db_path)]
+            output = Path(tmp) / "catalog.txt"
+            rc, _, err = _run_cli(
+                [
+                    *base,
+                    "--catalog",
+                    "--restrict",
+                    "tags:NoBooks",
+                    "--output",
+                    str(output),
+                ]
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertFalse(output.exists())
+            for flags in (
+                ["--from-search", ""],
+                ["--ids", "1", "--batch-set-cover", ""],
+            ):
+                rc, _, err = _run_cli([*base, *flags])
+                self.assertEqual(rc, 2, err)
+                self.assertIn("ERROR:", err)
+
+    def test_null_ratings_and_quiet_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.execute("UPDATE ratings SET rating=NULL WHERE rating=8")
+            base = ["--db", str(db_path)]
+            rc, out, err = _run_cli([*base, "--entities", "ratings"])
+            self.assertEqual(rc, 0, err)
+            self.assertIn("(unnamed)", out)
+            for flag, data, framing in (
+                ("--wings", "SciFi:", "Virtual Libraries"),
+                ("--identifierless", "Neuromancer", "book(s) without identifiers"),
+                ("--format-stats", "EPUB", "TOTAL"),
+            ):
+                with self.subTest(flag=flag):
+                    rc, out, err = _run_cli([*base, flag, "--quiet"])
+                    self.assertEqual(rc, 0, err)
+                    self.assertIn(data, out)
+                    self.assertNotIn(framing, out)
+
     def test_mixed_sort_directions_override_desc_on_ties(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = _make_library(Path(tmp))
@@ -991,6 +1257,35 @@ class TestVirtualLibraryCrud(unittest.TestCase):
 
 
 class TestAnnotationsAndFtsDeepening(unittest.TestCase):
+    def test_fts_snippet_preserves_offsets_after_compatibility_expansion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            _seed_fts_sidecar(db_path)
+            text = "ﬃ" * 100 + " marker"
+            with (
+                contextlib.closing(
+                    sqlite3.connect(db_path.parent / "full-text-search.db")
+                ) as con,
+                con,
+            ):
+                con.execute(
+                    "UPDATE books_text SET searchable_text=? WHERE format='EPUB'",
+                    (text,),
+                )
+            rc, out, err = _run_cli(
+                [
+                    "--fts",
+                    "marker",
+                    "--snippets",
+                    "--format",
+                    "json",
+                    "--db",
+                    str(db_path),
+                ]
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertIn("marker", json.loads(out)[0]["snippets"]["EPUB"])
+
     def test_annotations_filtering_cfi_sort_and_markdown_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = _make_library(Path(tmp))
@@ -1072,6 +1367,25 @@ class TestAnnotationsAndFtsDeepening(unittest.TestCase):
             )
             self.assertEqual(rc, 0, err)
             self.assertIn("Fear is the mind-killer.", txt_out)
+
+            for fmt in ("md", "text"):
+                rc, rendered, err = _run_cli(
+                    [
+                        "--export-annotations",
+                        "--id",
+                        "1",
+                        "--sort-by-cfi",
+                        "--format",
+                        fmt,
+                        "--db",
+                        str(db_path),
+                    ]
+                )
+                self.assertEqual(rc, 0, err)
+                self.assertLess(
+                    rendered.index("A beginning is the time."),
+                    rendered.index("Fear is the mind-killer."),
+                )
 
     def test_fts_fmt_filter_and_snippets(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1231,11 +1545,19 @@ class TestDriftVerificationRemoveEntityAndOriginals(unittest.TestCase):
             self.assertEqual(health["opf_drift"], 1)
             self.assertEqual(health["format_size_drift"], 1)
 
+            rc, health_text, err = _run_cli(
+                ["--health", "--fail-on-findings", "--db", str(db_path)]
+            )
+            self.assertEqual(rc, 1, err)
+            self.assertRegex(health_text, r"OPF drift\s*:\s*1")
+            self.assertRegex(health_text, r"Format size drift\s*:\s*1")
             audit_csv = root / "audit.csv"
-            rc, _, err = _run_cli(
-                ["--audit", "--output", str(audit_csv), "--db", str(db_path), "--quiet"]
+            rc, audit_text, err = _run_cli(
+                ["--audit", "--output", str(audit_csv), "--db", str(db_path)]
             )
             self.assertEqual(rc, 0, err)
+            self.assertIn("opf_drift [title", audit_text)
+            self.assertIn("format_size_drift [EPUB", audit_text)
             with audit_csv.open(encoding="utf-8") as fh:
                 rows = list(csv.DictReader(fh))
             types = {r["issue_type"] for r in rows}

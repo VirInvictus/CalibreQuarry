@@ -612,6 +612,20 @@ class TestExportltRowShape(unittest.TestCase):
         shutil.rmtree(self.lib_dir)
         shutil.rmtree(self.outdir)
 
+    def test_all_read_library_has_no_empty_main_batch(self):
+        from contextlib import closing
+
+        with closing(sqlite3.connect(self.db_path)) as con, con:
+            con.execute(
+                "INSERT INTO custom_column_2 (book, value) "
+                "SELECT id, 'Read' FROM books WHERE id != 1"
+            )
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main(["--exportlt", "--outdir", self.outdir, "--db", self.db_path])
+        self.assertEqual(rc, 0, err.getvalue())
+        self.assertEqual(os.listdir(self.outdir), ["librarything_read.csv"])
+
     def test_happy_path_rows_match_the_lt_template(self):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):

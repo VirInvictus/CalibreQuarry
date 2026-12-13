@@ -158,10 +158,12 @@ def show_wings(
         return
 
     if not vls:
-        print("No virtual libraries defined.")
+        if not quiet:
+            print("No virtual libraries defined.")
         return
 
-    print(f"=== Virtual Libraries ({len(vls)} wings) ===\n")
+    if not quiet:
+        print(f"=== Virtual Libraries ({len(vls)} wings) ===\n")
     for name in sorted(vls.keys()):
         try:
             ids = db.resolve_vl(name)
@@ -169,7 +171,8 @@ def show_wings(
         except ValueError as e:
             print(f"  {name}: (error resolving: {e})")
 
-    print(f"\n  Total library: {db.count_books()} books")
+    if not quiet:
+        print(f"\n  Total library: {db.count_books()} books")
 
 
 def show_entities(
@@ -205,7 +208,7 @@ def show_entities(
             try:
                 stars = int(row["name"]) / 2
             except TypeError, ValueError:
-                return row["name"]
+                return str(row["name"]) if row["name"] is not None else "(unnamed)"
             return format_stars(stars).strip()
         return row["name"] or "(unnamed)"
 
@@ -320,10 +323,12 @@ def show_identifierless(
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
         return
     if not rows:
-        print("Every catalogued book carries at least one identifier.")
+        if not quiet:
+            print("Every catalogued book carries at least one identifier.")
         return
     for book_id in rows:
         b = books.get(book_id)
         if b:
             print(f"[{b['id']}] {b['title']}")
-    print(f"{len(rows)} book(s) without identifiers.")
+    if not quiet:
+        print(f"{len(rows)} book(s) without identifiers.")
