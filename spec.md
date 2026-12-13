@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.2.4
+**Version:** 4.2.5
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -117,6 +117,10 @@ The path is saved to config on first successful resolution.
 
 ## 3. Modes
 
+Recent in the interactive menu requires a positive count. Esc cancels
+the active book edit and returns to the Edit Book menu. Report actions
+display the command's own result, including failures and empty exports.
+
 | Mode | Flag | Description |
 |------|------|-------------|
 | Help | `--help`, `--help TOPIC` | Two-level: the bare flag prints the compact overview (mode table, scoping, topic pointers); `--help read|write|set|run|plugin|examples|all` prints the focused deep dives with flag tables generated from the live parser's groups (the plugin page carries the verb family, its gates, and every plugin verb's flags in `--help all`); `run --help VERB` (or `run VERB --help`) prints a per-verb page. The pre-parse intercept answers before argparse; the grammar is untouched. Modes stay mutually exclusive (one per invocation, exit 2 otherwise). On a terminal the pages are ANSI-colored through `vir_tui.core` (honoring `--theme`/`VIR_TUI_THEME`, `NO_COLOR`, `PYTHON_COLORS=0`, `FORCE_COLOR`, and `tui_active()`), laid out on plain text and painted on the finished lines (plain when piped); stripped of codes the painted page is byte-identical to the plain one; `--help json` emits the whole surface (groups, flags, run verbs with claimed flags, apply-verb table, the plugin verb family and its flag groups) as valid-JSON-under-any-env machine output, generated from the live parser |
@@ -186,6 +190,9 @@ sweeps discard an old generated catalog when its scope becomes empty.
 
 ### 3.2 Writes (opt-in)
 
+Use `--remove-entity KIND NAME` to remove an entity and its book links
+through the guarded writer.
+
 Book IDs must be integers, author edits require at least one nonblank name,
 and `--confirm-remove` requires `--remove-book`. A file I/O error exits 1.
 With `--commit-per-book`, a failed book transaction leaves earlier
@@ -254,8 +261,10 @@ schema-CRUD parity verbs over cquarry's column DDL: creation mirrors
 upstream's `create_custom_column` DDL-for-DDL and sets Calibre's
 `update_all_last_mod_dates_on_start` (the next GUI start refreshes every
 book's last_modified), and deletion only FLAGS the column
-(`mark_for_delete`) for the purge Calibre runs at its next start. All five
-verbs change library-wide state, not books: any book verb or set-mode source
+(`mark_for_delete`) for the purge Calibre runs at its next start.
+`--vl-add NAME EXPR`, `--vl-delete NAME`, and `--vl-rename OLD NEW`
+manage virtual-library expressions. These library-wide operations refuse
+any book verb or set-mode source
 in the same invocation is refused, exactly one write runs per invocation, and
 the rails hold in full (dry-run by default, `--apply` with the closed-Calibre
 guard and an out-of-tree timestamped backup, exit 0/1/2). The rename resolves
@@ -365,6 +374,17 @@ Intake commands follow the read and apply contracts in §5.
 
 ## 5. Intake and integrity commands
 
+`cquarry validate --db PATH` and `cquarry reconcile --db PATH` accept the
+same database argument as the top-level forms. Reconcile requires
+`ebook-meta`, `exiftool`, and `djvused` for reads. Apply also requires
+`calibredb`.
+
+Headless verbs report tool timeouts as runtime failures. Convert,
+polish, backfill, and FTS enable check required executables before
+backing up the database. Polish skips unsupported books. Empty OPF
+queues still produce JSON when requested. News requires a positive
+timeout and installs an edition only after its fetch completes.
+
 Recursive DRM and PDF scans inspect files. Leading hyphens in file names
 and stamp values pass through to the file and metadata tools. EPUB
 normalization accepts prefixed package, manifest-item, and spine elements,
@@ -430,8 +450,7 @@ configuration.
 - Three version gates check fail-closed at add, install, update, verify,
   and run, each naming the version found, the floor required, and the fix:
   `api_version` against the host contract, `requires.cquarry` against the
-  engine the process actually imported (its `__version__`; dist metadata is
-  the last resort because it lags a checkout), and `requires.calibrequarry`
+  engine the process actually imported (its `__version__` or `VERSION`), and `requires.calibrequarry`
   against this host.
 - Write-capable plugins install, update, and run `--apply` only on a
   recorded approval whose payload sha256 matches the live payload (any

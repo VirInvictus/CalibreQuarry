@@ -46,8 +46,10 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 
 #: The curated default batch: free, subscription-free, automation-tolerant
 #: sources. A recipe the installed calibre no longer lists (renames happen
@@ -214,12 +216,36 @@ def _print_plan(rows: list[dict], dest: Path, warnings: list[str], args) -> None
     )
 
 
+def _fetch_edition(executable, recipe, target, timeout):
+    with tempfile.TemporaryDirectory(
+        prefix=".cquarry-news-", dir=target.parent
+    ) as temp:
+        staged = Path(temp) / target.name
+        proc = subprocess.run(
+            [executable, f"{recipe}.recipe", str(staged)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+        if proc.returncode != 0 or not staged.is_file() or staged.stat().st_size == 0:
+            return proc, False
+        staged.replace(target)
+        return proc, True
+
+
 def run_news(args) -> int:
     """`run news`: dry run by default; --apply fetches each planned
     edition sequentially through its own ebook-convert spawn. A missing
     binary refuses at the enumeration (the dry run plans from that same
     list); a failing or hung fetch is one report row, and its partial
     output is deleted so a resume cannot skip on it."""
+    timeout = getattr(args, "timeout", None)
+    if timeout is None:
+        timeout = _DEFAULT_TIMEOUT
+    elif timeout <= 0:
+        print("ERROR: --timeout must be positive.", file=sys.stderr)
+        return 2
     if getattr(args, "list", False) and (
         getattr(args, "recipe", None) or getattr(args, "all", False)
     ):
@@ -265,10 +291,26 @@ def run_news(args) -> int:
     if not apply:
         _print_plan(rows, dest, warnings, args)
         return 0
+    as_json = getattr(args, "format", None) == "json"
     if not rows:
         for line in warnings:
             print(f"WARNING: {line}", file=sys.stderr)
-        print("No recipes to fetch.")
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "results": [],
+                        "dest": str(dest),
+                        "fetched": 0,
+                        "already": 0,
+                        "skipped": len(warnings),
+                        "failed": 0,
+                    },
+                    indent=1,
+                )
+            )
+        else:
+            print("No recipes to fetch.")
         return 0
 
     dest.mkdir(parents=True, exist_ok=True)
@@ -278,10 +320,8 @@ def run_news(args) -> int:
         # refusal, never a TypeError from the spawn.
         print("ERROR: ebook-convert is not on PATH.", file=sys.stderr)
         return 2
-    timeout = getattr(args, "timeout", None) or _DEFAULT_TIMEOUT
     force = bool(getattr(args, "force", False))
     quiet = bool(getattr(args, "quiet", False))
-    as_json = getattr(args, "format", None) == "json"
 
     # The skip warnings surface before the first fetch: a curated recipe
     # this calibre no longer ships is a plan fact, not a tail note.
@@ -302,19 +342,12 @@ def run_news(args) -> int:
                 if not quiet and not as_json:
                     print(f"  already: {row['recipe']}", flush=True)
                 continue
-            started = datetime.now().timestamp()
+            started = monotonic()
             try:
-                proc = subprocess.run(
-                    [exe, f"{row['recipe']}.recipe", str(target)],
-                    capture_output=True,
-                    text=True,
-                    errors="replace",
-                    timeout=timeout,
-                )
+                proc, installed = _fetch_edition(exe, row["recipe"], target, timeout)
             except subprocess.TimeoutExpired:
                 entry["status"] = "timeout"
                 entry["detail"] = f"no exit within {timeout}s"
-                target.unlink(missing_ok=True)
                 failed += 1
                 results.append(entry)
                 if not quiet and not as_json:
@@ -323,22 +356,13 @@ def run_news(args) -> int:
             except OSError as e:
                 entry["status"] = "failed"
                 entry["detail"] = str(e)[:200]
-                target.unlink(missing_ok=True)
                 failed += 1
                 results.append(entry)
                 continue
-            seconds = round(datetime.now().timestamp() - started, 1)
-            if (
-                proc.returncode != 0
-                or not target.exists()
-                or target.stat().st_size == 0
-            ):
+            seconds = round(monotonic() - started, 1)
+            if not installed:
                 entry["status"] = "failed"
                 entry["detail"] = (proc.stderr or "ebook-convert failed").strip()[-200:]
-                # A failed fetch must not leave a partial file the next
-                # resume would treat as a fetched edition (the catalog
-                # sweeps' stale-file rule).
-                target.unlink(missing_ok=True)
                 failed += 1
                 results.append(entry)
                 if not quiet and not as_json:

@@ -1,5 +1,18 @@
 # CalibreQuarry Patch Notes
 
+# 4.2.5 (2026-12-12): Fix interactive reports and headless command recovery
+
+- Require a positive count in Recent, keep Esc inside the Edit Book
+  menu, and display the action's report without an unconditional
+  success footer. Accept `--db` after `validate` and `reconcile` (#133).
+- Check for required binaries before creating backups. Report external
+  timeouts, expand paths in the headless Calibre tools, and return JSON
+  for empty OPF queues. Count books skipped by polish separately from
+  failures (#134).
+- Stage news editions until the fetch completes, so an interrupted file
+  never blocks a retry. Reject nonpositive timeouts and emit valid
+  JSON for an empty apply run (#135).
+
 # 4.2.4 (2026-12-12): Handle plugin failures and clean up verification files
 
 - Report dead sources, invalid installed manifests or stores, malformed

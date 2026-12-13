@@ -12,6 +12,7 @@ proved, not mocked.
 import contextlib
 import io
 import json
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -66,8 +67,20 @@ def _build(tmpdir: Path) -> Path:
     return db_path
 
 
+def _fixture_converters(test):
+    real_which = shutil.which
+
+    def which(name, *args, **kwargs):
+        if name in ("ebook-convert", "ebook-polish"):
+            return f"/fixture/{name}"
+        return real_which(name, *args, **kwargs)
+
+    test.enterContext(mock.patch("shutil.which", side_effect=which))
+
+
 class _IntegrateCase(unittest.TestCase):
     def setUp(self):
+        _fixture_converters(self)
         self.tmpdir = Path(tempfile.mkdtemp(prefix="cquarry_int_"))
         self.addCleanup(_rm, self.tmpdir)
         self.db_path = _build(self.tmpdir)
@@ -93,6 +106,89 @@ def _rm(path):
 
 
 class TestConvertVerb(_IntegrateCase):
+    def test_missing_binary_is_refused_before_backup_or_write(self):
+        common = [
+            "--db",
+            str(self.db_path),
+            "--apply",
+            "--backup-dir",
+            str(self.backups),
+        ]
+        for args, tool in (
+            (
+                ["convert", "--to", "PDF", "--ids", "1", "--save-original"],
+                "ebook-convert",
+            ),
+            (
+                ["polish", "--ids", "1", "--polish-ops", "smarten", "--save-original"],
+                "ebook-polish",
+            ),
+            (["backfill", "--ids", "1", "--fields", "authors"], "fetch-ebook-metadata"),
+            (["fts-index", "--enable"], "calibredb"),
+        ):
+            with (
+                self.subTest(args=args),
+                mock.patch("shutil.which", return_value=None),
+                mock.patch("cquarry_cli.integrate.make_backup") as backup,
+                mock.patch("cquarry_cli.db_ops.make_backup") as db_backup,
+                mock.patch("subprocess.run") as spawn,
+            ):
+                code, _, err = self.run_cli("run", *args, *common)
+                self.assertEqual(code, 2, err)
+                self.assertIn(f"{tool} is not on PATH", err)
+                backup.assert_not_called()
+                db_backup.assert_not_called()
+                spawn.assert_not_called()
+
+    def test_empty_queue_respects_json(self):
+        for verb in ("flush", "backup-metadata"):
+            rc, out, err = self.run_cli(
+                "run", verb, "--format", "json", "--db", str(self.db_path)
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertIn("plan", json.loads(out))
+
+    def test_polish_missing_original_is_a_successful_skip(self):
+        code, out, err = self.run_cli(
+            "run",
+            "polish",
+            "--restore-original",
+            "--ids",
+            "1",
+            "--apply",
+            "--backup-dir",
+            str(self.backups),
+            "--format",
+            "json",
+            "--db",
+            str(self.db_path),
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["results"][0]["result"], "skipped")
+
+    def test_external_timeout_reports_a_runtime_failure(self):
+        cases = (
+            ("customize", "--list-plugins"),
+            (
+                "clone",
+                "--target",
+                str(self.tmpdir.with_name(self.tmpdir.name + "-clone")),
+                "--apply",
+            ),
+        )
+        for args in cases:
+            with (
+                self.subTest(args=args),
+                mock.patch("shutil.which", return_value="/fixture/tool"),
+                mock.patch(
+                    "subprocess.run",
+                    side_effect=subprocess.TimeoutExpired(["fixture-tool"], 2),
+                ),
+            ):
+                code, _, err = self.run_cli("run", *args, "--db", str(self.db_path))
+                self.assertEqual(code, 1, err)
+                self.assertIn("fixture-tool timed out", err)
+
     def test_dry_run_executes_nothing(self):
         code, out, _ = self.run_cli(
             "run",
@@ -454,6 +550,7 @@ class TestMergeVerb(_IntegrateCase):
 
 class TestPolishCoverFlush(unittest.TestCase):
     def setUp(self):
+        _fixture_converters(self)
         self.tmpdir = Path(tempfile.mkdtemp(prefix="cquarry_int2_"))
         self.addCleanup(_rm, self.tmpdir)
         self.db_path = _build(self.tmpdir)

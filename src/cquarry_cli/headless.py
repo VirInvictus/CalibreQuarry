@@ -98,6 +98,7 @@ def run_customize(args, *, calibre_probe: Callable[[], bool] | None = None) -> i
         if not zip_path.is_file():
             print(f"ERROR: --add-plugin zip not found: {zip_path}", file=sys.stderr)
             return 2
+        value = str(zip_path)
     verb = {
         "add-plugin": "install",
         "remove-plugin": "remove",
@@ -186,7 +187,7 @@ def run_debug_tools(args, *, calibre_probe: Callable[[], bool] | None = None) ->
         )
         return 2
     action = chosen[0]
-    targets = list(actions[action])
+    targets = [str(Path(path).expanduser()) for path in actions[action]]
     apply = bool(getattr(args, "apply", False))
     mutating = action in ("explode", "implode", "kepubify", "un-kepubify")
 

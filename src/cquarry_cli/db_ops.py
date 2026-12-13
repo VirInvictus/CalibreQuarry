@@ -42,7 +42,7 @@ def run_backup_metadata(db, args, *, apply: bool, take_backup=None) -> int:
     sidecar OPFs. Dry run lists the queue; --apply demands the same rails
     as flush (Calibre closed, backup outside the library) because calibre
     owns the queue rows it consumes."""
-    from cquarry_cli.integrate import _print_plan
+    from cquarry_cli.integrate import _print_plan, _print_results
 
     try:
         plans = plan_backup_metadata(db, args)
@@ -50,6 +50,12 @@ def run_backup_metadata(db, args, *, apply: bool, take_backup=None) -> int:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
     if not plans and not getattr(args, "all", False):
+        if getattr(args, "format", None) == "json":
+            return (
+                _print_results(plans, args, 0, 0)
+                if apply
+                else _print_plan(plans, args, "backup-metadata plan")
+            )
         print("The OPF queue is empty: nothing to regenerate.")
         return 0
     if not apply:
@@ -69,6 +75,10 @@ def run_backup_metadata(db, args, *, apply: bool, take_backup=None) -> int:
     if proc.returncode != 0:
         print(f"ERROR: backup_metadata failed: {proc.stderr[:300]}", file=sys.stderr)
         return 1
+    if getattr(args, "format", None) == "json":
+        for plan in plans:
+            plan["result"] = "applied"
+        return _print_results(plans, args, len(plans), 0)
     print(
         f"Regenerated sidecar OPFs for {len(plans)} book(s)"
         + (" (--all)." if getattr(args, "all", False) else ".")
@@ -308,13 +318,13 @@ def run_fts_index(db, args, *, apply: bool, take_backup=None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if not shutil.which("calibredb"):
+            print("ERROR: calibredb is not on PATH.", file=sys.stderr)
+            return 2
         try:
             make_backup(db.db_path, args.backup_dir)
         except ValueError as e:
             print(f"ERROR: {e}", file=sys.stderr)
-            return 2
-        if not shutil.which("calibredb"):
-            print("ERROR: calibredb is not on PATH.", file=sys.stderr)
             return 2
         proc = subprocess.run(
             ["calibredb", "fts_index", "--library", library, "enable"],
