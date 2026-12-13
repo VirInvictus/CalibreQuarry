@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.0 (2026-12-13): Normalize EPUBs in one pass and find back-matter ISBNs
+
+- Normalize EPUB dates, identifiers, and NCX UIDs together after
+  `reconcile --apply` and `run flush --apply`. Replace a changed archive
+  once, preserve its permissions, and skip the write when canonical (#150).
+- When stamp evidence yields no front-matter ISBN, check the final two
+  EPUB spine documents or PDF pages that have not been read. Ignore
+  placeholder ISBN-10s in evidence and flag stored placeholders in
+  validation (#152).
+
 # 4.3.0 (2026-12-12): Allow repeatable set edits and expose plugin arguments
 
 - Repeat the batch column and identifier set or clear flags to edit

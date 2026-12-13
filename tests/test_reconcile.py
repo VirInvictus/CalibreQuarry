@@ -481,7 +481,6 @@ class TestVerifyWiring(unittest.TestCase):
         idents_result=True,
         ncx_result=True,
         scar_rows=None,
-        calls=None,
         apply=True,
         fmt="EPUB",
     ):
@@ -495,14 +494,6 @@ class TestVerifyWiring(unittest.TestCase):
         out = io.StringIO()
         err = io.StringIO()
 
-        def _tracked(label, result):
-            def side_effect(*_args, **_kwargs):
-                if calls is not None:
-                    calls.append(label)
-                return result
-
-            return side_effect
-
         with (
             mock.patch.object(sys, "argv", argv),
             mock.patch.object(rfm, "shutil") as _sh,
@@ -510,24 +501,18 @@ class TestVerifyWiring(unittest.TestCase):
             mock.patch.object(rfm, "embed_calibredb", return_value=True) as embed,
             mock.patch.object(
                 rfm,
-                "normalize_epub_dates",
-                side_effect=_tracked("dates", normalize_result),
+                "normalize_epub",
+                return_value=epd.EpubNormalization(
+                    normalize_result, idents_result, ncx_result
+                ),
             ) as norm,
-            mock.patch.object(
-                rfm,
-                "normalize_epub_identifiers",
-                side_effect=_tracked("idents", idents_result),
-            ) as idents,
-            mock.patch.object(
-                rfm, "normalize_epub_ncx", side_effect=_tracked("ncx", ncx_result)
-            ),
             mock.patch.object(rfm, "epub_parse_errors", return_value=scar_rows or []),
             mock.patch.object(rfm, "calibre_running", return_value=False),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
             rc = rfm.main()
-        return rc, out.getvalue(), embed.call_count, norm, idents, err.getvalue()
+        return rc, out.getvalue(), embed.call_count, norm, err.getvalue()
 
     def test_azw3_embed_normalizes_and_verifies_the_sibling_epub(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -551,12 +536,10 @@ class TestVerifyWiring(unittest.TestCase):
                     side_effect=[file_meta(title="Old"), file_meta(), file_meta()],
                 ) as read,
                 mock.patch.object(
-                    rfm, "normalize_epub_dates", return_value=True
-                ) as dates,
-                mock.patch.object(
-                    rfm, "normalize_epub_identifiers", return_value=True
-                ) as ids,
-                mock.patch.object(rfm, "normalize_epub_ncx", return_value=True) as ncx,
+                    rfm,
+                    "normalize_epub",
+                    return_value=epd.EpubNormalization(True, True, True),
+                ) as norm,
                 mock.patch.object(rfm, "epub_parse_errors", return_value=[]) as scars,
             ):
                 rc = rfm.main(
@@ -570,7 +553,7 @@ class TestVerifyWiring(unittest.TestCase):
                     ]
                 )
             self.assertEqual(rc, 0)
-            for call in (dates, ids, ncx, scars):
+            for call in (norm, scars):
                 call.assert_called_once()
                 self.assertEqual(call.call_args.args[0], epub)
             self.assertIn(mock.call(epub, "EPUB"), read.call_args_list)
@@ -599,13 +582,12 @@ class TestVerifyWiring(unittest.TestCase):
         drifted = file_meta(published="2010-10-25")
         fixed = file_meta()
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, embeds, norm, idents, err = self._run_main(tmp, [drifted, fixed])
+            rc, out, embeds, norm, err = self._run_main(tmp, [drifted, fixed])
         self.assertEqual(rc, 0, out + err)
         self.assertIn("DONE", out)
         self.assertIn("verified by read-back", out)
         self.assertEqual(embeds, 1)
         norm.assert_called_once()
-        idents.assert_called_once()
 
     def test_apply_syncs_final_size_even_after_a_partial_writer_failure(self):
         for fmt, writer_ok in (("EPUB", True), ("PDF", False)):
@@ -635,11 +617,11 @@ class TestVerifyWiring(unittest.TestCase):
                         side_effect=[file_meta(title="Old"), file_meta()],
                     ),
                     mock.patch.object(rfm, writer, side_effect=rewrite),
-                    mock.patch.object(rfm, "normalize_epub_dates", return_value=True),
                     mock.patch.object(
-                        rfm, "normalize_epub_identifiers", return_value=True
+                        rfm,
+                        "normalize_epub",
+                        return_value=epd.EpubNormalization(True, True, True),
                     ),
-                    mock.patch.object(rfm, "normalize_epub_ncx", return_value=True),
                     contextlib.redirect_stdout(io.StringIO()),
                     contextlib.redirect_stderr(io.StringIO()) as err,
                 ):
@@ -663,19 +645,20 @@ class TestVerifyWiring(unittest.TestCase):
         # stale unique-identifier rewrite; see TestEpubIdentifierNormalization).
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, idents, err = self._run_main(tmp, [drifted, file_meta()])
+            rc, out, _, norm, err = self._run_main(tmp, [drifted, file_meta()])
         self.assertEqual(rc, 0, out + err)
-        args = idents.call_args.args
-        self.assertEqual(args[0].name, "The Hobbit.epub")
-        self.assertEqual(args[1], {"isbn": "9780000000001"})
-        self.assertEqual(args[2], "u1")
+        self.assertEqual(norm.call_args.args[0].name, "The Hobbit.epub")
+        self.assertEqual(
+            norm.call_args.kwargs["identifiers"], {"isbn": "9780000000001"}
+        )
+        self.assertEqual(norm.call_args.kwargs["uuid"], "u1")
 
     def test_still_drifted_read_back_is_a_residual_and_fails(self):
         # The #9177 shape: embed_metadata exits 0, the EPUB keeps its own
         # dc:date. The read-back catches it; the run fails with a RESIDUAL.
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, embeds, norm, idents, err = self._run_main(
+            rc, out, embeds, norm, err = self._run_main(
                 tmp, [drifted, file_meta(published="2010-10-25")]
             )
         self.assertEqual(rc, 1, out + err)
@@ -703,7 +686,7 @@ class TestVerifyWiring(unittest.TestCase):
         # RESIDUAL, no failure, DONE at exit 0.
         drifted = dict(self._ASIN_DRIFT)
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _embeds, _norm, _idents, err = self._run_main(
+            rc, out, _embeds, _norm, err = self._run_main(
                 tmp, [drifted, drifted], apply=True, fmt="AZW3"
             )
         self.assertEqual(rc, 0, out + err)
@@ -718,7 +701,7 @@ class TestVerifyWiring(unittest.TestCase):
         # with --apply" over drift no --apply can close; the run exits 0.
         drifted = dict(self._ASIN_DRIFT)
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _embeds, _norm, _idents, err = self._run_main(
+            rc, out, _embeds, _norm, err = self._run_main(
                 tmp, [drifted], apply=False, fmt="AZW3"
             )
         self.assertEqual(rc, 0, out + err)
@@ -783,9 +766,11 @@ class TestVerifyWiring(unittest.TestCase):
                     side_effect=[epub_drift, azw3_drift, epub_drift, azw3_drift],
                 ),
                 mock.patch.object(rfm, "embed_calibredb", return_value=True),
-                mock.patch.object(rfm, "normalize_epub_dates", return_value=True),
-                mock.patch.object(rfm, "normalize_epub_identifiers", return_value=True),
-                mock.patch.object(rfm, "normalize_epub_ncx", return_value=True),
+                mock.patch.object(
+                    rfm,
+                    "normalize_epub",
+                    return_value=epd.EpubNormalization(True, True, True),
+                ),
                 mock.patch.object(rfm, "epub_parse_errors", return_value=[]),
                 mock.patch.object(rfm, "calibre_running", return_value=False),
                 contextlib.redirect_stdout(out),
@@ -805,13 +790,11 @@ class TestVerifyWiring(unittest.TestCase):
         # why it is not date-only).
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, embeds, norm, idents, err = self._run_main(
-                tmp, [drifted, file_meta()]
-            )
+            rc, out, embeds, norm, err = self._run_main(tmp, [drifted, file_meta()])
         self.assertEqual(rc, 0, out + err)
         args = norm.call_args.args
         self.assertEqual(args[0].name, "The Hobbit.epub")
-        self.assertEqual(args[1], "1937-09-21T00:00:00Z")
+        self.assertEqual(norm.call_args.kwargs["date_target"], "1937-09-21T00:00:00Z")
 
     def test_refused_normalization_on_in_sync_file_is_a_note(self):
         # Issue #20's secondary nit: the read-back re-diff arbiters a
@@ -820,7 +803,7 @@ class TestVerifyWiring(unittest.TestCase):
         # count stays empty, and the run is DONE at exit 0.
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(
+            rc, out, _, _, err = self._run_main(
                 tmp, [drifted, file_meta()], normalize_result=False
             )
         self.assertEqual(rc, 0, out + err)
@@ -837,7 +820,7 @@ class TestVerifyWiring(unittest.TestCase):
         # run with the count in the summary.
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(
+            rc, out, _, _, err = self._run_main(
                 tmp, [drifted, drifted], normalize_result=False
             )
         self.assertEqual(rc, 1, out + err)
@@ -853,7 +836,7 @@ class TestVerifyWiring(unittest.TestCase):
         # streams and the run fails.
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(
+            rc, out, _, _, err = self._run_main(
                 tmp, [drifted, drifted], idents_result=False
             )
         self.assertEqual(rc, 1, out + err)
@@ -867,24 +850,19 @@ class TestVerifyWiring(unittest.TestCase):
         # a failure (issue #20's secondary nit).
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(
+            rc, out, _, _, err = self._run_main(
                 tmp, [drifted, file_meta()], idents_result=False
             )
         self.assertEqual(rc, 0, out + err)
         self.assertIn("identifier normalization failed (already in sync)", out)
         self.assertNotIn("FAILURES", out)
 
-    def test_ncx_pass_rides_the_embed_seam_after_the_identifier_pass(self):
-        # Issue #37: every embedded EPUB gets the NCX dtb:uid sync, after
-        # both OPF passes (it reads the identifier pass's output).
+    def test_reconcile_normalizes_each_embedded_epub_once(self):
         drifted = file_meta(published="2010-10-25")
-        calls: list[str] = []
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(
-                tmp, [drifted, file_meta()], calls=calls
-            )
+            rc, out, _, norm, err = self._run_main(tmp, [drifted, file_meta()])
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(calls, ["dates", "idents", "ncx"])
+        norm.assert_called_once()
         self.assertIn("syncing NCX dtb:uid in 1 EPUB file(s)", out)
 
     def test_refused_ncx_sync_on_in_sync_file_is_a_note(self):
@@ -892,7 +870,7 @@ class TestVerifyWiring(unittest.TestCase):
         # demotes a refused NCX sync to a note.
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(
+            rc, out, _, _, err = self._run_main(
                 tmp, [drifted, file_meta()], ncx_result=False
             )
         self.assertEqual(rc, 0, out + err)
@@ -902,7 +880,7 @@ class TestVerifyWiring(unittest.TestCase):
     def test_refused_ncx_sync_on_residual_file_fails(self):
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(
+            rc, out, _, _, err = self._run_main(
                 tmp, [drifted, drifted], ncx_result=False
             )
         self.assertEqual(rc, 1, out + err)
@@ -918,7 +896,7 @@ class TestVerifyWiring(unittest.TestCase):
         drifted = file_meta(published="2010-10-25")
         scar = [("OEBPS/content.opf", "unbound prefix: line 6, column 4")]
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(
+            rc, out, _, _, err = self._run_main(
                 tmp, [drifted, file_meta()], scar_rows=scar
             )
         self.assertEqual(rc, 1, out + err)
@@ -936,7 +914,7 @@ class TestVerifyWiring(unittest.TestCase):
     def test_clean_scan_prints_no_scars_block(self):
         drifted = file_meta(published="2010-10-25")
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _, _, _, err = self._run_main(tmp, [drifted, file_meta()])
+            rc, out, _, _, err = self._run_main(tmp, [drifted, file_meta()])
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("SCARS", out)
         self.assertNotIn("bindery", out)
@@ -1083,9 +1061,7 @@ class TestEpubDateNormalization(unittest.TestCase):
         # Single source: the script must not carry a fork of the surgery.
         self.assertIs(rfm.norm_date, epd.norm_date)
         self.assertIs(rfm.canonical_date_target, epd.canonical_date_target)
-        self.assertIs(rfm.normalize_epub_dates, epd.normalize_epub_dates)
-        self.assertIs(rfm.normalize_epub_identifiers, epd.normalize_epub_identifiers)
-        self.assertIs(rfm.normalize_epub_ncx, epd.normalize_epub_ncx)
+        self.assertIs(rfm.normalize_epub, epd.normalize_epub)
         self.assertIs(rfm.epub_parse_errors, epd.epub_parse_errors)
         # The two-directional diff and the identifier pass must exempt the
         # same file-side types, or one of them lies.
@@ -2115,6 +2091,86 @@ class TestEpubNcxNormalization(unittest.TestCase):
         return re.search(
             r"name=\"dtb:uid\" content=\"([^\"]*)\"", ncx_bytes.decode()
         ).group(1)
+
+    def test_combined_normalization_matches_three_passes_with_one_rewrite(self):
+        date = "2026-12-13T00:00:00Z"
+        ids = {"isbn": "9780306406157"}
+        uuid = "new-calibre-uuid"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._build_epub(tmp, self.NCX_OPF, self.NCX_TEXT)
+            path.chmod(0o640)
+            sequential = path.with_name("sequential.epub")
+            shutil.copy2(path, sequential)
+            self.assertTrue(epd.normalize_epub_dates(sequential, date))
+            self.assertTrue(epd.normalize_epub_identifiers(sequential, ids, uuid))
+            self.assertTrue(epd.normalize_epub_ncx(sequential))
+
+            with (
+                mock.patch.object(
+                    epd, "_read_archive", wraps=epd._read_archive
+                ) as read,
+                mock.patch.object(
+                    epd, "_rewrite_archive", wraps=epd._rewrite_archive
+                ) as rewrite,
+            ):
+                result = epd.normalize_epub(
+                    path, date_target=date, identifiers=ids, uuid=uuid
+                )
+                self.assertEqual(result, epd.EpubNormalization(True, True, True))
+                read.assert_called_once_with(path)
+                rewrite.assert_called_once()
+                self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+                self.assertEqual(path.read_bytes(), sequential.read_bytes())
+                with zipfile.ZipFile(path) as z:
+                    self.assertEqual(z.namelist()[0], "mimetype")
+                    self.assertEqual(
+                        z.getinfo("mimetype").compress_type, zipfile.ZIP_STORED
+                    )
+                    self.assertEqual(
+                        z.read("OEBPS/c01.html"), b"<html><body>x</body></html>"
+                    )
+                    self.assertEqual(self.dtb_uid(z.read("OEBPS/toc.ncx")), uuid)
+                rewrite.reset_mock()
+                self.assertEqual(
+                    epd.normalize_epub(
+                        path, date_target=date, identifiers=ids, uuid=uuid
+                    ),
+                    result,
+                )
+                rewrite.assert_not_called()
+                self.assertEqual(path.read_bytes(), sequential.read_bytes())
+
+    def test_combined_normalization_keeps_completed_edits_on_later_refusal(self):
+        date = "2026-12-13T00:00:00Z"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._build_epub(tmp, self.NCX_OPF, self.NCX_TEXT)
+            with mock.patch.object(epd, "canonical_dc_identifiers", return_value=None):
+                result = epd.normalize_epub(
+                    path,
+                    date_target=date,
+                    identifiers={},
+                    uuid="new-uuid",
+                    stop_on_failure=True,
+                )
+            self.assertEqual(result, epd.EpubNormalization(True, False, False))
+            with zipfile.ZipFile(path) as z:
+                self.assertIn(date.encode(), z.read("OEBPS/content.opf"))
+                self.assertEqual(z.read("OEBPS/toc.ncx").decode(), self.NCX_TEXT)
+
+    def test_combined_normalization_leaves_archive_when_replace_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._build_epub(tmp, self.NCX_OPF, self.NCX_TEXT)
+            original = path.read_bytes()
+            with mock.patch.object(epd.os, "replace", side_effect=OSError("blocked")):
+                result = epd.normalize_epub(
+                    path,
+                    date_target="2026-12-13T00:00:00Z",
+                    identifiers={},
+                    uuid="new-uuid",
+                )
+            self.assertEqual(result, epd.EpubNormalization(False, False, False))
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_stale_dtb_uid_syncs_to_the_opf_identifier(self):
         with tempfile.TemporaryDirectory() as tmp:

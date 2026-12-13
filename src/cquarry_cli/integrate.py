@@ -52,9 +52,7 @@ from cquarry_cli.db_ops import (
 )
 from cquarry_cli.epubdates import (
     canonical_date_target,
-    normalize_epub_dates,
-    normalize_epub_identifiers,
-    normalize_epub_ncx,
+    normalize_epub,
 )
 from cquarry_cli.headless import (
     _CUSTOMIZE_ACTIONS as _CUSTOMIZE_ACTIONS,
@@ -762,12 +760,22 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
             continue
         before_size = fpath.stat().st_size
         book = db.get_book(bid)
-        if normalize_epub_dates(fpath, canonical_date_target(book["pubdate"])):
+        result = normalize_epub(
+            fpath,
+            date_target=canonical_date_target(book["pubdate"]),
+            identifiers=book["identifiers"],
+            uuid=book.get("uuid", ""),
+            stop_on_failure=True,
+        )
+        after_size = fpath.stat().st_size
+        if after_size != before_size:
+            resized.append((bid, after_size, entry.get("name") or fpath.stem))
+        if result.dates:
             normalized += 1
         else:
             norm_error = f"dc:date normalization failed on {fpath}"
             break
-        if normalize_epub_identifiers(fpath, book["identifiers"], book.get("uuid", "")):
+        if result.identifiers:
             idents_normalized += 1
         else:
             norm_error = f"identifier normalization failed on {fpath}"
@@ -778,14 +786,11 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
         # fails epubcheck NCX-001 from that day on. The pass syncs the NCX
         # to the freshly normalized OPF identifier, the same one reconcile
         # writes.
-        if normalize_epub_ncx(fpath):
+        if result.ncx:
             ncx_normalized += 1
         else:
             norm_error = f"NCX dtb:uid normalization failed on {fpath}"
             break
-        after_size = fpath.stat().st_size
-        if after_size != before_size:
-            resized.append((bid, after_size, entry.get("name") or fpath.stem))
     # The resync drains BEFORE the error return: books already rewritten
     # on disk must not keep the embed's stale sizes just because a later
     # book's normalization failed.

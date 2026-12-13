@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.3.0
+**Version:** 4.4.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -295,6 +295,10 @@ closed. Data-file add and rename conflicts return exit 1 and include
 `plan`, `result`, and `detail` in JSON mode.
 
 Reconcile normalizes and verifies sibling EPUBs after a book-wide embed.
+After embedding, reconcile and `run flush` normalize dates, identifiers,
+and NCX UIDs in one archive pass per EPUB. A changed archive is replaced
+atomically with its permission bits preserved. An already-canonical
+archive needs no normalization write.
 PDF repair verifies the page count before accepting a rebuilt file.
 The stampers reserve separate backups and restore an original if its
 stamping or read-back tool times out.
@@ -420,8 +424,8 @@ lists the same flags and exit contracts under `intake`.
 | `check pdf` | Run the PDF/DJVU battery. Optional JSON. |
 | `screen` | Check files for library duplicates, batch duplicates, and related-title advisories. Optional JSON. |
 | `reconcile` | Compare the database to embedded metadata. Apply rewrites drifted metadata, normalizes EPUB dates, identifiers and NCX UIDs, verifies read-back, and updates stored format sizes in one cquarry batch. Requires Calibre closed. A database backup is taken before writes, under `$XDG_STATE_HOME/calibrequarry/backups` (default `~/.local/state/calibrequarry/backups`) or an out-of-library `--backup-dir`. |
-| `validate` | Check database integrity, with optional taxonomy and strict identifier checks. Phase 3 looks for the taxonomy beside the target database. |
-| `stamp evidence` | Extract read-only metadata and front-matter evidence. |
+| `validate` | Check database integrity and flag stored placeholder ISBN-10s as `INVALID_ISBN`. Taxonomy and strict identifier checks are optional. Phase 3 looks for the taxonomy beside the target database. |
+| `stamp evidence` | Extract read-only metadata and evidence. If the front yields no ISBN, scan the last two unread EPUB spine documents or PDF pages. PDF tail discovery uses `pdfinfo` when installed. Known placeholder ISBN-10s are omitted from snippets. |
 | `stamp epub` and `stamp pdf` | Preview or apply metadata stamps and verify the result. Apply requires an out-of-tree backup directory. |
 | `stamp drive` | Validate coverage of a stamps map, run each format's stamp command and write a result ledger outside the target directory. |
 

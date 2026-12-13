@@ -4727,6 +4727,29 @@ class TestValidatorCoreChecks(unittest.TestCase):
         self.assertEqual([c for c, _ in report.errors], ["NO_DUPLICATE_ISBN"])
         self.assertIn("books: 1,2", report.errors[0][1])
 
+    def test_checksum_valid_placeholder_isbns_are_flagged(self):
+        cur = self._cur(
+            """
+            CREATE TABLE identifiers (book INT, type TEXT, val TEXT);
+            INSERT INTO identifiers VALUES (1, 'isbn', '0123456789');
+            INSERT INTO identifiers VALUES (2, 'isbn', '1-111-11111-1');
+            INSERT INTO identifiers VALUES (3, 'isbn', '0 000 00000 0');
+            INSERT INTO identifiers VALUES (4, 'isbn', '9780306406157');
+            """
+        )
+        report = validate_metadata.Reporter()
+        validate_metadata.check_isbn_checksum(cur, report)
+        self.assertCountEqual(
+            report.warnings,
+            [
+                ("INVALID_ISBN", "#1 has placeholder isbn '0123456789'"),
+                ("INVALID_ISBN", "#2 has placeholder isbn '1-111-11111-1'"),
+                ("INVALID_ISBN", "#3 has placeholder isbn '0 000 00000 0'"),
+            ],
+        )
+        self.assertFalse(validate_metadata.is_isbn10("1111111111"))
+        self.assertTrue(validate_metadata.is_isbn10("0-306-40615-2"))
+
     def test_same_isbn_twice_on_one_book_is_not_a_duplicate(self):
         cur = self._cur(
             """
@@ -5319,6 +5342,84 @@ class TestExtractStampEvidence(unittest.TestCase):
             ],
         )
 
+    def test_epub_falls_back_to_colophon_after_placeholder_isbns(self):
+        book = self.wave / "Colophon.epub"
+        self._make_epub(
+            book,
+            [
+                (
+                    "front",
+                    "Front matter. ISBN 0123456789. ISBN 0-000-00000-0. "
+                    + "intro " * 35,
+                ),
+                ("second", "preface"),
+                ("third", "chapter one"),
+                ("fourth", "chapter two"),
+                ("middle", "ISBN 9780140445688"),
+                ("colophon", "First Edition: June 2024. ISBN 0-306-40615-2"),
+                ("back", "ISBN 1-111-11111-1"),
+            ],
+        )
+        rc, out = self._run_main()
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertIn("Front matter", row["front"])
+        self.assertNotIn("First Edition", row["front"])
+        self.assertEqual(row["isbn_snips"], ["0-306-40615-2"])
+        self.assertEqual(row["copyright_snips"], ["First Edition: June 2024"])
+
+    def test_epub_keeps_front_evidence_when_it_yields_an_isbn(self):
+        book = self.wave / "Front First.epub"
+        self._make_epub(
+            book,
+            [
+                ("front", "ISBN 9780140445688. " + "intro " * 35),
+                ("second", "preface"),
+                ("third", "chapter one"),
+                ("fourth", "chapter two"),
+                ("colophon", "First Edition: June 2024. ISBN 0-306-40615-2"),
+            ],
+        )
+        rc, out = self._run_main()
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertEqual(row["isbn_snips"], ["9780140445688"])
+        self.assertEqual(row["copyright_snips"], [])
+
+    def test_pdf_colophon_reads_two_unseen_pages_without_replacing_front(self):
+        p = self.wave / "Late Colophon.pdf"
+        p.write_bytes(b"%PDF-1.4 stub")
+        front = subprocess.CompletedProcess([], 0, "front matter " * 30, "")
+        tail = subprocess.CompletedProcess(
+            [], 0, "ISBN 0-306-40615-2. First Edition: June 2024.", ""
+        )
+        with (
+            mock.patch.object(
+                extract_stamp_evidence,
+                "_run_pdftotext",
+                side_effect=[front, front, tail],
+            ) as pdftotext,
+            mock.patch.object(
+                extract_stamp_evidence.shutil, "which", return_value="/tools/pdfinfo"
+            ),
+            mock.patch.object(
+                extract_stamp_evidence.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, "Pages: 15\n", ""),
+            ) as pdfinfo,
+        ):
+            rc, out = self._run_main()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(
+            pdftotext.call_args_list,
+            [mock.call(p), mock.call(p, 12), mock.call(p, 15, first=14)],
+        )
+        self.assertEqual(pdfinfo.call_args.args[0], ["/tools/pdfinfo", str(p)])
+        (row,) = self._rows()
+        self.assertEqual(row["front"], front.stdout)
+        self.assertEqual(row["isbn_snips"], ["0-306-40615-2"])
+        self.assertEqual(row["copyright_snips"], ["First Edition: June 2024"])
+
     def test_pdf_snips_scan_past_the_page_sample_cap(self):
         (self.wave / "Long Tail.pdf").write_bytes(b"%PDF-1.4 stub")
         stdout = "page text " * 500 + "978-1-63893-174-4 (ebook)"
@@ -5378,12 +5479,16 @@ class TestExtractStampEvidence(unittest.TestCase):
             stdout="front matter " * 30 + "ISBN 978-0-306-40615-7",
             stderr="",
         )
-        with mock.patch.object(
-            extract_stamp_evidence, "_run_pdftotext", return_value=rich
-        ) as m:
+        with (
+            mock.patch.object(
+                extract_stamp_evidence, "_run_pdftotext", return_value=rich
+            ) as m,
+            mock.patch.object(extract_stamp_evidence, "_pdf_tail") as tail,
+        ):
             rc, out = self._run_main()
         self.assertEqual(rc, 0)
         self.assertEqual(m.call_count, 1, "evidence in the window: no widen")
+        tail.assert_not_called()
         (row,) = self._rows()
         self.assertEqual(row["isbn_snips"], ["978-0-306-40615-7"])
         self.assertIsNone(row["error"])
@@ -5398,9 +5503,12 @@ class TestExtractStampEvidence(unittest.TestCase):
             stdout="front matter " * 30 + "First Edition: June 2024",
             stderr="",
         )
-        with mock.patch.object(
-            extract_stamp_evidence, "_run_pdftotext", return_value=edition
-        ) as m:
+        with (
+            mock.patch.object(
+                extract_stamp_evidence, "_run_pdftotext", return_value=edition
+            ) as m,
+            mock.patch.object(extract_stamp_evidence, "_pdf_tail", return_value=""),
+        ):
             rc, out = self._run_main()
         self.assertEqual(rc, 0)
         self.assertEqual(m.call_count, 1)
@@ -5417,8 +5525,11 @@ class TestExtractStampEvidence(unittest.TestCase):
         boom = subprocess.CompletedProcess(
             args=[], returncode=1, stdout="", stderr="Syntax Error: no trailer\n"
         )
-        with mock.patch.object(
-            extract_stamp_evidence, "_run_pdftotext", side_effect=[empty, boom]
+        with (
+            mock.patch.object(
+                extract_stamp_evidence, "_run_pdftotext", side_effect=[empty, boom]
+            ),
+            mock.patch.object(extract_stamp_evidence, "_pdf_tail", return_value=""),
         ):
             rc, out = self._run_main()
         self.assertEqual(rc, 0)

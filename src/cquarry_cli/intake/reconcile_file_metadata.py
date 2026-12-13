@@ -150,9 +150,7 @@ from cquarry_cli.epubdates import (
     canonical_date_target,
     epub_parse_errors,
     norm_date,
-    normalize_epub_dates,
-    normalize_epub_identifiers,
-    normalize_epub_ncx,
+    normalize_epub,
 )
 
 # ANSI color codes delegated to vir_tui.core (honors NO_COLOR, TTY, themes).
@@ -1099,46 +1097,27 @@ def execute(args) -> int:
         epubs = [(rec, fpath) for rec, fpath, fmt in calibredb_rows if fmt == "EPUB"]
         if epubs:
             print(f"  normalizing dc:date in {len(epubs)} EPUB file(s)...")
-            for rec, fpath in epubs:
-                if not normalize_epub_dates(
-                    fpath, canonical_date_target(rec["pubdate"])
-                ):
-                    line = (
-                        f"#{rec['id']} [EPUB] {fpath.name}: "
-                        "dc:date normalization failed"
-                    )
-                    normalization_failed.append((rec, fpath, line))
-            # The identifier cleanup rides the same seam (issue #11's
-            # reopen): the embed writer preserves the package
-            # unique-identifier element verbatim and never removes
-            # scheme-less elements, so a deleted type in either shape
-            # survives every re-embed and the read-back re-diff oscillates
-            # instead of converging. The pass rewrites the OPF's identifier
-            # set to exactly the database's, by the same rule the diff
-            # applies; the re-diff below stays the arbiter.
             print(f"  normalizing identifiers in {len(epubs)} EPUB file(s)...")
-            for rec, fpath in epubs:
-                if not normalize_epub_identifiers(
-                    fpath, rec["identifiers"], rec["uuid"]
-                ):
-                    line = (
-                        f"#{rec['id']} [EPUB] {fpath.name}: "
-                        "identifier normalization failed"
-                    )
-                    normalization_failed.append((rec, fpath, line))
-            # The NCX cleanup rides the same seam (issue #37): the embed
-            # writes the database identifier into the OPF's
-            # unique-identifier element while the EPUB2 NCX's dtb:uid meta
-            # keeps the producer's old value, and every such file fails
-            # epubcheck NCX-001 from that day on (1,133 books on the
-            # 2026-10-25 structural apply). The pass reads the freshly
-            # normalized OPF's unique-identifier element and rewrites every
-            # NCX dtb:uid to it; refusals join the same arbitration.
             print(f"  syncing NCX dtb:uid in {len(epubs)} EPUB file(s)...")
             for rec, fpath in epubs:
-                if not normalize_epub_ncx(fpath):
-                    line = f"#{rec['id']} [EPUB] {fpath.name}: NCX dtb:uid sync failed"
-                    normalization_failed.append((rec, fpath, line))
+                result = normalize_epub(
+                    fpath,
+                    date_target=canonical_date_target(rec["pubdate"]),
+                    identifiers=rec["identifiers"],
+                    uuid=rec["uuid"],
+                )
+                for success, detail in zip(
+                    result,
+                    (
+                        "dc:date normalization failed",
+                        "identifier normalization failed",
+                        "NCX dtb:uid sync failed",
+                    ),
+                    strict=True,
+                ):
+                    if not success:
+                        line = f"#{rec['id']} [EPUB] {fpath.name}: {detail}"
+                        normalization_failed.append((rec, fpath, line))
     if drifted_pdf:
         via = "exiftool, qpdf-repairing broken ones" if args.repair_pdf else "exiftool"
         print(f"  embedding {len(drifted_pdf)} PDF(s) via {via}...")
