@@ -99,13 +99,16 @@ _WRITER_SCHEMES = frozenset({"calibre", "uuid"})
 _DC_DATE_SPAN = re.compile(
     r"<dc:date\b[^>]*>.*?</dc:date\s*>|<dc:date\b[^>]*/>", re.DOTALL
 )
-_METADATA_TAG = r"(?:[A-Za-z_][\w.-]*:)?metadata"
+_XML_PREFIX = r"(?:[A-Za-z_][\w.-]*:)?"
+_METADATA_TAG = rf"{_XML_PREFIX}metadata"
 _METADATA_BLOCK = re.compile(
     rf"<(?P<tag>{_METADATA_TAG})(?=[\s>]).*?</(?P=tag)\s*>",
     re.DOTALL | re.IGNORECASE,
 )
 _METADATA_OPEN = re.compile(rf"<{_METADATA_TAG}(?=[\s>])[^>]*>", re.IGNORECASE)
-_DC_NS_BINDING = 'xmlns:dc="http://purl.org/dc/elements/1.1/"'
+_DC_NS_BINDING = re.compile(
+    r"""\sxmlns:dc\s*=\s*(["'])http://purl\.org/dc/elements/1\.1/\1"""
+)
 # The OPF-namespace declaration the identifier surgery synthesizes on the
 # <metadata> opening tag when the document binds no prefix for it (a
 # default-namespace EPUB3 package, issue #16's live class) and must name
@@ -156,10 +159,10 @@ _META_SPAN = re.compile(
 )
 _NAME_ATTR = re.compile(r"\bname\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
 _CONTENT_ATTR = re.compile(r"(\bcontent\s*=\s*)(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
-_MANIFEST_ITEM_TAG = re.compile(r"<item\b[^>]*>", re.IGNORECASE)
+_MANIFEST_ITEM_TAG = re.compile(rf"<{_XML_PREFIX}item(?=[\s/>])[^>]*>", re.IGNORECASE)
 _HREF_ATTR = re.compile(r"\bhref\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
 _MEDIA_TYPE_ATTR = re.compile(r"\bmedia-type\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
-_SPINE_TAG = re.compile(r"<spine\b[^>]*>", re.IGNORECASE)
+_SPINE_TAG = re.compile(rf"<{_XML_PREFIX}spine(?=[\s/>])[^>]*>", re.IGNORECASE)
 _TOC_ATTR = re.compile(r"\btoc\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
 _NCX_MEDIA_TYPE = "application/x-dtbncx+xml"
 
@@ -216,9 +219,8 @@ def canonical_dc_dates(opf_text: str, target: str) -> str | None:
     if len(spans) == 1 and target and spans[0].group(0) == canonical:
         return opf_text
     if not spans:
-        if (
-            _DC_NS_BINDING not in block
-            and _DC_NS_BINDING not in opf_text[: block_m.start()]
+        if not _DC_NS_BINDING.search(block) and not _DC_NS_BINDING.search(
+            opf_text, 0, block_m.start()
         ):
             return None
         anchor = None
@@ -324,7 +326,11 @@ def _is_epub3_package(opf_text: str) -> bool:
     (EPUBCheck RSC-005, issue #78), so the surgery spells identifiers as
     value prefixes instead of attributes."""
     return (
-        re.search(r"<package\b[^>]*\bversion\s*=\s*[\"']3", opf_text, re.IGNORECASE)
+        re.search(
+            rf"""<{_XML_PREFIX}package(?=[\s>])[^>]*\sversion\s*=\s*(["'])3(?:\.\d+)*\1""",
+            opf_text,
+            re.IGNORECASE,
+        )
         is not None
     )
 
@@ -631,8 +637,8 @@ def canonical_dc_identifiers(
         synthetic.append(_OPF_NS_BINDING)
     if (
         missing
-        and _DC_NS_BINDING not in block
-        and _DC_NS_BINDING not in opf_text[: block_m.start()]
+        and not _DC_NS_BINDING.search(block)
+        and not _DC_NS_BINDING.search(opf_text, 0, block_m.start())
     ):
         return None
 

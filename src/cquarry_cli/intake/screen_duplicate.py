@@ -167,7 +167,7 @@ import unicodedata
 from pathlib import Path
 from vir_tui import core as ui
 
-from cquarry_cli.intake.common import resolve_db_path
+from cquarry_cli.intake.common import file_operand, resolve_db_path
 
 
 EBOOK_EXTENSIONS = {".epub", ".pdf", ".mobi", ".azw3"}
@@ -302,7 +302,7 @@ def _ebook_meta(path: Path) -> dict[str, str]:
     "identifiers": ...}. Missing keys simply stay absent.
     """
     proc = subprocess.run(
-        ["ebook-meta", str(path)],
+        ["ebook-meta", file_operand(path)],
         capture_output=True,
         text=True,
         errors="replace",

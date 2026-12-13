@@ -530,7 +530,8 @@ def validate_library(argv: list[str]) -> int:
 
 
 def execute(args, *, use_working_directory: bool = True) -> int:
-    ui.print_header("cquarry validate")
+    if not args.quiet:
+        ui.print_header("cquarry validate")
 
     path = args.path or getattr(args, "db", None)
     db_path = resolve_db_path(path)
@@ -547,12 +548,19 @@ def execute(args, *, use_working_directory: bool = True) -> int:
         )
         if spec_path is not None:
             try:
-                spec = json.loads(spec_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+                taxonomy = json.loads(spec_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
                 print(
                     f"ERROR: cannot read taxonomy {spec_path}: {exc}", file=sys.stderr
                 )
                 return 2
+            if not isinstance(taxonomy, dict):
+                print(
+                    f"ERROR: taxonomy {spec_path} must contain a JSON object.",
+                    file=sys.stderr,
+                )
+                return 2
+            spec = taxonomy
         elif args.taxonomy:
             print(f"ERROR: taxonomy not found: {args.taxonomy}", file=sys.stderr)
             return 2

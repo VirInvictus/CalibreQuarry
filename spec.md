@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.2.2
+**Version:** 4.2.3
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -364,6 +364,16 @@ Intake commands follow the read and apply contracts in §5.
 ---
 
 ## 5. Intake and integrity commands
+
+Recursive DRM and PDF scans inspect files. Leading hyphens in file names
+and stamp values pass through to the file and metadata tools. EPUB
+normalization accepts prefixed package, manifest-item, and spine elements,
+and accepts either quote style for the Dublin Core namespace binding.
+Stamp evidence reads the package declared by the EPUB container.
+`stamp drive --results` requires an out-of-tree file path and creates
+its parent directories. An unusable destination discovered before
+stamping exits 2. A failed report write after stamping exits 1.
+`validate` requires a JSON object when it loads a taxonomy.
 
 If a consented EPUB is already clean when phase 2 rechecks it, the
 manifest records the repair as satisfied before removing the consent.

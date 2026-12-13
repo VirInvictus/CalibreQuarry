@@ -4553,10 +4553,45 @@ audit_drm = _load("audit_drm")
 
 
 class TestDrmCsvCarriesNaRows(unittest.TestCase):
-    """The DJVU box (2026-09-17): the directory scan used to skip N/A
-    files before the CSV append, so the runner recorded `unscanned` for a
-    format that WAS judged. N/A rows reach the CSV; they stay out of the
-    counters and the summary."""
+    """Directory scans keep N/A files in CSV and out of the summary counts."""
+
+    def test_requires_password_non_encrypted_exit_is_inconclusive(self):
+        for status, expected in ((2, None), (3, audit_drm.BENIGN)):
+            with (
+                self.subTest(status=status),
+                mock.patch.object(audit_drm.shutil, "which", return_value="/bin/qpdf"),
+                mock.patch.object(
+                    audit_drm.subprocess,
+                    "run",
+                    side_effect=[
+                        subprocess.CompletedProcess([], 0),
+                        subprocess.CompletedProcess([], status),
+                    ],
+                ) as spawn,
+            ):
+                verdict = audit_drm._qpdf_classify_standard(Path("-title.pdf"))
+                self.assertEqual(verdict.status if verdict else None, expected)
+                for call in spawn.call_args_list:
+                    self.assertTrue(Path(call.args[0][-1]).is_absolute())
+
+    def test_scanners_ignore_extension_named_directories(self):
+        check_pdf = _load("check_pdf")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "notes.pdf").mkdir()
+            (root / "notes.epub").mkdir()
+            file = root / "book.pdf"
+            file.write_bytes(b"%PDF-")
+            with mock.patch.object(
+                audit_drm,
+                "classify_file",
+                return_value=audit_drm.Verdict(audit_drm.CLEAN),
+            ) as classify:
+                self.assertEqual(audit_drm.run_directory(root, None), 0)
+                classify.assert_called_once_with(file)
+            self.assertEqual(check_pdf._expand_targets([str(root)]), [str(file)])
+            with mock.patch.dict(os.environ, {"HOME": tmp}):
+                self.assertEqual(check_pdf._expand_targets(["~/book.pdf"]), [str(file)])
 
     def test_na_files_reach_the_csv(self):
         tmp = tempfile.mkdtemp(prefix="cquarry_drm_")
@@ -4594,6 +4629,34 @@ class TestDrmCsvCarriesNaRows(unittest.TestCase):
 
 
 class TestValidatorCoreChecks(unittest.TestCase):
+    def test_taxonomy_requires_an_object_and_quiet_hides_header(self):
+        from _fixtures import SCHEMA
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            database = root / "metadata.db"
+            spec = root / "taxonomy.json"
+            with contextlib.closing(sqlite3.connect(database)) as con, con:
+                con.executescript(SCHEMA)
+            for content in ("null", "[]", '"bad"'):
+                with self.subTest(content=content):
+                    spec.write_text(content, encoding="utf-8")
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err):
+                        self.assertEqual(
+                            validate_metadata.main(
+                                [str(database), "--taxonomy", str(spec)]
+                            ),
+                            2,
+                        )
+                    self.assertIn("JSON object", err.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(
+                    validate_metadata.main([str(database), "--no-taxonomy", "--quiet"]),
+                    0,
+                )
+            self.assertNotIn("cquarry validate", out.getvalue())
+
     """The six checks the 2026-09-20 test-gap audit named as untested
     (its item 5): duplicate ISBN, identifier types, amazon-isbn10, and
     the pubdate parseable/sentinel and language pairs. Same shape as the
@@ -4834,6 +4897,25 @@ class TestSeamDecoding(unittest.TestCase):
 
 
 class TestExtractStampEvidence(unittest.TestCase):
+    def test_front_uses_declared_opf_and_resolves_spine_fragments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Path(tmp) / "book.epub"
+            with zipfile.ZipFile(book, "w") as archive:
+                archive.writestr("wrong.opf", "<package/>")
+                archive.writestr(
+                    "META-INF/container.xml",
+                    "<container><rootfiles><rootfile full-path='OPS/right.opf'/></rootfiles></container>",
+                )
+                archive.writestr(
+                    "OPS/right.opf",
+                    '<opf:package xmlns:opf="http://www.idpf.org/2007/opf">'
+                    '<opf:manifest><opf:item id="a" href="front.xhtml#start"/></opf:manifest>'
+                    '<opf:spine><opf:itemref idref="a"/></opf:spine></opf:package>',
+                )
+                archive.writestr("OPS/front.xhtml", "<p>Front matter marker</p>")
+            front, _, _ = extract_stamp_evidence._epub_front(book)
+            self.assertIn("Front matter marker", front)
+
     """The wave evidence feeder (issue #24): one JSON row per file,
     attribute-order-independent OPF parsing (the 2026-10-14 href-first
     regression), the thin-front census as the extraction's quality gate."""
@@ -5471,6 +5553,41 @@ class TestDriveStamps(unittest.TestCase):
     def _spawned_cmds(self, spawn):
         return [(call.args[0], *call.args[1]) for call in spawn.call_args_list]
 
+    def test_leading_dash_metadata_and_results_preflight(self):
+        names = [self._file("A.epub"), self._file("B.pdf")]
+        self._write_map(
+            {
+                name: {
+                    "title": "-Title",
+                    "authors": ["-Author"],
+                    "publisher": "-Press",
+                    "isbn": "-ISBN",
+                }
+                for name in names
+            }
+        )
+        directory = self.root / "directory"
+        directory.mkdir()
+        rc, spawn, _, err = self._run_main("--results", str(directory))
+        self.assertEqual(rc, 2)
+        self.assertIn("file path", err)
+        spawn.assert_not_called()
+        report = self.root / "new" / "results.json"
+        rc, spawn, _, err = self._run_main("--results", str(report))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(self._spawned_cmds(spawn)), 2)
+        for cmd in self._spawned_cmds(spawn):
+            self.assertEqual(
+                cmd[2:],
+                (
+                    "--title=-Title",
+                    "--author=-Author",
+                    "--publisher=-Press",
+                    "--isbn=-ISBN",
+                ),
+            )
+        self.assertEqual(json.loads(report.read_text())["done"], names)
+
     def test_command_shape_omits_none_flags(self):
         # The NONE contract: a NONE/empty value OMITS the flag -- the
         # tools write exactly what they are passed, so a literal-NONE
@@ -5717,19 +5834,20 @@ class TestDriveStamps(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("Kept.epub", err)
 
-    def test_unwritable_results_dir_degrades_to_a_named_error(self):
-        # The stamps already ran; a dead results path must not traceback
-        # over the summary or flip the exit contract (setup trouble is a
-        # named error, never a traceback).
+    def test_results_write_error_fails_the_run_and_keeps_the_summary(self):
         self._file("Solo.epub")
         self._write_map({"Solo.epub": {"title": "Solo", "authors": ["A"]}})
-        rc, spawn, out, err = self._run_main(
-            "--backup-dir",
-            str(self.backup),
-            "--results",
-            str(self.root / "no-such-dir" / "res.json"),
-        )
-        self.assertEqual(rc, 0)
+        with mock.patch.object(
+            drive_stamps, "open_output", side_effect=PermissionError("fixture")
+        ):
+            rc, spawn, out, err = self._run_main(
+                "--backup-dir",
+                str(self.backup),
+                "--results",
+                str(self.root / "res.json"),
+            )
+        spawn.assert_called_once()
+        self.assertEqual(rc, 1)
         self.assertIn("could not write the results file", err)
         self.assertIn("previewed 1, FAILED 0", out)
 

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.2.2.
+What's done, what's next. Updated as of v4.2.3.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Intake file and report handling (v4.2.3, 2026-12-12)**. Fix PDF
+  scan classification, prefixed EPUB package handling, stamp options,
+  and taxonomy validation (#131, #137, #138).
 
 - [x] **Read and export contracts (v4.2.2, 2026-12-12)**. Restore filtered
   LibraryThing exports, restricted reads, empty output, and accurate

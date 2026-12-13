@@ -417,8 +417,9 @@ class DispatchTests(unittest.TestCase):
 
 
 class _FakeProc:
-    def __init__(self, returncode):
+    def __init__(self, returncode, stderr=b""):
         self.returncode = returncode
+        self.stderr = stderr
 
 
 class QpdfStandardTests(unittest.TestCase):
@@ -444,6 +445,15 @@ class QpdfStandardTests(unittest.TestCase):
         # Regression: exit 3 (not a pdf / qpdf error) used to read as CLEAN,
         # skipping the trailer /Encrypt fallback built for exactly this case.
         self.assertIsNone(self._classify([3]))
+
+    def test_exit_two_with_a_qpdf_error_defers_to_fallback(self):
+        with (
+            mock.patch.object(drm.shutil, "which", return_value="/usr/bin/qpdf"),
+            mock.patch.object(
+                drm.subprocess, "run", return_value=_FakeProc(2, b"parse error")
+            ),
+        ):
+            self.assertIsNone(drm._qpdf_classify_standard(pathlib.Path("x.pdf")))
 
     def test_password_locked_is_drm(self):
         self.assertEqual(self._classify([0, 0]).status, drm.DRM)

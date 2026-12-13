@@ -2284,6 +2284,28 @@ class TestEpubNcxNormalization(unittest.TestCase):
 
 
 class TestEpubParseScars(unittest.TestCase):
+    def test_prefixed_package_and_single_quoted_dc_binding(self):
+        opf = (
+            '<opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="3.0" '
+            "xmlns:dc='http://purl.org/dc/elements/1.1/' unique-identifier='uid'>"
+            "<opf:metadata><dc:title>Fixture</dc:title><dc:identifier id='uid'>"
+            "urn:uuid:11111111-1111-1111-1111-111111111111</dc:identifier></opf:metadata>"
+            "<opf:manifest><opf:item id='ncx' href='toc.ncx' "
+            "media-type='application/x-dtbncx+xml'/></opf:manifest>"
+            "<opf:spine toc='ncx'/></opf:package>"
+        )
+        self.assertTrue(epd._is_epub3_package(opf))
+        dated = epd.canonical_dc_dates(opf, "2020-01-01T00:00:00Z")
+        self.assertIn("<dc:date>2020-01-01T00:00:00Z</dc:date>", dated)
+        normalized = epd.canonical_dc_identifiers(
+            opf, {"isbn": "9780441172719"}, "11111111-1111-1111-1111-111111111111"
+        )
+        self.assertIn("urn:isbn:9780441172719", normalized)
+        self.assertNotIn("opf:scheme", normalized)
+        self.assertEqual(
+            epd._ncx_entry_name(opf, "OPS/book.opf", {"OPS/toc.ncx"}), "OPS/toc.ncx"
+        )
+
     """The structural half of the post-embed verify (issue #37): a file can
     converge the field diff while staying unparseable (calibre 9.7.0's
     writer scarred 27 previously-clean books with unbound ns0/dc:date XML

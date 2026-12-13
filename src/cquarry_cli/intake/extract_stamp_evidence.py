@@ -60,6 +60,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from cquarry_cli.epubdates import _container_opf_name
+from cquarry_cli.intake.common import file_operand
+
 
 def _provenance_from_filename(path: str) -> str:
     from cquarry_cli.run import _provenance_from_filename as provenance
@@ -137,7 +140,7 @@ def _snip_digits(value: str) -> str:
 
 def _run_ebook_meta(path: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["ebook-meta", str(path)],
+        ["ebook-meta", file_operand(path)],
         capture_output=True,
         text=True,
         errors="replace",
@@ -147,7 +150,7 @@ def _run_ebook_meta(path: Path) -> subprocess.CompletedProcess:
 
 def _run_pdftotext(path: Path, last: int = 4) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["pdftotext", "-f", "1", "-l", str(last), str(path), "-"],
+        ["pdftotext", "-f", "1", "-l", str(last), file_operand(path), "-"],
         capture_output=True,
         text=True,
         errors="replace",
@@ -171,10 +174,11 @@ def _epub_front(path: Path) -> tuple[str, list[str], str]:
     truncates)."""
     with zipfile.ZipFile(path) as z:
         container = z.read("META-INF/container.xml").decode("utf-8", "replace")
-        m = re.search(r'full-path="([^"]+)"', container)
-        if m:
-            opf_name = m.group(1)
-        else:
+        try:
+            opf_name = _container_opf_name(container)
+        except ET.ParseError:
+            opf_name = None
+        if not opf_name:
             opfs = [n for n in z.namelist() if n.endswith(".opf")]
             if not opfs:
                 raise ValueError("no rootfile in container.xml and no .opf member")
@@ -201,7 +205,7 @@ def _epub_front(path: Path) -> tuple[str, list[str], str]:
             if not href:
                 continue
             member = posixpath.normpath(
-                posixpath.join(base, urllib.parse.unquote(href))
+                posixpath.join(base, urllib.parse.unquote(href.partition("#")[0]))
             )
             try:
                 doc = z.read(member).decode("utf-8", "replace")

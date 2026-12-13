@@ -74,7 +74,7 @@ import sys
 from pathlib import Path
 
 
-from cquarry_cli.intake.common import backup_original
+from cquarry_cli.intake.common import backup_original, file_operand
 from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
@@ -203,7 +203,7 @@ def _is_predictor_failure(proc: subprocess.CompletedProcess) -> bool:
 
 
 def _pdf_page_count(path: Path) -> int | None:
-    proc = _run_qpdf(["qpdf", "--show-npages", str(path)])
+    proc = _run_qpdf(["qpdf", "--show-npages", file_operand(path)])
     # qpdf exits 3 on every SUCCEEDED-with-warnings run -- exactly the
     # damaged-xref reconstructions this recovery path exists to handle
     # (issue #90; reconcile_file_metadata.py has handled (0, 3) all
@@ -229,7 +229,7 @@ def _rebuild_in_place(path: Path, backup: Path) -> int | None:
         before = _pdf_page_count(path)
         if before is None:
             return None
-        proc = _run_qpdf(["qpdf", "--replace-input", str(path)])
+        proc = _run_qpdf(["qpdf", "--replace-input", file_operand(path)])
         after = _pdf_page_count(path) if proc.returncode in (0, 3) else None
         if after != before:
             shutil.copy2(backup, path)
@@ -246,7 +246,7 @@ def _has_calibre_authorsort(path: Path) -> bool:
     Calibre has produced or touched does). Detection reads the raw XMP
     property, not the ebook-meta rendering: an author whose NAME contains a
     bracket would render ambiguously, the property cannot."""
-    proc = _run_exiftool(["exiftool", "-s3", "-Author_sort", str(path)])
+    proc = _run_exiftool(["exiftool", "-s3", "-Author_sort", file_operand(path)])
     return proc.returncode == 0 and bool(proc.stdout.strip())
 
 
@@ -270,7 +270,7 @@ def _erase_ebook_meta_args(title: str, authors: list[str], publisher: str) -> li
 def _read_ebook_meta(path: Path) -> dict[str, str]:
     """ebook-meta read-back, parsed the same tolerant way for verification."""
     proc = subprocess.run(
-        ["ebook-meta", str(path)],
+        ["ebook-meta", file_operand(path)],
         capture_output=True,
         text=True,
         errors="replace",
@@ -425,7 +425,14 @@ def _exiftool_arbitration_readback(path: Path) -> dict[str, list[str]]:
     output) returns {} so every disputed field stays failed (fail-closed:
     a blind arbiter never certifies a stamp)."""
     proc = _run_exiftool(
-        ["exiftool", "-j", "-a", "-G1", *(f"-{t}" for t in _ARBITER_TAGS), str(path)]
+        [
+            "exiftool",
+            "-j",
+            "-a",
+            "-G1",
+            *(f"-{t}" for t in _ARBITER_TAGS),
+            file_operand(path),
+        ]
     )
     if proc.returncode != 0:
         return {}
@@ -540,7 +547,7 @@ def main(argv=None) -> int:
 def _stamp_one(f: Path, backup: Path, args) -> bool:
     need_sort_erase = bool(args.author) and _has_calibre_authorsort(f)
     exif_args = _build_exiftool_args(args.title, args.author, args.publisher, args.isbn)
-    exif_args.append(str(f))
+    exif_args.append(file_operand(f))
     proc = _run_exiftool(exif_args)
     if proc.returncode != 0 and (
         _is_parse_crash(proc) or _is_xref_failure(proc) or _is_predictor_failure(proc)
@@ -594,7 +601,7 @@ def _stamp_one(f: Path, backup: Path, args) -> bool:
 
     if need_sort_erase:
         erase_args = _erase_ebook_meta_args(args.title, args.author, args.publisher)
-        erase_args.append(str(f))
+        erase_args.append(file_operand(f))
         proc = _run_ebook_meta(erase_args)
         if proc.returncode != 0:
             print(

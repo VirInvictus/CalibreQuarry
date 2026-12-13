@@ -49,6 +49,12 @@ def resolve_db_path(path: str | None) -> Path | None:
         return None
 
 
+def file_operand(path: str | Path) -> str:
+    """Spell a leading-dash path so command-line tools read it as a file."""
+    name = str(path)
+    return str(Path(name).absolute()) if name.startswith("-") else name
+
+
 def backup_original(source: Path, directory: Path) -> Path:
     """Reserve a backup name without replacing an earlier original."""
     for index in count(1):
