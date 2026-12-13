@@ -28,9 +28,6 @@ _CSV_FIELDS = [
 ]
 
 
-_load_custom = load_custom_map
-
-
 def _custom_display(value):
     """Multi-valued custom columns are native lists since cquarry 1.16;
     CSV and text output re-join them with the historical comma form."""
@@ -205,7 +202,7 @@ def run_export(
 ) -> int:
     """Export full library to JSON, CSV, or AI-readable format."""
     books = db.get_all_books()
-    custom_data = _load_custom(db, show_custom)
+    custom_data = load_custom_map(db, show_custom)
     if custom_data is None:
         return 1
 

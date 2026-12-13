@@ -1089,6 +1089,22 @@ class TestCalibreGuard(unittest.TestCase):
         with mock.patch("subprocess.run", side_effect=OSError("no pgrep")):
             self.assertTrue(integrate._calibre_running())
 
+    def test_preflight_names_probe_failure_and_fails_closed(self):
+        from cquarry_cli.guards import preflight_write_rails
+
+        for options, detail in (
+            ({"side_effect": FileNotFoundError("fixture")}, "pgrep"),
+            ({"side_effect": subprocess.TimeoutExpired("pgrep", 3)}, "timed out"),
+            ({"return_value": subprocess.CompletedProcess([], 2)}, "exited 2"),
+        ):
+            with (
+                mock.patch("subprocess.run", **options),
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                self.assertEqual(preflight_write_rails(None)[0], 1)
+            self.assertIn(detail, err.getvalue())
+            self.assertNotIn("Calibre is running", err.getvalue())
+
     def test_a_clean_answer_passes_through(self):
         with mock.patch("subprocess.run", return_value=mock.Mock(returncode=1)):
             self.assertFalse(integrate._calibre_running())

@@ -4,6 +4,7 @@ Run `cquarry --help` for the overview below. Add a topic for the relevant flags
 and examples: `cquarry --help read|write|set|run|plugin|intake|examples|all|json`.
 For an individual operation, use `cquarry run --help VERB`, for example
 `cquarry run --help phase2`. The `json` topic describes the CLI for scripts.
+Its `plugin.verb_details` map lists each plugin command's flags.
 
 ## Full help output
 

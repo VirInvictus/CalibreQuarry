@@ -77,7 +77,7 @@ POLISH_OPS = {
 }
 
 
-def _calibre_running() -> bool:
+def _calibre_running() -> bool | guards.CalibreProbeFailure:
     return guards.calibre_running()
 
 
@@ -478,7 +478,7 @@ def plan_export(db, args) -> list[dict]:
     ]
 
 
-def run_export(db, args, *, apply: bool, take_backup=None) -> int:
+def run_export(db, args, *, apply: bool) -> int:
     """Export touches nothing in the library: no backup, ever."""
     try:
         plans = plan_export(db, args)
@@ -972,7 +972,7 @@ def _apply_backfill(db, plan: dict, opf_path: str, args) -> bool:
 _CATALOG_EXTS = {"catalog-epub": ".epub", "catalog-bibtex": ".bib"}
 
 
-def run_catalog(db, args, *, apply: bool, take_backup=None) -> int:
+def run_catalog(db, args, *, apply: bool) -> int:
     """`run catalog-epub` / `run catalog-bibtex`: calibredb catalog through
     the EPUB_MOBI and BIBTEX catalog plugins (the CSV/XML half of catalog
     output is already native, `--catalog --format csv`). Targets resolve
@@ -1195,5 +1195,6 @@ def dispatch_integrate(args) -> int:
             "catalog-bibtex": run_catalog,
             "data-files": run_data_files,
         }[args.phase]
-        backup = take_backup if (apply and args.phase in needs_backup) else None
-        return verb(db, args, apply=apply, take_backup=backup)
+        if apply and args.phase in needs_backup:
+            return verb(db, args, apply=apply, take_backup=take_backup)
+        return verb(db, args, apply=apply)

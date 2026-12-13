@@ -128,7 +128,7 @@ def plan_restore_database(db, args) -> dict:
     return {"target": str(target), "opf_dirs": found, "db_present": db_present}
 
 
-def run_restore_database(db, args, *, apply: bool, take_backup=None) -> int:
+def run_restore_database(db, args, *, apply: bool) -> int:
     """`run restore-database`: calibredb restore_database over --target, the
     rebuild-a-corrupt-database door. The rebuilt library loses saved
     searches, user categories, plugboards, per-book conversion settings,
@@ -222,7 +222,7 @@ def plan_clone(db, args) -> dict:
     return {"target": str(target), "source": str(library)}
 
 
-def run_clone(db, args, *, apply: bool, take_backup=None) -> int:
+def run_clone(db, args, *, apply: bool) -> int:
     """`run clone`: calibredb clone, the schema-fresh half of a library copy
     (cquarry's backup_to() is the consistent-with-books half). The clone
     carries the column schema and settings but NO books; the dry run says
@@ -262,7 +262,7 @@ def run_clone(db, args, *, apply: bool, take_backup=None) -> int:
     return 0
 
 
-def run_fts_index(db, args, *, apply: bool, take_backup=None) -> int:
+def run_fts_index(db, args, *, apply: bool) -> int:
     """`run fts-index`: calibredb fts_index, the extraction half of the FTS
     story (cquarry contractually never touches the FTS5 tables; Calibre's
     own tokenizer does). The default action re-indexes the sidecar's
@@ -780,7 +780,7 @@ def _data_file_conflict(plan: dict, detail: str, *, as_json: bool) -> int:
     return 1
 
 
-def run_data_files(db, args, *, apply: bool, take_backup=None) -> int:
+def run_data_files(db, args, *, apply: bool) -> int:
     """`run data-files`: list or manage extra files under a book's ``data/`` folder.
 
     Read-only listing by default; ``--add SRC`` (with optional ``--relpath`` /

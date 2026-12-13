@@ -91,7 +91,7 @@ def _run(
     )
 
 
-def calibre_running() -> bool:
+def calibre_running() -> bool | guards.CalibreProbeFailure:
     """Delegate to the consolidated anchored-name pgrep guard."""
     return guards.calibre_running()
 
@@ -1848,7 +1848,14 @@ def run_phase3(
                     )
                     return 2
     elif sys.stdin.isatty():
-        answers = _prompt_answers(db_path, dossiers)
+        try:
+            answers = _prompt_answers(db_path, dossiers)
+        except EOFError:
+            print(
+                "ERROR: input ended during phase 3 review. Use --answer-file to provide answers.",
+                file=sys.stderr,
+            )
+            return 2
     else:
         print(
             "ERROR: no --answer-file and stdin is not a TTY; phase 3's "

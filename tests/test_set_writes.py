@@ -111,6 +111,95 @@ class _TempDBCase(unittest.TestCase):
             con.close()
 
 
+class TestRepeatableEdits(_TempDBCase):
+    def test_column_and_identifier_edits_repeat_in_one_set_pass(self):
+        from contextlib import closing
+
+        from cquarry.db import CalibreDB
+
+        with closing(sqlite3.connect(self.db_path)) as con, con:
+            con.executescript("""
+                INSERT INTO custom_columns (id,label,name,datatype,is_multiple,editable)
+                VALUES (2,'shelf','Shelf','text',1,1);
+                CREATE TABLE custom_column_2 (id INTEGER PRIMARY KEY, value TEXT);
+                CREATE TABLE books_custom_column_2_link
+                    (id INTEGER PRIMARY KEY, book INT, value INT, UNIQUE (book, value));
+            """)
+        backup = self.enterContext(
+            tempfile.TemporaryDirectory(prefix="cquarry_repeat_")
+        )
+        base = [
+            "--ids",
+            "1",
+            "--apply",
+            "--backup-dir",
+            backup,
+            "--db",
+            self.db_path,
+            "--format",
+            "json",
+        ]
+        set_flags = [
+            "--batch-set-column",
+            "#audience",
+            "A",
+            "--batch-set-column",
+            "#shelf",
+            "S",
+            "--batch-set-identifier",
+            "first",
+            "1",
+            "--batch-set-identifier",
+            "second",
+            "2",
+        ]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main([*base, *set_flags]), 0)
+        with CalibreDB(self.db_path) as db:
+            self.assertTrue(db.load_custom_column("#audience").get(1))
+            self.assertTrue(db.load_custom_column("#shelf").get(1))
+            self.assertEqual(db.get_identifiers(1), {"first": "1", "second": "2"})
+        self.assertEqual(len(os.listdir(backup)), 1)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                main(
+                    [
+                        *base,
+                        "--batch-clear-column",
+                        "#audience",
+                        "--batch-clear-column",
+                        "#shelf",
+                        "--batch-clear-identifier",
+                        "first",
+                        "--batch-clear-identifier",
+                        "second",
+                    ]
+                ),
+                0,
+            )
+        with CalibreDB(self.db_path) as db:
+            self.assertFalse(db.load_custom_column("#audience").get(1))
+            self.assertFalse(db.load_custom_column("#shelf").get(1))
+            self.assertEqual(db.get_identifiers(1), {})
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(
+                main(
+                    [
+                        *base,
+                        "--batch-set-column",
+                        "#reading_status",
+                        "A",
+                        "--batch-set-column",
+                        "#shelf",
+                        "S",
+                    ]
+                ),
+                2,
+            )
+        self.assertIn("banned", err.getvalue())
+        self.assertEqual(len(os.listdir(backup)), 2)
+
+
 class TestTargetSetSources(_TempDBCase):
     """Exactly one source, always with verbs; combinations are refused
     before anything executes."""

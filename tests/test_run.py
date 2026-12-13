@@ -4343,6 +4343,21 @@ class TestRunPhase3(RunCase):
             rc = run_phase3(man_path, self.db_path, answer_file=None)
         self.assertEqual(rc, 2)
 
+    def test_interactive_eof_refuses_before_opening_writer(self):
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        with (
+            mock.patch("sys.stdin.isatty", return_value=True),
+            mock.patch("builtins.input", side_effect=EOFError),
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry.write.WritableCalibreDB") as writer,
+            redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(run_phase3(man_path, self.db_path), 2)
+        writer.assert_not_called()
+        self.assertIn("input ended", err.getvalue())
+
     def test_phase3_refuses_when_calibre_is_running(self):
         # The same rail as phase 2 and set mode; the sweep found phase 3
         # opening a writable handle with no closed-Calibre check at all.

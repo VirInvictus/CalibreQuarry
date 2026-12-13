@@ -680,10 +680,6 @@ def overview(parser) -> str:
 
 
 def run_overview() -> str:
-    parser = _parser()
-    for action in parser._actions:
-        if action.dest == "subcommand" and hasattr(action, "choices"):
-            break
     lines: list[str] = [
         "cquarry run - the acquisition pathway and the headless Calibre verbs",
         "",
@@ -1047,6 +1043,16 @@ def topic_json() -> str:
         "plugin": {
             "verbs": sorted(plugin_cmd.choices),
             "groups": plugin_groups,
+            "verb_details": {
+                verb: {
+                    "flags": [
+                        flag_entry(action)
+                        for action in verb_parser._actions
+                        if action.dest != "help"
+                    ],
+                }
+                for verb, verb_parser in plugin_cmd.choices.items()
+            },
         },
         "intake": {
             route: {
@@ -1129,13 +1135,13 @@ def first_positional_index(parser, argv: list[str]) -> int | None:
     return None
 
 
-def handle_help(argv: list[str]) -> tuple[int, str] | None:
+def handle_help(argv: list[str], *, parser=None) -> tuple[int, str] | None:
     """The pre-parse help intercept. Returns (exit code, text) when this
     request is help's to answer, None to fall through to argparse (bare
     --help/-h lands on the parser's custom overview action)."""
     if not ("--help" in argv or "-h" in argv):
         return None
-    parser = _parser()
+    parser = parser or _parser()
     index = first_positional_index(parser, argv)
     command = argv[index] if index is not None else None
     subparsers = next(

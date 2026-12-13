@@ -27,6 +27,30 @@ class TestIntercept(unittest.TestCase):
     """handle_help answers topic requests pre-parse; bare help falls
     through to the parser's custom overview action."""
 
+    def test_invalid_root_theme_refuses_topic_help(self):
+        for flags in (["--theme", "bogus"], ["--theme=bogus"]):
+            with (
+                self.subTest(flags=flags),
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err,
+            ):
+                self.assertEqual(main([*flags, "--help", "read"]), 2)
+                self.assertIn("available themes: default, hacker", err.getvalue())
+
+    def test_plugin_argument_is_not_treated_as_a_root_theme(self):
+        with mock.patch(
+            "cquarry_cli.plugins.dispatch_plugin", return_value=0
+        ) as dispatch:
+            self.assertEqual(
+                main(
+                    ["plugin", "run", "example", "verb", "--theme", "bogus", "--help"]
+                ),
+                0,
+            )
+        self.assertEqual(
+            dispatch.call_args.args[0].plugin_args,
+            ["verb", "--theme", "bogus", "--help"],
+        )
+
     def test_bare_help_falls_through_to_the_parser(self):
         self.assertIsNone(handle_help(["--help"]))
         self.assertIsNone(handle_help(["-h"]))
@@ -485,6 +509,17 @@ class TestJsonTopic(unittest.TestCase):
             ["add", "install", "list", "remove", "run", "update", "verify"],
         )
         self.assertTrue(data["plugin"]["groups"])
+        details = data["plugin"]["verb_details"]
+        self.assertEqual(set(details), set(data["plugin"]["verbs"]))
+        for verb, expected in (
+            ("add", {"--plugin", "--no-install", "--force"}),
+            ("verify", {"--spec", "--yes"}),
+            ("run", {"--library", "--apply", "--backup-dir"}),
+        ):
+            flags = {
+                flag for entry in details[verb]["flags"] for flag in entry["flags"]
+            }
+            self.assertTrue(expected <= flags, flags)
 
     def test_intake_machine_help_lists_commands_flags_and_exits(self):
         import json

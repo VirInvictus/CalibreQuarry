@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.2.5.
+What's done, what's next. Updated as of v4.3.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Repeatable set edits and CLI help (v4.3.0, 2026-12-12)**. Accept
+  several column and identifier edits, document plugin arguments in
+  machine help, and remove unused validation paths (#146, #155).
 
 - [x] **Interactive and headless command fixes (v4.2.5, 2026-12-12)**.
   Correct menu cancellation, empty reports, timeout handling, and
