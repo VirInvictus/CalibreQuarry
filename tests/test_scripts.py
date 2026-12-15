@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from cquarry.db import CalibreDB
+from cquarry_cli.cli import main
 from cquarry_cli.intake.common import ToolResult
 
 
@@ -4017,6 +4018,44 @@ class TestCheckPdf(unittest.TestCase):
         self.assertNotIn("qpdf_errors", kinds)
         warning = next(f for f in report["findings"] if f["kind"] == "qpdf_warnings")
         self.assertIn("unknown token", warning["detail"])
+
+    def test_check_pdf_samples_first_middle_and_last_when_page_count_warns(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        pdf = work / "warning.pdf"
+        pdf.write_bytes(b"%PDF-1.4 fake")
+        report_path = work / "report.json"
+        sampled_pages = []
+
+        def fake_run(cmd):
+            if cmd[:2] == ["qpdf", "--check"]:
+                return subprocess.CompletedProcess(cmd, 3, "", "WARNING: object count")
+            if cmd[:2] == ["qpdf", "--show-npages"]:
+                return subprocess.CompletedProcess(
+                    cmd, 3, "263\n", "WARNING: object count"
+                )
+            if cmd[0] == "pdftotext":
+                sampled_pages.append(int(cmd[2]))
+                return subprocess.CompletedProcess(cmd, 0, "sample text", "")
+            if cmd[0] in {"pdffonts", "pdfimages"}:
+                return None
+            self.fail(f"unexpected command: {cmd}")
+
+        with (
+            mock.patch.object(self.check_pdf, "_run", side_effect=fake_run),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = main(["check", "pdf", str(pdf), "--json", str(report_path)])
+
+        self.assertEqual(code, 0)
+        report = json.loads(report_path.read_text())
+        self.assertEqual(report["structural"], 0)
+        self.assertEqual(report["files"][0]["qpdf_check"], "warnings")
+        self.assertEqual(report["files"][0]["pages"], 263)
+        self.assertEqual(sampled_pages, [1, 132, 263])
+        self.assertEqual(
+            report["files"][0]["text_layer"],
+            {"first": "present", "middle": "present", "last": "present"},
+        )
 
     def test_warning_exit_3_with_silent_stderr_records_benign(self):
         import tempfile

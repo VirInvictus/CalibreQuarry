@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.1
+**Version:** 4.4.2
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -424,7 +424,7 @@ lists the same flags and exit contracts under `intake`.
 | Command | Contract |
 |---------|----------|
 | `audit drm` | Read a library or directory and classify protection, benign encryption, residue, and unreadable files. Optional CSV. |
-| `check pdf` | Run the PDF/DJVU battery. Optional JSON. |
+| `check pdf` | Run the PDF/DJVU battery. Keep valid PDF page counts from qpdf warning exits and use them to sample the text layer. Optional JSON. |
 | `screen` | Check files for library duplicates, batch duplicates, and related-title advisories. Optional JSON. |
 | `reconcile` | Compare the database to embedded metadata. Apply rewrites drifted metadata, normalizes EPUB dates, identifiers and NCX UIDs, verifies read-back, and updates stored format sizes in one cquarry batch. Requires Calibre closed. A database backup is taken before writes, under `$XDG_STATE_HOME/calibrequarry/backups` (default `~/.local/state/calibrequarry/backups`) or an out-of-library `--backup-dir`. |
 | `validate` | Check database integrity and flag stored placeholder ISBN-10s as `INVALID_ISBN`. Taxonomy and strict identifier checks are optional. Phase 3 looks for the taxonomy beside the target database. |
@@ -463,6 +463,8 @@ configuration.
 - Verification accepts a JSON object with a `probes` array of command
   strings. Quoted arguments remain together. Each probe runs against a
   fresh scratch library that the host removes after verification.
+- With no registered sources, `plugin update --all` prints how to add
+  one and exits 0.
 - Three version gates check fail-closed at add, install, update, verify,
   and run, each naming the version found, the floor required, and the fix:
   `api_version` against the host contract, `requires.cquarry` against the

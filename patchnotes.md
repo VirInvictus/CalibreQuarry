@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.2 (2026-12-15): Report empty plugin updates and keep PDF page counts
+
+- When `plugin update --all` has no registered sources, show how to add
+  one and exit successfully (#182).
+- Keep the page count when qpdf succeeds with warnings so `check pdf`
+  still samples the first, middle, and last pages (#183).
+
 # 4.4.1 (2026-12-13): Skip malformed JPEG dimensions in cover audits
 
 - Require cquarry 2.1.1 so the cover audit skips malformed JPEG

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.4.1.
+What's done, what's next. Updated as of v4.4.2.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Plugin update feedback and PDF page counts (v4.4.2, 2026-12-15)**.
+  Explain empty plugin updates and keep page counts from qpdf warning
+  exits (#182, #183).
 
 - [x] **JPEG cover audit accuracy (v4.4.1, 2026-12-13)**. Adopt
   cquarry 2.1.1 so malformed JPEG headers cannot produce false
