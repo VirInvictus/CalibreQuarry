@@ -109,7 +109,7 @@ def classify_qpdf(returncode: int | None) -> str:
 
 def _page_count_pdf(path: str) -> int | None:
     proc = _run(["qpdf", "--show-npages", path])
-    if proc is None or proc.returncode != 0:
+    if proc is None or proc.returncode not in (0, 3):
         return None
     try:
         return int(proc.stdout.strip())

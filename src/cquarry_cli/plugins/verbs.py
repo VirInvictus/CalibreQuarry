@@ -28,6 +28,10 @@ from cquarry_cli.plugins.manifest import (
 )
 from cquarry_cli.plugins.store import Approvals, Registry, StoreError, cache_root
 
+_NO_PLUGIN_SOURCES = (
+    "no plugin sources registered (cquarry plugin add <git-url-or-path>)"
+)
+
 
 def _err(message: str) -> None:
     print(f"ERROR: {message}", file=sys.stderr)
@@ -203,7 +207,7 @@ def cmd_list(args) -> int:
     payload = {"sources": registry.sources, "plugins": {}}
     if not as_json:
         if not registry.sources and not registry.plugins:
-            print("no plugin sources registered (cquarry plugin add <git-url-or-path>)")
+            print(_NO_PLUGIN_SOURCES)
             return 0
         for source in registry.sources:
             commit = (source.get("last_commit") or "")[:12] or "-"
@@ -333,6 +337,9 @@ def cmd_update(args) -> int:
     registry = Registry.load()
     approvals = Approvals.load()
     if args.all:
+        if not registry.sources:
+            print(_NO_PLUGIN_SOURCES)
+            return 0
         slugs = [s["slug"] for s in registry.sources]
     elif args.names:
         slugs = []

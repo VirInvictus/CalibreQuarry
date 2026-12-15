@@ -586,6 +586,16 @@ class TestVerbs(PluginHomeCase):
                 )
             self.assertEqual(code, 0)
 
+    def test_update_all_reports_an_empty_source_registry(self) -> None:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["plugin", "update", "--all"])
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            out.getvalue(),
+            "no plugin sources registered (cquarry plugin add <git-url-or-path>)\n",
+        )
+
     def test_update_re_gates_a_changed_write_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             url = _git_source(Path(tmp), "writer_repo", capabilities=("read", "write"))
