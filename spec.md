@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.4
+**Version:** 4.4.5
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -466,9 +466,19 @@ configuration.
   directory moves with `CQUARRY_PLUGIN_HOME` (the suite's isolation seam).
 - Verification accepts a JSON object with a `probes` array of command
   strings. Quoted arguments remain together. Each probe runs against a
-  fresh scratch library that the host removes after verification.
+  fresh scratch library. Registration and each probe use temporary plugin
+  configuration and cache directories. The host records the probe's
+  exit status and removes its scratch files when verification ends.
 - With no registered sources, `plugin update --all` prints how to add
   one and exits 0.
+- Plugin payloads must use regular files and directories. Replace
+  symbolic links in a plugin payload with regular files before
+  verifying, installing, or running it.
+- Refreshing a registered Git source with `plugin add --force` or
+  `plugin update` restores its previous checkout if discovery or
+  an installed plugin's approval fails, or if an installed plugin
+  has disappeared upstream. Remove an obsolete plugin explicitly
+  before retrying a refresh that removes it.
 - Three version gates check fail-closed at add, install, update, verify,
   and run, each naming the version found, the floor required, and the fix:
   `api_version` against the host contract, `requires.cquarry` against the

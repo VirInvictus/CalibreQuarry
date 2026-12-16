@@ -118,6 +118,57 @@ class PluginHomeCase(unittest.TestCase):
         return parser.parse_args(["plugin", *argv])
 
 
+class TestVerificationBoundaries(PluginHomeCase):
+    def test_verification_refuses_symlinks_before_loading(self):
+        payload = _write_plugin(self.home, "probe_plugin")
+        data = self.home / "sample_data"
+        data.mkdir()
+        (data / "notes.txt").write_text("ordinary fixture data")
+        for target in (data, data / "notes.txt", data / "absent.txt"):
+            with self.subTest(target=target):
+                link = payload / "linked_data"
+                link.symlink_to(target, target_is_directory=target.is_dir())
+                try:
+                    err = io.StringIO()
+                    with (
+                        mock.patch(
+                            "cquarry_cli.plugins.harness.load_plugin",
+                            return_value=(None, None, {}),
+                        ) as loader,
+                        contextlib.redirect_stderr(err),
+                        redirect_stdout(io.StringIO()),
+                    ):
+                        code = main(["plugin", "verify", str(payload)])
+                    self.assertEqual(code, 1)
+                    self.assertIn("symbolic link", err.getvalue())
+                    loader.assert_not_called()
+                finally:
+                    link.unlink()
+
+    def test_verify_reports_exit_codes_and_isolates_plugin_home(self):
+        payload = _write_plugin(
+            self.home, "probe_plugin", probes=["probe 0", "probe 7"]
+        )
+        (payload / "example_plugin.py").write_text(
+            "def register(context):\n"
+            "    context.save_config({'state': 'scratch'})\n"
+            "    def probe(ctx, argv):\n"
+            "        (ctx.cache_dir() / 'fixture.txt').write_text('scratch')\n"
+            "        raise SystemExit(int(argv[0]))\n"
+            "    return {'probe': probe}\n"
+        )
+        out = io.StringIO()
+        err = io.StringIO()
+        with redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["plugin", "verify", str(payload)])
+        self.assertEqual(code, 1)
+        self.assertIn("probe 'probe 0' exited 0", out.getvalue())
+        self.assertIn("probe 'probe 7' exited 7", err.getvalue())
+        self.assertEqual(os.environ.get("CQUARRY_PLUGIN_HOME"), str(self.home))
+        self.assertFalse((self.home / "config").exists())
+        self.assertFalse((self.home / "plugin-cache").exists())
+
+
 class TestManifestValidation(unittest.TestCase):
     def test_example_manifest_loads(self) -> None:
         manifest = load_manifest(EXAMPLE / "cquarry-plugin.toml")
@@ -1177,6 +1228,72 @@ class TestUpdateGateBeforeOverwrite(PluginHomeCase):
             check=True,
             capture_output=True,
         )
+
+    def test_force_add_rolls_back_after_discovery_failure(self):
+        upstream = self.home / "source"
+        url = _git_source(upstream, "fixture_plugin")
+        self.assertEqual(main(["plugin", "add", url]), 0)
+        old_registry = Registry.load()
+        checkout = Path(old_registry.source("fixture_plugin")["path"])
+        old_head = gitops.head_commit(checkout)
+        (upstream / "fixture_plugin" / "cquarry-plugin.toml").write_text("invalid =")
+        self._commit(upstream / "fixture_plugin")
+        self.assertEqual(main(["plugin", "add", url, "--force"]), 2)
+        self.assertEqual(gitops.head_commit(checkout), old_head)
+        self.assertEqual(Registry.load(), old_registry)
+        self.assertEqual(
+            load_manifest(checkout / "cquarry-plugin.toml").name, "fixture_plugin"
+        )
+
+    def test_force_add_decline_leaves_a_retryable_source(self):
+        upstream = self.home / "source"
+        url = _git_source(upstream, "fixture_plugin", capabilities=("read", "write"))
+        self.assertEqual(main(["plugin", "add", url, "--yes"]), 0)
+        old_registry = Registry.load()
+        old_approvals = Approvals.load()
+        checkout = Path(old_registry.source("fixture_plugin")["path"])
+        old_head = gitops.head_commit(checkout)
+        source = upstream / "fixture_plugin"
+        (source / "README.md").write_text("A new revision.")
+        self._commit(source)
+        with mock.patch("sys.stdin.isatty", return_value=False):
+            self.assertEqual(main(["plugin", "add", url, "--force"]), 1)
+        self.assertEqual(gitops.head_commit(checkout), old_head)
+        self.assertEqual(Registry.load(), old_registry)
+        self.assertEqual(Approvals.load(), old_approvals)
+        self.assertEqual(main(["plugin", "update", "--all", "--yes"]), 0)
+        self.assertEqual(
+            Registry.load().source("fixture_plugin")["last_commit"],
+            gitops.head_commit(source),
+        )
+
+    def test_update_rolls_back_when_an_installed_plugin_vanishes(self):
+        for replacement in (False, True):
+            with self.subTest(replacement=replacement):
+                name = "fixture_replacement" if replacement else "fixture_removal"
+                upstream = self.home / "source"
+                url = _git_source(upstream, name)
+                self.assertEqual(main(["plugin", "add", url]), 0)
+                old_registry = Registry.load()
+                checkout = Path(old_registry.source(name)["path"])
+                old_head = gitops.head_commit(checkout)
+                source = upstream / name
+                (source / "cquarry-plugin.toml").unlink()
+                if replacement:
+                    _write_plugin(source, "new_name")
+                self._commit(source)
+
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(main(["plugin", "update", name]), 1)
+                self.assertIn(
+                    f"installed plugins missing upstream: {name}", err.getvalue()
+                )
+                self.assertEqual(gitops.head_commit(checkout), old_head)
+                self.assertEqual(Registry.load(), old_registry)
+                self.assertEqual(
+                    load_manifest(checkout / "cquarry-plugin.toml").name, name
+                )
 
     def test_legacy_source_without_commit_rolls_back_to_its_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:

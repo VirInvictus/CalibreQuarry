@@ -1,5 +1,16 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.5 (2026-12-16): Keep plugin verification and updates consistent
+
+- Refuse symbolic links in plugin payloads before verification or
+  execution. Use regular files and directories in plugin packages (#196).
+- Isolate plugin verification configuration and caches in scratch
+  directories, and report probe exit statuses without ending the
+  verification command early (#196).
+- Restore the previous Git checkout and registry state when a forced
+  add or update fails its checks. Report installed plugins that
+  disappeared upstream so they can be removed explicitly (#196).
+
 # 4.4.4 (2026-12-16): Preserve EPUB metadata during normalization
 
 - Keep sibling OPF metadata when normalizing self-closing dates.

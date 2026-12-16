@@ -35,6 +35,10 @@ def _deep_manifests(root: Path) -> list[Manifest]:
     for child in sorted(root.iterdir()):
         if child.is_dir():
             manifest = child / MANIFEST_NAME
+            if manifest.is_symlink() or (child.is_symlink() and manifest.is_file()):
+                raise ManifestError(
+                    f"{manifest}: plugin manifests must use regular paths"
+                )
             if manifest.is_file():
                 found.append(load_manifest(manifest))
     return found
@@ -44,6 +48,8 @@ def discover(root: Path) -> Source:
     """Scan one source root; ManifestError propagates with its path named."""
     root = Path(root).resolve()
     root_manifest = root / MANIFEST_NAME
+    if root_manifest.is_symlink():
+        raise ManifestError(f"{root_manifest}: plugin manifest is a symbolic link")
     if root_manifest.is_file():
         return Source(root=root, shape="single", plugins=[load_manifest(root_manifest)])
     plugins = _deep_manifests(root)
