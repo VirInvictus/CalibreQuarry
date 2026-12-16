@@ -69,7 +69,12 @@ import struct
 import subprocess
 import zipfile
 from cquarry.db import CalibreDB
-from cquarry_cli.intake.common import file_operand, resolve_db_path
+from cquarry_cli.intake.common import (
+    file_operand,
+    invoke,
+    report_db_path,
+    resolve_db_path,
+)
 from cquarry_cli.output import open_output
 from xml.etree import ElementTree as ET
 
@@ -91,6 +96,7 @@ DRM_RESIDUE = "DRM_RESIDUE"  # orphaned handler dict: already decrypted, not a l
 BENIGN = "BENIGN"  # font obfuscation / permission flags: looks encrypted, isn't a lock
 NA = "N/A"  # format that does not carry DRM (DJVU)
 ERROR = "ERROR"
+UNVERIFIED = "UNVERIFIED"  # active encryption with an unknown password requirement
 
 # EPUB font-obfuscation algorithms: encryption of fonts ONLY, not a content lock.
 FONT_OBFUSCATION_ALGOS = {
@@ -386,9 +392,9 @@ def classify_pdf(path: Path) -> Verdict:
     # couldn't classify.
     if _pdf_has_encrypt_dict(path):
         return Verdict(
-            BENIGN,
+            UNVERIFIED,
             "encrypted-unclassified",
-            "/Encrypt present; install qpdf to classify",
+            "/Encrypt present; qpdf could not confirm that the PDF opens without a password",
         )
     return Verdict(CLEAN)
 
@@ -538,6 +544,7 @@ def _color(status: str) -> str:
     return {
         DRM: RED,
         ERROR: RED,
+        UNVERIFIED: RED,
         DRM_RESIDUE: YELLOW,
         BENIGN: YELLOW,
         CLEAN: GREEN,
@@ -550,7 +557,7 @@ def _print_row(label: str, verdict: Verdict) -> None:
     kind = (
         f" [{verdict.kind}]"
         if verdict.kind
-        and verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR)
+        and verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR, UNVERIFIED)
         # The issue-#71 downgrade: a CLEAN row that names its leftover
         # handler keeps the note visible in text mode too.
         or (verdict.kind and verdict.status == CLEAN)
@@ -559,7 +566,7 @@ def _print_row(label: str, verdict: Verdict) -> None:
     status_cell = ui.color(f"{verdict.status:<12}", c) if c else f"{verdict.status:<12}"
     ui.tqdm.write(f"  {status_cell}{kind} {label}")
     if verdict.detail and (
-        verdict.status in (DRM, DRM_RESIDUE, ERROR)
+        verdict.status in (DRM, DRM_RESIDUE, ERROR, UNVERIFIED)
         or (verdict.status == CLEAN and verdict.kind)
     ):
         ui.tqdm.write(f"      {verdict.detail}")
@@ -594,6 +601,8 @@ def _write_csv(csv_path: Path, rows: list[tuple], db_path: Path | None = None) -
 def run_directory(
     directory: Path, csv_path: Path | None, db_path: Path | None = None
 ) -> int:
+    if csv_path:
+        report_db_path(str(csv_path), db_path)
     if not directory.is_dir():
         print(ui.error(f"{directory} is not a directory."))
         return 2
@@ -623,9 +632,9 @@ def run_directory(
             residue += 1
         elif verdict.status == BENIGN:
             benign += 1
-        elif verdict.status == ERROR:
+        elif verdict.status in (ERROR, UNVERIFIED):
             errors += 1
-        if verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR) or (
+        if verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR, UNVERIFIED) or (
             verdict.status == CLEAN and verdict.kind
         ):
             _print_row(path.name, verdict)
@@ -640,6 +649,8 @@ def run_library(csv_path: Path | None, path: str | None = None) -> int:
     if db_path is None:
         print(ui.error(f"no metadata.db found at {path or 'the current directory'}."))
         return 2
+    if csv_path:
+        report_db_path(str(csv_path), db_path)
     library_root = db_path.parent
     try:
         db = CalibreDB(str(db_path))
@@ -680,9 +691,9 @@ def run_library(csv_path: Path | None, path: str | None = None) -> int:
             residue += 1
         elif verdict.status == BENIGN:
             benign += 1
-        elif verdict.status == ERROR:
+        elif verdict.status in (ERROR, UNVERIFIED):
             errors += 1
-        if verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR) or (
+        if verdict.status in (DRM, DRM_RESIDUE, BENIGN, ERROR, UNVERIFIED) or (
             verdict.status == CLEAN and verdict.kind
         ):
             _print_row(f"#{book_id} [{fmt}] {title}", verdict)
@@ -717,7 +728,7 @@ def build_parser(*, add_help=True, prog="cquarry audit drm"):
 
 
 def main(argv=None) -> int:
-    return execute(build_parser().parse_args(argv))
+    return invoke(execute, build_parser().parse_args(argv))
 
 
 def execute(args) -> int:

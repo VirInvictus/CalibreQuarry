@@ -182,28 +182,67 @@ def is_isbn10(value: str) -> bool:
     return total % 11 == 0
 
 
-def flatten_tree(nodes: list[Any], prefix: str = "") -> set[str]:
+def flatten_tree(
+    nodes: list[Any], prefix: str = "", *, field: str = "tree"
+) -> set[str]:
     """Flatten a taxonomy tree into the set of valid tag strings. A node is a
     string (leaf) or an object {name, bare_allowed?, children?}. A path is valid
     when the node is a leaf (no children) or its `bare_allowed` is true; children
     are recursed with the path as the new prefix. So `bare_allowed` on a branch
     permits the branch itself as a tag, on top of all its leaves."""
+    if not isinstance(nodes, list):
+        raise ValueError(f"{field} must be a list")
     allowed: set[str] = set()
-    for node in nodes:
+    for index, node in enumerate(nodes):
+        location = f"{field}[{index}]"
         if isinstance(node, str):
             name, children, bare = node, [], False
-        else:
+        elif isinstance(node, dict) and isinstance(node.get("name"), str):
             name, children, bare = (
                 node["name"],
                 node.get("children", []),
-                node.get("bare_allowed"),
+                node.get("bare_allowed", False),
+            )
+            if not isinstance(children, list):
+                raise ValueError(f"{location}.children must be a list")
+            if not isinstance(bare, bool):
+                raise ValueError(f"{location}.bare_allowed must be a boolean")
+        else:
+            raise ValueError(
+                f"{location} must be a string or an object with a string name"
             )
         path = f"{prefix}.{name}" if prefix else name
         if not children or bare:
             allowed.add(path)
         if children:
-            allowed |= flatten_tree(children, path)
+            allowed |= flatten_tree(children, path, field=f"{location}.children")
     return allowed
+
+
+def _taxonomy_tags(spec: dict) -> set[str]:
+    def string_list(value: Any, field: str) -> None:
+        if not isinstance(value, list) or any(
+            not isinstance(item, str) for item in value
+        ):
+            raise ValueError(f"{field} must be a list of strings")
+
+    for field in (
+        "forbidden_identifier_types",
+        "canonical_identifier_types",
+        "fiction_roots",
+    ):
+        if field in spec:
+            string_list(spec[field], field)
+    if "format_prefer_epub" in spec and not isinstance(
+        spec["format_prefer_epub"], bool
+    ):
+        raise ValueError("format_prefer_epub must be a boolean")
+    canonicals = spec.get("publisher_canonicals", {})
+    if not isinstance(canonicals, dict):
+        raise ValueError("publisher_canonicals must be an object")
+    for publisher, aliases in canonicals.items():
+        string_list(aliases, f"publisher_canonicals[{publisher!r}]")
+    return flatten_tree(spec.get("tree", []))
 
 
 # --- Integrity checks (always on) ------------------------------------------
@@ -546,6 +585,7 @@ def execute(args, *, use_working_directory: bool = True) -> int:
 
     spec: dict | None = None
     spec_path: Path | None = None
+    allowed: set[str] = set()
     if not args.no_taxonomy:
         spec_path = resolve_taxonomy_path(
             args.taxonomy, db_path, use_working_directory=use_working_directory
@@ -563,6 +603,11 @@ def execute(args, *, use_working_directory: bool = True) -> int:
                     f"ERROR: taxonomy {spec_path} must contain a JSON object.",
                     file=sys.stderr,
                 )
+                return 2
+            try:
+                allowed = _taxonomy_tags(taxonomy)
+            except (ValueError, RecursionError) as exc:
+                print(f"ERROR: invalid taxonomy {spec_path}: {exc}", file=sys.stderr)
                 return 2
             spec = taxonomy
         elif args.taxonomy:
@@ -603,7 +648,6 @@ def execute(args, *, use_working_directory: bool = True) -> int:
         check_orphan_cc_links(cur, report)
         # Opinionated layer
         if spec is not None:
-            allowed = flatten_tree(spec.get("tree", []))
             check_tags_in_spec(cur, report, allowed)
             check_publisher_canonicals(
                 cur, report, spec.get("publisher_canonicals", {})

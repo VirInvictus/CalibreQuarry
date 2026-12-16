@@ -424,8 +424,11 @@ def _drm_verdicts(downloads_dir: str) -> dict[str, str]:
             with csv_path.open(newline="", encoding="utf-8") as stream:
                 for row in csv.DictReader(stream):
                     status = row.get("status") or row.get("kind") or "scan"
-                    if status == "ERROR" and (row.get("detail") or "").strip():
-                        status = f"ERROR: {row['detail'].strip()}"
+                    if (
+                        status in (audit_drm.ERROR, audit_drm.UNVERIFIED)
+                        and (row.get("detail") or "").strip()
+                    ):
+                        status = f"{status}: {row['detail'].strip()}"
                     verdicts[row["path"]] = status
     return verdicts
 
@@ -1009,7 +1012,7 @@ def run_phase1(
         # carry its parse failure after a colon (see _drm_verdicts).
         head, sep, tail = drm_status.partition(":")
         problem = head.strip().upper()
-        if problem in ("DRM", "ERROR"):
+        if problem in (audit_drm.DRM, audit_drm.ERROR, audit_drm.UNVERIFIED):
             if problem == "ERROR":
                 # Its own reason class, not "DRM: ERROR": a dead download
                 # is not an encryption problem, and the flattened shape
@@ -1017,6 +1020,8 @@ def run_phase1(
                 # zip (issue #15, The Truthful Art). The audit's detail
                 # rides along verbatim.
                 reason = "UNREADABLE:" + tail if sep else "UNREADABLE"
+            elif problem == audit_drm.UNVERIFIED:
+                reason = drm_status
             else:
                 reason = f"DRM: {drm_status}"
             entry["verdict"] = "quarantined"

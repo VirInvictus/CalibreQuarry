@@ -76,6 +76,12 @@ class TestNormalisation(unittest.TestCase):
             rfm.norm_comment("<p>Hello   World</p>"), rfm.norm_comment("hello world")
         )
 
+    def test_comment_entities_compare_as_visible_text(self):
+        self.assertEqual(
+            rfm.norm_comment("<p>Cats &amp; Dogs &mdash; Vol.&nbsp;1</p>"),
+            rfm.norm_comment("Cats & Dogs — Vol. 1"),
+        )
+
     def test_norm_set(self):
         self.assertEqual(rfm.norm_set(["A", " a ", ""]), frozenset({"a"}))
 
@@ -139,6 +145,38 @@ class TestParsing(unittest.TestCase):
             "László Lovász",
         )
         self.assertEqual(rfm.djvused_unescape("Plain ASCII"), "Plain ASCII")
+
+    def test_djvused_distinguishes_literal_and_octal_backslashes(self):
+        self.assertEqual(rfm.djvused_unescape(r"\\303\\266"), r"\303\266")
+        self.assertEqual(
+            rfm.djvused_unescape(r"\"Héllo\" Gr\303\266tschel"), '"Héllo" Grötschel'
+        )
+
+    def test_reconcile_tool_operands_are_files_even_with_leading_dash(self):
+        path = Path("-library/book.file")
+        with mock.patch.object(
+            rfm.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=0, stdout="[{}]", stderr=""),
+        ) as run:
+            rfm.read_djvu_meta(path)
+            rfm.read_ebook_meta(path)
+            rfm.read_pdf_meta(path)
+            rfm.embed_djvu({"title": "Example", "authors": []}, path)
+            rfm._run_exiftool(
+                {
+                    "title": "Example",
+                    "authors": [],
+                    "tags": [],
+                    "publisher": "",
+                    "pubdate": "",
+                },
+                path,
+            )
+        self.assertEqual(run.call_count, 5)
+        for call in run.call_args_list:
+            self.assertIn(str(path.absolute()), call.args[0])
+            self.assertNotIn(str(path), call.args[0])
 
     def test_parse_id_list(self):
         self.assertEqual(rfm.parse_id_list("6688,6690"), {6688, 6690})
@@ -565,7 +603,7 @@ class TestVerifyWiring(unittest.TestCase):
             root = self._library(tmp)
             with (
                 mock.patch.object(rfm.shutil, "which", return_value="/test/tool"),
-                mock.patch.object(rfm, "calibre_running", return_value=False) as live,
+                mock.patch.object(rfm, "calibre_running", return_value=True) as live,
                 mock.patch.object(rfm, "file_metadata") as read,
             ):
                 self.assertEqual(
@@ -574,9 +612,26 @@ class TestVerifyWiring(unittest.TestCase):
                     ),
                     2,
                 )
-                live.return_value = True
+                live.assert_not_called()
                 self.assertEqual(rfm.main([str(root), "--apply"]), 1)
+                from cquarry_cli.guards import CalibreProbeFailure
+
+                live.return_value = CalibreProbeFailure("fixture pgrep failure")
+                with contextlib.redirect_stderr(io.StringIO()) as error:
+                    self.assertEqual(rfm.main([str(root), "--apply"]), 1)
+                self.assertIn("fixture pgrep failure", error.getvalue())
             read.assert_not_called()
+
+    def test_nonpositive_samples_are_usage_errors_before_scanning(self):
+        for value in ("0", "-1"):
+            with (
+                self.subTest(value=value),
+                mock.patch.object(rfm, "file_metadata") as read,
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+            ):
+                self.assertEqual(rfm.main(["--sample", value]), 2)
+                self.assertIn("--sample expects a positive number", stderr.getvalue())
+                read.assert_not_called()
 
     def test_in_sync_read_back_is_done(self):
         # First read (the drift scan) sees the old date; the post-embed
@@ -681,17 +736,18 @@ class TestVerifyWiring(unittest.TestCase):
         self.assertFalse(rfm.format_limited("EPUB", ["identifiers"]))
 
     def test_azw3_identifier_residual_is_format_limited_not_a_failure(self):
-        # Issue #62's live shape: the azw3 writer embeds, but the format's
-        # metadata block carries only isbn/asin identifiers, so the
-        # read-back still differs on identifiers on every pass. That class
-        # is the documented permanent drift: a FORMAT-LIMITED block, no
-        # RESIDUAL, no failure, DONE at exit 0.
+        # An AZW3 file with identifier-only drift needs a report entry and
+        # no embed, sibling normalization, or database backup.
         drifted = dict(self._ASIN_DRIFT)
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _embeds, _norm, err = self._run_main(
-                tmp, [drifted, drifted], apply=True, fmt="AZW3"
-            )
+            with mock.patch.object(rfm, "make_backup") as backup:
+                rc, out, embeds, norm, err = self._run_main(
+                    tmp, [drifted], apply=True, fmt="AZW3"
+                )
+            backup.assert_not_called()
         self.assertEqual(rc, 0, out + err)
+        self.assertEqual(embeds, 0)
+        norm.assert_not_called()
         self.assertIn("FORMAT-LIMITED (1)", out)
         self.assertNotIn("RESIDUAL", out)
         self.assertIn("DONE", out)

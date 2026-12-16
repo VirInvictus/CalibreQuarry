@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.9 (2026-12-16): Keep intake checks and metadata writes reliable
+
+- Reconcile compares visible comments, handles DJVU escapes and leading-dash paths, and rejects nonpositive samples. Apply reports format-limited drift without embedding or taking an unnecessary backup.
+- Mark encrypted PDFs unverified when qpdf cannot classify them, including when qpdf is absent. Validate report destinations before scanning and name malformed fields in taxonomy errors.
+- Match punctuated and non-ASCII titles and dashed ISBNs during screening. Keep ebook-meta comments separate from stamped fields, restore EPUB originals when a write fails, and retain the stamp failure reason.
+
 # 4.4.8 (2026-12-16): Scope acquisition scans and resume committed imports
 
 - Give Bindery only the EPUBs in the intake inventory and report their original paths. A batch with PDFs and no in-scope EPUBs skips Bindery.

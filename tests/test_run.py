@@ -344,6 +344,26 @@ class TestRunPhase1(RunCase):
         self.assertFalse(report.is_relative_to(self.downloads))
         self.assertFalse(report.exists())
 
+    def test_unverified_pdf_is_not_approved_for_import(self):
+        path = self._make_file("Fixture.pdf")
+        with (
+            mock.patch(
+                "cquarry_cli.run._drm_verdicts",
+                return_value={path: "UNVERIFIED: qpdf could not read it"},
+            ),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+        ):
+            self.assertEqual(run_phase1(self.downloads, self.db_path, quiet=True), 0)
+        (saved,) = Path(self.library, ".claude", "manifests").glob("*.json")
+        man = manifest.load(str(saved))
+        self.assertEqual(man["approved_for_import"], [])
+        self.assertEqual(man["files"][0]["verdict"], "quarantined")
+        self.assertEqual(
+            man["quarantines"][0]["reason"], "UNVERIFIED: qpdf could not read it"
+        )
+        self.assertTrue(Path(path).exists())
+
     def test_report_target_is_checked_before_inventory_or_writes(self):
         with mock.patch("cquarry_cli.run._inventory", return_value=[]) as inventory:
             rc = main(

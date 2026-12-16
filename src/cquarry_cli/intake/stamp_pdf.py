@@ -74,7 +74,7 @@ import sys
 from pathlib import Path
 
 
-from cquarry_cli.intake.common import backup_original, file_operand
+from cquarry_cli.intake.common import backup_original, file_operand, parse_ebook_meta
 from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
@@ -276,16 +276,7 @@ def _read_ebook_meta(path: Path) -> dict[str, str]:
         errors="replace",
         timeout=120,
     )
-    out: dict[str, str] = {}
-    for line in proc.stdout.splitlines():
-        if ":" not in line:
-            continue
-        key, _, val = line.partition(":")
-        key = key.strip().lower()
-        val = val.strip()
-        if key and val:
-            out[key] = val
-    return out
+    return parse_ebook_meta(proc.stdout)
 
 
 def _check_files(files: list[Path]) -> int | None:

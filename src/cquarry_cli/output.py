@@ -46,17 +46,7 @@ def refused_target(path: str, db_path: str | None) -> str | None:
     return None
 
 
-@contextmanager
-def open_output(
-    output: str | None, db_path: str | None
-) -> Iterator[tuple[IO, str | None]]:
-    """Yield (stream, path) for one output file: stdout when ``output`` is
-    falsy (path None), else a temp file replaced into place only after the
-    writer closed clean. Raises OutputRefusedError for the database,
-    its sidecars, directory targets, and parents that are regular files."""
-    if not output:
-        yield sys.stdout, None
-        return
+def _prepare_output_file(output: str, db_path: str | None) -> str:
     out_path = os.path.abspath(os.path.expanduser(output))
     reason = refused_target(out_path, db_path)
     if reason:
@@ -68,6 +58,37 @@ def open_output(
         os.makedirs(parent, exist_ok=True)
     except (FileExistsError, NotADirectoryError) as e:
         raise OutputRefusedError(f"output parent is not a directory: {parent}") from e
+    return out_path
+
+
+def validate_output_file(output: str, db_path: str | None) -> str:
+    """Check a report destination before starting the scan or any writes."""
+    try:
+        path = _prepare_output_file(output, db_path)
+    except OSError as exc:
+        raise OutputRefusedError(f"cannot prepare output {output}: {exc}") from exc
+    if os.path.realpath(path) != os.path.realpath(os.devnull) and not os.access(
+        os.path.dirname(path), os.W_OK | os.X_OK
+    ):
+        raise OutputRefusedError(
+            f"output parent is not writable: {os.path.dirname(path)}"
+        )
+    return path
+
+
+@contextmanager
+def open_output(
+    output: str | None, db_path: str | None
+) -> Iterator[tuple[IO, str | None]]:
+    """Yield (stream, path) for one output file: stdout when ``output`` is
+    falsy (path None), else a temp file replaced into place only after the
+    writer closed clean. Raises OutputRefusedError for the database,
+    its sidecars, directory targets, and parents that are regular files."""
+    if not output:
+        yield sys.stdout, None
+        return
+    out_path = _prepare_output_file(output, db_path)
+    parent = os.path.dirname(out_path)
     if os.path.realpath(out_path) == os.path.realpath(os.devnull):
         with open(out_path, "w", newline="", encoding="utf-8") as stream:
             yield stream, out_path

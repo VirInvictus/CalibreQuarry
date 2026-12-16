@@ -46,6 +46,7 @@ fired, backup dir inside the target, results path inside the target).
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -373,8 +374,18 @@ def execute(args) -> int:
         if rc == 0:
             done.append(fname)
         else:
-            lines = (result.stderr or result.stdout).strip().splitlines()
-            detail = lines[0][:160] if lines else ""
+            stderr = result.stderr.strip().splitlines()
+            stdout = result.stdout.strip().splitlines()
+            failure = next(
+                (
+                    re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+                    for line in [*stderr, *stdout]
+                    if "STAMP_FAILED" in line
+                ),
+                None,
+            )
+            lines = stderr or stdout
+            detail = (failure or (lines[0] if lines else ""))[:160]
             failed.append({"file": fname, "detail": detail})
             print(
                 f"[{index}/{total}] FAIL (stamp {ext[1:]} rc {rc}) {fname[:56]} :: {detail}",

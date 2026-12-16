@@ -942,6 +942,30 @@ class TestScreenDuplicateMatching(unittest.TestCase):
         self.assertEqual([h["id"] for h in related], [1])
         self.assertEqual(related[0]["basis"], "title only, file has no authors")
 
+    def test_title_only_lane_matches_punctuation_and_non_ascii(self):
+        for title in ("Ender's Game", "Catch-22", "百年孤独"):
+            with (
+                self.subTest(title=title),
+                contextlib.closing(sqlite3.connect(self.db.db_path)) as con,
+            ):
+                con.execute("UPDATE books SET title = ? WHERE id = 1", (title,))
+                con.commit()
+                fields = {"title": title, "authors": []}
+                with CalibreDB(self.db.db_path) as database:
+                    hits, related = screen_duplicate._library_hits(database, fields)
+                self.assertEqual(hits, [])
+                self.assertEqual([row["id"] for row in related], [1])
+
+    def test_dashed_979_isbn_matches_the_bare_library_value(self):
+        with contextlib.closing(sqlite3.connect(self.db.db_path)) as con:
+            con.execute("UPDATE identifiers SET val='9791090636071' WHERE book=1")
+            con.commit()
+        hits, related = screen_duplicate._library_hits(
+            self.db, {"isbn": "979-10-90636-07-1", "title": "", "authors": []}
+        )
+        self.assertEqual([row["id"] for row in hits], [1])
+        self.assertEqual(related, [])
+
     def test_title_only_lane_stays_out_of_containment_pairs(self):
         # The flood gate: base-PREFIX titles by different hands are not
         # the edition signal. The author-gated related door required the
@@ -3594,6 +3618,60 @@ class TestStampEpubMain(unittest.TestCase):
         ):
             return stamp_epub.main(), buf.getvalue()
 
+    def test_epub_nonzero_ebook_meta_restores_original(self):
+        original = self.epub.read_bytes()
+        self.addCleanup(shutil.rmtree, self.backup, True)
+
+        def failed_write(args):
+            self.epub.write_bytes(b"partial write")
+            return subprocess.CompletedProcess(args, 1, "", "cannot stamp")
+
+        report = self.dir / "reports" / "stamp.json"
+        with (
+            mock.patch.object(stamp_epub.shutil, "which", return_value="/tool"),
+            mock.patch.object(stamp_epub, "_run_ebook_meta", side_effect=failed_write),
+        ):
+            rc, message = self._run_main(
+                "--title",
+                "New Title",
+                "--apply",
+                "--backup-dir",
+                str(self.backup),
+                "--json",
+                str(report),
+            )
+        self.assertEqual(rc, 1, message)
+        self.assertEqual(self.epub.read_bytes(), original)
+        self.assertIn(
+            "cannot stamp", json.loads(report.read_text())["files"][0]["error"]
+        )
+
+    def test_ebook_meta_comments_do_not_overwrite_real_labels(self):
+        response = subprocess.CompletedProcess(
+            ["ebook-meta"],
+            0,
+            "Title: Actual Title\nAuthor(s): Actual Author\nPublisher: Actual Press\n"
+            "Comments: blurb line\nTitle: Rogue\nAuthor(s): Rogue\nPublisher: Rogue\n",
+            "",
+        )
+        for read in (
+            stamp_epub._read_ebook_meta,
+            stamp_pdf._read_ebook_meta,
+            screen_duplicate._ebook_meta,
+        ):
+            with (
+                self.subTest(read=read),
+                mock.patch("subprocess.run", return_value=response),
+            ):
+                self.assertEqual(
+                    read(self.epub),
+                    {
+                        "title": "Actual Title",
+                        "author(s)": "Actual Author",
+                        "publisher": "Actual Press",
+                    },
+                )
+
     def test_epub_timeout_restores_and_reports_unstamped_remainder(self):
         second = self.dir / "second" / self.epub.name
         second.parent.mkdir()
@@ -4667,6 +4745,55 @@ class TestDrmCsvCarriesNaRows(unittest.TestCase):
         self.assertIn("no /Encrypt", rows[0]["detail"])
 
 
+class TestIntakeOutputPreflight(unittest.TestCase):
+    def test_unsafe_reports_fail_before_scanning_or_writing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "metadata.db"
+            db.write_bytes(b"database bytes")
+            pdf = root / "book.pdf"
+            pdf.write_bytes(b"PDF")
+            epub = root / "book.epub"
+            epub.write_bytes(b"EPUB")
+            report_dir = root / "reports"
+            report_dir.mkdir()
+            blocker = root / "file"
+            blocker.touch()
+
+            tools = (
+                (["check", "pdf", str(pdf), "--json"], check_pdf, "check_file"),
+                (["audit", "drm", str(root), "--csv"], audit_drm, "classify_file"),
+                (
+                    ["stamp", "evidence", str(epub), "--out"],
+                    extract_stamp_evidence,
+                    "_row",
+                ),
+                (
+                    ["stamp", "epub", str(epub), "--title", "new", "--json"],
+                    stamp_epub,
+                    "_derive_from_filename",
+                ),
+            )
+            for argv, module, probe in tools:
+                for target in (db, report_dir, blocker / "report.json"):
+                    with (
+                        self.subTest(argv=argv, target=target),
+                        mock.patch.object(module, probe) as scan,
+                        contextlib.redirect_stderr(io.StringIO()),
+                    ):
+                        self.assertEqual(main([*argv, str(target)]), 2)
+                        scan.assert_not_called()
+                with (
+                    self.subTest(argv=argv, target="unwritable"),
+                    mock.patch("cquarry_cli.output.os.access", return_value=False),
+                    mock.patch.object(module, probe) as scan,
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(main([*argv, str(report_dir / "report.json")]), 2)
+                    scan.assert_not_called()
+            self.assertEqual(db.read_bytes(), b"database bytes")
+
+
 class TestValidatorCoreChecks(unittest.TestCase):
     def test_validate_and_reconcile_keep_db_before_or_after_the_verb(self):
         from cquarry_cli.cli import build_parser
@@ -4676,6 +4803,37 @@ class TestValidatorCoreChecks(unittest.TestCase):
             after = build_parser().parse_args([verb, "--db", "library.db"])
             self.assertEqual(before.db, after.db)
             self.assertEqual(after.db, "library.db")
+
+    def test_malformed_inner_taxonomy_names_the_field_before_opening_the_db(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch)
+            db = base / "metadata.db"
+            db.touch()
+            taxonomy = base / "taxonomy.json"
+            for field, value in (
+                ("tree", "not a list"),
+                ("tree", [{"bad": 1}]),
+                ("tree", [{"name": "Fiction", "children": [3]}]),
+                ("publisher_canonicals", []),
+                ("publisher_canonicals", {"Press": 2}),
+                ("canonical_identifier_types", [5]),
+                ("forbidden_identifier_types", None),
+                ("fiction_roots", "Fiction"),
+            ):
+                taxonomy.write_text(json.dumps({field: value}))
+                with (
+                    self.subTest(field=field, value=value),
+                    mock.patch.object(validate_metadata, "CalibreDB") as open_db,
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    self.assertEqual(
+                        main(
+                            ["--db", str(db), "validate", "--taxonomy", str(taxonomy)]
+                        ),
+                        2,
+                    )
+                    open_db.assert_not_called()
+                    self.assertIn(field, error.getvalue())
 
     def test_taxonomy_requires_an_object_and_quiet_hides_header(self):
         from _fixtures import SCHEMA
@@ -5711,6 +5869,24 @@ class TestDriveStamps(unittest.TestCase):
 
     def _spawned_cmds(self, spawn):
         return [(call.args[0], *call.args[1]) for call in spawn.call_args_list]
+
+    def test_stamp_failed_reason_takes_precedence_over_filename_and_other_prose(self):
+        name = self._file("Title.epub")
+        self._write_map({name: {"title": "Updated title"}})
+        stdout = f"{name}\n  STAMP_FAILED: metadata did not round-trip\n"
+        with (
+            mock.patch.object(
+                drive_stamps,
+                "capture",
+                return_value=ToolResult(1, stdout, "Tool warning\n"),
+            ),
+            contextlib.redirect_stdout(io.StringIO()) as console,
+        ):
+            self.assertEqual(drive_stamps.main([str(self.stamps), str(self.target)]), 1)
+        report = json.loads((self.wave / "stamp_results.json").read_text())
+        detail = "STAMP_FAILED: metadata did not round-trip"
+        self.assertEqual(report["failed"], [{"file": name, "detail": detail}])
+        self.assertIn(detail, console.getvalue())
 
     def test_leading_dash_metadata_and_results_preflight(self):
         names = [self._file("A.epub"), self._file("B.pdf")]
