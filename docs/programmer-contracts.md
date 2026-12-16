@@ -13,6 +13,12 @@ See [the archive](contract-notes.md) for earlier release contracts.
   closed, and take any required backup before mutating files or rows.
   Polish commits its staged output and format metadata through cquarry.
 
+- **Plugin verification and refresh (4.4.5, #196).** Approval hashes
+  retain the regular-file digest format and refuse symbolic links.
+  Verification uses temporary plugin config and cache paths, and
+  handles probe exits as outcomes. Git source refresh publishes
+  its new commit only after discovery and approval checks pass.
+
 - **EPUB normalization preserves surrounding markup (4.4.4, #194).**
   Match active elements and exact attribute names when editing the OPF
   or NCX. Keep the final copy of a ZIP member when a rewrite encounters

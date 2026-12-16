@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.4.4.
+What's done, what's next. Updated as of v4.4.5.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Plugin verification and source refresh (v4.4.5, 2026-12-16)**.
+  Refuse symbolic links in plugin payloads, isolate verification state,
+  and restore the previous source when a refresh fails (#196).
 
 - [x] **EPUB metadata preservation (v4.4.4, 2026-12-16)**.
   Preserve sibling metadata and quoted attributes, skip commented markup,

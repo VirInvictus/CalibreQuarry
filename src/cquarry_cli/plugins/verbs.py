@@ -12,6 +12,7 @@ import json
 import shutil
 import sys
 from contextlib import ExitStack
+from copy import deepcopy
 from pathlib import Path
 
 from cquarry_cli.plugins import gitops
@@ -74,6 +75,44 @@ def _registry_payload(
     }
 
 
+def _stage_install(
+    registry: Registry,
+    approvals: Approvals,
+    source_slug: str,
+    manifest: Manifest,
+    plugin_dir: Path,
+    *,
+    yes: bool,
+) -> tuple[int, str]:
+    """Stage a registry entry and any new approval after the gates pass."""
+    try:
+        check_floors(manifest)
+    except FloorError as e:
+        return 1, f"BLOCKED: {e}"
+    digest = payload_hash(plugin_dir)
+    if manifest.writes and not approvals.approves(manifest.name, digest):
+        report, _manifest, verified_digest = verify(plugin_dir)
+        print(
+            report.text(f"verify: {manifest.name} (write-capable; the approval gate)")
+        )
+        if not report.ok:
+            return 1, f"refused: verify failed for {manifest.name}"
+        if verified_digest != digest:
+            return 1, f"refused: {manifest.name} changed during verification"
+        ok, reason = _confirm(
+            f"approve {manifest.name} {manifest.version} (payload {digest[:12]})?", yes
+        )
+        if not ok:
+            return 1, f"not approved: {manifest.name} stays uninstalled ({reason})"
+        approvals.record(
+            manifest.name, manifest.version, list(manifest.capabilities), digest
+        )
+    registry.plugins[manifest.name] = _registry_payload(
+        manifest, digest, source_slug, plugin_dir
+    )
+    return 0, f"installed {manifest.name} {manifest.version} (payload {digest[:12]})"
+
+
 def _gate_and_install(
     registry: Registry,
     approvals: Approvals,
@@ -83,33 +122,53 @@ def _gate_and_install(
     *,
     yes: bool,
 ) -> tuple[int, str]:
-    """Floor gates + the write approval gate + the registry write."""
-    try:
-        check_floors(manifest)
-    except FloorError as e:
-        return 1, f"BLOCKED: {e}"
-    digest = payload_hash(plugin_dir)
-    if manifest.writes and not approvals.approves(manifest.name, digest):
-        report, _manifest, _digest = verify(plugin_dir)
-        print(
-            report.text(f"verify: {manifest.name} (write-capable; the approval gate)")
-        )
-        if not report.ok:
-            return 1, f"refused: verify failed for {manifest.name}"
-        ok, reason = _confirm(
-            f"approve {manifest.name} {manifest.version} (payload {digest[:12]})?", yes
-        )
-        if not ok:
-            return 1, f"not approved: {manifest.name} stays uninstalled ({reason})"
-        approvals.record(
-            manifest.name, manifest.version, list(manifest.capabilities), digest
-        )
-        approvals.save()
-    registry.plugins[manifest.name] = _registry_payload(
-        manifest, digest, source_slug, plugin_dir
+    previous = approvals.active(manifest.name)
+    code, message = _stage_install(
+        registry, approvals, source_slug, manifest, plugin_dir, yes=yes
     )
-    registry.save()
-    return 0, f"installed {manifest.name} {manifest.version} (payload {digest[:12]})"
+    if code == 0:
+        if previous is not approvals.active(manifest.name):
+            approvals.save()
+        registry.save()
+    return code, message
+
+
+def _installed_names(registry: Registry, slug: str) -> set[str]:
+    return {name for name, row in registry.plugins.items() if row["source"] == slug}
+
+
+def _removed_plugins(
+    registry: Registry, installed: set[str], source: Source | None
+) -> set[str]:
+    if source is not None:
+        return installed - set(source.names)
+    return {
+        name
+        for name in installed
+        if not (Path(registry.plugins[name]["dir"]) / MANIFEST_NAME).is_file()
+    }
+
+
+def _missing_plugins_message(slug: str, names: set[str]) -> str:
+    missing = ", ".join(sorted(names))
+    return (
+        f"{slug}: installed plugins missing upstream: {missing}. "
+        "Remove their registry entries explicitly before retrying."
+    )
+
+
+def _save_source_refresh(
+    registry: Registry, approvals: Approvals, previous_approvals: dict
+) -> None:
+    changed = approvals.entries != previous_approvals
+    if changed:
+        approvals.save()
+    try:
+        registry.save()
+    except OSError:
+        if changed:
+            Approvals(previous_approvals).save()
+        raise
 
 
 def cmd_add(args) -> int:
@@ -131,6 +190,8 @@ def cmd_add(args) -> int:
         print(f"source {slug} already registered; --force re-discovers")
         return 0
     commit = ""
+    refreshing = known is not None and not is_local
+    installed = _installed_names(registry, slug) if refreshing else set()
     with ExitStack() as cleanup:
         if is_local:
             root = Path(url)
@@ -150,6 +211,8 @@ def cmd_add(args) -> int:
                     same_origin = False
                 if not same_origin:
                     return _usage(f"cache dir {root} belongs to a different source")
+                previous_head = gitops.head_commit(root)
+                cleanup.callback(gitops.reset_to, root, previous_head)
                 commit = gitops.sync(root)
             else:
                 cleanup.callback(_discard_clone, root)
@@ -157,7 +220,15 @@ def cmd_add(args) -> int:
         try:
             source: Source = discover(root)
         except Exception as e:
+            missing = _removed_plugins(registry, installed, None)
+            if missing:
+                _err(_missing_plugins_message(slug, missing))
+                return 1
             return _usage(f"source discovery failed for {slug}: {e}")
+        missing = _removed_plugins(registry, installed, source)
+        if missing:
+            _err(_missing_plugins_message(slug, missing))
+            return 1
         wanted = set(args.plugin) if args.plugin and not args.no_install else None
         if wanted is not None:
             unknown = wanted - set(source.names)
@@ -167,8 +238,27 @@ def cmd_add(args) -> int:
                 )
         entry = known or registry.add_source(slug, url, kind, str(root))
         entry.update(url=url, kind=kind, path=str(root), last_commit=commit)
-        registry.save()
+        if refreshing:
+            previous_approvals = deepcopy(approvals.entries)
+            messages = []
+            for manifest in source.plugins:
+                selected = not args.no_install and (
+                    wanted is None or manifest.name in wanted
+                )
+                if not selected and manifest.name not in installed:
+                    continue
+                code, message = _stage_install(
+                    registry, approvals, slug, manifest, manifest.dir, yes=args.yes
+                )
+                if code:
+                    print(message)
+                    return code
+                messages.append(message)
+            _save_source_refresh(registry, approvals, previous_approvals)
+        else:
+            registry.save()
         cleanup.pop_all()
+
     shape = "multi-plugin" if source.shape == "multi" else "single-plugin"
     print(f"source {slug} ({shape}): {len(source.plugins)} plugin(s)")
     for manifest in source.plugins:
@@ -176,6 +266,10 @@ def cmd_add(args) -> int:
             f"  {manifest.name} {manifest.version} "
             f"[{'/'.join(manifest.capabilities)}] {manifest.description}"
         )
+    if refreshing:
+        for message in messages:
+            print(message)
+        return 0
     if args.no_install:
         print(f"registered {slug}; install with: cquarry plugin install <name>")
         return 0
@@ -369,110 +463,140 @@ def cmd_update(args) -> int:
             print(f"source {slug}: local source; nothing to fetch")
             continue
         try:
-            old_commit = source.get("last_commit") or gitops.head_commit(root)
-            new_commit = gitops.sync(root)
+            old_commit = gitops.head_commit(root)
         except gitops.GitError as e:
             failures.append(f"{slug}: {e}")
             exit_code = 1
             continue
-        if new_commit == source.get("last_commit"):
-            print(f"source {slug}: up to date ({new_commit[:12]})")
-            continue
-        # The tree now holds the NEW code. Every gate runs BEFORE the
-        # registry records anything, and a source with any failed gate
-        # rolls its tree back whole, so "the old payload stays installed"
-        # stays true and a later re-run re-gates from the same position
-        # (issue #82: the sync used to land and last_commit used to
-        # advance before the gates, stranding declined write plugins at
-        # a false "up to date").
-        try:
-            discovered = discover(root)
-        except Exception as e:
-            failures.append(f"{slug}: discovery failed after fetch: {e}")
-            exit_code = 1
-            rollback(slug, root, old_commit)
-            continue
-        installed_names = {
-            n for n, p in registry.plugins.items() if p["source"] == slug
-        }
-        updates: list[tuple[Manifest, str]] = []
-        declined = False
-        for manifest in discovered.plugins:
-            if manifest.name not in installed_names:
-                print(
-                    f"source {slug}: {manifest.name} {manifest.version} is available "
-                    f"(cquarry plugin install {manifest.name})"
-                )
-                continue
-            old = registry.plugins[manifest.name]
-            live = payload_hash(manifest.dir)
-            if live == old.get("payload_sha256"):
-                print(f"plugin {manifest.name}: unchanged")
-                continue
-            # Floors gate BOTH branches (issue #82: a changed read-only
-            # payload used to skip them entirely).
+        with ExitStack() as restore:
+            restore.callback(rollback, slug, root, old_commit)
             try:
-                check_floors(manifest)
-            except FloorError as e:
-                failures.append(f"{manifest.name}: {e}")
+                new_commit = gitops.sync(root)
+            except gitops.GitError as e:
+                failures.append(f"{slug}: {e}")
                 exit_code = 1
-                declined = True
                 continue
-            if not manifest.writes:
-                updates.append((manifest, live))
-                continue
-            report, _m, _d = verify(manifest.dir)
-            print(report.text(f"verify: {manifest.name} (changed; write-capable)"))
-            if not report.ok:
-                failures.append(f"{manifest.name}: verify failed")
-                exit_code = 1
-                declined = True
-                continue
-            ok, reason = _confirm(
-                f"approve {manifest.name} {manifest.version} (payload {live[:12]})?",
-                args.yes,
-            )
-            if not ok:
-                failures.append(f"{manifest.name}: not approved ({reason})")
-                exit_code = 1
-                declined = True
-                continue
-            updates.append((manifest, live))
-        if declined:
-            # Nothing records: the tree goes back to the old payload and
-            # last_commit stays, so the registry never describes files
-            # that are not on disk and a later `plugin update --yes`
-            # re-gates from the same position instead of printing
-            # "up to date".
-            rollback(slug, root, old_commit)
-            for held_back, _live in updates:
+            # The tree now holds the NEW code. Every gate runs BEFORE the
+            # registry records anything, and a source with any failed gate
+            # rolls its tree back whole, so "the old payload stays installed"
+            # stays true and a later re-run re-gates from the same position
+            # (issue #82: the sync used to land and last_commit used to
+            # advance before the gates, stranding declined write plugins at
+            # a false "up to date").
+            installed_names = _installed_names(registry, slug)
+            try:
+                discovered = discover(root)
+            except Exception as e:
+                missing = _removed_plugins(registry, installed_names, None)
                 failures.append(
-                    f"{held_back.name}: held back with its source (a sibling "
-                    "plugin's gate failed; resolve it and re-run update)"
+                    _missing_plugins_message(slug, missing)
+                    if missing
+                    else f"{slug}: discovery failed after fetch: {e}"
                 )
-            continue
-        for manifest, live in updates:
-            if manifest.writes:
-                approvals.record(
-                    manifest.name, manifest.version, list(manifest.capabilities), live
+                exit_code = 1
+                continue
+            missing = _removed_plugins(registry, installed_names, discovered)
+            if missing:
+                failures.append(_missing_plugins_message(slug, missing))
+                exit_code = 1
+                continue
+            updates: list[tuple[Manifest, str]] = []
+            declined = False
+            for manifest in discovered.plugins:
+                if manifest.name not in installed_names:
+                    print(
+                        f"source {slug}: {manifest.name} {manifest.version} is available "
+                        f"(cquarry plugin install {manifest.name})"
+                    )
+                    continue
+                old = registry.plugins[manifest.name]
+                try:
+                    live = payload_hash(manifest.dir)
+                except (ManifestError, OSError) as e:
+                    failures.append(f"{manifest.name}: {e}")
+                    exit_code = 1
+                    declined = True
+                    continue
+                if live == old.get("payload_sha256"):
+                    print(f"plugin {manifest.name}: unchanged")
+                    continue
+                # Floors gate BOTH branches (issue #82: a changed read-only
+                # payload used to skip them entirely).
+                try:
+                    check_floors(manifest)
+                except FloorError as e:
+                    failures.append(f"{manifest.name}: {e}")
+                    exit_code = 1
+                    declined = True
+                    continue
+                if not manifest.writes:
+                    updates.append((manifest, live))
+                    continue
+                report, _, verified_digest = verify(manifest.dir)
+                print(report.text(f"verify: {manifest.name} (changed; write-capable)"))
+                if not report.ok:
+                    failures.append(f"{manifest.name}: verify failed")
+                    exit_code = 1
+                    declined = True
+                    continue
+                if verified_digest != live:
+                    failures.append(
+                        f"{manifest.name}: payload changed during verification"
+                    )
+                    exit_code = 1
+                    declined = True
+                    continue
+                ok, reason = _confirm(
+                    f"approve {manifest.name} {manifest.version} (payload {live[:12]})?",
+                    args.yes,
                 )
-            # The whole record refreshes (version, api_version,
-            # capabilities, dir), not just the hash: the registry row must
-            # describe the payload that is on disk.
-            registry.plugins[manifest.name] = _registry_payload(
-                manifest, live, slug, manifest.dir
-            )
-        if updates:
-            approvals.save()
-        # Advancing the recorded commit is safe here: no gate failed, and
-        # installed payloads are either unchanged (their files at the old
-        # commit hash the same) or freshly gated against the tree that
-        # now holds the new commit.
-        source["last_commit"] = new_commit
-        registry.save()
-        for manifest, _live in updates:
-            tail = " (re-approved)" if manifest.writes else ""
-            print(f"plugin {manifest.name}: updated to {manifest.version}{tail}")
+                if not ok:
+                    failures.append(f"{manifest.name}: not approved ({reason})")
+                    exit_code = 1
+                    declined = True
+                    continue
+                updates.append((manifest, live))
+            if declined:
+                # Nothing records: the tree goes back to the old payload and
+                # last_commit stays, so the registry never describes files
+                # that are not on disk and a later `plugin update --yes`
+                # re-gates from the same position instead of printing
+                # "up to date".
+                for held_back, _live in updates:
+                    failures.append(
+                        f"{held_back.name}: held back with its source (a sibling "
+                        "plugin's gate failed; resolve it and re-run update)"
+                    )
+                continue
+            if not updates and new_commit == source.get("last_commit"):
+                print(f"source {slug}: up to date ({new_commit[:12]})")
+                restore.pop_all()
+                continue
+            previous_approvals = deepcopy(approvals.entries)
+            for manifest, live in updates:
+                if manifest.writes:
+                    approvals.record(
+                        manifest.name,
+                        manifest.version,
+                        list(manifest.capabilities),
+                        live,
+                    )
+                # The whole record refreshes (version, api_version,
+                # capabilities, dir), not just the hash: the registry row must
+                # describe the payload that is on disk.
+                registry.plugins[manifest.name] = _registry_payload(
+                    manifest, live, slug, manifest.dir
+                )
+            # Advancing the recorded commit is safe here: no gate failed, and
+            # installed payloads are either unchanged (their files at the old
+            # commit hash the same) or freshly gated against the tree that
+            # now holds the new commit.
+            source["last_commit"] = new_commit
+            _save_source_refresh(registry, approvals, previous_approvals)
+            restore.pop_all()
+            for manifest, _live in updates:
+                tail = " (re-approved)" if manifest.writes else ""
+                print(f"plugin {manifest.name}: updated to {manifest.version}{tail}")
     if failures:
         for failure in failures:
             _err(failure)
@@ -564,13 +688,13 @@ def cmd_run(args) -> int:
     if installed is None:
         return _usage(f"{name} is not installed; run cquarry plugin install {name}")
     plugin_dir = Path(installed["dir"])
+    digest = payload_hash(plugin_dir)
     manifest = load_manifest(plugin_dir / MANIFEST_NAME)
     try:
         check_floors(manifest)
     except FloorError as e:
         _err(str(e))
         return 1
-    digest = payload_hash(plugin_dir)
     approvals = Approvals.load()
     approved = not manifest.writes or approvals.approves(manifest.name, digest)
     if getattr(args, "apply", False) and manifest.writes and not approved:

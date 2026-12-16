@@ -15,15 +15,18 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import shlex
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from cquarry_cli.plugins.gates import PluginContext
 from cquarry_cli.plugins.manifest import (
     FloorError,
     Manifest,
+    ManifestError,
     check_floors,
     load_manifest,
 )
@@ -38,15 +41,21 @@ def payload_hash(plugin_dir: Path) -> str:
     Git internals (``.git/``) and bytecode caches are not payload: a
     fetch that grows the object database without touching a tracked file
     must never re-gate the plugin, and a rolled-back tree must re-match
-    its install-time hash.
+    its install-time hash. The payload must use regular files and directories.
     """
+    plugin_dir = Path(plugin_dir)
+    if plugin_dir.is_symlink():
+        raise ManifestError(f"plugin directory is a symbolic link: {plugin_dir}")
     digest = hashlib.sha256()
-    for path in sorted(Path(plugin_dir).rglob("*")):
+    for path in sorted(plugin_dir.rglob("*")):
         relative = path.relative_to(plugin_dir)
+        if {".git", "__pycache__"}.intersection(relative.parts[:-1]):
+            continue
+        if path.is_symlink():
+            raise ManifestError(f"plugin payload contains a symbolic link: {relative}")
         if (
             path.is_file()
-            and "__pycache__" not in relative.parts
-            and ".git" not in relative.parts
+            and relative.name not in (".git", "__pycache__")
             and path.suffix not in (".pyc", ".pyo")
         ):
             digest.update(relative.as_posix().encode("utf-8"))
@@ -154,6 +163,20 @@ def _spec_probes(spec_path: Path | None) -> list[str]:
     return probes
 
 
+@contextmanager
+def _scratch_plugin_home(path: Path):
+    key = "CQUARRY_PLUGIN_HOME"
+    original = os.environ.get(key)
+    os.environ[key] = str(path.absolute())
+    try:
+        yield
+    finally:
+        if original is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = original
+
+
 def run_probe(
     probe: str, manifest: Manifest, scratch_db: Path
 ) -> tuple[int, list[str]]:
@@ -165,13 +188,25 @@ def run_probe(
     from cquarry_cli.plugins import verbs
 
     argv = shlex.split(probe)
-    with PluginContext(
-        plugin_name=manifest.name,
-        capabilities=manifest.capabilities,
-        db_path=str(scratch_db),
-        dry_run=True,
-    ) as context:
-        code = verbs.run_plugin_verb(manifest, context, argv)
+    with (
+        _scratch_plugin_home(scratch_db.parent / "plugin-home"),
+        PluginContext(
+            plugin_name=manifest.name,
+            capabilities=manifest.capabilities,
+            db_path=str(scratch_db),
+            dry_run=True,
+        ) as context,
+    ):
+        try:
+            code = verbs.run_plugin_verb(manifest, context, argv)
+        except SystemExit as exit_signal:
+            if exit_signal.code is None:
+                code = 0
+            elif isinstance(exit_signal.code, int):
+                code = int(exit_signal.code)
+            else:
+                context.log(str(exit_signal.code))
+                code = 1
         return code, context.log_lines
 
 
@@ -183,7 +218,7 @@ def verify(
 ) -> tuple[VerifyReport, Manifest | None, str]:
     """The full verify pass; returns (report, manifest|None if loadable, payload hash).
 
-    Stages: manifest structure, floor gates, payload hash, load + register,
+    Stages: payload hash, manifest structure, floor gates, load + register,
     then every probe (manifest-declared plus operator-supplied) against a
     fresh scratch library. A refused stage stops the pass fail-closed.
     """
@@ -191,7 +226,11 @@ def verify(
 
     report = VerifyReport()
     manifest_path = Path(plugin_dir) / MANIFEST_NAME
-    digest = payload_hash(plugin_dir)
+    try:
+        digest = payload_hash(Path(plugin_dir))
+    except (ManifestError, OSError) as e:
+        report.bad(f"payload refuses to hash: {e}")
+        return report, None, ""
     try:
         manifest = load_manifest(manifest_path)
     except Exception as e:
@@ -215,29 +254,32 @@ def verify(
     except (OSError, ValueError) as e:
         report.bad(f"invalid verify spec: {e}")
         return report, manifest, digest
-    try:
-        with PluginContext(
-            plugin_name=manifest.name,
-            capabilities=manifest.capabilities,
-            db_path=None,
-            dry_run=True,
-        ) as context:
-            _module, _register, verbs = load_plugin(manifest, context)
-    except Exception as e:
-        report.bad(f"load/register refused: {e}")
-        return report, manifest, digest
-    report.good(
-        "load + register ok"
-        + (f" ({len(verbs)} verb(s): {', '.join(sorted(verbs))})" if verbs else "")
-    )
-    if not probes:
-        report.good("no probes declared; the load pass is the whole test")
-        return report, manifest, digest
     if scratch_root is not None:
         scratch_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         dir=scratch_root, prefix="cquarry-verify-"
     ) as directory:
+        try:
+            with (
+                _scratch_plugin_home(Path(directory) / "register-home"),
+                PluginContext(
+                    plugin_name=manifest.name,
+                    capabilities=manifest.capabilities,
+                    db_path=None,
+                    dry_run=True,
+                ) as context,
+            ):
+                _module, _register, verbs = load_plugin(manifest, context)
+        except (Exception, SystemExit) as e:
+            report.bad(f"load/register refused: {e}")
+            return report, manifest, digest
+        report.good(
+            "load + register ok"
+            + (f" ({len(verbs)} verb(s): {', '.join(sorted(verbs))})" if verbs else "")
+        )
+        if not probes:
+            report.good("no probes declared; the load pass is the whole test")
+            return report, manifest, digest
         for probe in probes:
             try:
                 scratch_db = build_scratch(Path(directory) / "library")
@@ -251,5 +293,6 @@ def verify(
                     + (f" ({len(log_lines)} log lines)" if log_lines else "")
                 )
             else:
-                report.bad(f"probe {probe!r} exited {code}")
+                detail = f": {log_lines[-1]}" if log_lines else ""
+                report.bad(f"probe {probe!r} exited {code}{detail}")
     return report, manifest, digest
