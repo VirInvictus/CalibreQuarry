@@ -33,7 +33,7 @@ from cquarry_cli.plugins.manifest import (
     load_manifest,
 )
 from cquarry_cli.plugins.scratch import build_scratch
-from cquarry_cli.plugins.store import Approvals, Registry
+from cquarry_cli.plugins.store import Approvals, Registry, StoreError, save_json
 
 EXAMPLE = Path(__file__).resolve().parent / "example_echo"
 
@@ -320,10 +320,46 @@ class TestPayloadHash(unittest.TestCase):
 
 
 class TestStore(PluginHomeCase):
+    def test_bad_store_schema_and_rows_are_refused(self):
+        for cls, filename, document in (
+            (Registry, "plugins.json", {"schema": True}),
+            (Registry, "plugins.json", {"schema": 1, "sources": [{}]}),
+            (
+                Registry,
+                "plugins.json",
+                {"schema": 1, "plugins": {"name": {"source": "src"}}},
+            ),
+            (Approvals, "plugin-approvals.json", {"schema": 9}),
+            (
+                Approvals,
+                "plugin-approvals.json",
+                {"schema": 1, "approvals": {"name": [{}]}},
+            ),
+        ):
+            with self.subTest(filename=filename, document=document):
+                (self.home / filename).write_text(json.dumps(document))
+                with self.assertRaises(StoreError):
+                    cls.load()
+
+    def test_failed_store_save_leaves_existing_data_and_no_temp_file(self):
+        path = self.home / "store.json"
+        save_json(path, {"old": True})
+        with self.assertRaises(TypeError):
+            save_json(path, {"unserializable": object()})
+        self.assertEqual(json.loads(path.read_text()), {"old": True})
+        self.assertEqual(list(self.home.iterdir()), [path])
+
+    def test_non_object_plugin_config_is_ignored(self):
+        from cquarry_cli.plugins.gates import PluginContext
+
+        context = PluginContext("fixture", ("read",))
+        context.config_path().write_text("[]")
+        self.assertEqual(context.load_config(), {})
+
     def test_registry_round_trip_and_drop(self) -> None:
         registry = Registry.load()
         registry.add_source("src", "https://example.invalid/repo", "git", "/tmp/nope")
-        registry.plugins["p"] = {"source": "src"}
+        registry.plugins["p"] = {"source": "src", "dir": "/tmp/nope"}
         registry.save()
         loaded = Registry.load()
         self.assertEqual(loaded.source("src")["url"], "https://example.invalid/repo")
@@ -395,6 +431,47 @@ class TestVerify(PluginHomeCase):
                 self.assertIn(rc, (1, 2))
                 self.assertIn("ERROR:", err.getvalue())
                 self.assertIn("spec", err.getvalue().lower())
+
+    def test_wrong_manifest_shapes_fail_before_import(self):
+        for replace, new in (
+            ("schema = 1", "schema = true"),
+            ('capabilities = ["read"]', 'capabilities = [{name = "read"}]'),
+            ("schema = 1", 'schema = 1\nverify = "bad"'),
+            ('probes = ["hello"]', 'probes = "hello"'),
+        ):
+            with self.subTest(new=new):
+                plugin = _write_plugin(self.home, "fixture")
+                path = plugin / "cquarry-plugin.toml"
+                spec = _manifest_text(
+                    "fixture", probes=["hello"] if "probes =" in new else None
+                )
+                self.assertIn(replace, spec)
+                path.write_text(spec.replace(replace, new))
+                with self.assertRaises(ManifestError):
+                    load_manifest(path)
+                report, _, _ = verify(plugin)
+                self.assertFalse(report.ok)
+
+    def test_dotted_entry_loads_parent_package_and_relative_modules(self):
+        plugin = _write_plugin(self.home, "fixture", probes=["hello"])
+        manifest = plugin / "cquarry-plugin.toml"
+        manifest.write_text(
+            manifest.read_text().replace(
+                "example_plugin:register", "nested.entry:register"
+            )
+        )
+        folder = plugin / "nested"
+        folder.mkdir()
+        (folder / "__init__.py").write_text("expected = 17\n")
+        (folder / "sibling.py").write_text("answer = 17\n")
+        (folder / "entry.py").write_text(
+            "from . import expected\n"
+            "from .sibling import answer\n"
+            "def register(ctx):\n"
+            "    return {'hello': lambda context, args: int(answer != expected)}\n"
+        )
+        report, _, _ = verify(plugin)
+        self.assertTrue(report.ok, report.lines)
 
     def test_quoted_probes_and_scratch_cleanup(self):
         plugin = _write_plugin(self.home, "quoted")
@@ -948,6 +1025,9 @@ class TestWriteGateApply(unittest.TestCase):
             self.assertEqual(expected.read_bytes(), b"sidecar")
 
     def test_plan_identifier_yields_label_action_pairs(self) -> None:
+        self.enterContext(
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
         from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
         from cquarry_cli.plugins.scratch import build_scratch
 
@@ -1024,6 +1104,9 @@ class TestWriteGateApply(unittest.TestCase):
                 )
 
     def test_action_gate_pairs(self) -> None:
+        self.enterContext(
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
         """The action-class gates: every plan_* returns the (label, action)
         pair and every action runs through run_write_batch."""
         from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
@@ -1792,6 +1875,9 @@ class TestContextLifecycle(unittest.TestCase):
         writer.remove_book.assert_called_once_with(1, delete_files="trash")
 
     def test_sort_setter_factories_run_through_the_gate(self) -> None:
+        self.enterContext(
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
         from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
         from cquarry_cli.plugins.scratch import build_scratch
 
@@ -1829,6 +1915,102 @@ class TestContextLifecycle(unittest.TestCase):
 class TestPluginRunBackupRail(PluginHomeCase):
     """Issue #81's cmd_run half: --apply on a write-capable plugin
     requires --backup-dir at the host's own door, exit 2."""
+
+    def test_cli_apply_checks_backup_and_probe_then_commits(self):
+        from cquarry.db import CalibreDB
+        from cquarry_cli.guards import CalibreProbeFailure
+
+        plugin = _write_plugin(
+            self.home / "sources", "fixture", capabilities=("read", "write")
+        )
+        (plugin / "example_plugin.py").write_text(
+            "def register(context):\n"
+            "    def change(ctx, argv):\n"
+            "        if ctx.dry_run:\n"
+            "            return 0\n"
+            "        return ctx.write.apply(\n"
+            "            ctx.db_path, [ctx.plan.plan_set_title(1, 'Changed')], backup_dir=ctx.backup_dir, quiet=True\n"
+            "        )\n"
+            "    return {'change': change}\n"
+        )
+        self.assertEqual(main(["plugin", "add", str(plugin), "--yes"]), 0)
+        scratch = build_scratch(self.home / "library")
+        backup = self.home / "backups"
+        for backup_path, probe, expected in (
+            (scratch.parent / "backups", False, 2),
+            (backup, CalibreProbeFailure("fixture probe failed"), 1),
+            (backup, False, 0),
+        ):
+            with (
+                self.subTest(backup=backup_path, status=expected),
+                mock.patch("cquarry_cli.guards.calibre_running", return_value=probe),
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                code = main(
+                    [
+                        "plugin",
+                        "run",
+                        "--library",
+                        str(scratch),
+                        "--apply",
+                        "--backup-dir",
+                        str(backup_path),
+                        "fixture",
+                        "change",
+                    ]
+                )
+                self.assertEqual(code, expected, err.getvalue())
+                with CalibreDB(str(scratch)) as db:
+                    self.assertEqual(
+                        db.get_book(1)["title"],
+                        "Changed" if expected == 0 else "Scratch One",
+                    )
+                self.assertEqual(
+                    bool(list(backup.glob("metadata-*.db"))), expected == 0
+                )
+
+    def test_plugin_floor_and_io_errors_keep_status_and_logs(self):
+        plugin = _write_plugin(self.home, "fixture")
+        (plugin / "example_plugin.py").write_text(
+            "import sqlite3\n"
+            "from cquarry_cli.plugins.manifest import FloorError\n"
+            "def register(context):\n"
+            "    def check(ctx, argv):\n"
+            "        ctx.log('fixture log')\n"
+            "        error = {'floor': FloorError, 'io': OSError, 'db': sqlite3.DatabaseError}\n"
+            "        raise error[argv[0]]('fixture failure')\n"
+            "    return {'check': check}\n"
+        )
+        self.assertEqual(main(["plugin", "add", str(plugin)]), 0)
+        for failure in ("floor", "io", "db"):
+            with (
+                self.subTest(failure=failure),
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                code = main(
+                    [
+                        "plugin",
+                        "run",
+                        "--library",
+                        "scratch.db",
+                        "fixture",
+                        "check",
+                        failure,
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("fixture log", err.getvalue())
+            self.assertIn("fixture failure", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
+
+    def test_verify_prefers_installed_name_over_current_directory(self):
+        installed = _write_plugin(self.home / "sources", "fixture", probes=["hello"])
+        shadow = _write_plugin(self.home / "shadow", "fixture", probes=["missing"])
+        self.assertEqual(main(["plugin", "add", str(installed)]), 0)
+        with contextlib.chdir(shadow.parent):
+            self.assertEqual(main(["plugin", "verify", "fixture"]), 0)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["plugin", "verify", "./fixture"]), 1)
 
     def test_apply_without_backup_dir_is_usage(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

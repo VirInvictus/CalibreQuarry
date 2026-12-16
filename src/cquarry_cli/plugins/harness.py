@@ -13,6 +13,7 @@ without a recorded approval.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -21,6 +22,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from types import ModuleType
 
 from cquarry_cli.plugins.gates import PluginContext
 from cquarry_cli.plugins.manifest import (
@@ -68,8 +70,7 @@ def payload_hash(plugin_dir: Path) -> str:
 def load_plugin(manifest: Manifest, context: PluginContext):
     """Import the entry module from the plugin dir and call register(ctx).
 
-    The plugin dir goes on sys.path for the duration only; register() may
-    return a dict of verb handlers ({name: callable(context, argv) -> int})
+    The plugin dir is scoped to its package; register() may return a dict of verb handlers ({name: callable(context, argv) -> int})
     or None. Import errors and register errors propagate -- verify surfaces
     them, install treats them as a refused load.
     """
@@ -83,29 +84,51 @@ def load_plugin(manifest: Manifest, context: PluginContext):
     # basename, and a stale sys.modules entry must never bind one plugin's
     # load to another's file (the cross-test ENOENT class).
     #
-    # submodule_search_locations makes the entry module a package whose
-    # __path__ is the plugin dir, so multi-file plugins work:
-    # `from . import sibling` inside plugin code resolves against the
-    # plugin directory (the loader contract's package half; single-file
-    # plugins never notice).
-    spec = importlib.util.spec_from_file_location(
-        f"cquarry_plugin_{manifest.name}_{module_name}",
-        module_file,
-        submodule_search_locations=[str(module_file.parent)],
-    )
-    if spec is None or spec.loader is None:
-        raise ImportError(f"could not build a loader for {module_file}")
+    dotted = "." in module_name
+    package_name = f"cquarry_plugin_{manifest.name}"
+    if not dotted:
+        package_name += f"_{module_name}"
 
     def clear_package() -> None:
         for name in list(sys.modules):
-            if name == spec.name or name.startswith(spec.name + "."):
+            if name == package_name or name.startswith(package_name + "."):
                 sys.modules.pop(name, None)
 
     clear_package()
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
     try:
-        spec.loader.exec_module(module)
+        qualified_name = package_name
+        parent = None
+        if dotted:
+            # Use real parent packages for relative imports while keeping
+            # the entry pinned to the manifest's declared Python file.
+            package = ModuleType(package_name)
+            package.__path__ = [str(manifest.dir)]
+            package.__package__ = package_name
+            sys.modules[package_name] = package
+            qualified_name = f"{package_name}.{module_name}"
+            parent_name, _, child = qualified_name.rpartition(".")
+            parent = importlib.import_module(parent_name)
+
+        module = sys.modules.get(qualified_name)
+        if module is None:
+            # Flat entries keep their historic package-relative imports.
+            spec = importlib.util.spec_from_file_location(
+                qualified_name,
+                module_file,
+                submodule_search_locations=None if dotted else [str(manifest.dir)],
+            )
+            if spec is None or spec.loader is None:
+                raise ImportError(f"could not build a loader for {module_file}")
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[qualified_name] = module
+            spec.loader.exec_module(module)
+            if parent is not None:
+                setattr(parent, child, module)
+        elif getattr(module, "__file__", None) != str(module_file.resolve()):
+            raise ImportError(
+                f"entry did not resolve to the declared file: {module_file}"
+            )
+
         register = getattr(module, function_name, None)
         if register is None:
             raise ImportError(
@@ -132,21 +155,6 @@ class VerifyReport:
 
     def text(self, header: str) -> str:
         return "\n".join([header, *self.lines])
-
-
-def _manifest_probes(manifest: Manifest) -> list[str]:
-    """The manifest's optional [verify] probes: argv tails the host dry-runs."""
-    from cquarry_cli.plugins.manifest import MANIFEST_NAME
-
-    try:
-        with (manifest.dir / MANIFEST_NAME).open("rb") as fh:
-            import tomllib
-
-            data = tomllib.load(fh)
-    except OSError, tomllib.TOMLDecodeError:
-        return []
-    probes = data.get("verify", {}).get("probes", [])
-    return [str(p) for p in probes] if isinstance(probes, list) else []
 
 
 def _spec_probes(spec_path: Path | None) -> list[str]:
@@ -250,7 +258,7 @@ def verify(
         f"host {manifest.requires_calibrequarry}"
     )
     try:
-        probes = _manifest_probes(manifest) + _spec_probes(spec_path)
+        probes = [*manifest.probes, *_spec_probes(spec_path)]
     except (OSError, ValueError) as e:
         report.bad(f"invalid verify spec: {e}")
         return report, manifest, digest

@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.7 (2026-12-16): Keep plugin manifests and write checks reliable
+
+- Validate manifest probes, capabilities, registry entries, and approval records before using them. Dotted Python entry points resolve sibling modules through their parent package.
+- Resolve installed plugin names before bare paths, preserve a plugin's requested exit status, and flush its accumulated log after I/O errors.
+- Isolate write tests from the desktop Calibre process. Exercise the backup, apply, read-back, and probe paths through the plugin CLI, and check that epubcheck can start before using it in tests.
+
 # 4.4.6 (2026-12-16): Guard empty reports and terminal command errors
 
 - Validate destinations for empty search and annotation reports, write

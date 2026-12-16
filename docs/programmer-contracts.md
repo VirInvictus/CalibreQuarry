@@ -6,6 +6,9 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Keep plugin manifests and write checks reliable (4.4.7, #197, #205).**
+  Plugin manifests and source, approval, and config stores validate their structure before use. Bare verify targets check registered plugins first, and plugin logs flush when handlers fail.
+
 - **Run command validation (4.4.3, #195, #198).** Export and catalog
   validate output paths outside the library without creating anything
   during planning. Only an omitted catalog selection means all books.

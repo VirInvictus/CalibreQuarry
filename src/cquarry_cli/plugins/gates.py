@@ -116,7 +116,8 @@ class PluginContext:
     def load_config(self) -> dict:
         from cquarry_cli.plugins.store import load_json
 
-        return load_json(self.config_path(), {})
+        data = load_json(self.config_path(), {})
+        return data if isinstance(data, dict) else {}
 
     def save_config(self, data: dict) -> None:
         from cquarry_cli.plugins.store import save_json
