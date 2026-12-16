@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.4 (2026-12-16): Preserve EPUB metadata during normalization
+
+- Keep sibling OPF metadata when normalizing self-closing dates.
+  Preserve unrelated identifier attributes and skip commented OPF and
+  NCX markup (#194).
+- When rewriting an EPUB, keep one member per ZIP name using the final
+  entry's contents. Already canonical EPUBs still need no rewrite (#194).
+
 # 4.4.3 (2026-12-16): Guard Calibre command arguments and library destinations
 
 - Pass absolute file operands to Calibre's debug, clone, and catalog

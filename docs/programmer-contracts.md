@@ -13,6 +13,11 @@ See [the archive](contract-notes.md) for earlier release contracts.
   closed, and take any required backup before mutating files or rows.
   Polish commits its staged output and format metadata through cquarry.
 
+- **EPUB normalization preserves surrounding markup (4.4.4, #194).**
+  Match active elements and exact attribute names when editing the OPF
+  or NCX. Keep the final copy of a ZIP member when a rewrite encounters
+  repeated names, matching the reader's lookup rule.
+
 - **One EPUB normalization pass (4.4.0, #150).** Reconcile and
   flush read the archive once after embedding, run date and identifier
   surgery in order, then sync the NCX to the updated OPF. A changed
