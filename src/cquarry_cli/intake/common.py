@@ -12,7 +12,7 @@ import sys
 from typing import NamedTuple
 
 from cquarry.helpers import find_db
-from cquarry_cli.output import OutputRefusedError
+from cquarry_cli.output import OutputRefusedError, refused_target, validate_output_file
 
 
 class ToolResult(NamedTuple):
@@ -49,10 +49,40 @@ def resolve_db_path(path: str | None) -> Path | None:
         return None
 
 
+def report_db_path(output: str, database: Path | None) -> str | None:
+    """Preflight an intake report against the selected and destination libraries."""
+    selected = str(database) if database else None
+    validate_output_file(output, selected)
+    neighbour = Path(output).expanduser().resolve().with_name("metadata.db")
+    if neighbour.is_file() and (reason := refused_target(output, str(neighbour))):
+        raise OutputRefusedError(f"refusing to write the output: {reason}")
+    return selected
+
+
 def file_operand(path: str | Path) -> str:
     """Spell a leading-dash path so command-line tools read it as a file."""
     name = str(path)
     return str(Path(name).absolute()) if name.startswith("-") else name
+
+
+def parse_ebook_meta(text: str, *, include_comments: bool = False) -> dict[str, str]:
+    """Parse Calibre's labels and treat the final Comments section as prose."""
+    fields: dict[str, str] = {}
+    lines = iter(text.splitlines())
+    for line in lines:
+        key, sep, value = line.partition(":")
+        key = key.strip().lower()
+        if not sep or not key:
+            continue
+        if key == "comments":
+            if include_comments:
+                fields[key] = " ".join(
+                    [value.strip(), *(line.strip() for line in lines)]
+                ).strip()
+            break
+        if value.strip():
+            fields[key] = value.strip()
+    return fields
 
 
 def is_placeholder_isbn10(value: str) -> bool:

@@ -136,11 +136,11 @@ import sqlite3
 import subprocess
 import tempfile
 from cquarry.db import CalibreDB
-from cquarry.helpers import unpipe_author
+from cquarry.helpers import strip_html, unpipe_author
 from cquarry_cli.backups import make_backup, validate_backup_dir
-from cquarry_cli.guards import calibre_running
+from cquarry_cli.guards import calibre_running, preflight_write_rails
 from cquarry_cli.intake.stamp_pdf import _rebuild_in_place
-from cquarry_cli.intake.common import resolve_db_path
+from cquarry_cli.intake.common import file_operand, parse_ebook_meta, resolve_db_path
 
 
 from vir_tui import core as ui
@@ -243,7 +243,7 @@ def norm_set(values) -> frozenset[str]:
 
 def norm_comment(html: str | None) -> str:
     """Compare blurbs by their visible text, ignoring HTML/whitespace."""
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html or "")).strip().lower()
+    return norm_text(strip_html(html)).lower()
 
 
 def parse_series(value: str | None) -> tuple[str, str]:
@@ -370,14 +370,12 @@ def db_record(cur, book_id: int, library_root: Path) -> dict:
 
 # --- file side -------------------------------------------------------------
 
-_EBOOK_META_LINE = re.compile(r"^([A-Za-z][A-Za-z()/ ]*?)\s*:\s?(.*)$")
-
 
 def read_ebook_meta(path: Path) -> dict[str, str] | None:
     """Parse `ebook-meta <file>` into a flat field dict. None on failure."""
     try:
         out = subprocess.run(
-            ["ebook-meta", str(path)],
+            ["ebook-meta", file_operand(path)],
             capture_output=True,
             text=True,
             errors="replace",
@@ -387,35 +385,30 @@ def read_ebook_meta(path: Path) -> dict[str, str] | None:
         return None
     if out.returncode != 0:
         return None
-    fields: dict[str, str] = {}
-    current: str | None = None
-    for line in out.stdout.splitlines():
-        m = _EBOOK_META_LINE.match(line)
-        if m and not line.startswith(" "):
-            key = str(m.group(1)).strip().lower()
-            current = key
-            fields[key] = str(m.group(2)).strip()
-        elif current == "comments":  # comments wrap across lines
-            fields["comments"] += " " + line.strip()
-    return fields
+    return parse_ebook_meta(out.stdout, include_comments=True)
 
 
 def djvused_unescape(value: str) -> str:
-    """djvused `print-meta` renders non-ASCII as `\\ooo` octal byte escapes and
-    backslash-escapes quotes. Decode back to UTF-8 so an author like
-    `Gr\\303\\266tschel` compares as `Grötschel`."""
-    value = value.replace('\\"', '"').replace("\\\\", "\\")
-    if re.search(r"\\[0-7]{3}", value):
-        value = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), value)
-        value = value.encode("latin-1", "ignore").decode("utf-8", "ignore")
-    return value
+    """Decode djvused's escaped UTF-8 bytes, quotes, and literal backslashes."""
+    decoded = bytearray()
+    start = 0
+    for match in re.finditer(r'\\([0-3][0-7]{2}|["\\])', value):
+        decoded.extend(value[start : match.start()].encode("utf-8"))
+        token = match[1]
+        if len(token) == 3:
+            decoded.append(int(token, 8))
+        else:
+            decoded.extend(token.encode("utf-8"))
+        start = match.end()
+    decoded.extend(value[start:].encode("utf-8"))
+    return decoded.decode("utf-8", errors="replace")
 
 
 def read_djvu_meta(path: Path) -> dict[str, str] | None:
     """Read DJVU metadata via `djvused -e 'print-meta'` (key "value" lines)."""
     try:
         out = subprocess.run(
-            ["djvused", str(path), "-e", "print-meta"],
+            ["djvused", file_operand(path), "-e", "print-meta"],
             capture_output=True,
             text=True,
             errors="replace",
@@ -440,7 +433,15 @@ def read_pdf_meta(path: Path) -> dict[str, str] | None:
     shape as read_ebook_meta for the fields PDF carries."""
     try:
         out = subprocess.run(
-            ["exiftool", "-j", "-Title", "-Author", "-Publisher", "-Date", str(path)],
+            [
+                "exiftool",
+                "-j",
+                "-Title",
+                "-Author",
+                "-Publisher",
+                "-Date",
+                file_operand(path),
+            ],
             capture_output=True,
             text=True,
             errors="replace",
@@ -620,7 +621,7 @@ def embed_djvu(db: dict, path: Path, failures: list[str] | None = None) -> bool:
     try:
         try:
             res = subprocess.run(
-                ["djvused", str(path), "-e", f'set-meta "{meta_file}"', "-s"],
+                ["djvused", file_operand(path), "-e", f'set-meta "{meta_file}"', "-s"],
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -684,7 +685,7 @@ def _run_exiftool(db: dict, path: Path) -> subprocess.CompletedProcess:
         f"-Keywords={tags}",
         f"-XMP-dc:Subject={tags}",
     ]
-    args.append(str(path))
+    args.append(file_operand(path))
     try:
         return subprocess.run(
             args,
@@ -909,6 +910,10 @@ def execute(args) -> int:
         )
         return 2
 
+    if args.sample is not None and args.sample <= 0:
+        print("ERROR: --sample expects a positive number of books.", file=sys.stderr)
+        return 2
+
     # exiftool reads (and writes) PDF; ebook-meta reads epub/mobi/azw3; djvused
     # reads/writes djvu. All three are needed just to scan.
     for tool in ("ebook-meta", "djvused", "exiftool"):
@@ -937,12 +942,6 @@ def execute(args) -> int:
 
     backup_dir = None
     if args.apply:
-        if calibre_running():
-            print(
-                f"{ui.color('REFUSING --apply', RED)}. Calibre is running. Close it before applying.",
-                file=sys.stderr,
-            )
-            return 1
         state_dir = Path(
             os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
         )
@@ -952,6 +951,11 @@ def execute(args) -> int:
         except ValueError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2
+        rc, _ = preflight_write_rails(
+            str(db_path), calibre_probe=calibre_running, make_backup_now=False
+        )
+        if rc:
+            return rc
 
     try:
         with CalibreDB(str(db_path)) as db:
@@ -982,13 +986,16 @@ def execute(args) -> int:
             if fm is None:
                 n_missing += 1
                 continue
-            if args.apply:
-                size_targets.setdefault(rec["id"], set()).add(fmt)
             drift = diff_fields(rec, fm, fmt)
+            limited = bool(drift) and format_limited(fmt, drift)
+            if args.apply and not limited:
+                size_targets.setdefault(rec["id"], set()).add(fmt)
             if not drift:
                 n_insync += 1
                 continue
             drift_rows.append((rec["id"], rec["title"], fmt, drift))
+            if limited:
+                continue
             if fmt in CALIBREDB_FORMATS:
                 drifted_calibredb.append(rec["id"])
                 calibredb_rows.append((rec, fpath, fmt))
@@ -1184,7 +1191,7 @@ def execute(args) -> int:
     # permanent class. Split it out of the residuals before the failure
     # accounting: it is a named block and a summary clause, never "run again
     # with --apply", and it never fails the pass.
-    fl_residuals = [r for r in residuals if format_limited(r[2], r[3])]
+    fl_residuals = [r for r in (*drift_rows, *residuals) if format_limited(r[2], r[3])]
     residuals = [r for r in residuals if not format_limited(r[2], r[3])]
     if residuals:
         ok = False
@@ -1201,9 +1208,8 @@ def execute(args) -> int:
 
     if fl_residuals:
         print(
-            f"\n{ui.color(f'FORMAT-LIMITED ({len(fl_residuals)})', YELLOW + BOLD)}: still "
-            "differs on read-back, but the azw3/mobi writer cannot carry these "
-            "fields (documented, not actionable):"
+            f"\n{ui.color(f'FORMAT-LIMITED ({len(fl_residuals)})', YELLOW + BOLD)}: "
+            "the azw3/mobi writer cannot carry these fields:"
         )
         shown = fl_residuals if not args.quiet else fl_residuals[:40]
         for bid, title, fmt, drift in shown:

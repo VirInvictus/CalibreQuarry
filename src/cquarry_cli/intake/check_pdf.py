@@ -31,7 +31,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from cquarry_cli.intake.common import file_operand
+from cquarry_cli.intake.common import (
+    file_operand,
+    invoke,
+    report_db_path,
+    resolve_db_path,
+)
+from cquarry_cli.output import open_output
 
 _PDF_MAGIC = b"%PDF-"
 _DJVU_MAGIC = b"AT&TFORM"
@@ -367,11 +373,15 @@ def build_parser(*, add_help=True, prog="cquarry check pdf"):
 
 
 def main(argv=None) -> int:
-    return execute(build_parser().parse_args(argv))
+    return invoke(execute, build_parser().parse_args(argv))
 
 
 def execute(args) -> int:
-
+    db_path = (
+        report_db_path(args.json, resolve_db_path(getattr(args, "db", None)))
+        if args.json
+        else None
+    )
     targets = _expand_targets(args.files)
     if not targets:
         print("ERROR: no PDF/DJVU files to check.", file=sys.stderr)
@@ -395,7 +405,7 @@ def execute(args) -> int:
     )
     print(f"\n{len(reports)} file(s) checked, {structural} structural finding(s).")
     if args.json:
-        with open(args.json, "w", encoding="utf-8") as f:
+        with open_output(args.json, db_path) as (f, _):
             json.dump({"files": reports, "structural": structural}, f, indent=1)
             f.write("\n")
     return 1 if structural else 0

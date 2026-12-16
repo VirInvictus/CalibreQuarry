@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.8
+**Version:** 4.4.9
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -428,10 +428,10 @@ lists the same flags and exit contracts under `intake`.
 
 | Command | Contract |
 |---------|----------|
-| `audit drm` | Read a library or directory and classify protection, benign encryption, residue, and unreadable files. Optional CSV. |
+| `audit drm` | Read a library or directory and classify protection, benign encryption, residue, and unreadable files. Active Standard encryption that qpdf cannot classify is `UNVERIFIED`, exits 1, and is excluded from phase-1 approval. Optional CSV. |
 | `check pdf` | Run the PDF/DJVU battery. Keep valid PDF page counts from qpdf warning exits and use them to sample the text layer. Optional JSON. |
 | `screen` | Check files for library duplicates, batch duplicates, and related-title advisories. Optional JSON. |
-| `reconcile` | Compare the database to embedded metadata. Apply rewrites drifted metadata, normalizes EPUB dates, identifiers and NCX UIDs, verifies read-back, and updates stored format sizes in one cquarry batch. Requires Calibre closed. A database backup is taken before writes, under `$XDG_STATE_HOME/calibrequarry/backups` (default `~/.local/state/calibrequarry/backups`) or an out-of-library `--backup-dir`. |
+| `reconcile` | Compare the database to embedded metadata. Apply rewrites actionable drift, reports format-limited AZW3/MOBI fields, normalizes EPUB dates, identifiers and NCX UIDs, verifies read-back, and updates stored format sizes in one cquarry batch. Requires Calibre closed. A database backup is taken before writes, under `$XDG_STATE_HOME/calibrequarry/backups` (default `~/.local/state/calibrequarry/backups`) or an out-of-library `--backup-dir`. |
 | `validate` | Check database integrity and flag stored placeholder ISBN-10s as `INVALID_ISBN`. Taxonomy and strict identifier checks are optional. Phase 3 looks for the taxonomy beside the target database. |
 | `stamp evidence` | Extract read-only metadata and evidence. If the front yields no ISBN, scan the last two unread EPUB spine documents or PDF pages. PDF tail discovery uses `pdfinfo` when installed. Known placeholder ISBN-10s are omitted from snippets. |
 | `stamp epub` and `stamp pdf` | Preview or apply metadata stamps and verify the result. Apply requires an out-of-tree backup directory. |

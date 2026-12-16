@@ -167,7 +167,7 @@ import unicodedata
 from pathlib import Path
 from vir_tui import core as ui
 
-from cquarry_cli.intake.common import file_operand, resolve_db_path
+from cquarry_cli.intake.common import file_operand, resolve_db_path, parse_ebook_meta
 
 
 EBOOK_EXTENSIONS = {".epub", ".pdf", ".mobi", ".azw3"}
@@ -309,16 +309,7 @@ def _ebook_meta(path: Path) -> dict[str, str]:
         timeout=120,
     )
     proc.check_returncode()
-    out: dict[str, str] = {}
-    for line in proc.stdout.splitlines():
-        if ":" not in line:
-            continue
-        key, _, val = line.partition(":")
-        key = key.strip().lower()
-        val = val.strip()
-        if key and val:
-            out[key] = val
-    return out
+    return parse_ebook_meta(proc.stdout)
 
 
 def _embedded_fields(path: Path) -> dict[str, object]:
@@ -538,7 +529,7 @@ def _annotations(title: str) -> frozenset:
 
 def _scrub_tail(text: str) -> str:
     """Punctuation to spaces, squeeze, strip the leading article."""
-    text = re.sub(r"[^0-9a-z\s]", " ", text)
+    text = re.sub(r"[^\w\s]|_", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     for article in ("the ", "a ", "an "):
         if text.startswith(article):
@@ -956,7 +947,9 @@ def _library_hits(
 
     isbn = fields.get("isbn") or ""
     if isbn and _isbn_shaped(isbn):
-        searches = [(isbn, False)]
+        searches = [
+            (value, False) for value in dict.fromkeys((_isbn_digits(isbn), isbn))
+        ]
         alt = _isbn_cross_form(isbn)
         if alt:
             searches.append((alt, True))
@@ -1030,8 +1023,9 @@ def _library_hits(
     # writer room against the held 1e trio: no surname of the file's
     # first author appears on the held row, so no candidate is ever
     # supplied), and that pair is exactly the class worth judging. When
-    # nothing conclusive matched, supply candidates by the normalized
-    # base title and surface every pair the judge reads as the same
+    # nothing conclusive matched, supply candidates by base title,
+    # retaining punctuation for the engine's substring search. The
+    # classifier still judges every pair before it can surface as the same
     # work: an author-agreeing one is a duplicate hit (the conservative
     # path, should the author search ever miss a book the tokens bind),
     # an author-differing one a related candidate with its basis named.
@@ -1045,7 +1039,15 @@ def _library_hits(
     ):
         base = normalize_title(title)
         if base:
-            for b in db.search_books(f"title:{_search_escape(base)}"):
+            raw_base = _judge_form(title).split(":", 1)[0].strip()
+            query = f"title:{_search_escape(base)}"
+            if raw_base and base not in _fold(raw_base):
+                query += f" OR title:{_search_escape(raw_base)}"
+            candidates = db.search_books(query)
+            token = max(base.split(), key=len)
+            if not candidates and len(token) >= 3 and token != base:
+                candidates = db.search_books(f"title:{_search_escape(token)}")
+            for b in candidates:
                 if b["id"] in seen:
                     continue
                 if classify_titles(title, b["title"] or "") != "duplicate":

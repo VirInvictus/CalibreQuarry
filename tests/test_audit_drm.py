@@ -476,8 +476,29 @@ class QpdfStandardTests(unittest.TestCase):
                 ),
             ):
                 verdict = drm.classify_pdf(p)
-        self.assertEqual(verdict.status, drm.BENIGN)
+        self.assertEqual(verdict.status, "UNVERIFIED")
         self.assertEqual(verdict.kind, "encrypted-unclassified")
+
+    def test_missing_or_timed_out_qpdf_exits_one_and_reports_unverified(self):
+        for qpdf in (None, "/test/qpdf"):
+            with self.subTest(qpdf=qpdf), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp)
+                (path / "encrypted.pdf").write_bytes(
+                    b"%PDF-1.4\ntrailer\n<< /Encrypt 5 0 R >>\nstartxref\n%%EOF\n"
+                )
+                csv_path = path / "drm.csv"
+                with (
+                    mock.patch.object(drm.shutil, "which", return_value=qpdf),
+                    mock.patch.object(
+                        drm.subprocess,
+                        "run",
+                        side_effect=drm.subprocess.TimeoutExpired(qpdf, 60),
+                    ),
+                ):
+                    self.assertEqual(drm.main([str(path), "--csv", str(csv_path)]), 1)
+                self.assertIn(
+                    ",UNVERIFIED,encrypted-unclassified,", csv_path.read_text()
+                )
 
 
 if __name__ == "__main__":

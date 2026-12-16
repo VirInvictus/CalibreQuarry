@@ -63,7 +63,14 @@ import zipfile
 from pathlib import Path
 
 from cquarry_cli.epubdates import _container_opf_name
-from cquarry_cli.intake.common import file_operand, is_placeholder_isbn10
+from cquarry_cli.intake.common import (
+    file_operand,
+    invoke,
+    is_placeholder_isbn10,
+    report_db_path,
+    resolve_db_path,
+)
+from cquarry_cli.output import open_output
 
 
 def _provenance_from_filename(path: str) -> str:
@@ -485,7 +492,7 @@ def build_parser(*, add_help=True, prog="cquarry stamp evidence"):
 
 
 def main(argv=None) -> int:
-    return execute(build_parser().parse_args(argv))
+    return invoke(execute, build_parser().parse_args(argv))
 
 
 def execute(args) -> int:
@@ -510,13 +517,13 @@ def execute(args) -> int:
         print(f"ERROR: {problem}", file=sys.stderr)
         return 2
 
+    db_path = report_db_path(str(out), resolve_db_path(getattr(args, "db", None)))
     rows: list[dict] = []
     for index, f in enumerate(scanned, 1):
         rows.append(_row(f))
         print(f"{index}/{len(scanned)} {f.name[:60]}")
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w", encoding="utf-8") as fh:
+    with open_output(str(out), db_path) as (fh, _):
         json.dump(rows, fh, ensure_ascii=False, indent=1)
 
     thin = [

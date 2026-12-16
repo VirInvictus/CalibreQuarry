@@ -70,7 +70,15 @@ import zipfile
 from pathlib import Path
 
 
-from cquarry_cli.intake.common import backup_original, file_operand
+from cquarry_cli.intake.common import (
+    backup_original,
+    file_operand,
+    invoke,
+    parse_ebook_meta,
+    report_db_path,
+    resolve_db_path,
+)
+from cquarry_cli.output import open_output
 from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
@@ -108,16 +116,7 @@ def _read_ebook_meta(path: Path) -> dict[str, str]:
         errors="replace",
         timeout=120,
     )
-    out: dict[str, str] = {}
-    for line in proc.stdout.splitlines():
-        if ":" not in line:
-            continue
-        key, _, val = line.partition(":")
-        key = key.strip().lower()
-        val = val.strip()
-        if key and val:
-            out[key] = val
-    return out
+    return parse_ebook_meta(proc.stdout)
 
 
 def _display_author(rendered: str) -> str:
@@ -329,11 +328,10 @@ def build_parser(*, add_help=True, prog="cquarry stamp epub"):
 
 
 def main(argv=None) -> int:
-    return execute(build_parser().parse_args(argv))
+    return invoke(execute, build_parser().parse_args(argv))
 
 
 def execute(args) -> int:
-
     files = [Path(f).expanduser() for f in args.files]
     if rc := _check_files(files):
         return rc
@@ -346,6 +344,11 @@ def execute(args) -> int:
         )
         return 2
 
+    db_path = (
+        report_db_path(args.json, resolve_db_path(getattr(args, "db", None)))
+        if args.json
+        else None
+    )
     stamp = {
         "Title": args.title,
         "Author": " & ".join(args.author),
@@ -417,6 +420,7 @@ def execute(args) -> int:
             failed_any = True
             break
         if proc.returncode != 0:
+            shutil.copy2(backup, f)
             print(
                 "  "
                 + ui.color(
@@ -486,7 +490,7 @@ def execute(args) -> int:
             "backup_dir": str(backup_dir) if backup_dir else None,
             "files": reports,
         }
-        with open(args.json, "w", encoding="utf-8") as fh:
+        with open_output(args.json, db_path) as (fh, _):
             json.dump(payload, fh, indent=1)
     return 1 if failed_any else 0
 

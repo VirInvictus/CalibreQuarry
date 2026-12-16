@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.4.8.
+What's done, what's next. Updated as of v4.4.9.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Keep intake checks and metadata writes reliable (v4.4.9, 2026-12-16)**.
+  Fixed reconcile write selection, fail-closed DRM classification, taxonomy and report validation, and stamp read-back. (#200, #201, #202).
 
 - [x] **Scope acquisition scans and resume committed imports (v4.4.8, 2026-12-16)**.
   Scoped Bindery to the intake inventory, gave each batch a distinct manifest, and resumed interrupted metadata work. (#185, #199).
