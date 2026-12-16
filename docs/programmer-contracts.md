@@ -6,6 +6,9 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Scope acquisition scans and resume committed imports (4.4.8, #185, #199).**
+  Phase 1 stages only the inventory’s EPUBs for Bindery and preserves their original paths in reports. Phase 2 resumes metadata for every committed import without a recorded outcome, including journal recovery.
+
 - **Keep plugin manifests and write checks reliable (4.4.7, #197, #205).**
   Plugin manifests and source, approval, and config stores validate their structure before use. Bare verify targets check registered plugins first, and plugin logs flush when handlers fail.
 

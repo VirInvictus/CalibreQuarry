@@ -32,6 +32,7 @@ Calibre run as subprocesses.
 
 from __future__ import annotations
 
+import csv
 import filecmp
 import json
 import os
@@ -42,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -412,21 +414,19 @@ def _drm_verdicts(downloads_dir: str) -> dict[str, str]:
     can name the cause; issue #15's live class was a 0-byte download
     whose dead-file truth was dropped here and the file surfaced as the
     misleading `DRM: ERROR`. Every other status stays the bare class."""
-    csv_path = Path(downloads_dir) / "_drm_audit.csv"
-    proc = capture(audit_drm.main, [downloads_dir, "--csv", str(csv_path)])
     verdicts: dict[str, str] = {}
-    if csv_path.exists():
-        import csv as _csv
-
-        with open(csv_path, newline="", encoding="utf-8") as f:
-            for row in _csv.DictReader(f):
-                status = row.get("status") or row.get("kind") or "scan"
-                if status == "ERROR" and (row.get("detail") or "").strip():
-                    status = f"ERROR: {row['detail'].strip()}"
-                verdicts[row["path"]] = status
-        csv_path.unlink()
-    if proc.returncode not in (0, 1):
-        raise RuntimeError(f"audit_drm failed: {proc.stderr.strip()}")
+    with tempfile.TemporaryDirectory(prefix="cquarry-drm-") as scratch:
+        csv_path = Path(scratch) / "audit.csv"
+        proc = capture(audit_drm.main, [downloads_dir, "--csv", str(csv_path)])
+        if proc.returncode not in (0, 1):
+            raise RuntimeError(f"audit_drm failed: {proc.stderr.strip()}")
+        if csv_path.exists():
+            with csv_path.open(newline="", encoding="utf-8") as stream:
+                for row in csv.DictReader(stream):
+                    status = row.get("status") or row.get("kind") or "scan"
+                    if status == "ERROR" and (row.get("detail") or "").strip():
+                        status = f"ERROR: {row['detail'].strip()}"
+                    verdicts[row["path"]] = status
     return verdicts
 
 
@@ -547,6 +547,73 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
             ) from e
     finally:
         os.unlink(report)
+
+
+def _replace_repaired_epub(staged: Path, destination: Path) -> None:
+    with tempfile.TemporaryDirectory(
+        prefix=".cquarry-repair-", dir=destination.parent
+    ) as temp_dir:
+        temp_file = Path(temp_dir) / destination.name
+        shutil.copy2(staged, temp_file)
+        os.replace(temp_file, destination)
+
+
+def _remap_bindery_report(value: Any, stage: str, downloads: str) -> Any:
+    """Translate nested report paths, including decision text, to the input tree."""
+    if isinstance(value, dict):
+        return {
+            key: _remap_bindery_report(item, stage, downloads)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_remap_bindery_report(item, stage, downloads) for item in value]
+    if isinstance(value, str):
+        if value == stage:
+            return downloads
+        return value.replace(f"{stage}{os.sep}", os.path.join(downloads, ""))
+    return value
+
+
+def _vet_bindery_inventory(
+    downloads_dir: str, files: list[str], *, apply_lossy: bool
+) -> dict[str, Any]:
+    epubs = [Path(path) for path in files if Path(path).suffix.lower() == ".epub"]
+    if not epubs:
+        return {}
+    with tempfile.TemporaryDirectory(prefix="cquarry-vet-") as stage:
+        staged = {}
+        for path in epubs:
+            staged_path = Path(stage) / path.relative_to(downloads_dir)
+            staged_path.parent.mkdir(parents=True, exist_ok=True)
+            if apply_lossy:
+                destination = path.resolve(strict=True)
+                original = destination.stat()
+                shutil.copy2(destination, staged_path)
+                staged[str(staged_path)] = (path, destination, original)
+            else:
+                # Bindery's dry run only reads the input EPUBs. Stage links
+                # to avoid copying every book just to prune reserved folders.
+                staged_path.symlink_to(path)
+
+        shape = _bindery_phase1(stage, apply_lossy=apply_lossy)
+        if apply_lossy:
+            for book in shape.get("books", []):
+                if not isinstance(book, dict):
+                    continue
+                record = staged.get(book.get("path"))
+                if record is None or not (book.get("repair") or {}).get("applied"):
+                    continue
+                path, destination, original = record
+                current = destination.stat()
+                if (
+                    path.resolve() != destination
+                    or not os.path.samestat(original, current)
+                    or original.st_mtime_ns != current.st_mtime_ns
+                    or original.st_size != current.st_size
+                ):
+                    raise RuntimeError(f"input EPUB changed during vetting: {path}")
+                _replace_repaired_epub(Path(book["path"]), destination)
+        return _remap_bindery_report(shape, stage, downloads_dir)
 
 
 #: The fix keys that mark a bindery repair as LOSSY (a content strip),
@@ -983,7 +1050,15 @@ def run_phase1(
         entry["verdict"] = "needs_decision"
         manifest.add_file(man, entry)
 
-    bindery_shape = _bindery_phase1(downloads_dir, apply_lossy=apply_lossy)
+    bindery_shape = _vet_bindery_inventory(
+        downloads_dir,
+        [
+            entry["path"]
+            for entry in man["files"]
+            if not (quarantine and entry["verdict"] == "quarantined")
+        ],
+        apply_lossy=apply_lossy,
+    )
     if bindery_report:
         with open_output(bindery_report, db_path) as (stream, _):
             json.dump(bindery_shape, stream, indent=1)
@@ -1040,19 +1115,26 @@ def run_phase1(
         [f["path"] for f in man["files"] if f["verdict"] == "approved_for_import"],
     )
 
-    # The retained manifest is the durable batch record phase 2 resume and
-    # phase 3 consume, so a second same-day batch must never overwrite the
-    # first: the filename collides only in the date, and the exists() loop
-    # numbers the newcomer (the _backup_db pattern; the fixed name let two
-    # batches on one library destroy the first batch's record).
-    manifests = manifest.manifests_dir(library_dir)
+    # Reserve the retained batch name before saving, so two same-day
+    # mints cannot pick the same slot and replace each other's record.
+    manifests = Path(manifest.manifests_dir(library_dir))
+    manifests.mkdir(parents=True, exist_ok=True)
     stamp = _now_stamp()
-    manifest_path = os.path.join(manifests, f"{stamp}-batch.json")
-    n = 2
-    while os.path.exists(manifest_path):
-        manifest_path = os.path.join(manifests, f"{stamp}-batch-{n}.json")
-        n += 1
-    manifest.save(man, manifest_path)
+    for number in count(1):
+        suffix = f"-{number}" if number > 1 else ""
+        destination = manifests / f"{stamp}-batch{suffix}.json"
+        try:
+            fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            continue
+        os.close(fd)
+        manifest_path = str(destination)
+        try:
+            manifest.save(man, manifest_path)
+        except BaseException:
+            destination.unlink(missing_ok=True)
+            raise
+        break
 
     if not quiet:
         print(f"Phase 1 over {downloads_dir}: {len(files)} file(s).")
@@ -1141,6 +1223,7 @@ def _recover_committed_ids(man, db_path: str, files: list[str]) -> int:
     untouched -- the byte-identity floor refuses it on the retry, the
     same honest wall as before."""
     from cquarry.db import CalibreDB
+    from cquarry.helpers import unpipe_author
 
     journal_paths = {os.path.abspath(p) for p in files}
     pending = {}
@@ -1178,12 +1261,19 @@ def _recover_committed_ids(man, db_path: str, files: list[str]) -> int:
                 continue
             stamps = entry.get("stamps") or {}
             provenance = entry.get("provenance") or ""
+            title = (stamps.get("title") or "").strip() or "Unknown"
+            authors = {
+                unpipe_author(author.strip()).lower()
+                for author in (stamps.get("authors") or [])
+                if author.strip()
+            }
             for book in by_shape.get((fmt, size), []):
-                if (book.get("title") or "") != (stamps.get("title") or ""):
+                if book.get("title") != title:
                     continue
-                if sorted(book.get("authors") or []) != sorted(
-                    stamps.get("authors") or []
-                ):
+                if {
+                    unpipe_author(author).lower()
+                    for author in (book.get("authors") or [])
+                } != authors:
                     continue
                 if (sources.get(book["id"]) or "") != provenance:
                     continue
@@ -1351,13 +1441,7 @@ def run_phase2(
             # record says.
             for staged_path, real in staged.items():
                 try:
-                    destination = Path(real).resolve()
-                    with tempfile.TemporaryDirectory(
-                        prefix=".cquarry-repair-", dir=destination.parent
-                    ) as temp_dir:
-                        temp_file = Path(temp_dir) / destination.name
-                        shutil.copy2(staged_path, temp_file)
-                        os.replace(temp_file, destination)
+                    _replace_repaired_epub(Path(staged_path), Path(real).resolve())
                 except OSError as e:
                     copy_failed.add(real)
                     print(
@@ -1582,13 +1666,19 @@ def run_phase2(
         pass
 
     # The download segment: per-book, Calibre-open-safe, never a guess.
-    # The guard window closed at commit: if Calibre opened since, defer
-    # the downloads to phase 3 rather than write beside a live Calibre.
+    # Include journal-recovered imports and any earlier imports whose
+    # metadata outcome was never saved. If Calibre opened since commit,
+    # defer the downloads to phase 3.
     from cquarry.db import CalibreDB
 
     live_after_commit = calibre_running()
-    for path, book_id in imported:
+    for path in man["approved_for_import"]:
         entry = manifest.file_by_path(man, path)
+        if entry is None or entry["import"]["download_outcome"] is not None:
+            continue
+        book_id = entry["import"]["imported_id"]
+        if not book_id:
+            continue
         isbn = (entry["stamps"] or {}).get("isbn")
         outcome = "deferred_to_phase3"
         if not live_after_commit and isbn:
@@ -1621,8 +1711,8 @@ def run_phase2(
                     }
             finally:
                 db.close()
+        manifest.save(man, manifest_path)
 
-    manifest.save(man, manifest_path)
     if not quiet:
         print(f"Phase 2: imported {len(imported)} book(s); backup {backup}.")
         for path, book_id in imported:

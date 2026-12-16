@@ -23,6 +23,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
@@ -221,6 +222,127 @@ class TestRunPhase1(RunCase):
             if keep:
                 expected.append(str(path))
         self.assertEqual(_inventory(str(root)), sorted(expected))
+
+    def test_bindery_report_uses_inventory_and_restores_original_paths(self):
+        book = Path(self._make_file("Fixture.epub", payload=b"original"))
+        nested = Path(self.downloads) / "subdir"
+        nested.mkdir()
+        (nested / book.name).write_bytes(b"another")
+        for reserved in ("completed", "_quarantine", "_stamp_backups"):
+            folder = nested / reserved
+            folder.mkdir()
+            (folder / "old.epub").write_bytes(b"old")
+        report = Path(self.temp_dir) / "report.json"
+
+        def bindery(directory, *, apply_lossy):
+            stage = Path(directory)
+            self.assertEqual(
+                sorted(str(path.relative_to(stage)) for path in stage.rglob("*.epub")),
+                [book.name, f"subdir/{book.name}"],
+            )
+            staged_book = stage / book.name
+            self.assertFalse(staged_book.is_symlink())
+            staged_book.write_bytes(b"repaired")
+            return {
+                "root": directory,
+                "books": [
+                    {
+                        "path": str(staged_book),
+                        "status": "clean",
+                        "audit": {"path": str(staged_book)},
+                        "repair": {"path": str(staged_book), "applied": True},
+                    }
+                ],
+                "decisions_needed": [],
+            }
+
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", side_effect=bindery),
+        ):
+            self.assertEqual(
+                run_phase1(
+                    self.downloads,
+                    self.db_path,
+                    bindery_report=str(report),
+                    apply_lossy=True,
+                    quiet=True,
+                ),
+                0,
+            )
+        shape = json.loads(report.read_text())
+        self.assertEqual(shape["root"], self.downloads)
+        (record,) = shape["books"]
+        self.assertEqual(record["path"], str(book))
+        self.assertEqual(record["audit"]["path"], str(book))
+        self.assertEqual(record["repair"]["path"], str(book))
+        self.assertEqual(book.read_bytes(), b"repaired")
+        self.assertEqual((nested / book.name).read_bytes(), b"another")
+        self.assertEqual((nested / "completed" / "old.epub").read_bytes(), b"old")
+
+    def test_bindery_is_skipped_when_only_reserved_children_have_epubs(self):
+        self._make_file("Only.pdf")
+        completed = Path(self.downloads) / "completed"
+        completed.mkdir()
+        (completed / "old.epub").write_bytes(b"old")
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}) as bindery,
+        ):
+            self.assertEqual(run_phase1(self.downloads, self.db_path, quiet=True), 0)
+            bindery.assert_not_called()
+            self.assertEqual(run_phase1(str(completed), self.db_path, quiet=True), 0)
+            bindery.assert_called_once()
+
+    def test_same_day_manifests_reserve_different_names_before_saving(self):
+        self._make_file("Fixture.epub")
+        meeting = threading.Barrier(2, timeout=10)
+        save = manifest.save
+
+        def save_together(man, path):
+            meeting.wait()
+            save(man, path)
+
+        with (
+            mock.patch("cquarry_cli.run._now_stamp", return_value="2026-12-16"),
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+            mock.patch("cquarry_cli.run._stamps_from_embedded", return_value={}),
+            mock.patch("cquarry_cli.run.manifest.save", side_effect=save_together),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            tasks = [
+                pool.submit(run_phase1, self.downloads, self.db_path, quiet=True)
+                for _ in range(2)
+            ]
+            self.assertEqual([task.result(timeout=15) for task in tasks], [0, 0])
+        paths = Path(self.library, ".claude", "manifests").glob("*.json")
+        self.assertEqual(
+            sorted(path.name for path in paths),
+            ["2026-12-16-batch-2.json", "2026-12-16-batch.json"],
+        )
+
+    def test_drm_csv_is_outside_downloads_and_cleaned_on_error(self):
+        self._make_file("Fixture.epub")
+        reports = []
+
+        def interrupted(_command, args):
+            path = Path(args[-1])
+            reports.append(path)
+            path.write_text("partial")
+            raise RuntimeError("test interrupted the audit")
+
+        with mock.patch("cquarry_cli.run.capture", side_effect=interrupted):
+            with self.assertRaisesRegex(RuntimeError, "interrupted the audit"):
+                run_phase1(self.downloads, self.db_path, quiet=True)
+
+        (report,) = reports
+        self.assertFalse(report.is_relative_to(self.downloads))
+        self.assertFalse(report.exists())
 
     def test_report_target_is_checked_before_inventory_or_writes(self):
         with mock.patch("cquarry_cli.run._inventory", return_value=[]) as inventory:
@@ -3559,8 +3681,49 @@ class TestRunPhase2(RunCase):
         con.close()
         self.assertEqual(count, 1)
         man = manifest.load(man_path)
-        self.assertIsNotNone(manifest.file_by_path(man, path)["import"]["imported_id"])
+        imported = manifest.file_by_path(man, path)["import"]
+        self.assertIsNotNone(imported["imported_id"])
+        self.assertEqual(imported["download_outcome"], "no_result")
+        self.assertTrue(
+            any(d["kind"] == "metadata_download" for d in man["decisions_needed"])
+        )
         self.assertFalse(os.path.exists(man_path + ".import-journal.json"))
+
+    def test_retry_recovers_normalized_import_and_finishes_its_metadata(self):
+        path = self._make_file("Fixture.epub")
+        man_path = self._manifest(path)
+        man = manifest.load(man_path)
+        stamps = manifest.file_by_path(man, path)["stamps"]
+        stamps.update(title="   ", authors=[" Ada| Lovelace  ", "ada, lovelace", " "])
+        manifest.save(man, man_path)
+        backup = os.path.join(self.temp_dir, "backups")
+
+        with (
+            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.run._fetch_metadata", return_value="ok") as fetch,
+            mock.patch("cquarry_cli.run._apply_opf", return_value=True) as apply,
+        ):
+            with mock.patch(
+                "cquarry_cli.run.manifest.save", side_effect=OSError("disk full")
+            ):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    run_phase2(man_path, self.db_path, backup_dir=backup)
+            fetch.assert_not_called()
+
+            self.assertEqual(run_phase2(man_path, self.db_path, backup_dir=backup), 0)
+            self.assertEqual(run_phase2(man_path, self.db_path, backup_dir=backup), 0)
+            fetch.assert_called_once()
+            apply.assert_called_once()
+
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT title FROM books").fetchall(), [("Unknown",)]
+            )
+        entry = manifest.file_by_path(manifest.load(man_path), path)
+        self.assertEqual(entry["import"]["download_outcome"], "ok")
+        self.assertEqual(
+            entry["import"]["clobber_watch"]["post_download"], ["Ada| Lovelace"]
+        )
 
     def test_recovery_never_adopts_a_foreign_provenance_book(self):
         # The issue's last criterion: a byte-identical book whose #source

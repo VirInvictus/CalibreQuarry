@@ -26,6 +26,7 @@ from cquarry.db import CalibreDB
 
 from cquarry_cli import coversource
 from cquarry_cli.cli import main
+from cquarry_cli.coverfind import declared_epub_cover
 
 from _fixtures import SCHEMA as _SCHEMA
 
@@ -491,6 +492,45 @@ class TestDeclaredEpubRung(CoverSourceCase):
         rows = self.plan_rows(out)
         self.assertEqual(rows[0][1], "set_cover")
         self.assertEqual(rows[0][2], "declared-epub")
+
+    def test_unreadable_declared_cover_falls_through_to_named_cover(self):
+        missing = "OEBPS/images/primary.png"
+        fallback = _busy_png(32)
+        path = _epub(self.tmpdir / "fixture.epub", cover_name="images/primary.png")
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("OEBPS/cover.png", fallback)
+        real_open = zipfile.ZipFile.open
+        for error in (EOFError("short member"), zlib.error("member unreadable")):
+
+            def broken_member(archive, name, *args, **kwargs):
+                member_name = (
+                    name.filename if isinstance(name, zipfile.ZipInfo) else name
+                )
+                if member_name == missing:
+                    raise error
+                return real_open(archive, name, *args, **kwargs)
+
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(zipfile.ZipFile, "open", broken_member),
+            ):
+                self.assertEqual(declared_epub_cover(str(path)), fallback)
+
+    def test_declared_cover_and_metadata_respect_separate_entry_limits(self):
+        fallback = _solid_png(size=16)
+        primary = _busy_png(96)
+        path = _epub(
+            self.tmpdir / "fixture.epub", cover_name="primary.png", cover=primary
+        )
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("OEBPS/cover.png", fallback)
+        self.assertGreater(len(primary), len(fallback))
+        with mock.patch(
+            "cquarry_cli.coverfind._IMAGE_LIMIT", len(fallback), create=True
+        ):
+            self.assertEqual(declared_epub_cover(str(path)), fallback)
+        with mock.patch("cquarry_cli.coverfind._XML_LIMIT", 64, create=True):
+            self.assertIsNone(declared_epub_cover(str(path)))
 
     def test_apply_writes_the_declared_cover(self):
         cover = _busy_png(32)
