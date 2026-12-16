@@ -383,9 +383,18 @@ def _has_verbs(args) -> bool:
     ) or any(getattr(args, name, False) for name in BATCH_BOOL_DESTS)
 
 
+def _has_source(args, name: str) -> bool:
+    value = getattr(args, name, None)
+    return value is not None and value is not False
+
+
 def _validate(args) -> None:
     """Usage-level validation; every refusal here is exit 2, nothing opened."""
-    sources = [s for s in _SOURCES if getattr(args, s, None)]
+    sources = [s for s in _SOURCES if _has_source(args, s)]
+    if args.set_ids is not None and not args.set_ids.strip():
+        raise _UsageError("--ids: no ids found")
+    if args.from_manifest is not None and not args.from_manifest.strip():
+        raise _UsageError("--from-manifest needs a non-empty path.")
     if len(sources) > 1:
         names = ", ".join(f"--{s.replace('_', '-')}" for s in sources)
         raise _UsageError(f"exactly one target source is allowed (got {names}).")
@@ -536,11 +545,7 @@ def dispatch_set_write(args, db_path: str) -> int | None:
         or getattr(args, "backup_dir", None)
         or getattr(args, "commit_per_book", False)
     )
-    if (
-        getattr(args, "from_search", None) is None
-        and not any(getattr(args, s, None) for s in _SOURCES)
-        and not _has_verbs(args)
-    ):
+    if not any(_has_source(args, s) for s in _SOURCES) and not _has_verbs(args):
         if dangling:
             print(
                 "ERROR: --apply/--backup-dir/--commit-per-book need a target "

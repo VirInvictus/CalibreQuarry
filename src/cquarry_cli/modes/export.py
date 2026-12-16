@@ -292,7 +292,7 @@ def run_search_export(
             "ERROR: --count and --ids-only support --format json only.", file=sys.stderr
         )
         return 2
-    if fields is not None and (fmt == "ai" or count_only or ids_only):
+    if fields is not None and (fmt in ("ai", "md") or count_only or ids_only):
         print(
             "ERROR: --fields needs a search format that supports field selection.",
             file=sys.stderr,
@@ -338,10 +338,21 @@ def run_search_export(
     if not matching_ids:
         if fmt == "json":
             emit_json([], output, db.db_path, quiet=quiet, indent=2)
-        elif ids_only:
-            if output:
-                with open_output(output, db.db_path):
-                    pass
+        elif output:
+            with open_output(output, db.db_path) as (stream, _):
+                if fmt == "csv":
+                    _serialize(
+                        [],
+                        stream,
+                        fmt,
+                        {},
+                        show_custom,
+                        author_details,
+                        plugin_data,
+                        {},
+                        fields=selected_fields,
+                    )
+        if ids_only:
             return 0
         if not quiet:
             print(f"No books matched the query: '{query}'.", file=sys.stderr)
@@ -466,7 +477,7 @@ def _parse_annotation_user(raw: str | None) -> tuple[str | None, str | None]:
     if ":" in text:
         utype, _, uname = text.partition(":")
         return utype.strip() or None, uname.strip() or None
-    return None, text
+    return None, text or None
 
 
 def _parse_annotation_style(raw: str | None) -> dict[str, str] | None:
@@ -592,6 +603,9 @@ def run_annotations_export(
         scope = f"book {book_id}" if book_id is not None else "the library"
         if out_fmt == "json":
             emit_json([], output, db.db_path, quiet=quiet)
+        elif output:
+            with open_output(output, db.db_path):
+                pass
         if not quiet:
             print(f"No annotations found for {scope}.", file=sys.stderr)
         return 0

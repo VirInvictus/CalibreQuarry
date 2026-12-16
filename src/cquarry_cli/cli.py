@@ -9,8 +9,11 @@ failures exit 1."""
 
 import argparse
 import json
+import os
 import shlex
+import sqlite3
 import sys
+from contextlib import suppress
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import find_db
@@ -2041,19 +2044,16 @@ def _attach_subcommands(p: argparse.ArgumentParser) -> None:
     attach_intake(sub)
 
 
-def _preapply_theme(argv: list[str]) -> None:
+def _preapply_theme(parser, argv: list[str]) -> None:
     """Apply the root theme before rendering help."""
+    from cquarry_cli.helpcli import _walk_options
+
     valid = available_themes()
     selected = None
-    for i, tok in enumerate(argv):
-        if tok == "--":
-            break
-        if tok == "--theme":
-            val = argv[i + 1] if i + 1 < len(argv) else ""
-        elif tok.startswith("--theme="):
-            val = tok.partition("=")[2]
-        else:
+    for _, action, _, values in _walk_options(parser, argv):
+        if action.dest != "theme":
             continue
+        val = values[0] if values else ""
         if val not in valid:
             raise ValueError(
                 f"--theme {val!r} is invalid; available themes: {', '.join(valid)}"
@@ -2069,10 +2069,26 @@ def _supplied(args, dest: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        code = _main(argv)
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:
+        # Keep interpreter shutdown from retrying a buffered write to a closed pipe.
+        with suppress(AttributeError, OSError):
+            fd = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(fd, sys.stdout.fileno())
+            finally:
+                os.close(fd)
+        return 0
+
+
+def _main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     argv = list(argv)
-    from cquarry_cli.helpcli import first_positional_index, handle_help
+    from cquarry_cli.helpcli import _walk_options, first_positional_index, handle_help
 
     parser = None
     if ("--help" in argv or "-h" in argv) and any(
@@ -2081,7 +2097,7 @@ def main(argv: list[str] | None = None) -> int:
         parser = build_parser()
         position = first_positional_index(parser, argv)
         try:
-            _preapply_theme(argv[:position])
+            _preapply_theme(parser, argv[:position])
         except ValueError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2
@@ -2098,7 +2114,7 @@ def main(argv: list[str] | None = None) -> int:
         and argv[0].startswith("--theme=")
         and argv[0].partition("=")[2] in available_themes()
     ):
-        _preapply_theme(argv)
+        _preapply_theme(parser or build_parser(), argv)
         return interactive_menu()
 
     try:
@@ -2108,12 +2124,14 @@ def main(argv: list[str] | None = None) -> int:
             configure_theme(preset=args.theme)
         command = getattr(args, "subcommand", None)
         root_args = args
+        prefix = []
         if command:
             position = first_positional_index(parser, argv)
             if position is not None:
                 # Some verbs own a flag also used as a top-level read mode
                 # (for example run export --search). Only inspect the prefix.
-                root_args = parser.parse_args(argv[:position])
+                prefix = argv[:position]
+                root_args = parser.parse_args(prefix)
         modes_group = next(g for g in parser._action_groups if g.title == MODES_TITLE)
         picked = [a for a in modes_group._group_actions if _supplied(root_args, a.dest)]
         if len(picked) > 1 and {a.dest for a in picked} != {"exportlt", "search"}:
@@ -2132,11 +2150,36 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            conflicts = [action.option_strings[0] for action in picked]
-            conflicts.extend("--" + dest.replace("_", "-") for dest in writes)
-            for dest in ("wing", "untagged"):
-                if _supplied(root_args, dest):
-                    conflicts.append("--" + dest)
+            child = parser
+            while True:
+                sub = next(
+                    (
+                        a
+                        for a in child._actions
+                        if isinstance(a, argparse._SubParsersAction)
+                    ),
+                    None,
+                )
+                if sub is None:
+                    break
+                child = sub.choices[getattr(args, sub.dest)]
+            permitted = {"db", "theme", "quiet", "format", "apply", "backup_dir"}
+            child_options = {a.dest: a for a in child._actions}
+            conflicts = []
+            for _, action, flag, _ in _walk_options(parser, prefix):
+                dest = action.dest
+                if dest in {"db", "theme"}:
+                    continue
+                option = child_options.get(dest)
+                if (
+                    dest not in permitted
+                    or option is None
+                    or (
+                        option.choices is not None
+                        and getattr(root_args, dest) not in option.choices
+                    )
+                ):
+                    conflicts.append(flag)
             if conflicts:
                 print(
                     f"ERROR: {command} takes its own arguments. Remove "
@@ -2151,6 +2194,24 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        for flag, supplied, valid, owner in (
+            ("--untagged", root_args.untagged, root_args.book is not None, "--book"),
+            (
+                "--fail-on-findings",
+                root_args.fail_on_findings,
+                root_args.health,
+                "--health",
+            ),
+            (
+                "--column-is-multiple",
+                root_args.column_is_multiple,
+                root_args.add_custom_column,
+                "--add-custom-column",
+            ),
+        ):
+            if supplied and not valid:
+                print(f"ERROR: {flag} is a modifier of {owner}.", file=sys.stderr)
+                return 2
         wing = root_args.wing
         if wing is not None:
             if not wing.strip():
@@ -2295,7 +2356,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
             if args.catalog:
-                output = args.output or "catalog.txt"
+                output = args.output or (
+                    "catalog.md" if args.format == "md" else "catalog.txt"
+                )
                 return write_catalog(
                     db,
                     output,
@@ -2455,9 +2518,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.facets is not None:
                 locations = (
                     [f.strip() for f in args.facet_fields.split(",") if f.strip()]
-                    if args.facet_fields
+                    if args.facet_fields is not None
                     else None
                 )
+                if locations == []:
+                    print(
+                        "ERROR: --facet-fields needs at least one field.",
+                        file=sys.stderr,
+                    )
+                    return 2
                 return show_facets(
                     db,
                     args.facets,
@@ -2577,7 +2646,9 @@ def main(argv: list[str] | None = None) -> int:
 
             # If --wing was given without a mode, default to catalog
             if args.wing is not None:
-                output = args.output or "catalog.txt"
+                output = args.output or (
+                    "catalog.md" if args.format == "md" else "catalog.txt"
+                )
                 return write_catalog(
                     db,
                     output,
@@ -2601,7 +2672,7 @@ def main(argv: list[str] | None = None) -> int:
         # is an argument-level refusal, exit 2, before anything is written.
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
-    except (FileNotFoundError, PermissionError) as e:
+    except (FileNotFoundError, PermissionError, sqlite3.Error) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

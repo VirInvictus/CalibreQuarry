@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, Iterator
@@ -67,22 +68,33 @@ def open_output(
         os.makedirs(parent, exist_ok=True)
     except (FileExistsError, NotADirectoryError) as e:
         raise OutputRefusedError(f"output parent is not a directory: {parent}") from e
-    tmp = out_path + ".cquarry-tmp"
-    stream = open(tmp, "w", newline="", encoding="utf-8")
-    try:
-        yield stream, out_path
-        stream.close()
+    if os.path.realpath(out_path) == os.path.realpath(os.devnull):
+        with open(out_path, "w", newline="", encoding="utf-8") as stream:
+            yield stream, out_path
+        return
+
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        newline="",
+        encoding="utf-8",
+        dir=parent,
+        prefix=".cquarry-",
+        suffix=".tmp",
+        delete=False,
+    ) as stream:
+        tmp = Path(stream.name)
         try:
-            os.replace(tmp, out_path)
-        except IsADirectoryError as e:
-            raise OutputRefusedError(
-                f"output needs a file path, got directory: {output}"
-            ) from e
-    finally:
-        if not stream.closed:
+            yield stream, out_path
             stream.close()
-        if os.path.exists(tmp):
-            os.remove(tmp)
+            try:
+                os.replace(tmp, out_path)
+            except IsADirectoryError as e:
+                raise OutputRefusedError(
+                    f"output needs a file path, got directory: {output}"
+                ) from e
+        finally:
+            stream.close()
+            tmp.unlink(missing_ok=True)
 
 
 def outside_library_target(path: str, db_path: str | None) -> str:
@@ -115,5 +127,8 @@ def ensure_output_dir(outdir: str, db_path: str | None) -> str:
             f"refusing the export target: {outdir} exists and is not a "
             "directory (did you mean a file flag?)"
         )
-    os.makedirs(out, exist_ok=True)
+    try:
+        os.makedirs(out, exist_ok=True)
+    except (FileExistsError, NotADirectoryError) as e:
+        raise OutputRefusedError(f"export path is not a directory: {outdir}") from e
     return out

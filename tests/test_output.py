@@ -162,6 +162,34 @@ class TestOpenOutputPin(_LibraryCase):
                     self.fail("invalid output reached the writer")
                 self.assertFalse(os.path.exists(target + ".cquarry-tmp"))
 
+    def test_overlapping_reports_keep_separate_staging_files(self):
+        target = os.path.join(self._tmp, "report.json")
+        with open_output(target, self.db_path) as (first, _):
+            first.write("first")
+            with open_output(target, self.db_path) as (second, _):
+                second.write("second")
+            with open(target) as saved:
+                self.assertEqual(saved.read(), "second")
+        with open(target) as saved:
+            self.assertEqual(saved.read(), "first")
+        self.assertEqual(
+            sorted(os.listdir(self._tmp)), ["Calibre Library", "report.json"]
+        )
+
+    def test_directory_output_refuses_a_regular_file_ancestor(self):
+        with self.assertRaises(OutputRefusedError):
+            ensure_output_dir(f"{self.db_path}/out", None)
+
+    def test_null_sink_is_written_without_replacement(self):
+        sink = os.path.join(self._tmp, "sink")
+        with open(sink, "w"):
+            pass
+        ino = os.stat(sink).st_ino
+        with mock.patch.object(os, "devnull", sink):
+            with open_output(sink, self.db_path) as (stream, _):
+                stream.write("ignored")
+        self.assertEqual(os.stat(sink).st_ino, ino)
+
     def test_file_target_into_the_library_subdir_still_writes(self):
         # Not #93's scope (directory exporters), pinned so a later
         # widening of the guard is a deliberate decision, not an

@@ -25,8 +25,12 @@ from cquarry.helpers import (
 from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
+from cquarry_cli.opf_apply import opf_author_names
+
 _ANNOT_PREVIEW = 8
 _TEXT_WIDTH = 78
+
+
 _OPF_NS = {
     "o": "http://www.idpf.org/2007/opf",
     "dc": "http://purl.org/dc/elements/1.1/",
@@ -72,7 +76,9 @@ def opf_drift_for_book(db: CalibreDB, book: dict) -> list[dict[str, object]]:
     if opf_title and db_title and opf_title != db_title:
         drift.append({"field": "title", "db": db_title, "opf": opf_title})
 
-    opf_authors = _all("creator")
+    opf_authors = opf_author_names(
+        el for el in scope.iter() if _local(el) == "creator"
+    ) or _all("creator")
     db_authors = [unpipe_author(a).strip() for a in (book.get("authors") or []) if a]
     if opf_authors and db_authors and opf_authors != db_authors:
         drift.append({"field": "authors", "db": db_authors, "opf": opf_authors})
@@ -168,7 +174,7 @@ def _show_formats(d, verification: dict[str, dict] | None = None) -> None:
         info = fmts[fmt]
         size = _human_size(info.get("size_bytes"))
         ver = verification.get(fmt) or {}
-        if not os.path.exists(info["path"]):
+        if not os.path.exists(info.get("path") or ""):
             note = color("  [file missing on disk]", C_WARN)
         elif ver.get("size_matches") is False:
             disk_sz = _human_size(ver.get("disk_size"))

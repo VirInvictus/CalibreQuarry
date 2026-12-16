@@ -1112,26 +1112,45 @@ def _unknown_verb(verb: str) -> str:
     )
 
 
-def first_positional_index(parser, argv: list[str]) -> int | None:
-    """Walk the leading global options using the parser's own flag arity."""
+def _walk_options(parser, argv: list[str]):
+    """Yield the positions and values of recognized leading options."""
     index = 0
     while index < len(argv):
-        if argv[index] in ("--help", "-h"):
-            return None
+        if argv[index] in ("--help", "-h", "--"):
+            return
         options = parser._parse_optional(argv[index])
-        if options is None:
-            return index
-        if len(options) != 1 or options[0][0] is None:
-            return None
-        action, _option, _separator, explicit = options[0]
+        if options is None or len(options) != 1 or options[0][0] is None:
+            return
+        action, option, _, explicit = options[0]
         index += 1
         if explicit is not None:
-            continue
-        if action.nargs == "?":
-            if index < len(argv) and parser._parse_optional(argv[index]) is None:
-                index += 1
+            values = [explicit]
         else:
-            index += 1 if action.nargs is None else action.nargs
+            values = []
+            arity = action.nargs
+            while index < len(argv) and parser._parse_optional(argv[index]) is None:
+                if arity is None or arity == "?":
+                    if values:
+                        break
+                elif isinstance(arity, int) and len(values) >= arity:
+                    break
+                values.append(argv[index])
+                index += 1
+        if explicit is None and (
+            (arity is None and not values)
+            or (isinstance(arity, int) and len(values) != arity)
+            or (arity == "+" and not values)
+        ):
+            return
+        yield index, action, option, values
+
+
+def first_positional_index(parser, argv: list[str]) -> int | None:
+    index = 0
+    for index, *_ in _walk_options(parser, argv):
+        pass
+    if index < len(argv) and parser._parse_optional(argv[index]) is None:
+        return index
     return None
 
 
@@ -1160,9 +1179,11 @@ def handle_help(argv: list[str], *, parser=None) -> tuple[int, str] | None:
                     if candidate in RUN_VERBS:
                         return 0, paint(verb_page(candidate))
                     return 2, _unknown_verb(candidate)
-                for token in rest[:hi]:
-                    if not token.startswith("-") and token in RUN_VERBS:
-                        return 0, paint(verb_page(token))
+                verb_index = first_positional_index(
+                    subparsers.choices["run"], rest[:hi]
+                )
+                if verb_index is not None and rest[verb_index] in RUN_VERBS:
+                    return 0, paint(verb_page(rest[verb_index]))
                 return 0, paint(run_overview())
     for h in ("--help", "-h"):
         if h in argv:

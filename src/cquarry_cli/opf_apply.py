@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 
 from cquarry.helpers import to_isbn13
 
@@ -57,6 +57,17 @@ def opf_isbn(meta, ns: dict[str, str] | None = None) -> str | None:
 
 def _local(el) -> str:
     return el.tag.rsplit("}", 1)[-1]
+
+
+def opf_author_names(elements: Iterable[ET.Element]) -> list[str]:
+    """Read explicit authors and unroled creators from an OPF creator list."""
+    names = []
+    for element in elements:
+        role = element.get(f"{_OPF_NS}role") or element.get("role") or ""
+        name = (element.text or "").strip()
+        if name and role.strip().lower() in ("", "aut"):
+            names.append(name)
+    return names
 
 
 def apply_opf_metadata(
@@ -108,13 +119,7 @@ def apply_opf_metadata(
             elements = scope.findall("dc:creator", _NS_MAP)
         else:
             elements = (el for el in scope.iter() if _local(el) == "creator")
-        names = []
-        for element in elements:
-            role = element.get(f"{_OPF_NS}role") or element.get("role") or ""
-            name = (element.text or "").strip()
-            if name and role.strip().lower() in ("", "aut"):
-                names.append(name)
-        return names
+        return opf_author_names(elements)
 
     if writer_cls is None:
         from cquarry.write import WritableCalibreDB

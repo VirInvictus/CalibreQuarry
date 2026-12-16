@@ -111,6 +111,19 @@ class _TempDBCase(unittest.TestCase):
             con.close()
 
 
+class TestBlankTargetSources(_TempDBCase):
+    def test_blank_target_sources_are_named_even_without_batch_verbs(self):
+        for flag in ("--ids", "--from-manifest"):
+            for batch in ([], ["--batch-add-tag", "Test"]):
+                with self.subTest(flag=flag, batch=batch):
+                    out, err = io.StringIO(), io.StringIO()
+                    with redirect_stdout(out), redirect_stderr(err):
+                        code = main(["--db", self.db_path, flag, "", *batch])
+                    self.assertEqual(code, 2)
+                    self.assertIn(flag, err.getvalue())
+                    self.assertNotIn("need a target source", err.getvalue())
+
+
 class TestRepeatableEdits(_TempDBCase):
     def test_column_and_identifier_edits_repeat_in_one_set_pass(self):
         from contextlib import closing

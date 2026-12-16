@@ -1,5 +1,19 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.6 (2026-12-16): Guard empty reports and terminal command errors
+
+- Validate destinations for empty search and annotation reports, write
+  CSV headers for zero matches, and stage each report separately. Send
+  output to the null device without replacing it (#203, #204).
+- Report unreadable databases cleanly and handle closed output pipes.
+  Refuse empty set targets and invalid modifier combinations. Skip option
+  operands when routing help, and isolate help tests from terminal color
+  settings (#191, #203).
+- Require a successful TUI removal preview before offering confirmation.
+  Ignore translators and editors in OPF author comparisons when author
+  credits are present. Handle invalid reading timestamps and use the
+  Markdown extension for Markdown catalogs (#204).
+
 # 4.4.5 (2026-12-16): Keep plugin verification and updates consistent
 
 - Refuse symbolic links in plugin payloads before verification or

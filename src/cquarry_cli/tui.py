@@ -34,6 +34,7 @@ from vir_tui import (
 )
 
 from cquarry_cli import writeops
+from cquarry_cli.output import OutputRefusedError
 from cquarry_cli.modes.analytics import (
     show_author_stats,
     show_genre_breakdown,
@@ -392,10 +393,15 @@ def _remove_book_session(db_path: str) -> None:
     """Dry-run first, then a double-confirmed delete."""
     bid = prompt_int("Book ID to remove", 1)
     reset_terminal()
-    run_with_capture(
-        "Dry Run",
-        lambda b=bid: writeops.op_remove_book(db_path, b, confirm=False),
-    )
+    dry_run_status = None
+
+    def preview_removal():
+        nonlocal dry_run_status
+        dry_run_status = writeops.op_remove_book(db_path, bid, confirm=False)
+
+    run_with_capture("Dry Run", preview_removal)
+    if dry_run_status != 0:
+        return
     if confirm(f"Permanently delete book {bid}? This cannot be undone", danger=True):
         if confirm("Really delete"):
             run_with_capture(
@@ -429,6 +435,17 @@ def _rename_entity_session(db_path: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _capture_report(title, action):
+    def report():
+        try:
+            return action()
+        except OutputRefusedError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+
+    run_with_capture(title, report)
+
+
 def _action_catalog(db: CalibreDB, _db_path: str) -> None:
     wing = ask("Wing name (blank for all)", "") or None
     primary = ask_yn("Primary author only? (y/N)")
@@ -439,7 +456,7 @@ def _action_catalog(db: CalibreDB, _db_path: str) -> None:
     md = ask_yn("Markdown format? (y/N)")
     output = prompt_out("Output file", "catalog.md" if md else "catalog.txt")
     reset_terminal()
-    run_with_capture(
+    _capture_report(
         "Catalog",
         lambda o=output, w=wing, p=primary, t=tags, i=ids, sc=show_custom, pd=plugin_data, m=md: (
             write_catalog(
@@ -464,7 +481,7 @@ def _action_all_wings(db: CalibreDB, _db_path: str) -> None:
     ids = ask_yn("Show book IDs? (y/N)")
     md = ask_yn("Markdown format? (y/N)")
     reset_terminal()
-    run_with_capture(
+    _capture_report(
         "Generate Wings",
         lambda o=outdir, p=primary, t=tags, i=ids, m=md: write_all_wings(
             db, o, primary_only=p, show_tags=t, show_id=i, fmt="md" if m else None
@@ -480,7 +497,7 @@ def _action_stats(db: CalibreDB, _db_path: str) -> None:
 def _action_audit(db: CalibreDB, _db_path: str) -> None:
     output = prompt_out("Output CSV", "audit.csv")
     reset_terminal()
-    run_with_capture("Audit", lambda o=output: run_audit(db, o))
+    _capture_report("Audit", lambda o=output: run_audit(db, o))
 
 
 def _action_search(db: CalibreDB, _db_path: str) -> None:
@@ -491,7 +508,7 @@ def _action_search(db: CalibreDB, _db_path: str) -> None:
     plugin_data = ask("Plugin data key to show (blank = none)", "") or None
     output = prompt_out("Output file", "search_results.txt")
     reset_terminal()
-    run_with_capture(
+    _capture_report(
         "Search Results",
         lambda q=query, o=output, sc=show_custom, pd=plugin_data: run_search_export(
             db, q, o, show_custom=sc, plugin_data=pd
@@ -507,7 +524,7 @@ def _action_fts_search(db: CalibreDB, _db_path: str) -> None:
     output = prompt_out("Output file", "fts_results.txt")
     restricted = _restricted(db)
     reset_terminal()
-    run_with_capture(
+    _capture_report(
         "FTS Content Search",
         lambda q=query, o=output, v=restricted: run_fts_search(v, q, o),
     )
@@ -518,7 +535,7 @@ def _action_saved_searches(db: CalibreDB, _db_path: str) -> None:
     md = ask_yn("Markdown format? (y/N)")
     restricted = _restricted(db)
     reset_terminal()
-    run_with_capture(
+    _capture_report(
         "Saved Search Catalogs",
         lambda o=outdir, m=md, v=restricted: run_all_saved_searches(
             v, o, fmt="md" if m else None
@@ -650,7 +667,7 @@ def _action_export_db(db: CalibreDB, _db_path: str) -> None:
         fmt = ask("Format must be json, csv or ai", "json").strip().lower()
     output = prompt_out("Output file", f"library.{fmt}")
     reset_terminal()
-    run_with_capture(
+    _capture_report(
         "Export",
         lambda o=output, f=fmt: run_export(db, o, f),
     )
@@ -660,7 +677,7 @@ def _action_annotations(db: CalibreDB, _db_path: str) -> None:
     bid = prompt_int("Book ID (0 for the whole library)", 0)
     output = prompt_out("Output JSON", "annotations.json")
     reset_terminal()
-    run_with_capture(
+    _capture_report(
         "Annotations",
         lambda b=bid, o=output: run_annotations_export(db, b if b else None, o),
     )
@@ -669,7 +686,7 @@ def _action_annotations(db: CalibreDB, _db_path: str) -> None:
 def _action_librarything(db: CalibreDB, _db_path: str) -> None:
     outdir = prompt_out("Output directory", "librarything")
     reset_terminal()
-    run_with_capture(
+    _capture_report(
         "LibraryThing Export",
         lambda o=outdir: run_librarything_export(db, o),
     )
@@ -890,6 +907,8 @@ def _menu_session() -> int:
         try:
             with CalibreDB(db_path) as db:
                 handler(db, db_path)
+        except OutputRefusedError as e:
+            _notify(str(e))
         except sqlite3.Error as e:
             _notify(f"Database error: {e}. Pick another database.")
             db_path = _resolve_db_for_tui()

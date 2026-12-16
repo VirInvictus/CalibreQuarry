@@ -13,6 +13,11 @@ See [the archive](contract-notes.md) for earlier release contracts.
   closed, and take any required backup before mutating files or rows.
   Polish commits its staged output and format metadata through cquarry.
 
+- **Empty reports and terminal guards (4.4.6, #191, #203, #204).**
+  Search and annotation exports validate explicit destinations even
+  when there are no rows. Each file report stages independently.
+  The TUI removal preview must succeed before confirmation.
+
 - **Plugin verification and refresh (4.4.5, #196).** Approval hashes
   retain the regular-file digest format and refuse symbolic links.
   Verification uses temporary plugin config and cache paths, and
