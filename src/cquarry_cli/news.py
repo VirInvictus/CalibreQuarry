@@ -217,6 +217,8 @@ def _print_plan(rows: list[dict], dest: Path, warnings: list[str], args) -> None
 
 
 def _fetch_edition(executable, recipe, target, timeout):
+    if recipe.startswith("-"):
+        raise ValueError("recipe titles beginning with a hyphen cannot be fetched")
     with tempfile.TemporaryDirectory(
         prefix=".cquarry-news-", dir=target.parent
     ) as temp:
@@ -353,7 +355,7 @@ def run_news(args) -> int:
                 if not quiet and not as_json:
                     print(f"  TIMEOUT: {row['recipe']}", flush=True)
                 continue
-            except OSError as e:
+            except (OSError, ValueError) as e:
                 entry["status"] = "failed"
                 entry["detail"] = str(e)[:200]
                 failed += 1

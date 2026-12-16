@@ -187,7 +187,7 @@ def run_debug_tools(args, *, calibre_probe: Callable[[], bool] | None = None) ->
         )
         return 2
     action = chosen[0]
-    targets = [str(Path(path).expanduser()) for path in actions[action]]
+    targets = [str(Path(path).expanduser().absolute()) for path in actions[action]]
     apply = bool(getattr(args, "apply", False))
     mutating = action in ("explode", "implode", "kepubify", "un-kepubify")
 

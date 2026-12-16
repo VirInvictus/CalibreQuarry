@@ -85,13 +85,9 @@ def open_output(
             os.remove(tmp)
 
 
-def ensure_output_dir(outdir: str, db_path: str | None) -> str:
-    """Validate and create a directory-target exporter's output directory.
-
-    Beyond the database collision, the library root itself is refused: the
-    directory exporters sweep and write beside the very files the
-    read-only contract protects. Returns the resolved directory."""
-    out = os.path.abspath(os.path.expanduser(outdir))
+def outside_library_target(path: str, db_path: str | None) -> str:
+    """Validate a destination against the database and library without creating it."""
+    out = os.path.abspath(os.path.expanduser(path))
     reason = refused_target(out, db_path)
     if reason:
         raise OutputRefusedError(f"refusing to write the export: {reason}")
@@ -106,8 +102,14 @@ def ensure_output_dir(outdir: str, db_path: str | None) -> str:
         # nothing.
         if Path(os.path.realpath(out)).is_relative_to(Path(os.path.realpath(lib_root))):
             raise OutputRefusedError(
-                f"refusing to write the export into the library directory: {outdir}"
+                f"refusing to write the export into the library directory: {path}"
             )
+    return out
+
+
+def ensure_output_dir(outdir: str, db_path: str | None) -> str:
+    """Validate and create a directory-target exporter's output directory."""
+    out = outside_library_target(outdir, db_path)
     if os.path.exists(out) and not os.path.isdir(out):
         raise OutputRefusedError(
             f"refusing the export target: {outdir} exists and is not a "

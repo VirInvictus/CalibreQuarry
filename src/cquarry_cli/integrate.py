@@ -30,13 +30,13 @@ add.
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
 from cquarry.write import WritableCalibreDB
 from cquarry_cli import guards, opf_apply
-from cquarry_cli.backups import make_backup
 from cquarry_cli.db_ops import (
     _RESTORE_WALK_CAP as _RESTORE_WALK_CAP,
     count_opf_book_dirs as count_opf_book_dirs,
@@ -63,6 +63,8 @@ from cquarry_cli.headless import (
     run_debug_tools as run_debug_tools,
     run_device as run_device,
 )
+
+from cquarry_cli.output import outside_library_target
 
 # convert: formats ebook-convert can produce; polish/cover: EPUB only.
 POLISH_OPS = {
@@ -181,7 +183,7 @@ def plan_convert(db, args) -> list[dict]:
     return plans
 
 
-def run_convert(db, args, *, apply: bool, take_backup=None) -> int:
+def run_convert(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         plans = plan_convert(db, args)
     except ValueError as e:
@@ -194,7 +196,7 @@ def run_convert(db, args, *, apply: bool, take_backup=None) -> int:
     ):
         print("ERROR: ebook-convert is not on PATH.", file=sys.stderr)
         return 2
-    if take_backup and (rc := take_backup()):
+    if before_apply and (rc := before_apply()):
         return rc
     applied = failed = 0
     for p in plans:
@@ -326,7 +328,7 @@ def plan_polish(db, args) -> list[dict]:
     return plans
 
 
-def run_polish(db, args, *, apply: bool, take_backup=None) -> int:
+def run_polish(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         plans = plan_polish(db, args)
     except ValueError as e:
@@ -337,7 +339,7 @@ def run_polish(db, args, *, apply: bool, take_backup=None) -> int:
     if any(p["action"] == "polish" for p in plans) and not shutil.which("ebook-polish"):
         print("ERROR: ebook-polish is not on PATH.", file=sys.stderr)
         return 2
-    if take_backup and (rc := take_backup()):
+    if before_apply and (rc := before_apply()):
         return rc
     applied = failed = 0
     for p in plans:
@@ -397,12 +399,19 @@ def run_polish(db, args, *, apply: bool, take_backup=None) -> int:
             p["detail"] = (proc.stderr or "ebook-polish failed")[:200]
             failed += 1
             continue
-        os.replace(tmp, p["src"])
-        after = os.path.getsize(p["src"])
-        # Post-verify through cquarry: sync the size the file now has.
-        with WritableCalibreDB(db.db_path) as wdb:
-            with wdb.batch():
-                wdb.set_format(p["book"], p["fmt"], Path(p["src"]).stem, after)
+        try:
+            after = tmp.stat().st_size
+            with WritableCalibreDB(db.db_path) as wdb:
+                with wdb.batch():
+                    wdb.replace_format_file(p["book"], p["fmt"], tmp)
+        except sqlite3.OperationalError as e:
+            p["result"] = "failed"
+            p["detail"] = guards.format_lock_error(e)
+            print(p["detail"], file=sys.stderr)
+            failed += 1
+            continue
+        finally:
+            tmp.unlink(missing_ok=True)
         p["result"] = "applied"
         p["detail"] = f"size {before} -> {after}"
         applied += 1
@@ -429,7 +438,7 @@ def plan_cover(db, args) -> list[dict]:
     return plans
 
 
-def run_cover(db, args, *, apply: bool, take_backup=None) -> int:
+def run_cover(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         plans = plan_cover(db, args)
     except ValueError as e:
@@ -437,7 +446,7 @@ def run_cover(db, args, *, apply: bool, take_backup=None) -> int:
         return 2
     if not apply:
         return _print_plan(plans, args, "cover plan")
-    if take_backup and (rc := take_backup()):
+    if before_apply and (rc := before_apply()):
         return rc
     applied = failed = 0
     for p in plans:
@@ -454,29 +463,32 @@ def run_cover(db, args, *, apply: bool, take_backup=None) -> int:
     return _print_results(plans, args, applied, failed)
 
 
-def _run_cover_source(db, args, *, apply: bool, take_backup=None) -> int:
+def _run_cover_source(db, args, *, apply: bool, before_apply=None) -> int:
     """`run cover-source` lives in coversource.py (the ladder is a module
     of its own, the news precedent); the import is lazy because
     coversource's plan half reuses this module's resolve_targets."""
     from cquarry_cli.coversource import run_cover_source
 
-    return run_cover_source(db, args, apply=apply, take_backup=take_backup)
+    return run_cover_source(db, args, apply=apply, take_backup=before_apply)
 
 
 def plan_export(db, args) -> list[dict]:
     if not getattr(args, "dest", None):
         raise ValueError("run export needs --dest DIR")
+    dest = outside_library_target(args.dest, db.db_path)
+    if os.path.exists(dest) and not os.path.isdir(dest):
+        raise ValueError(f"--dest is not a directory: {dest}")
     ids = resolve_targets(db, args)
     if not ids:
         raise ValueError("no books matched the selection")
     template = args.template or "{author_sort}/{title} {id}"
     return [
-        {"book": bid, "action": "export", "dest": args.dest, "template": template}
+        {"book": bid, "action": "export", "dest": dest, "template": template}
         for bid in ids
     ]
 
 
-def run_export(db, args, *, apply: bool) -> int:
+def run_export(db, args, *, apply: bool, before_apply=None) -> int:
     """Export touches nothing in the library: no backup, ever."""
     try:
         plans = plan_export(db, args)
@@ -491,7 +503,7 @@ def run_export(db, args, *, apply: bool) -> int:
         "--library",
         library,
         "--to-dir",
-        args.dest,
+        plans[0]["dest"],
         "--template",
         plans[0]["template"],
         "--dont-write-opf",
@@ -506,6 +518,8 @@ def run_export(db, args, *, apply: bool) -> int:
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
+    if before_apply and (rc := before_apply()):
+        return rc
     proc = subprocess.run(
         cmd, capture_output=True, text=True, errors="replace", timeout=3600
     )
@@ -549,7 +563,7 @@ class _MergeAborted(Exception):
     so the duplicate survives and no partial registration commits."""
 
 
-def run_merge(db, args, *, apply: bool, take_backup=None) -> int:
+def run_merge(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         plans = plan_merge(db, args)
     except ValueError as e:
@@ -557,7 +571,7 @@ def run_merge(db, args, *, apply: bool, take_backup=None) -> int:
         return 2
     if not apply:
         return _print_plan(plans, args, "merge plan")
-    if take_backup and (rc := take_backup()):
+    if before_apply and (rc := before_apply()):
         return rc
     applied = failed = 0
     for p in plans:
@@ -661,7 +675,7 @@ def run_merge(db, args, *, apply: bool, take_backup=None) -> int:
     return _print_results(plans, args, applied, failed)
 
 
-def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
+def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
     """Headless OPF-queue flush: calibredb embed_metadata for the ids in
     metadata_dirtied (chunked; the reconcile precedent)."""
     ids = db.get_dirtied_books()
@@ -709,7 +723,7 @@ def run_flush(db, args, *, apply: bool, take_backup=None) -> int:
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
-    if take_backup and (rc := take_backup()):
+    if before_apply and (rc := before_apply()):
         return rc
     done = 0
     # embed_metadata takes space-separated ids (its hyphen range is a
@@ -885,7 +899,7 @@ def plan_backfill(db, args) -> list[dict]:
     return plans
 
 
-def run_backfill(db, args, *, apply: bool, take_backup=None) -> int:
+def run_backfill(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         plans = plan_backfill(db, args)
     except ValueError as e:
@@ -896,7 +910,7 @@ def run_backfill(db, args, *, apply: bool, take_backup=None) -> int:
     if not shutil.which("fetch-ebook-metadata"):
         print("ERROR: fetch-ebook-metadata is not on PATH.", file=sys.stderr)
         return 2
-    if take_backup and (rc := take_backup()):
+    if before_apply and (rc := before_apply()):
         return rc
     applied = failed = 0
     import tempfile
@@ -977,7 +991,7 @@ def _apply_backfill(db, plan: dict, opf_path: str, args) -> bool:
 _CATALOG_EXTS = {"catalog-epub": ".epub", "catalog-bibtex": ".bib"}
 
 
-def run_catalog(db, args, *, apply: bool) -> int:
+def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
     """`run catalog-epub` / `run catalog-bibtex`: calibredb catalog through
     the EPUB_MOBI and BIBTEX catalog plugins (the CSV/XML half of catalog
     output is already native, `--catalog --format csv`). Targets resolve
@@ -998,15 +1012,22 @@ def run_catalog(db, args, *, apply: bool) -> int:
             file=sys.stderr,
         )
         return 2
+    explicit_selection = args.search is not None or args.ids is not None
     try:
-        ids = resolve_targets(db, args)
+        output_path = outside_library_target(dest_raw, db.db_path)
+        if os.path.isdir(output_path):
+            raise ValueError(f"--dest is a directory: {output_path}")
+        ids = resolve_targets(db, args) if explicit_selection else sorted(db.all_ids())
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
     if not ids:
-        ids = sorted(db.all_ids())
-    if not ids:
-        print("The library has no books: nothing to catalog.")
+        message = (
+            "0 book(s) matched the selection: nothing to catalog."
+            if explicit_selection
+            else "The library has no books: nothing to catalog."
+        )
+        print(message)
         return 0
     library = str(Path(db.db_path).resolve().parent)
     if not apply:
@@ -1019,6 +1040,8 @@ def run_catalog(db, args, *, apply: bool) -> int:
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
+    if before_apply and (rc := before_apply()):
+        return rc
     # calibredb catalog's hand-written parser enforces a shape no other
     # command uses (verified live against calibre 9.15): the output
     # filename must be the FIRST token after the subcommand and every
@@ -1030,7 +1053,7 @@ def run_catalog(db, args, *, apply: bool) -> int:
         [
             "calibredb",
             "catalog",
-            str(dest),
+            output_path,
             "--library-path",
             library,
             "--ids",
@@ -1140,66 +1163,61 @@ def dispatch_integrate(args) -> int:
         print("ERROR: run data-files needs --book BOOK_ID.", file=sys.stderr)
         return 2
 
-    require_backup = args.phase in needs_backup or (
-        args.phase == "trash" and bool(getattr(args, "restore", None))
+    require_backup = (
+        args.phase in needs_backup
+        or (args.phase == "trash" and bool(getattr(args, "restore", None)))
+        or (args.phase == "fts-index" and bool(getattr(args, "enable", False)))
     )
+    backup_dir = getattr(args, "backup_dir", None)
+    if apply and require_backup and not backup_dir:
+        print(
+            f"ERROR: run {args.phase} --apply requires --backup-dir (outside the library).",
+            file=sys.stderr,
+        )
+        return 2
+
     # Restore is driven entirely by the target's sidecars, even when
     # metadata.db is missing or unreadable.
     db_path = (
         None if args.phase == "restore-database" else find_db(getattr(args, "db", None))
     )
-    if apply:
+
+    def before_apply() -> int:
+        """Run the write rails after the verb validates its plan."""
         rc, _ = guards.preflight_write_rails(
             db_path,
-            backup_dir=getattr(args, "backup_dir", None),
+            backup_dir=backup_dir,
             require_backup=require_backup,
-            check_calibre=True,
-            make_backup_now=False,
             calibre_probe=_calibre_running,
-            context_label="--apply",
-            missing_backup_message=(
-                f"ERROR: run {args.phase} --apply requires --backup-dir "
-                "(outside the library)."
-            ),
         )
-        if rc:
-            return rc
+        return rc
 
-    if args.phase == "restore-database":
-        return run_restore_database(None, args, apply=apply)
+    try:
+        if args.phase == "restore-database":
+            return run_restore_database(
+                None, args, apply=apply, before_apply=before_apply
+            )
+        if args.phase == "trash":
+            return run_trash(db_path, args, apply=apply, before_apply=before_apply)
 
-    def take_backup() -> int:
-        """Called by the verbs AFTER plan validation, so an invocation
-        that aborts on usage never writes a backup nobody needs."""
-        try:
-            make_backup(db_path, args.backup_dir)
-        except ValueError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 2
-        return 0
-
-    if args.phase == "trash":
-        backup = take_backup if (apply and require_backup) else None
-        return run_trash(db_path, args, apply=apply, take_backup=backup)
-
-    with CalibreDB(db_path) as db:
-        if args.phase == "merge":
-            return run_merge(db, args, apply=apply, take_backup=take_backup)
-        verb = {
-            "convert": run_convert,
-            "polish": run_polish,
-            "cover": run_cover,
-            "cover-source": _run_cover_source,
-            "export": run_export,
-            "flush": run_flush,
-            "backfill": run_backfill,
-            "backup-metadata": run_backup_metadata,
-            "clone": run_clone,
-            "fts-index": run_fts_index,
-            "catalog-epub": run_catalog,
-            "catalog-bibtex": run_catalog,
-            "data-files": run_data_files,
-        }[args.phase]
-        if apply and args.phase in needs_backup:
-            return verb(db, args, apply=apply, take_backup=take_backup)
-        return verb(db, args, apply=apply)
+        with CalibreDB(db_path) as db:
+            verb = {
+                "convert": run_convert,
+                "polish": run_polish,
+                "cover": run_cover,
+                "cover-source": _run_cover_source,
+                "export": run_export,
+                "merge": run_merge,
+                "flush": run_flush,
+                "backfill": run_backfill,
+                "backup-metadata": run_backup_metadata,
+                "clone": run_clone,
+                "fts-index": run_fts_index,
+                "catalog-epub": run_catalog,
+                "catalog-bibtex": run_catalog,
+                "data-files": run_data_files,
+            }[args.phase]
+            return verb(db, args, apply=apply, before_apply=before_apply)
+    except sqlite3.OperationalError as e:
+        print(guards.format_lock_error(e), file=sys.stderr)
+        return 1

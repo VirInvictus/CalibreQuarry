@@ -12,6 +12,7 @@ proved, not mocked.
 import contextlib
 import io
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -130,15 +131,13 @@ class TestConvertVerb(_IntegrateCase):
             with (
                 self.subTest(args=args),
                 mock.patch("shutil.which", return_value=None),
-                mock.patch("cquarry_cli.integrate.make_backup") as backup,
-                mock.patch("cquarry_cli.db_ops.make_backup") as db_backup,
+                mock.patch("cquarry_cli.guards.make_backup") as backup,
                 mock.patch("subprocess.run") as spawn,
             ):
                 code, _, err = self.run_cli("run", *args, *common)
                 self.assertEqual(code, 2, err)
                 self.assertIn(f"{tool} is not on PATH", err)
                 backup.assert_not_called()
-                db_backup.assert_not_called()
                 spawn.assert_not_called()
 
     def test_empty_queue_respects_json(self):
@@ -664,6 +663,41 @@ class TestPolishCoverFlush(unittest.TestCase):
                 db.get_formats(3)["EPUB"]["size_bytes"], epub.stat().st_size
             )
 
+    def test_locked_polish_keeps_original_and_cleans_staging(self):
+        epub = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.epub"
+        original = epub.read_bytes()
+
+        def fake_polish(cmd, **kwargs):
+            Path(cmd[-1]).write_bytes(b"new bytes")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with (
+            mock.patch.object(integrate, "_calibre_running", return_value=False),
+            mock.patch("subprocess.run", side_effect=fake_polish),
+            mock.patch.object(
+                integrate,
+                "WritableCalibreDB",
+                side_effect=sqlite3.OperationalError("database is locked"),
+            ),
+        ):
+            code, _, err = self.run_cli(
+                "run",
+                "polish",
+                "--polish-ops",
+                "smarten",
+                "--ids",
+                "3",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("could not acquire the database write lock", err)
+        self.assertEqual(epub.read_bytes(), original)
+        self.assertFalse(Path(str(epub) + ".cquarry-polish.tmp").exists())
+
     def test_polish_failure_leaves_the_source_untouched(self):
         epub = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.epub"
         original = epub.read_bytes()
@@ -875,6 +909,8 @@ class TestCalibredbSeams(unittest.TestCase):
         self.assertIn("1", calls[-1])
 
     def test_export_flag_is_dont_write_opf(self):
+        output = self.enterContext(tempfile.TemporaryDirectory())
+
         def fake_run(cmd, **kw):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
@@ -889,7 +925,7 @@ class TestCalibredbSeams(unittest.TestCase):
                 "run",
                 "export",
                 "--dest",
-                str(self.tmpdir / "out"),
+                output,
                 "--ids",
                 "1",
                 "--apply",
@@ -1127,6 +1163,81 @@ class TestDispatchDiscipline(_IntegrateCase):
         )
         self.assertEqual(code, 2)
         self.assertIn("--search EXPR or --ids", err)
+
+    def test_usage_is_validated_before_checking_calibre(self):
+        cases = [
+            (
+                "convert",
+                "--to",
+                "PDF",
+                "--ids",
+                "bad",
+                "--backup-dir",
+                str(self.backups),
+            ),
+            ("clone", "--target", str(self.db_path)),
+            ("fts-index", "--enable"),
+            ("trash", "--expire", "nan"),
+        ]
+        with mock.patch.object(
+            integrate, "_calibre_running", return_value=True
+        ) as probe:
+            for args in cases:
+                with self.subTest(args=args):
+                    code, _, err = self.run_cli(
+                        "run", *args, "--apply", "--db", str(self.db_path)
+                    )
+                    self.assertEqual(code, 2, err)
+            probe.assert_not_called()
+        self.assertEqual(list(self.backups.iterdir()), [])
+
+    def test_writer_lock_is_a_single_error(self):
+        with mock.patch.object(
+            integrate,
+            "WritableCalibreDB",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            code, _, err = self.run_cli(
+                "run",
+                "cover",
+                "--remove-cover",
+                "--ids",
+                "1",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.splitlines()), 1)
+        self.assertIn("could not acquire the database write lock", err)
+
+    def test_export_and_catalog_refuse_library_destinations(self):
+        alias = self.backups / "library-alias"
+        alias.symlink_to(self.tmpdir, target_is_directory=True)
+        with mock.patch("subprocess.run") as spawn:
+            for opts, target in [
+                (("export", "--ids", "1"), self.tmpdir / "export"),
+                (("catalog-epub",), self.tmpdir / "catalog.epub"),
+                (("export", "--ids", "1"), alias / "export"),
+                (("catalog-bibtex",), alias / "catalog.bib"),
+            ]:
+                for mode in ((), ("--apply",)):
+                    with self.subTest(opts=opts, mode=mode, target=target):
+                        code, _, err = self.run_cli(
+                            "run",
+                            *opts,
+                            "--dest",
+                            str(target),
+                            *mode,
+                            "--db",
+                            str(self.db_path),
+                        )
+                        self.assertEqual(code, 2, err)
+                        self.assertIn("library directory", err)
+                        self.assertFalse(target.exists())
+            spawn.assert_not_called()
 
     def test_calibre_running_refusal_is_exit_one(self):
         with mock.patch("cquarry_cli.integrate._calibre_running", return_value=True):
@@ -2146,6 +2257,23 @@ class TestClone(_IntegrateCase):
         # The clone's --library is the source library DIRECTORY.
         self.assertEqual(cmd[cmd.index("--library") + 1], str(self.tmpdir))
 
+    def test_clone_passes_an_absolute_path_for_a_hyphenated_directory(self):
+        with (
+            contextlib.chdir(self.backups),
+            mock.patch("shutil.which", return_value="/usr/bin/calibredb"),
+            mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as spawn,
+        ):
+            code, _, err = self.run_cli(
+                "run",
+                "clone",
+                "--target=-library",
+                "--apply",
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(spawn.call_args.args[0][-1], str(self.backups / "-library"))
+
     def test_missing_calibredb_is_a_setup_refusal(self):
         target = self._target()
         with mock.patch("cquarry_cli.integrate.shutil.which", return_value=None):
@@ -2344,6 +2472,44 @@ class TestCatalogVerbs(_IntegrateCase):
         self.assertIn("3 book(s)", out)
         self.assertIn("Dry run", out)
 
+    def test_empty_explicit_selection_never_calls_calibredb(self):
+        with mock.patch("subprocess.run") as spawn:
+            for mode in ((), ("--apply",)):
+                for selector in [("--search", "title:=Nonexistent"), ("--ids", ",")]:
+                    with self.subTest(mode=mode, selector=selector):
+                        code, out, err = self.run_cli(
+                            "run",
+                            "catalog-epub",
+                            "--dest",
+                            str(self.backups / "cat.epub"),
+                            *selector,
+                            *mode,
+                            "--db",
+                            str(self.db_path),
+                        )
+                        self.assertEqual(code, 0, err)
+                        self.assertIn("0 book(s) matched", out)
+            spawn.assert_not_called()
+
+    def test_catalog_passes_an_absolute_path_for_a_hyphenated_filename(self):
+        with (
+            contextlib.chdir(self.backups),
+            mock.patch("shutil.which", return_value="/usr/bin/calibredb"),
+            mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as spawn,
+        ):
+            code, _, err = self.run_cli(
+                "run",
+                "catalog-epub",
+                "--dest=-catalog.epub",
+                "--apply",
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            spawn.call_args.args[0][2], str(self.backups / "-catalog.epub")
+        )
+
     def test_apply_drives_calibredb_catalog_with_ids(self):
         calls = []
 
@@ -2379,7 +2545,7 @@ class TestCatalogVerbs(_IntegrateCase):
             [
                 "calibredb",
                 "catalog",
-                "refs.bib",
+                str(Path("refs.bib").absolute()),
                 "--library-path",
                 str(self.tmpdir),
                 "--ids",
@@ -2553,6 +2719,24 @@ class TestDebugTools(unittest.TestCase):
             code, out, _ = self.run_cli("run", "debug-tools", "--kepubify", str(book))
         self.assertEqual(code, 0)
         self.assertIn("debug-tools plan: calibre-debug --kepubify", out)
+
+    def test_debug_tools_passes_an_absolute_path_for_a_hyphenated_filename(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            contextlib.chdir(directory),
+            mock.patch("shutil.which", return_value="/usr/bin/calibre-debug"),
+            mock.patch(
+                "subprocess.run", return_value=mock.Mock(returncode=0, stdout="")
+            ) as spawn,
+        ):
+            Path("-sample.mobi").write_bytes(b"fixture")
+            code, _, err = self.run_cli(
+                "run", "debug-tools", "--inspect-mobi=./-sample.mobi"
+            )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            spawn.call_args.args[0][-1], os.path.join(directory, "-sample.mobi")
+        )
 
     def test_apply_drives_calibre_debug(self):
         calls = []

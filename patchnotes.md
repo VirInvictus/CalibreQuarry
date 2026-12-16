@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.3 (2026-12-16): Guard Calibre command arguments and library destinations
+
+- Pass absolute file operands to Calibre's debug, clone, and catalog
+  commands. Refuse news recipe names that Calibre could read as options (#195).
+- Refuse export and catalog destinations inside the library. An explicit
+  catalog selection with no matches exits without writing a catalog (#198).
+- Validate write arguments before checking whether Calibre is open.
+  Report database locks, preserve the original file if a polish
+  replacement cannot commit, and reject non-finite trash expiry ages (#198).
+
 # 4.4.2 (2026-12-15): Report empty plugin updates and keep PDF page counts
 
 - When `plugin update --all` has no registered sources, show how to add
