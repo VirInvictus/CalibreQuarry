@@ -133,6 +133,15 @@ class TestRunTrash(_TrashCase):
         self.assertEqual(code, 2)
         self.assertIn("number of days", err)
 
+    def test_expiry_rejects_non_finite_days_and_conversion_overflow(self):
+        for days in ("nan", "inf", "1e308"):
+            with self.subTest(days=days):
+                code, _, err = self.run_cli(
+                    "run", "trash", "--expire", days, "--db", self.db_path
+                )
+                self.assertEqual(code, 2)
+                self.assertIn("finite", err)
+
     def test_json_shape_carries_plan_and_results(self):
         code, out, _ = self.run_cli(
             "run",

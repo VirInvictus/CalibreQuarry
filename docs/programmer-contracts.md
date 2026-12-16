@@ -6,6 +6,13 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Run command validation (4.4.3, #195, #198).** Export and catalog
+  validate output paths outside the library without creating anything
+  during planning. Only an omitted catalog selection means all books.
+  Database run verbs validate plans before checking whether Calibre is
+  closed, and take any required backup before mutating files or rows.
+  Polish commits its staged output and format metadata through cquarry.
+
 - **One EPUB normalization pass (4.4.0, #150).** Reconcile and
   flush read the archive once after embedding, run date and identifier
   surgery in order, then sync the NCX to the updated OPF. A changed

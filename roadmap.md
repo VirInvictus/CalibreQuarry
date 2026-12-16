@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.4.2.
+What's done, what's next. Updated as of v4.4.3.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Calibre arguments and destination guards (v4.4.3, 2026-12-16)**.
+  Guard catalog and export destinations and validate write plans before
+  checking whether Calibre is open (#195, #198).
 
 - [x] **Plugin update feedback and PDF page counts (v4.4.2, 2026-12-15)**.
   Explain empty plugin updates and keep page counts from qpdf warning

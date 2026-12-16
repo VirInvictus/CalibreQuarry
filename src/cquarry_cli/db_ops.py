@@ -9,13 +9,12 @@ trash lifecycle commands.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-
-from cquarry_cli.backups import make_backup
 
 #: The restore plan's walk is bounded so a huge (or cyclic-through-symlink)
 #: tree cannot hang the dry run; a real library's book dirs number in the
@@ -35,7 +34,7 @@ def plan_backup_metadata(db, args) -> list[dict]:
     return [{"book": bid, "action": "backup_opf"} for bid in db.get_dirtied_books()]
 
 
-def run_backup_metadata(db, args, *, apply: bool, take_backup=None) -> int:
+def run_backup_metadata(db, args, *, apply: bool, before_apply=None) -> int:
     """`run backup-metadata`: calibredb backup_metadata, the headless form of
     the daemon job cquarry's metadata_dirtied feed exists for. Pairs with
     run flush: flush embeds into the format files, this refreshes the
@@ -63,7 +62,7 @@ def run_backup_metadata(db, args, *, apply: bool, take_backup=None) -> int:
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
-    if take_backup and (rc := take_backup()):
+    if before_apply and (rc := before_apply()):
         return rc
     library = str(Path(db.db_path).resolve().parent)
     cmd = ["calibredb", "backup_metadata", "--library", library]
@@ -128,7 +127,7 @@ def plan_restore_database(db, args) -> dict:
     return {"target": str(target), "opf_dirs": found, "db_present": db_present}
 
 
-def run_restore_database(db, args, *, apply: bool) -> int:
+def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
     """`run restore-database`: calibredb restore_database over --target, the
     rebuild-a-corrupt-database door. The rebuilt library loses saved
     searches, user categories, plugboards, per-book conversion settings,
@@ -158,6 +157,8 @@ def run_restore_database(db, args, *, apply: bool) -> int:
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
+    if before_apply and (rc := before_apply()):
+        return rc
     try:
         proc = subprocess.run(
             [
@@ -222,7 +223,7 @@ def plan_clone(db, args) -> dict:
     return {"target": str(target), "source": str(library)}
 
 
-def run_clone(db, args, *, apply: bool) -> int:
+def run_clone(db, args, *, apply: bool, before_apply=None) -> int:
     """`run clone`: calibredb clone, the schema-fresh half of a library copy
     (cquarry's backup_to() is the consistent-with-books half). The clone
     carries the column schema and settings but NO books; the dry run says
@@ -248,8 +249,16 @@ def run_clone(db, args, *, apply: bool) -> int:
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
+    if before_apply and (rc := before_apply()):
+        return rc
     proc = subprocess.run(
-        ["calibredb", "clone", "--library", plan["source"], plan["target"]],
+        [
+            "calibredb",
+            "clone",
+            "--library",
+            plan["source"],
+            str(Path(plan["target"]).absolute()),
+        ],
         capture_output=True,
         text=True,
         errors="replace",
@@ -262,7 +271,7 @@ def run_clone(db, args, *, apply: bool) -> int:
     return 0
 
 
-def run_fts_index(db, args, *, apply: bool) -> int:
+def run_fts_index(db, args, *, apply: bool, before_apply=None) -> int:
     """`run fts-index`: calibredb fts_index, the extraction half of the FTS
     story (cquarry contractually never touches the FTS5 tables; Calibre's
     own tokenizer does). The default action re-indexes the sidecar's
@@ -321,11 +330,8 @@ def run_fts_index(db, args, *, apply: bool) -> int:
         if not shutil.which("calibredb"):
             print("ERROR: calibredb is not on PATH.", file=sys.stderr)
             return 2
-        try:
-            make_backup(db.db_path, args.backup_dir)
-        except ValueError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 2
+        if before_apply and (rc := before_apply()):
+            return rc
         proc = subprocess.run(
             ["calibredb", "fts_index", "--library", library, "enable"],
             capture_output=True,
@@ -364,6 +370,8 @@ def run_fts_index(db, args, *, apply: bool) -> int:
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
+    if before_apply and (rc := before_apply()):
+        return rc
     proc = subprocess.run(
         ["calibredb", "fts_index", "--library", library, "reindex", *items],
         capture_output=True,
@@ -403,7 +411,7 @@ def _parse_csv_formats(raw: str) -> list[str]:
     return list(dict.fromkeys(fmts))
 
 
-def run_trash(db_path: str, args, *, apply: bool, take_backup=None) -> int:
+def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
     """`run trash`: the .caltrash lifecycle over cquarry's trash verbs.
 
     Dry run (the default) lists every entry or shows the planned restore /
@@ -459,8 +467,10 @@ def run_trash(db_path: str, args, *, apply: bool, take_backup=None) -> int:
                 file=sys.stderr,
             )
             return 2
-        if days < 0:
-            print("ERROR: --expire DAYS must not be negative.", file=sys.stderr)
+        if not math.isfinite(days * 86400) or days < 0:
+            print(
+                "ERROR: --expire DAYS must be finite and nonnegative.", file=sys.stderr
+            )
             return 2
 
     restore_ids: list[int] = []
@@ -570,7 +580,7 @@ def run_trash(db_path: str, args, *, apply: bool, take_backup=None) -> int:
                 )
             return 0
 
-        if take_backup and (rc := take_backup()):
+        if before_apply and (rc := before_apply()):
             return rc
 
         from cquarry.write import WritableCalibreDB
@@ -657,6 +667,8 @@ def run_trash(db_path: str, args, *, apply: bool, take_backup=None) -> int:
                 )
             return 0
 
+        if before_apply and (rc := before_apply()):
+            return rc
         from cquarry.write import WritableCalibreDB
 
         results = []
@@ -741,6 +753,8 @@ def run_trash(db_path: str, args, *, apply: bool, take_backup=None) -> int:
             )
         return 0
 
+    if before_apply and (rc := before_apply()):
+        return rc
     from cquarry.write import WritableCalibreDB
 
     with WritableCalibreDB(db_path) as wdb:
@@ -780,7 +794,7 @@ def _data_file_conflict(plan: dict, detail: str, *, as_json: bool) -> int:
     return 1
 
 
-def run_data_files(db, args, *, apply: bool) -> int:
+def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
     """`run data-files`: list or manage extra files under a book's ``data/`` folder.
 
     Read-only listing by default; ``--add SRC`` (with optional ``--relpath`` /
@@ -872,6 +886,8 @@ def run_data_files(db, args, *, apply: bool) -> int:
                 )
             return 0
 
+        if before_apply and (rc := before_apply()):
+            return rc
         from cquarry.write import WritableCalibreDB
 
         try:
@@ -927,6 +943,8 @@ def run_data_files(db, args, *, apply: bool) -> int:
                 )
             return 0
 
+        if before_apply and (rc := before_apply()):
+            return rc
         from cquarry.write import WritableCalibreDB
 
         try:
@@ -975,6 +993,8 @@ def run_data_files(db, args, *, apply: bool) -> int:
             print("Dry run: nothing executed. Re-run with --apply (Calibre closed).")
         return 0
 
+    if before_apply and (rc := before_apply()):
+        return rc
     from cquarry.write import WritableCalibreDB
 
     try:

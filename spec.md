@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.2
+**Version:** 4.4.3
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -323,7 +323,10 @@ inside it, again with symlinks resolved on both sides and the refusal
 fired before any directory is created (their stale-file sweep would
 write and delete inside the library; a sibling whose name merely shares
 a string prefix stays legal, containment compares path components). A
-refusal is an argument error: exit 2, nothing written. File outputs
+refusal is an argument error: exit 2, nothing written. `run export` and
+`run catalog-epub` / `run catalog-bibtex` apply the same library-tree
+rule during planning. A catalog selection with zero matches exits 0
+without writing a catalog. File outputs
 stage through a temp file replaced into place only after the writer
 closes clean, so a failed report never leaves a truncated file. This is
 the last mile of the §4 read-only guarantee: the SQL layer opens

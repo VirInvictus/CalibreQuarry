@@ -344,6 +344,26 @@ class TestNewsSelection(_NewsCase):
 
 
 class TestNewsApply(_NewsCase):
+    def test_option_like_recipe_title_is_reported_without_spawning(self):
+        with (
+            mock.patch("cquarry_cli.news.list_recipe_titles", return_value=["-Sample"]),
+            mock.patch("shutil.which", return_value="/opt/calibre/ebook-convert"),
+            mock.patch("subprocess.run") as spawn,
+        ):
+            code, out, _ = self.run_cli(
+                "run",
+                "news",
+                "--recipe=-Sample",
+                "--apply",
+                "--format",
+                "json",
+                "--dest",
+                str(self.tmpdir),
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("beginning with a hyphen", out)
+        spawn.assert_not_called()
+
     def test_apply_fetches_each_edition_through_its_own_spawn(self):
         fake_run, calls = _fake_conversions()
         dest = self.tmpdir / "editions"
