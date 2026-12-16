@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.7
+**Version:** 4.4.8
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -154,7 +154,7 @@ display the command's own result, including failures and empty exports.
 | Library info | `--info` | Library dossier: identity UUID, wings + expressions, saved searches, `@Name` categories, grouped search terms, feeds, sync queues, conversion overrides (`--format json` and `--output`) |
 | LibraryThing | `--exportlt` | LibraryThing import CSVs (fixed eleven-column template), batched, self-checked; failures exit 1 ("do not upload") |
 | Format stats | `--format-stats` | Per-format book counts and total catalogued bytes (`--format json` and `--output`) |
-| Run: phase1 | `run phase1 DIR` | Vet a downloads directory into an `acquisition-manifest/1` batch (duplicate screen, DRM audit, PDF/DJVU battery, bindery's EPUB slice); embedded-metadata stamp seeds (via `ebook-meta`, filename parse as fallback; ISBN never seeded) and provenance seeds land in the manifest for the review step to verify (since 3.66.0 the seeder has no None case: marker files seed their site, bare names seed `Z-Lib`, per the standing ruling); read-only against `metadata.db`; the emitted manifest is unsigned until `run sign` seals it |
+| Run: phase1 | `run phase1 DIR` | Vet a downloads directory into an `acquisition-manifest/1` batch (duplicate screen, temporary DRM audit, PDF/DJVU battery, Bindery's EPUB slice over the intake inventory); embedded-metadata stamp seeds (via `ebook-meta`, filename parse as fallback; ISBN never seeded) and provenance seeds land in the manifest for the review step to verify (since 3.66.0 the seeder has no None case: marker files seed their site, bare names seed `Z-Lib`, per the standing ruling); read-only against `metadata.db`; each same-day batch gets a distinct manifest, unsigned until `run sign` seals it |
 | Run: sign | `run sign --manifest FILE` | Seal the reviewed manifest for phase 2: structure checks (no seal check, so re-signing after a deliberate edit works), then an HMAC seal over the approved set, the per-file stamps, provenance, and lossy flags, and the decisions list. The approved set must equal what the per-file verdicts imply (both divergence directions refused); `run approve --manifest FILE` re-derives the list from the verdicts, the sanctioned propagation for a reviewer flip |
 | Run: phase2 | `run phase2 --manifest FILE` | Import the SIGNED, SEALED manifest as ONE `batch()` through `add_book` (the seal is recomputed at load; a post-sign edit refuses to load until re-signed); `#source`/`#audience` stamped (`#source` verified in-batch: a stamp that writes no state rolls the import back), tags+rating cleared on the imported ids only, downloads after the commit (failures become decisions), resumable |
 | Run: phase3 | `run phase3 --manifest FILE` | Curate via TTY prompts or `--answer-file` in ONE `batch()`, then bindery phase3 + file reconciliation + re-validation to 0 errors and the prose batch record |

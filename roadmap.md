@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.4.7.
+What's done, what's next. Updated as of v4.4.8.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Scope acquisition scans and resume committed imports (v4.4.8, 2026-12-16)**.
+  Scoped Bindery to the intake inventory, gave each batch a distinct manifest, and resumed interrupted metadata work. (#185, #199).
 
 - [x] **Keep plugin manifests and write checks reliable (v4.4.7, 2026-12-16)**.
   Validated plugin manifests and stores, kept runtime logs on failure, and exercised plugin apply against isolated Calibre fixtures. (#197, #205).

@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.8 (2026-12-16): Scope acquisition scans and resume committed imports
+
+- Give Bindery only the EPUBs in the intake inventory and report their original paths. A batch with PDFs and no in-scope EPUBs skips Bindery.
+- Write the DRM report outside the download tree and reserve a distinct manifest for each same-day batch.
+- Recover committed imports with normalized title and author stamps. Resume pending metadata downloads and retain each outcome as it completes.
+- Bound EPUB cover and metadata reads and fall through when an earlier cover member cannot be read.
+
 # 4.4.7 (2026-12-16): Keep plugin manifests and write checks reliable
 
 - Validate manifest probes, capabilities, registry entries, and approval records before using them. Dotted Python entry points resolve sibling modules through their parent package.

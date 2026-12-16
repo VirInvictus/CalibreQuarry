@@ -32,6 +32,7 @@ from __future__ import annotations
 import posixpath
 import zipfile
 import xml.etree.ElementTree as ET
+import zlib
 from urllib.parse import unquote
 
 from cquarry.helpers import sniff_image_format
@@ -40,6 +41,8 @@ from cquarry.helpers import sniff_image_format
 #: cover.svg is a real shape in EPUB3 land and add_book refuses it
 #: sniff-or-raise, so it is not a candidate here either.
 _IMAGE_EXTS = (".jpg", ".jpeg", ".png")
+_XML_LIMIT = 8 * 1024 * 1024
+_IMAGE_LIMIT = 32 * 1024 * 1024
 
 
 def _local(tag: str) -> str:
@@ -107,7 +110,10 @@ def declared_epub_cover(path: str) -> bytes | None:
     """
     try:
         with zipfile.ZipFile(path) as z:
-            container = ET.fromstring(z.read("META-INF/container.xml"))
+            container_bytes = _read_member(z, "META-INF/container.xml", _XML_LIMIT)
+            if container_bytes is None:
+                return None
+            container = ET.fromstring(container_bytes)
             opf_name = None
             for el in container.iter():
                 if _local(el.tag) == "rootfile" and el.get("full-path"):
@@ -115,7 +121,10 @@ def declared_epub_cover(path: str) -> bytes | None:
                     break
             if opf_name is None:
                 return None
-            opf = ET.fromstring(z.read(opf_name))
+            opf_bytes = _read_member(z, opf_name, _XML_LIMIT)
+            if opf_bytes is None:
+                return None
+            opf = ET.fromstring(opf_bytes)
             items = _opf_items(opf)
             opf_dir = posixpath.dirname(opf_name)
             # The declared tiers are preference-ordered, not size-ordered:
@@ -147,13 +156,22 @@ def _entry_bytes(z: zipfile.ZipFile, name: str) -> bytes | None:
     else None (a declared path absent from the archive, an SVG, junk, a
     damaged or encrypted member — the per-candidate catch keeps the
     later tiers alive instead of discarding the whole file)."""
+    data = _read_member(z, name, _IMAGE_LIMIT)
+    return data if data is not None and sniff_image_format(data) is not None else None
+
+
+def _read_member(z: zipfile.ZipFile, name: str, limit: int) -> bytes | None:
     if not name:
         return None
     try:
-        data = z.read(name)
-    except KeyError, OSError, RuntimeError, zipfile.BadZipFile:
+        entry = z.getinfo(name)
+        if entry.file_size > limit:
+            return None
+        with z.open(entry) as member:
+            data = member.read(limit + 1)
+        return data if len(data) <= limit else None
+    except KeyError, OSError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error:
         return None
-    return data if sniff_image_format(data) is not None else None
 
 
 def _is_named_cover(name: str) -> bool:
