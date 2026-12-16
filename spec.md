@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.3
+**Version:** 4.4.4
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -299,9 +299,10 @@ closed. Data-file add and rename conflicts return exit 1 and include
 
 Reconcile normalizes and verifies sibling EPUBs after a book-wide embed.
 After embedding, reconcile and `run flush` normalize dates, identifiers,
-and NCX UIDs in one archive pass per EPUB. A changed archive is replaced
-atomically with its permission bits preserved. An already-canonical
-archive needs no normalization write.
+and NCX UIDs in one archive pass per EPUB. Commented markup is ignored,
+and a rewrite keeps one member per ZIP name using the last entry's
+contents. A changed archive is replaced atomically with its permission
+bits preserved. An already-canonical archive needs no normalization write.
 PDF repair verifies the page count before accepting a rebuilt file.
 The stampers reserve separate backups and restore an original if its
 stamping or read-back tool times out.

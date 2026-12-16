@@ -97,16 +97,38 @@ FILE_ONLY_IDENTIFIERS = frozenset({"uri", "ean"})
 # standing wherever it finds them.
 _WRITER_SCHEMES = frozenset({"calibre", "uuid"})
 
-_DC_DATE_SPAN = re.compile(
-    r"<dc:date\b[^>]*>.*?</dc:date\s*>|<dc:date\b[^>]*/>", re.DOTALL
-)
 _XML_PREFIX = r"(?:[A-Za-z_][\w.-]*:)?"
+_XML_TAG_TAIL = r"""(?:[^<>"']|"[^"]*"|'[^']*')*"""
+_XML_OPENING_TAG = re.compile(rf"<[A-Za-z_][\w.:-]*(?=[\s/>]){_XML_TAG_TAIL}>")
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_XML_ATTRIBUTE = re.compile(
+    r"""\s+(?P<name>[A-Za-z_][\w.:-]*)\s*=\s*(?P<value>"[^"]*"|'[^']*')"""
+)
+
+
+def _markup_view(text: str) -> str:
+    """Skip commented markup without shifting offsets into the original."""
+    return _XML_COMMENT.sub(lambda m: re.sub(r"[^\r\n]", " ", m.group()), text)
+
+
+def _element_span(tag: str, flags: re.RegexFlag = re.NOFLAG) -> re.Pattern:
+    """Match the self-closing form before looking for a closing element."""
+    opening = rf"<{tag}(?=[\s/>]){_XML_TAG_TAIL}"
+    return re.compile(rf"{opening}/>|{opening}>.*?</{tag}\s*>", flags | re.DOTALL)
+
+
+_DC_DATE_SPAN = _element_span("dc:date")
 _METADATA_TAG = rf"{_XML_PREFIX}metadata"
 _METADATA_BLOCK = re.compile(
-    rf"<(?P<tag>{_METADATA_TAG})(?=[\s>]).*?</(?P=tag)\s*>",
+    rf"<(?P<tag>{_METADATA_TAG})(?=[\s>]){_XML_TAG_TAIL}>.*?</(?P=tag)\s*>",
     re.DOTALL | re.IGNORECASE,
 )
-_METADATA_OPEN = re.compile(rf"<{_METADATA_TAG}(?=[\s>])[^>]*>", re.IGNORECASE)
+_METADATA_OPEN = re.compile(
+    rf"<{_METADATA_TAG}(?=[\s>]){_XML_TAG_TAIL}>", re.IGNORECASE
+)
+_PACKAGE_TAG = re.compile(
+    rf"<{_XML_PREFIX}package(?=[\s>]){_XML_TAG_TAIL}>", re.IGNORECASE
+)
 _DC_NS_BINDING = re.compile(
     r"""\sxmlns:dc\s*=\s*(["'])http://purl\.org/dc/elements/1\.1/\1"""
 )
@@ -130,20 +152,10 @@ _DATE_PREDECESSORS = (
 
 _DATE_ONLY = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
-_DC_IDENTIFIER_SPAN = re.compile(
-    # self-closing first: the paired-first alternation the date span uses
-    # would let `<dc:identifier .../>` merge with the NEXT paired element
-    # into one swallowed span
-    r"<dc:identifier\b[^>]*/>|<dc:identifier\b[^>]*>.*?</dc:identifier\s*>",
+_DC_IDENTIFIER_SPAN = _element_span("dc:identifier")
+_DC_IDENTIFIER_BODY = re.compile(
+    rf"<dc:identifier(?=[\s>]){_XML_TAG_TAIL}>(.*)</dc:identifier\s*>",
     re.DOTALL,
-)
-# Any scheme attribute, namespaced or not: the reader accepts an attribute
-# whose name merely ENDS with "scheme" (opf:scheme, ns2:scheme, plain
-# scheme), so the pass must too. Group 2 is the quoted value.
-_SCHEME_ATTR = re.compile(r"((?:[A-Za-z_][\w.-]*:)?scheme)\s*=\s*(\"[^\"]*\"|'[^']*')")
-_ID_ATTR = re.compile(r"\bid\s*=\s*(\"[^\"]*\"|'[^']*')")
-_UNIQUE_IDENTIFIER = re.compile(
-    r"unique-identifier\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE
 )
 _OPF_PREFIX = re.compile(
     r"xmlns:([A-Za-z_][\w.-]*)\s*=\s*[\"']http://www\.idpf\.org/2007/opf[\"']"
@@ -151,20 +163,15 @@ _OPF_PREFIX = re.compile(
 _URN_ISBN_PREFIX = "urn:isbn:"
 
 # NCX (dtb:uid sync) patterns. The NCX element names may carry any prefix
-# (the house specimen binds `ncx:` on its root), so the meta pattern is
-# prefix-tolerant, and `\b` keeps `<metadata` from matching `<meta`.
-_META_SPAN = re.compile(
-    r"<(?:[A-Za-z_][\w.-]*:)?meta\b[^>]*/>"
-    r"|<(?:[A-Za-z_][\w.-]*:)?meta\b[^>]*>.*?</(?:[A-Za-z_][\w.-]*:)?meta\s*>",
-    re.DOTALL | re.IGNORECASE,
+# (the house specimen binds `ncx:` on its root), so the meta pattern
+# accepts namespace prefixes and requires a complete element name.
+_META_SPAN = _element_span(rf"{_XML_PREFIX}meta", re.IGNORECASE)
+_MANIFEST_ITEM_TAG = re.compile(
+    rf"<{_XML_PREFIX}item(?=[\s/>]){_XML_TAG_TAIL}>", re.IGNORECASE
 )
-_NAME_ATTR = re.compile(r"\bname\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
-_CONTENT_ATTR = re.compile(r"(\bcontent\s*=\s*)(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
-_MANIFEST_ITEM_TAG = re.compile(rf"<{_XML_PREFIX}item(?=[\s/>])[^>]*>", re.IGNORECASE)
-_HREF_ATTR = re.compile(r"\bhref\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
-_MEDIA_TYPE_ATTR = re.compile(r"\bmedia-type\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
-_SPINE_TAG = re.compile(rf"<{_XML_PREFIX}spine(?=[\s/>])[^>]*>", re.IGNORECASE)
-_TOC_ATTR = re.compile(r"\btoc\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
+_SPINE_TAG = re.compile(
+    rf"<{_XML_PREFIX}spine(?=[\s/>]){_XML_TAG_TAIL}>", re.IGNORECASE
+)
 _NCX_MEDIA_TYPE = "application/x-dtbncx+xml"
 
 
@@ -209,26 +216,30 @@ def canonical_dc_dates(opf_text: str, target: str) -> str | None:
     read-back re-diff stays the arbiter).
     Surgery is confined to the metadata block — everything outside it,
     including EPUB3's dcterms:modified meta element, is untouched."""
-    block_m = _METADATA_BLOCK.search(opf_text)
+    markup = _markup_view(opf_text)
+    block_m = _METADATA_BLOCK.search(markup)
     if block_m is None:
         return None
-    block = block_m.group(0)
+    block = opf_text[block_m.start() : block_m.end()]
+    active_block = block_m.group()
     canonical = f"<dc:date>{target}</dc:date>"
-    spans = list(_DC_DATE_SPAN.finditer(block))
+    spans = list(_DC_DATE_SPAN.finditer(active_block))
     if not spans and not target:
         return opf_text
-    if len(spans) == 1 and target and spans[0].group(0) == canonical:
+    if (
+        len(spans) == 1
+        and target
+        and block[spans[0].start() : spans[0].end()] == canonical
+    ):
         return opf_text
     if not spans:
-        if not _DC_NS_BINDING.search(block) and not _DC_NS_BINDING.search(
-            opf_text, 0, block_m.start()
+        if not _DC_NS_BINDING.search(active_block) and not _DC_NS_BINDING.search(
+            markup, 0, block_m.start()
         ):
             return None
         anchor = None
         for tag in _DATE_PREDECESSORS:
-            for m in re.finditer(
-                rf"<{tag}\b[^>]*/>|<{tag}\b[^>]*>.*?</{tag}\s*>", block, re.DOTALL
-            ):
+            for m in _element_span(tag).finditer(active_block):
                 if anchor is None or m.start() > anchor.start():
                     anchor = m
         if anchor is None:
@@ -275,16 +286,49 @@ def _norm_ident(value: str | None) -> str:
 
 
 def _opening_tag(span_text: str) -> str:
-    """The opening tag of one element span, through its first '>'. The same
-    prefix the scheme and id reads below run over."""
-    return span_text[: span_text.index(">") + 1]
+    """Return the opening tag, including any quoted attribute values."""
+    opening = _XML_OPENING_TAG.match(span_text)
+    assert opening is not None
+    return opening.group()
+
+
+def _scheme_attr(opening: str) -> re.Match | None:
+    return next(
+        (
+            attr
+            for attr in _XML_ATTRIBUTE.finditer(opening)
+            if attr.group("name").rpartition(":")[2] == "scheme"
+        ),
+        None,
+    )
+
+
+def _attribute(opening: str, name: str) -> re.Match | None:
+    return next(
+        (
+            attr
+            for attr in _XML_ATTRIBUTE.finditer(opening)
+            if attr.group("name").lower() == name
+        ),
+        None,
+    )
+
+
+def _attribute_value(opening: str, name: str) -> str | None:
+    attr = _attribute(opening, name)
+    return attr.group("value")[1:-1] if attr else None
+
+
+def _package_attr(opf_view: str, name: str) -> str | None:
+    package = _PACKAGE_TAG.search(opf_view)
+    return _attribute_value(package.group(), name) if package else None
 
 
 def _identifier_parts(
     span_text: str, epub3: bool = False
 ) -> tuple[str | None, str, str | None]:
     """(scheme, value, id) for one dc:identifier span, read the way calibre's
-    OPF reader reads them: any attribute whose name ends with 'scheme' names
+    OPF reader reads them: the plain or namespaced 'scheme' attribute names
     the type (calibre/uuid included; the caller decides what those mean), the
     element text is the value, and an isbn element's urn:isbn: value prefix
     is spelling, not content. A scheme-less element comes back with scheme
@@ -299,15 +343,12 @@ def _identifier_parts(
     rewrite."""
     opening = _opening_tag(span_text)
     scheme = None
-    scheme_m = _SCHEME_ATTR.search(opening)
+    scheme_m = _scheme_attr(opening)
     if scheme_m:
-        scheme = _norm_ident(scheme_m.group(2)[1:-1]) or None
-    id_m = _ID_ATTR.search(opening)
-    span_id = id_m.group(1)[1:-1] if id_m else None
-    body = re.fullmatch(
-        r"<dc:identifier\b[^>]*>(.*)</dc:identifier\s*>", span_text, re.DOTALL
-    )
-    value = _norm_ident(body.group(1)) if body else ""
+        scheme = _norm_ident(scheme_m.group("value")[1:-1]) or None
+    span_id = _attribute_value(opening, "id")
+    body = _DC_IDENTIFIER_BODY.fullmatch(span_text)
+    value = _norm_ident(_XML_COMMENT.sub("", body.group(1))) if body else ""
     if scheme is None and epub3 and value:
         urn_m = re.fullmatch(r"urn:([^:]+):(.+)", value)
         if urn_m:
@@ -326,14 +367,8 @@ def _is_epub3_package(opf_text: str) -> bool:
     opf:scheme attributes are illegal on dc:identifier elements there
     (EPUBCheck RSC-005, issue #78), so the surgery spells identifiers as
     value prefixes instead of attributes."""
-    return (
-        re.search(
-            rf"""<{_XML_PREFIX}package(?=[\s>])[^>]*\sversion\s*=\s*(["'])3(?:\.\d+)*\1""",
-            opf_text,
-            re.IGNORECASE,
-        )
-        is not None
-    )
+    version = _package_attr(opf_text, "version") or ""
+    return re.fullmatch(r"3(?:\.\d+)*", version) is not None
 
 
 def _slot_is_canonical(
@@ -348,7 +383,7 @@ def _slot_is_canonical(
     return (
         scheme is None
         and value == slot_uuid
-        and _SCHEME_ATTR.search(_opening_tag(span_text)) is None
+        and _scheme_attr(_opening_tag(span_text)) is None
     )
 
 
@@ -368,12 +403,10 @@ def _epub3_element_needs_migration(span_text: str, scheme: str, value: str) -> b
     scheme attribute, or text that is not the prefix spelling): the EPUB 3
     canonical form is the prefix spelling, and the pass migrates in place
     rather than leaving RSC-005s behind."""
-    if _SCHEME_ATTR.search(_opening_tag(span_text)):
+    if _scheme_attr(_opening_tag(span_text)):
         return True
-    body = re.fullmatch(
-        r"<dc:identifier\b[^>]*>(.*)</dc:identifier\s*>", span_text, re.DOTALL
-    )
-    text = _norm_ident(body.group(1)) if body else ""
+    body = _DC_IDENTIFIER_BODY.fullmatch(span_text)
+    text = _norm_ident(_XML_COMMENT.sub("", body.group(1))) if body else ""
     return text != _epub3_identifier_text(scheme, value)
 
 
@@ -383,15 +416,11 @@ def _migrate_identifier_element(span_text: str, scheme: str, value: str) -> str:
     RSC-005), and the body becomes the prefix spelling calibre's reader
     parses back. A self-closing span gains a body."""
     opening = _opening_tag(span_text)
-    scheme_m = _SCHEME_ATTR.search(opening)
+    scheme_m = _scheme_attr(opening)
     if scheme_m:
         opening = opening[: scheme_m.start()] + opening[scheme_m.end() :]
-    opening = opening.replace("/>", ">")
-    # Collapse the whitespace the strip can leave behind (a scheme attr
-    # that precedes other attributes), so the migrated form is the
-    # byte-clean shape the next pass keeps verbatim.
-    opening = re.sub(r"\s+", " ", opening)
-    opening = re.sub(r"\s+>", ">", opening)
+    if opening.endswith("/>"):
+        opening = opening[:-2].rstrip() + ">"
     body = xml_escape(_epub3_identifier_text(scheme, value))
     closing_m = re.search(r"</dc:identifier\s*>\s*$", span_text)
     if closing_m is None:
@@ -413,26 +442,25 @@ def _rewrite_package_identifier(
     refuses only shapes this module never produces)."""
     if not uuid:
         return None
-    opening_end = span_text.index(">")
-    opening = span_text[:opening_end].rstrip()
+    opening = _opening_tag(span_text)[:-1].rstrip()
     if opening.endswith("/"):
         # a self-closing span: drop the slash so the rewritten element can
         # carry text
         opening = opening[:-1].rstrip()
     if epub3:
-        scheme_m = _SCHEME_ATTR.search(opening)
+        scheme_m = _scheme_attr(opening)
         if scheme_m:
             opening = opening[: scheme_m.start()] + opening[scheme_m.end() :]
-        opening = re.sub(r"\s+", " ", opening)
-        opening = opening.replace("/>", ">").rstrip()
         closing_m = re.search(r"</dc:identifier\s*>\s*$", span_text)
         if closing_m is None:  # a self-closing span gains its body
             return opening + ">" + xml_escape(uuid) + "</dc:identifier>"
         return opening + ">" + xml_escape(uuid) + span_text[closing_m.start() :]
-    scheme_m = _SCHEME_ATTR.search(opening)
+    scheme_m = _scheme_attr(opening)
     if scheme_m:
         opening = (
-            opening[: scheme_m.start(2)] + '"calibre"' + opening[scheme_m.end(2) :]
+            opening[: scheme_m.start("value")]
+            + '"calibre"'
+            + opening[scheme_m.end("value") :]
         )
     elif opf_prefix:
         opening = opening + f' {opf_prefix}:scheme="calibre"'
@@ -500,10 +528,12 @@ def canonical_dc_identifiers(
     slot) go, once, since prefix-spelling them would surface them to the
     read seam (issue #78).
     Surgery is confined to the metadata block."""
-    block_m = _METADATA_BLOCK.search(opf_text)
+    markup = _markup_view(opf_text)
+    block_m = _METADATA_BLOCK.search(markup)
     if block_m is None:
         return None
-    block = block_m.group(0)
+    block = opf_text[block_m.start() : block_m.end()]
+    active_block = block_m.group()
     target = {
         _norm_ident(k): _norm_ident(v)
         for k, v in (identifiers or {}).items()
@@ -511,15 +541,15 @@ def canonical_dc_identifiers(
     }
     uuid = (uuid or "").strip()
     slot_uuid = _norm_ident(uuid)
-    unique_m = _UNIQUE_IDENTIFIER.search(opf_text)
-    unique_id = unique_m.group(1)[1:-1] if unique_m else None
-    spans = list(_DC_IDENTIFIER_SPAN.finditer(block))
-    epub3 = _is_epub3_package(opf_text)
+    unique_id = _package_attr(markup, "unique-identifier")
+    spans = list(_DC_IDENTIFIER_SPAN.finditer(active_block))
+    epub3 = _is_epub3_package(markup)
     satisfied: set[str] = set()
     actions: list[tuple[re.Match, str]] = []
     changed = False
     for span in spans:
-        scheme, value, span_id = _identifier_parts(span.group(0), epub3)
+        original_span = block[span.start() : span.end()]
+        scheme, value, span_id = _identifier_parts(original_span, epub3)
         is_pkg = unique_id is not None and span_id is not None and span_id == unique_id
         if (
             scheme is not None
@@ -536,13 +566,13 @@ def canonical_dc_identifiers(
             # still wearing the attr form migrates to the prefix spelling
             # instead (issue #78: the attribute is RSC-005 there).
             satisfied.add(scheme)
-            if epub3 and _epub3_element_needs_migration(span.group(0), scheme, value):
+            if epub3 and _epub3_element_needs_migration(original_span, scheme, value):
                 actions.append((span, "migrate"))
                 changed = True
             else:
                 actions.append((span, "keep"))
         elif is_pkg and _slot_is_canonical(
-            epub3, span.group(0), scheme, value, slot_uuid
+            epub3, original_span, scheme, value, slot_uuid
         ):
             # The canonical slot keeps. Its EPUB 2 twin (calibre:<uuid>)
             # would keep through the writer-scheme branch below anyway;
@@ -551,7 +581,7 @@ def canonical_dc_identifiers(
             # on the very next pass.
             actions.append((span, "keep"))
         elif is_pkg and not _slot_is_canonical(
-            epub3, span.group(0), scheme, value, slot_uuid
+            epub3, original_span, scheme, value, slot_uuid
         ):
             # Stale or junk content in the package slot, checked before the
             # writer-scheme keep below: the slot's one job is to carry the
@@ -597,7 +627,7 @@ def canonical_dc_identifiers(
                 # pass); it goes now, once (review finding, 3.96.5).
                 actions.append((span, "remove"))
                 changed = True
-            elif epub3 and _epub3_element_needs_migration(span.group(0), scheme, value):
+            elif epub3 and _epub3_element_needs_migration(original_span, scheme, value):
                 actions.append((span, "migrate"))
                 changed = True
             else:
@@ -627,31 +657,32 @@ def canonical_dc_identifiers(
         else bool(missing)
         or any(
             action == "rewrite"
-            and _SCHEME_ATTR.search(_opening_tag(span.group(0))) is None
+            and _scheme_attr(_opening_tag(block[span.start() : span.end()])) is None
             for span, action in actions
         )
     )
-    prefix = _opf_prefix_of(opf_text)
+    prefix = _opf_prefix_of(markup)
     synthetic: list[str] = []
     if needs_opf_prefix and prefix is None:
         prefix = "opf"
         synthetic.append(_OPF_NS_BINDING)
     if (
         missing
-        and not _DC_NS_BINDING.search(block)
-        and not _DC_NS_BINDING.search(opf_text, 0, block_m.start())
+        and not _DC_NS_BINDING.search(active_block)
+        and not _DC_NS_BINDING.search(markup, 0, block_m.start())
     ):
         return None
 
     out: list[str] = []
     pos = 0
     for span, action in actions:
+        original_span = block[span.start() : span.end()]
         if action == "keep":
             out.append(block[pos : span.end()])
             pos = span.end()
             continue
         if action == "rewrite":
-            new_span = _rewrite_package_identifier(span.group(0), uuid, prefix, epub3)
+            new_span = _rewrite_package_identifier(original_span, uuid, prefix, epub3)
             if new_span is None:
                 return None
             out.append(block[pos : span.start()])
@@ -659,8 +690,8 @@ def canonical_dc_identifiers(
             pos = span.end()
             continue
         if action == "migrate":
-            s2, v2, _ = _identifier_parts(span.group(0), epub3)
-            new_span = _migrate_identifier_element(span.group(0), s2, v2)
+            s2, v2, _ = _identifier_parts(original_span, epub3)
+            new_span = _migrate_identifier_element(original_span, s2, v2)
             out.append(block[pos : span.start()])
             out.append(new_span)
             pos = span.end()
@@ -684,13 +715,12 @@ def canonical_dc_identifiers(
     # is the anchor: the last identifier, or the last DTD-predecessor when
     # the block carries no identifiers at all.
     anchor = None
-    for m in _DC_IDENTIFIER_SPAN.finditer(new_block):
+    active_block = _markup_view(new_block)
+    for m in _DC_IDENTIFIER_SPAN.finditer(active_block):
         anchor = m
     if anchor is None:
         for tag in (*_DATE_PREDECESSORS, "dc:date"):
-            for m in re.finditer(
-                rf"<{tag}\b[^>]*/>|<{tag}\b[^>]*>.*?</{tag}\s*>", new_block, re.DOTALL
-            ):
+            for m in _element_span(tag).finditer(active_block):
                 if anchor is None or m.end() > anchor.end():
                     anchor = m
     if anchor is None:
@@ -708,8 +738,9 @@ def canonical_dc_identifiers(
             for k in missing
         )
     else:
+        quote_entities = {'"': "&quot;"}
         insertions = "".join(
-            f'\n{indent}<dc:identifier {prefix}:scheme="{xml_escape(k)}">'
+            f'\n{indent}<dc:identifier {prefix}:scheme="{xml_escape(k, quote_entities)}">'
             f"{xml_escape(target[k])}</dc:identifier>"
             for k in missing
         )
@@ -770,7 +801,9 @@ def _rewrite_archive(path: Path, infos, payloads) -> bool:
 
 def _read_archive(path: Path):
     with zipfile.ZipFile(path, "r", strict_timestamps=False) as archive:
-        infos = archive.infolist()
+        # Match ZipFile.getinfo's last-entry rule. Keep the first position
+        # for each name so entries such as mimetype retain their order.
+        infos = list({info.filename: info for info in archive.infolist()}.values())
         payloads = {info: archive.read(info) for info in infos}
         container = payloads[archive.getinfo("META-INF/container.xml")].decode(
             "utf-8-sig"
@@ -829,13 +862,6 @@ def normalize_epub_identifiers(
     )
 
 
-def _quoted_attr(text: str, pattern: re.Pattern) -> str | None:
-    """The unquoted value of the first attribute `pattern` matches, or None.
-    The read every new pattern above runs through."""
-    m = pattern.search(text)
-    return m.group(1)[1:-1] if m else None
-
-
 def _resolve_href_entry(href: str, opf_name: str, entry_names) -> str | None:
     """An OPF manifest href as an archive entry name: fragment-stripped,
     percent-decoded, resolved against the OPF's directory inside the zip
@@ -855,22 +881,23 @@ def _ncx_entry_name(opf_text: str, opf_name: str, entry_names) -> str | None:
     application/x-dtbncx+xml, the spine's toc attribute naming THE one when
     it does, the first candidate otherwise. None when the package declares
     no NCX (an EPUB3 nav-only package: nothing to sync)."""
+    markup = _markup_view(opf_text)
     candidates: list[tuple[str, str]] = []
-    for m in _MANIFEST_ITEM_TAG.finditer(opf_text):
+    for m in _MANIFEST_ITEM_TAG.finditer(markup):
         tag = m.group(0)
-        media = (_quoted_attr(tag, _MEDIA_TYPE_ATTR) or "").strip().lower()
+        media = (_attribute_value(tag, "media-type") or "").strip().lower()
         if media != _NCX_MEDIA_TYPE:
             continue
         candidates.append(
             (
-                _quoted_attr(tag, _ID_ATTR) or "",
-                _quoted_attr(tag, _HREF_ATTR) or "",
+                _attribute_value(tag, "id") or "",
+                _attribute_value(tag, "href") or "",
             )
         )
     if not candidates:
         return None
-    spine = _SPINE_TAG.search(opf_text)
-    toc_id = _quoted_attr(spine.group(0), _TOC_ATTR) if spine else None
+    spine = _SPINE_TAG.search(markup)
+    toc_id = _attribute_value(spine.group(0), "toc") if spine else None
     chosen = next((c for c in candidates if toc_id and c[0] == toc_id), candidates[0])
     if not chosen[1]:
         return None
@@ -884,19 +911,17 @@ def _opf_unique_identifier_value(opf_text: str) -> str | None:
     pass may both have rewritten the slot moments before). None when the
     package names no unique-identifier, the named element is absent (the
     dangling OPF-030 shape, a producer defect), or its text is empty."""
-    unique_m = _UNIQUE_IDENTIFIER.search(opf_text)
-    if unique_m is None:
+    markup = _markup_view(opf_text)
+    unique_id = _package_attr(markup, "unique-identifier")
+    if unique_id is None:
         return None
-    unique_id = unique_m.group(1)[1:-1]
-    for m in _DC_IDENTIFIER_SPAN.finditer(opf_text):
-        span_id = _quoted_attr(_opening_tag(m.group(0)), _ID_ATTR)
-        if span_id is None or span_id != unique_id:
+    for m in _DC_IDENTIFIER_SPAN.finditer(markup):
+        span = opf_text[m.start() : m.end()]
+        if _attribute_value(_opening_tag(span), "id") != unique_id:
             continue
-        body = re.fullmatch(
-            r"<dc:identifier\b[^>]*>(.*)</dc:identifier\s*>", m.group(0), re.DOTALL
-        )
+        body = _DC_IDENTIFIER_BODY.fullmatch(span)
         if body:
-            value = unescape(body.group(1)).strip()
+            value = unescape(_XML_COMMENT.sub("", body.group(1))).strip()
             return value or None
     return None
 
@@ -906,32 +931,29 @@ def _ncx_with_synced_uid(ncx_text: str, uid: str) -> str | None:
     markup otherwise byte-identical. None when the NCX carries no dtb:uid
     meta at all (nothing can mismatch); byte-identical text back when every
     dtb:uid already carries `uid` (the no-rewrite contract). A dtb:uid
-    meta without a content attribute is left standing: there is nothing to
-    compare, and splicing a fresh attribute into an opening tag the
-    prefix-tolerant regex may have misread (`>` inside an attribute value)
-    is the one splice this surgery cannot name safely — only an attribute
-    whose exact span _CONTENT_ATTR matched is ever rewritten."""
+    meta without a content attribute is left standing. Only the exact
+    span of an existing content attribute is rewritten."""
     out: list[str] = []
     pos = 0
     found = False
     changed = False
     escaped = xml_escape(uid, {'"': "&quot;"})
-    for m in _META_SPAN.finditer(ncx_text):
-        span = m.group(0)
+    for m in _META_SPAN.finditer(_markup_view(ncx_text)):
+        span = ncx_text[m.start() : m.end()]
         opening = _opening_tag(span)
-        name = _quoted_attr(opening, _NAME_ATTR)
+        name = _attribute_value(opening, "name")
         if name is None or name.strip().lower() != "dtb:uid":
             continue
         found = True
-        content_m = _CONTENT_ATTR.search(opening)
-        if content_m is None or content_m.group(2)[1:-1] == uid:
+        content_m = _attribute(opening, "content")
+        if content_m is None or content_m.group("value")[1:-1] == uid:
             continue
         new_opening = (
-            opening[: content_m.start(2)]
+            opening[: content_m.start("value")]
             + '"'
             + escaped
             + '"'
-            + opening[content_m.end(2) :]
+            + opening[content_m.end("value") :]
         )
         out.append(ncx_text[pos : m.start()])
         out.append(new_opening + span[len(opening) :])

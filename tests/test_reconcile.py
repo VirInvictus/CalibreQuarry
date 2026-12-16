@@ -13,10 +13,12 @@ import sqlite3
 import pathlib
 import tempfile
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+from xml.etree import ElementTree as ET
 
 from _fixtures import SCHEMA as _FIXTURE_SCHEMA
 
@@ -2092,6 +2094,51 @@ class TestEpubNcxNormalization(unittest.TestCase):
             r"name=\"dtb:uid\" content=\"([^\"]*)\"", ncx_bytes.decode()
         ).group(1)
 
+    def test_archive_rewrite_keeps_one_member_with_its_final_payload(self):
+        new_date = "2026-12-16T00:00:00Z"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._build_epub(tmp, self.NCX_OPF, self.NCX_TEXT)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(path, "a") as archive:
+                    archive.writestr("OEBPS/content.opf", self.NCX_OPF)
+                    archive.writestr(
+                        "OEBPS/c01.html", "<html><body>final</body></html>"
+                    )
+            result = epd.normalize_epub(
+                path, date_target=new_date, identifiers={}, uuid="book-uuid"
+            )
+            self.assertTrue(all(result))
+            with zipfile.ZipFile(path) as archive:
+                self.assertEqual(archive.namelist()[0], "mimetype")
+                self.assertEqual(archive.namelist().count("OEBPS/content.opf"), 1)
+                self.assertEqual(archive.namelist().count("OEBPS/c01.html"), 1)
+                self.assertIn(new_date.encode(), archive.read("OEBPS/content.opf"))
+                self.assertIn(b"final", archive.read("OEBPS/c01.html"))
+            canonical = path.read_bytes()
+            self.assertTrue(
+                all(
+                    epd.normalize_epub(
+                        path, date_target=new_date, identifiers={}, uuid="book-uuid"
+                    )
+                )
+            )
+            self.assertEqual(path.read_bytes(), canonical)
+
+    def test_ncx_sync_updates_active_meta_and_preserves_the_comment(self):
+        comment = '<!-- <ncx:meta name="dtb:uid" content="old-comment"/> -->'
+        ncx = self.NCX_TEXT.replace("  <ncx:head>", "  <ncx:head>\n" + comment)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._build_epub(tmp, self.NCX_OPF, ncx)
+            self.assertTrue(epd.normalize_epub_ncx(path))
+            with zipfile.ZipFile(path) as archive:
+                updated = archive.read("OEBPS/toc.ncx")
+                self.assertIn(comment.encode(), updated)
+                self.assertEqual(
+                    self.dtb_uid(updated.replace(comment.encode(), b"")),
+                    epd._opf_unique_identifier_value(self.NCX_OPF),
+                )
+
     def test_combined_normalization_matches_three_passes_with_one_rewrite(self):
         date = "2026-12-13T00:00:00Z"
         ids = {"isbn": "9780306406157"}
@@ -2504,6 +2551,78 @@ class TestEpubParseScars(unittest.TestCase):
             )
             errors = epd.epub_parse_errors(path)
         self.assertEqual(errors, [("OEBPS/gone.opf", "absent from the archive")])
+
+    def test_self_closing_date_keeps_following_metadata(self):
+        opf = (
+            '<package xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            "<metadata><dc:date/><dc:creator>Author</dc:creator>"
+            "<dc:date>2000-01-01</dc:date></metadata></package>"
+        )
+        out = epd.canonical_dc_dates(opf, "2026-12-16")
+        metadata = ET.fromstring(out).find("metadata")
+        self.assertEqual(metadata.find("{*}creator").text, "Author")
+        self.assertEqual(
+            [date.text for date in metadata.findall("{*}date")], ["2026-12-16"]
+        )
+
+    def test_scheme_like_attribute_is_preserved(self):
+        opf = (
+            '<package xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"'
+            ' data-unique-identifier="other-id" unique-identifier="pub-id">'
+            '<metadata><dc:identifier data-id="other-id" id="pub-id" data-scheme="untouched">'
+            "old-id</dc:identifier></metadata></package>"
+        )
+        out = epd.canonical_dc_identifiers(opf, {}, "book-uuid")
+        identifier = ET.fromstring(out).find("./metadata/{*}identifier")
+        self.assertEqual(
+            identifier.attrib,
+            {"data-id": "other-id", "id": "pub-id", "data-scheme": "untouched"},
+        )
+        self.assertEqual(identifier.text, "book-uuid")
+
+    def test_opening_a_self_closing_identifier_preserves_attribute_values(self):
+        opf = (
+            '<package xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"'
+            ' unique-identifier="pub-id">'
+            '<metadata><dc:identifier id="pub-id" data-note="A />  B"/></metadata>'
+            "</package>"
+        )
+        out = epd.canonical_dc_identifiers(opf, {}, "book-uuid")
+        identifier = ET.fromstring(out).find("./metadata/{*}identifier")
+        self.assertEqual(identifier.get("data-note"), "A />  B")
+        self.assertEqual(identifier.text, "book-uuid")
+
+    def test_epub2_scheme_attribute_escapes_quotes(self):
+        opf = (
+            '<package xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">'
+            "<metadata><dc:title>Title</dc:title></metadata></package>"
+        )
+        scheme = 'producer"scheme'
+        out = epd.canonical_dc_identifiers(opf, {scheme: "value"}, "")
+        identifier = ET.fromstring(out).find("./metadata/{*}identifier")
+        self.assertEqual(
+            identifier.attrib["{http://www.idpf.org/2007/opf}scheme"], scheme
+        )
+        self.assertEqual(epd.canonical_dc_identifiers(out, {scheme: "value"}, ""), out)
+
+    def test_comments_do_not_supply_identifier_or_date_spans(self):
+        comment = (
+            "<!-- <dc:date>1900-01-01</dc:date>"
+            '<dc:identifier id="pub-id">comment</dc:identifier> -->'
+        )
+        opf = (
+            '<package xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"'
+            ' unique-identifier="pub-id"><metadata>'
+            + comment
+            + "<dc:date>2000-01-01</dc:date>"
+            '<dc:identifier id="pub-id">old-id</dc:identifier></metadata></package>'
+        )
+        dated = epd.canonical_dc_dates(opf, "2026-12-16")
+        out = epd.canonical_dc_identifiers(dated, {}, "book-uuid")
+        self.assertIn(comment, out)
+        metadata = ET.fromstring(out).find("metadata")
+        self.assertEqual(metadata.find("{*}date").text, "2026-12-16")
+        self.assertEqual(metadata.find("{*}identifier").text, "book-uuid")
 
 
 class TestCanonicalDateTarget(unittest.TestCase):
