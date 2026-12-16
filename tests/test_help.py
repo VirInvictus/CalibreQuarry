@@ -23,6 +23,17 @@ from cquarry_cli.helpcli import (
 )
 
 
+def setUpModule():
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    for name in ("FORCE_COLOR", "NO_COLOR", "PYTHON_COLORS"):
+        os.environ.pop(name, None)
+    tty = mock.patch("sys.stdout.isatty", return_value=False)
+    tty.start()
+    unittest.addModuleCleanup(tty.stop)
+
+
 class TestIntercept(unittest.TestCase):
     """handle_help answers topic requests pre-parse; bare help falls
     through to the parser's custom overview action."""
@@ -148,6 +159,44 @@ class TestFamilyValidation(unittest.TestCase):
                 self.assertEqual(main(argv), 2)
                 self.assertIn("ERROR:", err.getvalue())
 
+    def test_wrong_prefix_and_dangling_flags_fail_before_dispatch(self):
+        for argv, flag in (
+            (["--format", "csv", "run", "trash"], "--format"),
+            (["--apply", "run", "phase1"], "--apply"),
+            (["--stats", "--untagged"], "--untagged"),
+            (["--stats", "--fail-on-findings"], "--fail-on-findings"),
+            (["--stats", "--column-is-multiple"], "--column-is-multiple"),
+        ):
+            with (
+                self.subTest(argv=argv),
+                mock.patch(
+                    "cquarry_cli.cli.find_db",
+                    side_effect=AssertionError("opened library"),
+                ),
+                mock.patch(
+                    "cquarry_cli.run.dispatch_run",
+                    side_effect=AssertionError("dispatched run"),
+                ),
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err,
+            ):
+                self.assertEqual(main(argv), 2)
+                self.assertIn(flag, err.getvalue())
+
+    def test_run_help_skips_option_operands(self):
+        code, text = handle_help(["run", "--db", "trash", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("run VERB", text)
+        code, text = handle_help(["run", "--db", "clone", "trash", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("run trash", text)
+
+    def test_root_help_keeps_missing_option_operand_error(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SystemExit) as raised:
+                main(["--db", "--theme", "--help"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--db", err.getvalue())
+
     def test_run_search_operand_is_kept_with_its_verb(self):
         with mock.patch("cquarry_cli.run.dispatch_run", return_value=0) as dispatch:
             self.assertEqual(
@@ -255,6 +304,7 @@ class TestColor(unittest.TestCase):
 
     def _plain(self, argv):
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            os.environ.pop("FORCE_COLOR", None)
             return handle_help(argv)[1]
 
     def test_piped_output_stays_plain(self):
@@ -284,18 +334,25 @@ class TestColor(unittest.TestCase):
     def test_env_contract(self):
         text = "run VERB  --flag FILE"
         cases = [
-            ({"FORCE_COLOR": "1"}, True),
-            ({"NO_COLOR": "1"}, False),
-            ({"NO_COLOR": "1", "FORCE_COLOR": "1"}, True),
-            ({"PYTHON_COLORS": "0"}, False),
-            ({"PYTHON_COLORS": "0", "FORCE_COLOR": "1"}, True),
-            ({}, False),  # piped in tests: no tty, no force
+            ({"FORCE_COLOR": "1"}, False, True),
+            ({"NO_COLOR": "1"}, True, False),
+            ({"NO_COLOR": "1", "FORCE_COLOR": "1"}, True, True),
+            ({"PYTHON_COLORS": "0"}, True, False),
+            ({"PYTHON_COLORS": "0", "FORCE_COLOR": "1"}, False, True),
+            ({}, False, False),
+            ({}, True, True),
         ]
-        for env, want in cases:
-            with self.subTest(env=env):
-                with mock.patch.dict(os.environ, env):
+        for env, tty, want in cases:
+            with self.subTest(env=env, tty=tty):
+                with (
+                    mock.patch.dict(os.environ, {"FORCE_COLOR": "1"}),
+                    mock.patch("sys.stdout.isatty", return_value=tty),
+                ):
+                    for name in ("FORCE_COLOR", "NO_COLOR", "PYTHON_COLORS"):
+                        os.environ.pop(name, None)
+                    os.environ.update(env)
                     painted = helpcli.paint(text)
-                self.assertEqual("\x1b" in painted, want, env)
+                self.assertEqual("\x1b" in painted, want)
 
     def test_strip_invariant(self):
         pages = [

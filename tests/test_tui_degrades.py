@@ -7,6 +7,7 @@ a valid sqlite file that is not a Calibre library, and a healthy fixture
 all get handled without a traceback.
 """
 
+import io
 import os
 import shutil
 import sqlite3
@@ -263,6 +264,34 @@ class TestRestrictedPrompt(unittest.TestCase):
 
 
 class TestMenuEdges(unittest.TestCase):
+    def test_remove_stops_after_a_failed_dry_run(self):
+        with (
+            mock.patch.object(tui, "prompt_int", return_value=7),
+            mock.patch.object(tui, "reset_terminal"),
+            mock.patch.object(
+                tui, "run_with_capture", side_effect=lambda title, fn: fn()
+            ),
+            mock.patch.object(tui.writeops, "op_remove_book", return_value=1) as remove,
+            mock.patch.object(tui, "confirm") as confirm,
+        ):
+            tui._remove_book_session("fixture.db")
+        remove.assert_called_once_with("fixture.db", 7, confirm=False)
+        confirm.assert_not_called()
+
+    def test_capture_reports_an_output_refusal_without_a_traceback(self):
+        def blocked():
+            raise tui.OutputRefusedError("refused fixture output")
+
+        out = io.StringIO()
+        with (
+            mock.patch("sys.stderr", out),
+            mock.patch.object(
+                tui, "run_with_capture", side_effect=lambda title, fn: fn()
+            ),
+        ):
+            tui._capture_report("Example", blocked)
+        self.assertEqual(out.getvalue(), "ERROR: refused fixture output\n")
+
     def test_catalog_menu_omits_unconditional_output_footer(self):
         with (
             mock.patch.object(tui, "ask", return_value=""),

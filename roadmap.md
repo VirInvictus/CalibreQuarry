@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.4.5.
+What's done, what's next. Updated as of v4.4.6.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,11 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **CLI output and terminal guards (v4.4.6, 2026-12-16)**.
+  Validate empty reports and mode flags, handle closed pipes and database
+  errors, and gate the removal prompt on a successful preview (#191,
+  #203, #204).
 
 - [x] **Plugin verification and source refresh (v4.4.5, 2026-12-16)**.
   Refuse symbolic links in plugin payloads, isolate verification state,

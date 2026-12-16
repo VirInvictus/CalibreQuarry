@@ -19,7 +19,7 @@ from unittest import mock
 from cquarry.db import CalibreDB
 
 from cquarry_cli.cli import main
-from cquarry_cli.modes.detail import show_book
+from cquarry_cli.modes.detail import _show_formats, opf_drift_for_book, show_book
 from cquarry_cli.modes.display import show_entities, show_reading_progress
 from cquarry_cli.modes.info import show_columns, show_info
 
@@ -110,6 +110,21 @@ class _TempDBCase(unittest.TestCase):
 
 
 class TestBookDetail(_TempDBCase):
+    def test_opf_drift_ignores_translator_alongside_an_author(self):
+        opf = (
+            '<package xmlns:dc="http://purl.org/dc/elements/1.1/"'
+            ' xmlns:opf="http://www.idpf.org/2007/opf">'
+            '<dc:creator opf:role="aut">Herbert, Frank</dc:creator>'
+            '<dc:creator opf:role="trl">Translator</dc:creator><dc:publisher>Ace</dc:publisher></package>'
+        )
+        with mock.patch.object(self.db, "read_backup", return_value=opf.encode()):
+            self.assertEqual(opf_drift_for_book(self.db, self.db.get_book(1)), [])
+
+    def test_report_formats_with_a_missing_catalogued_path(self):
+        formats = {"EPUB": {"name": "Dune", "path": None}}
+        _, out, _ = self._capture(_show_formats, {"formats": formats})
+        self.assertIn("file missing on disk", out)
+
     def test_full_record_sections(self):
         found, out, _ = self._capture(show_book, self.db, 1)
         self.assertTrue(found)
@@ -251,6 +266,15 @@ class TestEntitiesAndProgress(_TempDBCase):
     def test_entities_unknown_kind_raises(self):
         with self.assertRaises(ValueError):
             self._capture(show_entities, self.db, "goblins")
+
+    def test_reading_progress_keeps_rows_with_corrupt_timestamps(self):
+        positions = [{"book": 1, "epoch": "invalid"}, {"book": 1, "epoch": 1}]
+        with mock.patch.object(
+            self.db, "get_last_read_positions", return_value=positions
+        ):
+            _, out, _ = self._capture(show_reading_progress, self.db)
+        self.assertIn("[invalid?]", out)
+        self.assertEqual(out.count("Herbert, Frank: Dune"), 2)
 
     def test_reading_progress(self):
         _, out, _ = self._capture(show_reading_progress, self.db)
@@ -487,6 +511,86 @@ class TestOutputGuard(_TempDBCase):
         lib_root = os.path.dirname(self.db_path)
         self._refused(["--exportlt", "--outdir", lib_root])
         self._refused(["--exportlt", "--outdir", self.db_path])
+
+    def test_empty_text_reports_validate_and_replace_file_output(self):
+        empty_reports = [
+            (["--search", "title:=Not found"], fmt) for fmt in ("csv", "ai", "md")
+        ] + [
+            (["--export-annotations", "--user", "missing"], fmt)
+            for fmt in ("md", "text")
+        ]
+        for args, fmt in empty_reports:
+            with self.subTest(args=args, fmt=fmt):
+                self._refused([*args, "--format", fmt, "--output", self.db_path])
+                with tempfile.TemporaryDirectory() as directory:
+                    target = os.path.join(directory, "report")
+                    with open(target, "w") as f:
+                        f.write("stale")
+                    code, out, err = self._capture(
+                        main,
+                        [
+                            "--db",
+                            self.db_path,
+                            *args,
+                            "--format",
+                            fmt,
+                            "--output",
+                            target,
+                        ],
+                    )
+                    self.assertEqual(code, 0, err)
+                    with open(target) as f:
+                        content = f.read()
+                    if fmt == "csv":
+                        self.assertEqual(len(content.splitlines()), 1)
+                        self.assertIn("title", content)
+                    else:
+                        self.assertEqual(content, "")
+
+    def test_corrupt_database_is_reported_as_a_single_runtime_error(self):
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b"not a sqlite catalogue")
+            f.flush()
+            code, _, err = self._capture(main, ["--db", f.name, "--stats"])
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR:", err)
+        self.assertEqual(len(err.splitlines()), 1)
+
+    def test_closed_output_pipe_is_a_clean_exit(self):
+        class ClosedPipe(io.StringIO):
+            def write(self, value):
+                raise BrokenPipeError
+
+        with redirect_stdout(ClosedPipe()):
+            self.assertEqual(main(["--db", self.db_path, "--stats"]), 0)
+
+    def test_invalid_projection_and_empty_facets_report_usage(self):
+        for args, hint in (
+            (["--search", "", "--format", "md", "--fields", "id,title"], "--fields"),
+            (["--facets", "--facet-fields", ",,,"], "--facet-fields"),
+        ):
+            with self.subTest(args=args):
+                code, _, err = self._capture(main, ["--db", self.db_path, *args])
+                self.assertEqual(code, 2)
+                self.assertIn(hint, err)
+
+    def test_blank_annotation_user_is_unfiltered(self):
+        command = ["--db", self.db_path, "--export-annotations"]
+        expected, default_report, _ = self._capture(main, command)
+        result, report, _ = self._capture(main, [*command, "--user", " "])
+        self.assertEqual(result, expected)
+        self.assertTrue(json.loads(default_report))
+        self.assertEqual(report, default_report)
+
+    def test_catalog_defaults_to_markdown_filename(self):
+        from contextlib import chdir
+
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            code, _, err = self._capture(
+                main, ["--db", self.db_path, "--catalog", "--format", "md"]
+            )
+            self.assertEqual(code, 0, err)
+            self.assertTrue(os.path.isfile("catalog.md"))
 
     def test_normal_outputs_still_write(self):
         out, err = io.StringIO(), io.StringIO()

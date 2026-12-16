@@ -241,7 +241,12 @@ def show_reading_progress(
 ) -> None:
     """Show per-device reading positions, most recent first."""
     positions = db.get_last_read_positions()
-    positions.sort(key=lambda r: r.get("epoch") or 0, reverse=True)
+
+    def timestamp(row):
+        epoch = row.get("epoch")
+        return epoch if isinstance(epoch, (int, float)) else 0
+
+    positions.sort(key=timestamp, reverse=True)
     titles = {b["id"]: b for b in db.get_all_books()}
 
     if fmt == "json":
@@ -291,7 +296,7 @@ def show_reading_progress(
         # whole listing: show it raw instead of raising.
         try:
             when = f"[{datetime.fromtimestamp(epoch):%Y-%m-%d}] " if epoch else ""
-        except OverflowError, OSError, ValueError:
+        except OverflowError, OSError, TypeError, ValueError:
             when = f"[{epoch}?] " if epoch else ""
         who = row.get("device") or row.get("user") or "?"
         fmt_name = row.get("format") or "?"

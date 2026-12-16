@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.5
+**Version:** 4.4.6
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -327,9 +327,10 @@ a string prefix stays legal, containment compares path components). A
 refusal is an argument error: exit 2, nothing written. `run export` and
 `run catalog-epub` / `run catalog-bibtex` apply the same library-tree
 rule during planning. A catalog selection with zero matches exits 0
-without writing a catalog. File outputs
-stage through a temp file replaced into place only after the writer
-closes clean, so a failed report never leaves a truncated file. This is
+without writing a catalog. Empty search and annotation reports still
+use the destination guard. Empty CSV search output includes its header.
+Regular file outputs use a unique temporary file and replace the destination
+only after the writer closes cleanly. The null device can discard a report. This is
 the last mile of the §4 read-only guarantee: the SQL layer opens
 `mode=ro`, and the output layer can no longer clobber the database from
 the write side of a report.
