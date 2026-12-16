@@ -60,6 +60,7 @@ class Manifest:
     requires_calibrequarry: str
     upstream: dict
     path: Path
+    probes: tuple[str, ...] = ()
 
     @property
     def dir(self) -> Path:
@@ -189,7 +190,7 @@ def load_manifest(path: Path) -> Manifest:
             data = tomllib.load(fh)
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise ManifestError(f"{path}: unreadable manifest: {e}") from e
-    if data.get("schema") != SCHEMA:
+    if type(data.get("schema")) is not int or data["schema"] != SCHEMA:
         raise ManifestError(
             f"{path}: manifest schema {data.get('schema')!r} is not {SCHEMA}; "
             "this host refuses unknown schemas fail-closed"
@@ -218,7 +219,9 @@ def load_manifest(path: Path) -> Manifest:
     if (
         not isinstance(capabilities, list)
         or not capabilities
-        or not set(capabilities).issubset(CAPABILITIES)
+        or any(
+            not isinstance(cap, str) or cap not in CAPABILITIES for cap in capabilities
+        )
     ):
         raise ManifestError(
             f"{path}: 'capabilities' must be a non-empty subset of "
@@ -247,6 +250,14 @@ def load_manifest(path: Path) -> Manifest:
     upstream = data.get("upstream")
     if not isinstance(upstream, dict):
         raise ManifestError(f"{path}: missing [upstream] (the provenance block)")
+    verify = data.get("verify", {})
+    if not isinstance(verify, dict):
+        raise ManifestError(f"{path}: 'verify' must be a table")
+    probes = verify.get("probes", [])
+    if not isinstance(probes, list) or any(
+        not isinstance(probe, str) for probe in probes
+    ):
+        raise ManifestError(f"{path}: verify.probes must be a list of argv strings")
     return Manifest(
         name=name,
         version=version,
@@ -259,4 +270,5 @@ def load_manifest(path: Path) -> Manifest:
         requires_calibrequarry=floors["calibrequarry"],
         upstream=upstream,
         path=path,
+        probes=tuple(probes),
     )

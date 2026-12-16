@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 from test_read_modes import _TempDBCase
 from test_write_flow import _SCHEMA as _WRITE_SCHEMA
@@ -92,6 +93,9 @@ class CommentsWriteVerbTests(unittest.TestCase):
     path (WritableCalibreDB, metadata_dirtied queue) asserted here."""
 
     def setUp(self):
+        self.enterContext(
+            patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
         fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_comments_")
         os.close(fd)
         con = sqlite3.connect(self.db_path)

@@ -29,6 +29,9 @@ from _fixtures import SCHEMA as _SCHEMA
 
 class _TempDBCase(unittest.TestCase):
     def setUp(self):
+        self.enterContext(
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
         fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_write_")
         os.close(fd)
         con = sqlite3.connect(self.db_path)

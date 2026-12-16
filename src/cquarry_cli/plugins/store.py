@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -64,7 +65,7 @@ def load_json(path: Path, default):
     try:
         with Path(path).open(encoding="utf-8") as fh:
             return json.load(fh)
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         print(f"NOTE: ignoring unreadable config {path}: {e}", file=sys.stderr)
         return default
 
@@ -87,17 +88,39 @@ def _read_json(path: Path, default: dict) -> dict:
         raise StoreError(f"cannot read {path}: {e}") from e
     if not isinstance(data, dict):
         raise StoreError(f"{path}: expected a JSON object")
+    schema = data.get("schema")
+    if type(schema) is not int or schema != default["schema"]:
+        raise StoreError(f"{path}: unsupported schema {schema!r}")
     return data
+
+
+def _require_strings(path: Path, row: dict, label: str, keys: tuple[str, ...]) -> None:
+    for key in keys:
+        value = row.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise StoreError(f"{path}: {label} requires a non-empty {key!r}")
 
 
 def _write_json(path: Path, data: dict) -> None:
     """Atomic replace: a torn registry or approvals file must never exist."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, path)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}-",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp = Path(fh.name)
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 @dataclass
@@ -120,6 +143,12 @@ class Registry:
             not isinstance(row, dict) for row in plugins.values()
         ):
             raise StoreError(f"{path}: plugins must map names to objects")
+        for row in sources:
+            _require_strings(path, row, "source", ("slug", "url", "kind", "path"))
+            if row["kind"] not in ("git", "local"):
+                raise StoreError(f"{path}: unsupported source kind {row['kind']!r}")
+        for name, row in plugins.items():
+            _require_strings(path, row, f"plugin {name!r}", ("source", "dir"))
         return cls(sources=sources, plugins=plugins)
 
     def save(self) -> None:
@@ -176,6 +205,21 @@ class Approvals:
             for history in entries.values()
         ):
             raise StoreError(f"{path}: approvals must map names to lists of objects")
+        for name, history in entries.items():
+            for row in history:
+                _require_strings(
+                    path,
+                    row,
+                    f"approval for {name!r}",
+                    ("payload_sha256", "version", "approved_at"),
+                )
+                caps = row.get("capabilities")
+                if not isinstance(caps, list) or any(
+                    not isinstance(cap, str) for cap in caps
+                ):
+                    raise StoreError(
+                        f"{path}: approval for {name!r} needs a capabilities list"
+                    )
         return cls(entries=entries)
 
     def save(self) -> None:

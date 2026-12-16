@@ -2867,6 +2867,18 @@ class TestEpub3EpubCheckLive(unittest.TestCase):
         return path
 
     def test_normalized_epub3_passes_epubcheck(self):
+        try:
+            version = subprocess.run(
+                ["epubcheck", "--version"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.skipTest(f"epubcheck unavailable: {e}")
+        if version.returncode:
+            self.skipTest(f"epubcheck unavailable: {version.stderr.strip()}")
         cls = TestEpubIdentifierNormalization
         with tempfile.TemporaryDirectory() as tmp:
             path = self._build(tmp)

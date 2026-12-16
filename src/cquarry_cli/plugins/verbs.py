@@ -9,7 +9,9 @@ ledger and the registry are the durable records.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import sqlite3
 import sys
 from contextlib import ExitStack
 from copy import deepcopy
@@ -621,11 +623,12 @@ def _resolve_plugin(name: str, registry: Registry) -> Path | None:
 def cmd_verify(args) -> int:
     registry = Registry.load()
     raw = Path(args.name).expanduser()
-    if raw.is_dir():
-        # A directory path verifies directly (pre-registration use).
+    explicit_path = args.name.startswith((".", "~")) or any(
+        separator in args.name for separator in (os.sep, os.altsep) if separator
+    )
+    plugin_dir = None if explicit_path else _resolve_plugin(args.name, registry)
+    if plugin_dir is None and raw.is_dir():
         plugin_dir = raw.resolve()
-    else:
-        plugin_dir = _resolve_plugin(args.name, registry)
     if plugin_dir is None:
         return _usage(
             f"{args.name} is neither installed nor provided by a registered source"
@@ -726,20 +729,16 @@ def cmd_run(args) -> int:
         backup_dir=str(backup_dir) if backup_dir else None,
     ) as context:
         try:
-            code = run_plugin_verb(manifest, context, args.plugin_args)
-        except PermissionError as e:
-            for line in context.log_lines:
-                print(line, file=sys.stderr)
+            return run_plugin_verb(manifest, context, args.plugin_args)
+        except (FloorError, PermissionError) as e:
             _err(str(e))
             return 1
         except ValueError as e:
-            for line in context.log_lines:
-                print(line, file=sys.stderr)
             _err(str(e))
             return 2
-        for line in context.log_lines:
-            print(line, file=sys.stderr)
-        return code
+        finally:
+            for line in context.log_lines:
+                print(line, file=sys.stderr)
 
 
 def dispatch_plugin(args) -> int:
@@ -754,6 +753,6 @@ def dispatch_plugin(args) -> int:
     }[args.plugin_command]
     try:
         return handler(args)
-    except (gitops.GitError, ManifestError, StoreError, OSError) as e:
+    except (gitops.GitError, ManifestError, StoreError, OSError, sqlite3.Error) as e:
         _err(str(e))
         return 1
