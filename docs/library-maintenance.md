@@ -32,6 +32,10 @@ The following examples are inspection or preview commands. Read the help for tha
 
 ```bash
 cquarry run convert --db "$db" --search 'formats:PDF AND formats:#=1' --to EPUB
+cquarry run cover --db "$db" --ids 42 --cover ./cover.jpg
+cquarry run export --db "$db" --ids 42 --dest ./exported
+cquarry run backfill --db "$db" --ids 42 --fields publisher,isbn
+cquarry run data-files --db "$db" --book 42
 cquarry run merge --db "$db" --keeper 42 --duplicate 43
 cquarry run flush --db "$db"
 cquarry run backup-metadata --db "$db"
@@ -42,6 +46,10 @@ cquarry run trash --db "$db"
 | When you want to… | What to know |
 | --- | --- |
 | Convert or polish books | `run convert` skips a book that already has the target format. `run polish` handles EPUB polishing. See their help for originals and backup options. |
+| Set or remove covers | `run cover --cover FILE` sets the image on the selected books. Use `--remove-cover` to remove it. Applying needs Calibre closed and an out-of-library `--backup-dir`. |
+| Export copies of book files | `run export --dest DIR` previews the copy. Add `--apply` with Calibre closed. You can supply a Calibre save `--template`. |
+| Fill missing metadata | `run backfill --fields publisher,isbn` previews the selected fields. Applying fetches metadata and needs Calibre closed and an out-of-library `--backup-dir`. |
+| Manage supplemental files | `run data-files --book ID` lists a book's `data/` files. Use `--add`, `--rename`, or `--remove` to preview changes. `--apply` changes the files with Calibre closed. Back up supplemental files separately before removing or replacing them. |
 | Find missing covers | `run cover-source` previews candidates from embedded covers, PDF or DJVU renderings, or a covered sibling where applicable. Its offline preview helps you see where the candidates come from. |
 | Merge duplicates | `run merge` previews moving unique formats to the keeper. An applied merge moves the duplicate to the library's trash; inspect it before expiring anything. |
 | Sync changed metadata | `run flush` works on queued embedded metadata; `run backup-metadata` works on per-book `metadata.opf` sidecars. A plain run previews. `run backup-metadata --all` widens the selection beyond the queue. |
