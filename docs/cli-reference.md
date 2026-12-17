@@ -27,6 +27,8 @@ modes (pick exactly one):
       from #reading_status/#date_read; read-only)
   --audit                   Report issues (untagged, unrated, series gaps, conversion
                             overrides)
+  --pick                    Filter and select books interactively, then print one result
+                            per line
   --health                  One-shot health digest: the audit's finding counts in a
                             short form (composes with --restrict and --format json;
                             always exit 0 unless --fail-on-findings)

@@ -622,6 +622,15 @@ class TestOverviewSurface(unittest.TestCase):
             if len(collapsed) > 60:
                 self.assertIn(collapsed.split()[-1], self.text, action.dest)
 
+    def test_db_without_a_mode_renders_overview_before_opening_database(self):
+        with (
+            mock.patch("sys.stdout", io.StringIO()) as out,
+            mock.patch("cquarry_cli.cli.find_db") as find_db,
+        ):
+            self.assertEqual(main(["--db", "missing.db"]), 2)
+        find_db.assert_not_called()
+        self.assertEqual(out.getvalue().strip(), self.text.strip())
+
     def test_single_also_block(self):
         self.assertEqual(self.text.count("also:"), 1)
 

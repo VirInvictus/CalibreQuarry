@@ -163,3 +163,11 @@ Tag taxonomy (392 tags):
   Discworld: 41 of 41 (complete)
   Parker: 10 of 18 (incomplete)  ⚠ missing: 8, 9, 10, 11, 12, 13, 14, 15
 ```
+
+
+### View reports in the TUI
+
+Leave the output path blank in Catalog, Search & Export, Content Search, or
+Annotations to read the result in the pager. Enter a path to save the report.
+Book Detail and Edit Book use the book picker in a curses session. In the text
+menu, they prompt for an ID and check it before opening the book.
