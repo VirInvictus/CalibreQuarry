@@ -39,10 +39,6 @@ _COLUMN_DATATYPES = (
 )
 
 
-def _calibre_running() -> bool | guards.CalibreProbeFailure:
-    return guards.calibre_running()
-
-
 class _UsageError(Exception):
     """Argument-level problem: printed by the dispatcher, exit 2."""
 
@@ -324,7 +320,6 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             db_path,
             backup_dir=getattr(args, "backup_dir", None),
             require_backup=True,
-            calibre_probe=_calibre_running,
             context_label="--apply",
             missing_backup_message=(
                 "ERROR: --apply requires --backup-dir (outside the library): "

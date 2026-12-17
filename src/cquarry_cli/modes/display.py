@@ -6,6 +6,7 @@ from cquarry.helpers import (
     normalize_author_display,
 )
 
+from cquarry_cli.modes.common import series_index_value
 from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_DIM, C_TITLE, color
 
@@ -59,10 +60,8 @@ def show_recent(
         series_str = ""
         if b["series"]:
             idx = b["series_index"]
-            if idx is not None and idx == int(idx):
-                series_str = f" [{b['series']} #{int(idx)}]"
-            elif idx is not None:
-                series_str = f" [{b['series']} #{idx}]"
+            if idx is not None:
+                series_str = f" [{b['series']} #{series_index_value(idx)}]"
             else:
                 series_str = f" [{b['series']}]"
 
@@ -87,11 +86,7 @@ def show_series(
         for s in sorted_series:
             gaps = detect_series_gaps(s["indices"], s["max_index"])
             raw_max = s["max_index"]
-            max_idx = (
-                int(raw_max)
-                if raw_max is not None and raw_max == int(raw_max)
-                else raw_max
-            )
+            max_idx = series_index_value(raw_max)
             status = (
                 "incomplete" if gaps else ("complete" if max_idx is not None else "")
             )
@@ -115,10 +110,7 @@ def show_series(
         gap_str = f"  \u26a0 missing: {', '.join(str(g) for g in gaps)}" if gaps else ""
         count = s["book_count"]
         raw_max = s["max_index"]
-        if raw_max is not None and raw_max == int(raw_max):
-            max_idx = int(raw_max)
-        else:
-            max_idx = raw_max
+        max_idx = series_index_value(raw_max)
 
         # "complete" means no missing integer indices up to the top volume, not
         # count == max_index: a series with novellas (0.5) or duplicate editions

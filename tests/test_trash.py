@@ -79,7 +79,7 @@ class TestRunTrash(_TrashCase):
         super().setUp()
         # The apply half opens metadata.db writable, so the house
         # closed-Calibre guard applies; pin it like every other verb test.
-        pg = mock.patch("cquarry_cli.integrate._calibre_running", return_value=False)
+        pg = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
 

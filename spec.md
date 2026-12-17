@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.5.0
+**Version:** 4.5.1
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.9.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -384,7 +384,9 @@ Headless verbs report tool timeouts as runtime failures. Convert,
 polish, backfill, and FTS enable check required executables before
 backing up the database. Polish skips unsupported books. Empty OPF
 queues still produce JSON when requested. News requires a positive
-timeout and installs an edition only after its fetch completes.
+timeout and installs an edition only after its fetch completes. FTS reindex
+passes at most 100 queued book and format pairs to Calibre per call and
+reports the failed span if a call fails.
 
 ---
 
@@ -407,7 +409,7 @@ Intake commands follow the read and apply contracts in §5.
 `cquarry validate --db PATH` and `cquarry reconcile --db PATH` accept the
 same database argument as the top-level forms. Reconcile requires
 `ebook-meta`, `exiftool`, and `djvused` for reads. Apply also requires
-`calibredb`.
+`calibredb`. A reconciliation scan reads book metadata, comments, and format paths through cquarry's read APIs. The deprecated `reconcile --force` option is accepted for existing scripts and warns on stderr.
 
 Recursive DRM and PDF scans inspect files. Leading hyphens in file names
 and stamp values pass through to the file and metadata tools. EPUB

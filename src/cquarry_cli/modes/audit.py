@@ -237,9 +237,8 @@ def collect_issues(
     # carries the never-indexed count instead.
     staleness = fts_staleness(db)
     if staleness["sidecar_present"]:
-        titles = {b["id"]: (b["title"] or "", b["author_sort"] or "") for b in books}
         for bid, fmt in staleness["never_indexed"]:
-            title, author = titles.get(bid, ("", ""))
+            title, author = book_names.get(bid, ("", ""))
             issues.append(
                 {
                     "id": str(bid),
@@ -250,7 +249,7 @@ def collect_issues(
                 }
             )
         for bid, fmt in staleness["indexed_empty"]:
-            title, author = titles.get(bid, ("", ""))
+            title, author = book_names.get(bid, ("", ""))
             issues.append(
                 {
                     "id": str(bid),
@@ -261,7 +260,7 @@ def collect_issues(
                 }
             )
         for bid, fmts in staleness["extraction_errors"].items():
-            title, author = titles.get(bid, ("", ""))
+            title, author = book_names.get(bid, ("", ""))
             issues.append(
                 {
                     "id": str(bid),
@@ -272,7 +271,7 @@ def collect_issues(
                 }
             )
         for bid, fmt in staleness["stale_queued"]:
-            title, author = titles.get(bid, ("", ""))
+            title, author = book_names.get(bid, ("", ""))
             issues.append(
                 {
                     "id": str(bid),
@@ -332,6 +331,8 @@ def collect_issues(
     issues.extend(format_size_drift_rows)
 
     return issues, {
+        "books": books,
+        "series": all_series,
         "staleness": staleness,
         "dirtied": db.get_dirtied_books(),
         "override_issues": override_issues,
@@ -357,8 +358,8 @@ def run_audit(
     uuid_rows = extras["uuid_rows"]
     sentinel_rows = extras["sentinel_rows"]
     language_rows = extras["language_rows"]
-    books = db.get_all_books()
-    all_series = db.get_all_series()
+    books = extras["books"]
+    all_series = extras["series"]
 
     fieldnames = ["id", "title", "author", "issue_type", "issues"]
     with open_output(output, db.db_path) as (f, out_path):
@@ -538,8 +539,8 @@ def show_health(
     (cquarry 1.23's get_annotations_dirtied_books), and
     ``fail_on_findings`` flips the exit to 1 when anything was found
     (opt-in: scripts that gate on the exit code ask for it)."""
-    books = db.get_all_books()
     issues, extras = collect_issues(db, quiet=quiet or fmt == "json")
+    books = extras["books"]
     staleness = extras["staleness"]
     dirtied = extras["dirtied"]
     try:
@@ -587,13 +588,6 @@ def show_health(
     if quiet:
         # quiet scripts still gate on the exit code when asked
         return 1 if (fail_on_findings and findings) else 0
-
-    by_type: Counter = Counter(i["issue_type"] for i in issues)
-    book_rows = [i for i in issues if i["issue_type"] == "book"]
-    problem_counts: Counter = Counter()
-    for row in book_rows:
-        for problem in row["issues"].split(", "):
-            problem_counts[problem] += 1
 
     print(f"=== Library health ({len(books)} books) ===")
     lib_uuid = db.get_library_uuid()

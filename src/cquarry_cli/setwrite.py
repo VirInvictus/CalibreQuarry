@@ -55,10 +55,6 @@ class _RollbackNeeded(Exception):
     """Raised inside the batch when any row failed, so nothing commits."""
 
 
-def _calibre_running() -> bool | guards.CalibreProbeFailure:
-    return guards.calibre_running()
-
-
 def _parse_id_list(raw: str, what: str) -> list[int]:
     ids: list[int] = []
     for token in raw.replace(",", " ").split():
@@ -101,7 +97,7 @@ def _resolve_targets(args, db) -> tuple[list[int], str]:
     # Hand-supplied ids are validated against the library before anything
     # opens writable; search/untagged results exist by construction.
     if args.set_ids is not None or args.from_manifest is not None:
-        known = set(db.search(""))
+        known = db.all_ids()
         unknown = [i for i in ids if i not in known]
         if unknown:
             raise _UsageError(
@@ -630,7 +626,7 @@ def dispatch_set_write(args, db_path: str) -> int | None:
         db_path,
         backup_dir=args.backup_dir,
         require_backup=True,
-        calibre_probe=_calibre_running,
+        make_backup_now=bool(ids),
         context_label="--apply",
         missing_backup_message=(
             "ERROR: --apply requires --backup-dir (back up metadata.db "
@@ -639,6 +635,19 @@ def dispatch_set_write(args, db_path: str) -> int | None:
     )
     if rc:
         return rc
+    if not ids:
+        from cquarry_cli.backups import validate_backup_dir
+
+        try:
+            validate_backup_dir(db_path, args.backup_dir)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        if getattr(args, "format", None) == "json":
+            _report_json(target, verbs, [], False, False, ids)
+        elif not args.quiet:
+            print("No books matched. Nothing written.")
+        return 0
     backup = Path(backup_str)
 
     import sqlite3 as _sqlite3

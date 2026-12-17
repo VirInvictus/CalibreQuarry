@@ -71,6 +71,11 @@ from pathlib import Path
 
 
 from cquarry_cli.intake.common import (
+    stamp_derive_from_filename as _derive_from_filename,
+)
+from cquarry_cli.intake.common import stamp_check_isbn as _check_isbn
+from cquarry_cli.intake.common import stamp_validate_backup_dir as _validate_backup_dir
+from cquarry_cli.intake.common import (
     backup_original,
     file_operand,
     invoke,
@@ -85,20 +90,6 @@ YELLOW = ui.BOLD + ui.YELLOW
 RED = ui.BOLD + ui.RED
 GREEN = ui.BOLD + ui.GREEN
 DIM = getattr(ui, "GREEN_DIM", ui.CYAN)
-
-
-def _derive_from_filename(path: Path) -> tuple[str, str]:
-    """What Calibre would guess from the bare filename: dash-split Title/Author.
-
-    "Author - Title.epub" -> ("Author", "Title") is what an unstamped bare
-    file imports as. A preview aid only — the skill's rule is that filename
-    guesses are exactly what stamping replaces.
-    """
-    stem = path.stem.strip()
-    if " - " in stem:
-        title, _, author = stem.partition(" - ")
-        return title.strip(), author.strip()
-    return stem, ""
 
 
 def _run_ebook_meta(args: list[str]) -> subprocess.CompletedProcess:
@@ -185,51 +176,12 @@ def _check_files(files: list[Path]) -> int | None:
     return None
 
 
-def _check_isbn(isbn: str) -> int | None:
-    """The tool-boundary checksum guard (stamp_pdf 3.52.0's, same shape): an
-    ISBN failing its check digit (10- or 13-form, separators tolerated) is
-    refused before anything stamps. A stamped wrong ISBN pulls the wrong
-    book's metadata wholesale on import."""
-    from cquarry.helpers import isbn_check_digit_is_valid
-
-    if isbn and not isbn_check_digit_is_valid(isbn):
-        print(
-            f"ERROR: --isbn {isbn!r} fails its check digit; refusing to stamp "
-            "garbage. Re-verify the number against the book itself (a wrong "
-            "ISBN pulls in the wrong book's metadata on import).",
-            file=sys.stderr,
-        )
-        return 2
-    return None
-
-
 def _check_tools() -> int | None:
     # Only the write path needs the external CLI: a dry-run previews from
     # arguments alone and must work on machines without calibre.
     if shutil.which("ebook-meta") is None:
         print("ERROR: ebook-meta not found on PATH.", file=sys.stderr)
         return 2
-    return None
-
-
-def _validate_backup_dir(backup_dir: Path, files: list[Path]) -> int | None:
-    """--backup-dir is required for --apply and must sit outside every target
-    directory: a backup parked beside the file gets imported."""
-    try:
-        resolved = backup_dir.expanduser().resolve()
-    except OSError as e:
-        print(f"ERROR: unusable --backup-dir: {e}", file=sys.stderr)
-        return 2
-    for f in files:
-        target_dir = f.resolve().parent
-        if resolved == target_dir or target_dir in resolved.parents:
-            print(
-                f"ERROR: --backup-dir ({resolved}) must be OUTSIDE the directory "
-                f"holding the target files ({target_dir}) — a backup beside the "
-                f"file gets imported.",
-                file=sys.stderr,
-            )
-            return 2
     return None
 
 

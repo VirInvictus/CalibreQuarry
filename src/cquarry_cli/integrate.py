@@ -77,10 +77,6 @@ POLISH_OPS = {
 }
 
 
-def _calibre_running() -> bool | guards.CalibreProbeFailure:
-    return guards.calibre_running()
-
-
 def resolve_targets(db, args) -> list[int]:
     """Exactly one of --search/--ids (merge uses --keeper/--duplicate
     instead); giving both is refused, because silently preferring one
@@ -947,7 +943,7 @@ def run_backfill(db, args, *, apply: bool, before_apply=None) -> int:
                 continue
             with open(opf, "w", encoding="utf-8") as f:
                 f.write(proc.stdout)
-            if _apply_backfill(db, p, opf, args):
+            if _apply_backfill(db, p, opf):
                 applied += 1
             else:
                 failed += 1
@@ -961,11 +957,7 @@ def run_backfill(db, args, *, apply: bool, before_apply=None) -> int:
     return _print_results(plans, args, applied, failed)
 
 
-def _opf_isbn(meta, ns) -> str | None:
-    return opf_apply.opf_isbn(meta, ns)
-
-
-def _apply_backfill(db, plan: dict, opf_path: str, args) -> bool:
+def _apply_backfill(db, plan: dict, opf_path: str) -> bool:
     """Apply the requested fields from an OPF through the shared applier."""
     ok, detail = opf_apply.apply_opf_metadata(
         db.db_path,
@@ -1188,7 +1180,6 @@ def dispatch_integrate(args) -> int:
             db_path,
             backup_dir=backup_dir,
             require_backup=require_backup,
-            calibre_probe=_calibre_running,
         )
         return rc
 

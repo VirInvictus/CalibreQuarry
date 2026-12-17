@@ -69,6 +69,7 @@ import json
 import sqlite3
 from typing import Any
 from cquarry.db import CalibreDB
+from cquarry.helpers import isbn_check_digit_is_valid
 from cquarry_cli.intake.common import is_placeholder_isbn10, resolve_db_path
 
 
@@ -170,16 +171,11 @@ def is_isbn10(value: str) -> bool:
     digits = value.replace("-", "").replace(" ", "")
     if len(digits) != 10 or is_placeholder_isbn10(digits):
         return False
-    total = 0
-    for i, ch in enumerate(digits):
-        if ch in "Xx" and i == 9:
-            value_i = 10
-        elif ch.isdigit():
-            value_i = int(ch)
-        else:
-            return False
-        total += (10 - i) * value_i
-    return total % 11 == 0
+    return (
+        digits[:9].isdecimal()
+        and (digits[9].isdecimal() or digits[9] in "Xx")
+        and isbn_check_digit_is_valid(digits)
+    )
 
 
 def flatten_tree(

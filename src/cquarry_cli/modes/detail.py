@@ -22,6 +22,7 @@ from cquarry.helpers import (
     unpipe_author,
 )
 
+from cquarry_cli.modes.common import series_index_value
 from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
@@ -329,7 +330,7 @@ def show_book(db: CalibreDB, book_id: int, *, quiet: bool = False) -> bool:
     series = ""
     if b["series"]:
         idx = b["series_index"]
-        idx_str = f" #{idx:g}" if idx is not None else ""
+        idx_str = f" #{series_index_value(idx):g}" if idx is not None else ""
         series = f" [{b['series']}{idx_str}]"
 
     if not quiet:

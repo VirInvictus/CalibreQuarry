@@ -221,7 +221,7 @@ class CoverSourceCase(unittest.TestCase):
         self.db_path = _build(self.tmpdir)
         self.backups = Path(tempfile.mkdtemp(prefix="cquarry_cov_bak_"))
         self.addCleanup(shutil.rmtree, self.backups, True)
-        pg = mock.patch("cquarry_cli.integrate._calibre_running", return_value=False)
+        pg = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
 
@@ -1247,7 +1247,7 @@ class TestRails(CoverSourceCase):
         self.assertIn("OUTSIDE the library", err)
 
     def test_calibre_running_is_exit_one(self):
-        with mock.patch("cquarry_cli.integrate._calibre_running", return_value=True):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
             code, _out, err = self.run_cli(
                 "run",
                 "cover-source",

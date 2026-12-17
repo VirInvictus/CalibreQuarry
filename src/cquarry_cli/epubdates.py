@@ -758,18 +758,6 @@ def _opf_prefix_of(opf_text: str) -> str | None:
     return m.group(1) if m else None
 
 
-def _opf_entry_name(zf: zipfile.ZipFile) -> str | None:
-    """The OPF path from META-INF/container.xml's first rootfile entry."""
-    try:
-        container = zf.read("META-INF/container.xml").decode("utf-8-sig")
-    except KeyError, ValueError:
-        return None
-    try:
-        return _container_opf_name(container)
-    except ET.ParseError:
-        return None
-
-
 def _container_opf_name(container: str) -> str | None:
     rootfile = ET.fromstring(container).find("./{*}rootfiles/{*}rootfile")
     return rootfile.get("full-path") if rootfile is not None else None

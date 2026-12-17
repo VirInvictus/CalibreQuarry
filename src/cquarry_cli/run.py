@@ -93,11 +93,6 @@ def _run(
     )
 
 
-def calibre_running() -> bool | guards.CalibreProbeFailure:
-    """Delegate to the consolidated anchored-name pgrep guard."""
-    return guards.calibre_running()
-
-
 def _now_stamp() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
@@ -1250,13 +1245,12 @@ def _recover_committed_ids(man, db_path: str, files: list[str]) -> int:
             # A library without the #source column: the stamp half of
             # the check degenerates; bytes + title + authors still bind.
             sources = {}
-        by_shape: dict[tuple[str, int], list[dict]] = {}
-        for book in db.get_all_books():
-            for fmt, fentry in (db.get_formats(book["id"]) or {}).items():
-                size = fentry.get("size_bytes")
-                if size is not None:
-                    by_shape.setdefault((fmt, size), []).append(book)
-        root = os.path.dirname(os.path.abspath(db_path))
+        books = {book["id"]: book for book in db.get_all_books()}
+        by_format: dict[str, list[tuple[str, int]]] = {}
+        for candidate, book_id in db.format_path_index().items():
+            fmt = Path(candidate).suffix.lstrip(".").upper()
+            if book_id in books:
+                by_format.setdefault(fmt, []).append((candidate, book_id))
         recovered = 0
         for path, entry in pending.items():
             fmt = entry["format"]
@@ -1272,7 +1266,8 @@ def _recover_committed_ids(man, db_path: str, files: list[str]) -> int:
                 for author in (stamps.get("authors") or [])
                 if author.strip()
             }
-            for book in by_shape.get((fmt, size), []):
+            for candidate, book_id in by_format.get(fmt, []):
+                book = books[book_id]
                 if book.get("title") != title:
                     continue
                 if {
@@ -1280,20 +1275,17 @@ def _recover_committed_ids(man, db_path: str, files: list[str]) -> int:
                     for author in (book.get("authors") or [])
                 } != authors:
                     continue
-                if (sources.get(book["id"]) or "") != provenance:
+                if (sources.get(book_id) or "") != provenance:
                     continue
-                fentry = (db.get_formats(book["id"]) or {}).get(fmt)
-                book_path = book.get("path")
-                if not book_path or not fentry or not fentry.get("name"):
+                try:
+                    candidate_size = os.path.getsize(candidate)
+                except OSError:
                     continue
-                candidate = os.path.join(
-                    root, book_path, f"{fentry['name']}.{fmt.lower()}"
-                )
-                if not os.path.isfile(candidate) or not filecmp.cmp(
+                if candidate_size != size or not filecmp.cmp(
                     path, candidate, shallow=False
                 ):
                     continue
-                entry["import"]["imported_id"] = book["id"]
+                entry["import"]["imported_id"] = book_id
                 recovered += 1
                 break
         return recovered
@@ -1356,7 +1348,6 @@ def run_phase2(
         backup_dir=backup_dir,
         require_backup=True,
         check_calibre=True,
-        calibre_probe=calibre_running,
         context_label="phase 2",
         missing_backup_message=(
             "ERROR: phase 2 requires --backup-dir (outside the library)."
@@ -1676,7 +1667,7 @@ def run_phase2(
     # defer the downloads to phase 3.
     from cquarry.db import CalibreDB
 
-    live_after_commit = calibre_running()
+    live_after_commit = guards.calibre_running()
     for path in man["approved_for_import"]:
         entry = manifest.file_by_path(man, path)
         if entry is None or entry["import"]["download_outcome"] is not None:
@@ -1821,7 +1812,6 @@ def run_phase3(
         None,
         require_backup=False,
         check_calibre=True,
-        calibre_probe=calibre_running,
         context_label="phase 3",
     )
     if rc:

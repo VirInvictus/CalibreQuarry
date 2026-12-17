@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import argparse
 import textwrap
 
 import vir_tui
@@ -574,57 +575,38 @@ def _flag_token(action):
     return f"{token} {met}" if met else token
 
 
-def _flag_rows(actions, pad=26, indent=2, width=88):
-    """Aligned one-line-per-flag block. One behavior for every entry
-    (issue #57): a description that fits the detail column rides the
-    flag's line, a longer one wraps beneath it at the same column, and a
-    token longer than pad takes its own line with the help wrapped
-    underneath. Nothing truncates: the full text always existed in the
-    deep dives, so the top level hiding it behind an ellipsis was the
-    one behavior the compact formatter should not have."""
+def _flag_rows(actions, pad=26, indent=2, width=88, *, wrap_aligned=True, slack=2):
+    """Render aligned options and a separate help block for long entries."""
     lines = []
+    prefix = " " * indent
     for action in actions:
-        if action.dest == "help":
+        if action.dest == "help" or action.help == argparse.SUPPRESS:
             continue
         token = _flag_token(action)
         detail = " ".join((action.help or "").split())
-        if len(token) < pad:
-            limit = width - indent - pad
-            if not detail:
-                lines.append(" " * indent + token)
-                continue
-            if len(detail) <= limit:
-                lines.append(" " * indent + token.ljust(pad) + detail)
-            else:
-                chunks = textwrap.wrap(detail, limit)
-                lines.append(" " * indent + token.ljust(pad) + chunks[0])
-                for chunk in chunks[1:]:
-                    lines.append(" " * (indent + pad) + chunk)
+        if wrap_aligned and len(token) < pad:
+            chunks = textwrap.wrap(detail, width - indent - pad)
+            lines.append(prefix + (token.ljust(pad) + chunks[0] if chunks else token))
+            lines.extend(" " * (indent + pad) + chunk for chunk in chunks[1:])
+        elif not wrap_aligned and (
+            not detail
+            or (
+                (not slack or len(token) < pad)
+                and len(token) + indent + slack + len(detail) <= width
+            )
+        ):
+            lines.append(prefix + (token.ljust(pad) + detail if detail else token))
         else:
-            lines.append(" " * indent + token)
-            for chunk in textwrap.wrap(detail, width - indent - 4):
-                lines.append(" " * (indent + 4) + chunk)
+            lines.append(prefix + token)
+            lines.extend(
+                " " * (indent + 4) + chunk
+                for chunk in textwrap.wrap(detail, width - indent - 4)
+            )
     return lines
 
 
 def _wrapped_flag_block(actions, indent=2, width=88):
-    """Token on its own line when tight, help text wrapped beneath."""
-    lines = []
-    for action in actions:
-        if action.dest == "help":
-            continue
-        token = _flag_token(action)
-        detail = " ".join((action.help or "").split())
-        if not detail:
-            lines.append(" " * indent + token)
-            continue
-        if len(token) < 28 and len(token) + indent + 2 + len(detail) <= width:
-            lines.append(" " * indent + token.ljust(28) + detail)
-        else:
-            lines.append(" " * indent + token)
-            for chunk in textwrap.wrap(detail, width - indent - 4):
-                lines.append(" " * (indent + 4) + chunk)
-    return lines
+    return _flag_rows(actions, pad=28, indent=indent, width=width, wrap_aligned=False)
 
 
 def overview(parser) -> str:
@@ -710,15 +692,7 @@ def verb_page(verb: str) -> str:
     lines: list[str] = [f"run {verb}", "", VERB_PROSE[verb].rstrip(), ""]
     if actions:
         lines.append("flags:")
-        for action in actions:
-            token = _flag_token(action)
-            detail = " ".join((action.help or "").split())
-            if len(token) + 6 + len(detail) <= 88:
-                lines.append("  " + token.ljust(26) + detail)
-            else:
-                lines.append("  " + token)
-                for chunk in textwrap.wrap(detail, 78):
-                    lines.append("      " + chunk)
+        lines.extend(_flag_rows(actions, pad=26, width=84, wrap_aligned=False, slack=0))
         lines.append("")
     footer = "shared: " + ", ".join(
         "--apply (execute; dry run without it)" if f == "apply" else f"--{f}"
@@ -1058,7 +1032,11 @@ def topic_json() -> str:
         "intake": {
             route: {
                 "exits": exits,
-                "flags": [flag_entry(a) for a in module.build_parser()._actions],
+                "flags": [
+                    flag_entry(a)
+                    for a in module.build_parser()._actions
+                    if a.help != argparse.SUPPRESS
+                ],
             }
             for route, module, exits in COMMANDS
         },

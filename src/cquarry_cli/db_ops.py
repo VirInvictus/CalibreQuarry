@@ -372,16 +372,26 @@ def run_fts_index(db, args, *, apply: bool, before_apply=None) -> int:
         return 2
     if before_apply and (rc := before_apply()):
         return rc
-    proc = subprocess.run(
-        ["calibredb", "fts_index", "--library", library, "reindex", *items],
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=3600,
-    )
-    if proc.returncode != 0:
+    chunk_size = 100
+    for start in range(0, len(items), chunk_size):
+        chunk = items[start : start + chunk_size]
+        try:
+            proc = subprocess.run(
+                ["calibredb", "fts_index", "--library", library, "reindex", *chunk],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=3600,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            detail = str(exc)
+        else:
+            if proc.returncode == 0:
+                continue
+            detail = proc.stderr.strip()[:300]
         print(
-            f"ERROR: fts_index reindex failed: {proc.stderr.strip()[:300]}",
+            f"ERROR: fts_index reindex failed on items {start + 1}–{start + len(chunk)} "
+            f"of {len(items)}: {detail}",
             file=sys.stderr,
         )
         return 1

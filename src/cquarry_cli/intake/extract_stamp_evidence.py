@@ -67,6 +67,7 @@ from cquarry_cli.intake.common import (
     file_operand,
     invoke,
     is_placeholder_isbn10,
+    parse_ebook_meta,
     report_db_path,
     resolve_db_path,
 )
@@ -323,12 +324,7 @@ def _seed(path: Path) -> tuple[dict | None, str | None]:
         return None, f"ebook-meta: exited {proc.returncode}"
     if "traceback" in (proc.stderr or "").lower():
         return None, "ebook-meta: unparseable file (calibre printed its own guess)"
-    fields: dict[str, str] = {}
-    for line in (proc.stdout or "").splitlines():
-        if " : " not in line:
-            continue
-        label, value = line.split(" : ", 1)
-        fields[label.strip().lower()] = value.strip()
+    fields = parse_ebook_meta(proc.stdout or "")
     seed = {k: fields[k] for k in _SEED_LABELS if fields.get(k)}
     return seed, None
 

@@ -175,7 +175,7 @@ class TestPhase3ThroughWriteops(unittest.TestCase):
             )
 
             with (
-                mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+                mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
                 mock.patch(
                     "cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"
                 ),

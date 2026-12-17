@@ -167,6 +167,9 @@ import unicodedata
 from pathlib import Path
 from vir_tui import core as ui
 
+from cquarry.helpers import isbn_check_digit_is_valid as _isbn_valid
+from cquarry.helpers import isbn_normalize as _isbn_digits
+from cquarry.helpers import to_isbn13
 from cquarry_cli.intake.common import file_operand, resolve_db_path, parse_ebook_meta
 
 
@@ -192,44 +195,11 @@ _ISBN_SHAPE_RE = re.compile(r"^(?:[0-9]{9}[0-9Xx]|[0-9]{13})$")
 _ASIN_SHAPE_RE = re.compile(r"^[Bb][A-Za-z0-9]{9}$")
 
 
-def _isbn_digits(value: str) -> str:
-    """The value reduced to its ISBN characters, uppercased (the house
-    normalization: every non [0-9Xx] byte drops, so dashed, spaced, and
-    dotted producer spellings all compare equal)."""
-    return re.sub(r"[^0-9Xx]", "", (value or "").upper())
-
-
 def _isbn_shaped(value: str) -> bool:
     """True for an ISBN-10/13-shaped value (producer punctuation
     tolerated, no checksum). The gate every ISBN binding passes; the
     junk-URL class fails the shape alone."""
     return bool(_ISBN_SHAPE_RE.match(_isbn_digits(value)))
-
-
-def _isbn_valid(value: str) -> bool:
-    """True for an ISBN-10/13 whose check digit passes (the
-    validate_metadata rule, both lengths). The different-ISBN evidence
-    rule needs VALID, not merely shaped: two VALID but different ISBNs
-    are evidence AGAINST a duplicate, a valid-vs-junk difference is
-    not. The digits are normalized first, and a non-shaped reduction is
-    simply not valid — the arithmetic never sees an X outside the check
-    position (issue #33's review closed that latent crash)."""
-    digits = _isbn_digits(value)
-    if not _ISBN_SHAPE_RE.match(digits):
-        return False
-    if len(digits) == 10:
-        total = 0
-        for i, ch in enumerate(digits):
-            if ch == "X" and i == 9:
-                v = 10
-            else:
-                v = int(ch)
-            total += (10 - i) * v
-        return total % 11 == 0
-    if len(digits) == 13:
-        stem = sum((1 if i % 2 == 0 else 3) * int(c) for i, c in enumerate(digits[:12]))
-        return (10 - stem % 10) % 10 == int(digits[12])
-    return False
 
 
 def _bindable_asin(value: str) -> bool:
@@ -253,13 +223,7 @@ def _isbn13_form(value: str) -> str | None:
     digits = _isbn_digits(value)
     if not _ISBN_SHAPE_RE.match(digits):
         return None
-    if len(digits) == 13:
-        return digits
-    stem = "978" + digits[:9]
-    check = (
-        10 - sum((1 if i % 2 == 0 else 3) * int(c) for i, c in enumerate(stem)) % 10
-    ) % 10
-    return stem + str(check)
+    return to_isbn13(digits)
 
 
 def _isbn_cross_form(value: str) -> str | None:

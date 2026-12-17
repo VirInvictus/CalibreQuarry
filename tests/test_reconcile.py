@@ -4,6 +4,7 @@ The installed command shares the same helpers as Phase 3."""
 
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -22,7 +23,7 @@ from xml.etree import ElementTree as ET
 
 from _fixtures import SCHEMA as _FIXTURE_SCHEMA
 
-from cquarry.helpers import db_uri_ro
+from cquarry.db import CalibreDB
 from cquarry_cli import epubdates as epd
 from cquarry_cli.intake import reconcile_file_metadata as rfm
 from cquarry_cli.intake import validate_metadata as val
@@ -460,7 +461,9 @@ class TestVerifyWiring(unittest.TestCase):
             """
             CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT,
                 author_sort TEXT, timestamp TEXT, pubdate TEXT, series_index REAL,
-                path TEXT, uuid TEXT, last_modified TEXT);
+                path TEXT, uuid TEXT, last_modified TEXT, has_cover INTEGER);
+            CREATE TABLE ratings (id INTEGER PRIMARY KEY, rating INTEGER);
+            CREATE TABLE books_ratings_link (id INTEGER PRIMARY KEY, book INT, rating INT);
             CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT, link TEXT);
             CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INT, author INT);
             CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT);
@@ -1007,6 +1010,38 @@ class TestVerifyWiring(unittest.TestCase):
             "COMPLETED WITH ERRORS: 1 failed operation(s) (listed above).", text
         )
 
+    def test_bulk_inputs_use_the_engine_collections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._library(tmp)
+            with (
+                CalibreDB(root / "metadata.db") as db,
+                mock.patch.object(
+                    db,
+                    "get_formats",
+                    side_effect=AssertionError("unexpected per-book query"),
+                ),
+            ):
+                (rec,) = rfm.load_records(db, rfm.build_parser().parse_args([]))
+        self.assertEqual(rec["comments"], "<p>A hobbit's tale.</p>")
+        self.assertEqual(rec["series_index"], "1")
+        self.assertEqual(rec["formats"]["EPUB"], root / "a" / "b" / "The Hobbit.epub")
+
+    def test_force_is_hidden_and_warns(self):
+        from cquarry_cli.helpcli import topic_json
+
+        self.assertNotIn("--force", rfm.build_parser().format_help())
+        model = json.loads(topic_json())
+        self.assertNotIn("--force", str(model["intake"]["reconcile"]["flags"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._library(tmp)
+            with (
+                mock.patch.object(rfm.shutil, "which", return_value="/test/tool"),
+                mock.patch.object(rfm, "file_metadata", return_value=file_meta()),
+                contextlib.redirect_stderr(io.StringIO()) as error,
+            ):
+                self.assertEqual(rfm.main([str(root), "--force"]), 0)
+                self.assertIn("reconcile --force is deprecated", error.getvalue())
+
     def test_db_identifier_values_collapse_whitespace_runs(self):
         # Issue #31's residual, the actual flagged pair: the stored LC call
         # number keeps its double space and calibre embeds it verbatim, but
@@ -1023,12 +1058,8 @@ class TestVerifyWiring(unittest.TestCase):
             )
             con.commit()
             con.close()
-            con = sqlite3.connect(db_uri_ro(str(root / "metadata.db")), uri=True)
-            con.row_factory = sqlite3.Row
-            try:
-                rec = rfm.db_record(con.cursor(), 1, root)
-            finally:
-                con.close()
+            with CalibreDB(root / "metadata.db") as db:
+                (rec,) = rfm.load_records(db, rfm.build_parser().parse_args([]))
         self.assertEqual(rec["identifiers"]["lcc"], "pr6045.y64 c48 1992")
         self.assertEqual(rec["identifiers"]["isbn"], "9780000000001")
 
@@ -2984,11 +3015,9 @@ class TestPipedAuthorUnpipe(unittest.TestCase):
     def test_db_record_unpipes_authors(self):
         tmp = pathlib.Path(tempfile.mkdtemp(prefix="cquarry_rec_"))
         self.addCleanup(shutil.rmtree, tmp, True)
-        con = self._db_with_piped_author(tmp)
-        try:
-            rec = rfm.db_record(con, 1, tmp)
-        finally:
-            con.close()
+        self._db_with_piped_author(tmp).close()
+        with CalibreDB(tmp / "metadata.db") as db:
+            (rec,) = rfm.load_records(db, rfm.build_parser().parse_args([]))
         self.assertEqual(rec["authors"], ["Martin Luther King, Jr.", "Other, Ann"])
 
     def test_validate_sanity_accepts_the_unpiped_shape(self):

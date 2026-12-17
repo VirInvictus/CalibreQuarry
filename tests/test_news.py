@@ -59,7 +59,7 @@ class _NewsCase(unittest.TestCase):
     def setUp(self):
         self.tmpdir = Path(tempfile.mkdtemp(prefix="cquarry_news_"))
         self.addCleanup(shutil.rmtree, self.tmpdir, True)
-        pg = mock.patch("cquarry_cli.integrate._calibre_running", return_value=False)
+        pg = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
 

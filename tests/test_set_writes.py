@@ -85,7 +85,7 @@ class _TempDBCase(unittest.TestCase):
         con.close()
         # The suite must not depend on whether the real Calibre is running.
         self._guard = mock.patch(
-            "cquarry_cli.setwrite._calibre_running", return_value=False
+            "cquarry_cli.guards.calibre_running", return_value=False
         )
         self._guard.start()
         self.addCleanup(self._guard.stop)
@@ -447,6 +447,39 @@ class TestDryRunDefault(_TempDBCase):
 class TestApply(_TempDBCase):
     """--apply: mandatory --backup-dir outside the library, one batch()
     transaction, honest per-verb reporting."""
+
+    def test_empty_apply_validates_rails_without_a_backup_or_writer(self):
+        with tempfile.TemporaryDirectory() as outside:
+            argv = [
+                "--db",
+                self.db_path,
+                "--from-search",
+                "tags:=Does Not Exist",
+                "--batch-add-tag",
+                "Batch",
+                "--apply",
+                "--format",
+                "json",
+            ]
+            with (
+                mock.patch(
+                    "cquarry_cli.guards.calibre_running", return_value=False
+                ) as live,
+                mock.patch("cquarry.write.WritableCalibreDB") as writer,
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                self.assertEqual(main([*argv, "--backup-dir", outside]), 0)
+                self.assertEqual(os.listdir(outside), [])
+                writer.assert_not_called()
+                report = json.loads(out.getvalue())
+                self.assertEqual(report["ids"], [])
+                self.assertFalse(report["committed"])
+                live.return_value = True
+                self.assertEqual(main([*argv, "--backup-dir", outside]), 1)
+                live.return_value = False
+                self.assertEqual(
+                    main([*argv, "--backup-dir", os.path.dirname(self.db_path)]), 2
+                )
 
     def test_apply_requires_backup_dir(self):
         out, err = io.StringIO(), io.StringIO()

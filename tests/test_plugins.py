@@ -118,6 +118,21 @@ class PluginHomeCase(unittest.TestCase):
         return parser.parse_args(["plugin", *argv])
 
 
+class TestPlanGateSignatures(unittest.TestCase):
+    def test_every_planning_factory_accepts_quiet(self):
+        import inspect
+
+        from cquarry_cli.plugins.gates import PlanGate
+
+        for name, method in inspect.getmembers(PlanGate, inspect.isfunction):
+            if not name.startswith("plan_"):
+                continue
+            with self.subTest(method=name):
+                quiet = inspect.signature(method).parameters["quiet"]
+                self.assertIs(quiet.default, False)
+                self.assertIs(quiet.kind, inspect.Parameter.KEYWORD_ONLY)
+
+
 class TestVerificationBoundaries(PluginHomeCase):
     def test_verification_refuses_symlinks_before_loading(self):
         payload = _write_plugin(self.home, "probe_plugin")

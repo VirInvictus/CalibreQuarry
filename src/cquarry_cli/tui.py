@@ -170,10 +170,7 @@ def _edit_set_title_sort(db_path: str, bid: int) -> None:
 
 
 def _edit_set_rating(db_path: str, bid: int) -> None:
-    try:
-        stars = prompt_float("Rating 0-5 (halves ok; 0 clears)", 0.0, 0.0, 5.0)
-    except CancelledError:
-        return
+    stars = prompt_float("Rating 0-5 (halves ok; 0 clears)", 0.0, 0.0, 5.0)
     run_with_capture(
         "Set Rating", lambda s=stars: writeops.op_set_rating(db_path, bid, s)
     )
