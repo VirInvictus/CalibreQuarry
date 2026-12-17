@@ -132,37 +132,43 @@ def show_wings(
     quiet: bool = False,
     fmt: str | None = None,
     output: str | None = None,
+    counts: bool = False,
 ) -> None:
-    """List all virtual library wings with book counts."""
-    vls = db.get_virtual_libraries()
-    if fmt == "json":
-        wings_list = []
-        for name in sorted(vls.keys()):
-            entry: dict = {"name": name, "expression": vls[name]}
+    """List virtual libraries with counts, optionally in Calibre sidebar order."""
+    entries = []
+    if counts:
+        for name, (
+            expression,
+            count,
+        ) in db.list_virtual_libraries_with_counts().items():
+            entry = {"name": name, "expression": expression, "book_count": count}
+            if count is None:
+                entry["error"] = "virtual library could not be resolved"
+            entries.append(entry)
+    else:
+        for name, expression in sorted(db.get_virtual_libraries().items()):
+            entry = {"name": name, "expression": expression}
             try:
                 entry["book_count"] = len(db.resolve_vl(name))
-            except ValueError as e:
-                entry["book_count"] = None
-                entry["error"] = str(e)
-            wings_list.append(entry)
-        payload = {"wings": wings_list, "total_books": db.count_books()}
+            except ValueError as err:
+                entry.update(book_count=None, error=str(err))
+            entries.append(entry)
+    if fmt == "json":
+        payload = {"wings": entries, "total_books": db.count_books()}
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
         return
 
-    if not vls:
+    if not entries:
         if not quiet:
             print("No virtual libraries defined.")
         return
-
     if not quiet:
-        print(f"=== Virtual Libraries ({len(vls)} wings) ===\n")
-    for name in sorted(vls.keys()):
-        try:
-            ids = db.resolve_vl(name)
-            print(f"  {name}: {len(ids)} books")
-        except ValueError as e:
-            print(f"  {name}: (error resolving: {e})")
-
+        print(f"=== Virtual Libraries ({len(entries)} wings) ===\n")
+    for entry in entries:
+        if "error" in entry:
+            print(f"  {entry['name']}: (error resolving: {entry['error']})")
+        else:
+            print(f"  {entry['name']}: {entry['book_count']} books")
     if not quiet:
         print(f"\n  Total library: {db.count_books()} books")
 

@@ -188,9 +188,12 @@ class TestLargeLibraryOptimizations(unittest.TestCase):
             )
             self.assertEqual(buf.getvalue(), expected)
 
-    def test_trash_scandir_collects_nested_files(self):
+    def test_native_trash_listing_collects_nested_files(self):
         temp_dir = tempfile.mkdtemp(prefix="cquarry_trash_scandir_")
         self.addCleanup(shutil.rmtree, temp_dir)
+        db = sqlite3.connect(Path(temp_dir) / "metadata.db")
+        db.execute("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT)")
+        db.close()
         nested = Path(temp_dir) / ".caltrash" / "b" / "42" / "data"
         nested.mkdir(parents=True)
         (Path(temp_dir) / ".caltrash" / "b" / "42" / "book.epub").write_bytes(b"x")

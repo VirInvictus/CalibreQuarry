@@ -653,6 +653,48 @@ class TestHealthDigest(unittest.TestCase):
                 scan.assert_not_called()
             self.assertEqual(Path(db_path).read_bytes(), before)
 
+    def test_health_runs_twelve_checks_before_scoping_the_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = self._library(root, uuids={1: _VALID_UUID, 2: _VALID_UUID})
+            (root / "A/T1 (1)").mkdir(parents=True)
+            (root / "A/T2 (2)").mkdir()
+            (root / "stray.tmp").touch()
+            (root / "A/stray.tmp").touch()
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.executemany(
+                    "INSERT INTO data (book, format, name, uncompressed_size) VALUES (?, 'EPUB', ?, 5)",
+                    [(1, "first"), (2, "second")],
+                )
+                con.execute("UPDATE books SET has_cover=1")
+            request = (
+                "--health",
+                "--format",
+                "json",
+                "--restrict",
+                "id:1",
+                "--db",
+                db_path,
+            )
+            code, out, err = self.run_cli(*request)
+            self.assertEqual(code, 0, err)
+            counts = json.loads(out)["filesystem_checks"]
+            self.assertEqual(len(counts), 12)
+            self.assertEqual(counts["missing_formats"], 1)
+            self.assertEqual(counts["missing_covers"], 1)
+            self.assertEqual(counts["extra_titles"], 0)
+            self.assertEqual(counts["invalid_authors"], 1)
+            self.assertEqual(counts["invalid_titles"], 1)
+            code, out, err = self.run_cli(
+                *request, "--ignore-names", "*.tmp", "--ignore-names", "*.epub"
+            )
+            self.assertEqual(code, 0, err)
+            counts = json.loads(out)["filesystem_checks"]
+            self.assertEqual(counts["missing_formats"], 0)
+            self.assertEqual(counts["missing_covers"], 1)
+            self.assertEqual(counts["invalid_authors"], 0)
+            self.assertEqual(counts["invalid_titles"], 0)
+
     def test_restrict_scopes_the_book_classes(self):
         import tempfile
 

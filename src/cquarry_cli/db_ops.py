@@ -14,6 +14,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -398,6 +400,131 @@ def _parse_csv_formats(raw: str) -> list[str]:
     return list(dict.fromkeys(fmts))
 
 
+def _copy_trash(db_path: str, args, entries: list[dict], *, apply: bool) -> int:
+    from cquarry_cli.output import ensure_output_dir, outside_library_target
+
+    try:
+        if not args.copy_to:
+            raise ValueError("--copy-to requires a directory")
+        target = Path(outside_library_target(args.copy_to, db_path)).resolve()
+        if target.exists() and not target.is_dir():
+            raise ValueError(f"--copy-to is not a directory: {target}")
+        ids = (
+            set(_parse_csv_ids(args.copy_ids, "--ids"))
+            if args.copy_ids is not None
+            else None
+        )
+        fmts = (
+            set(_parse_csv_formats(args.formats)) if args.formats is not None else None
+        )
+        plan = []
+        for entry in entries:
+            bid = entry["book_id"]
+            if not isinstance(bid, int) or (ids is not None and bid not in ids):
+                continue
+            if entry["category"] == "book":
+                if fmts is None:
+                    plan.append(
+                        {"book": bid, "category": "book", "name": f"book-{bid}"}
+                    )
+            else:
+                formats = entry["formats"]
+                if fmts is not None:
+                    formats = [fmt for fmt in formats if fmt in fmts]
+                if formats:
+                    plan.append(
+                        {
+                            "book": bid,
+                            "category": "format",
+                            "name": f"formats-{bid}",
+                            "formats": formats,
+                        }
+                    )
+        missing = (
+            ids.difference(entry["book"] for entry in plan)
+            if ids is not None
+            else set()
+        )
+        if missing:
+            raise ValueError(
+                "no matching trash entries for book(s) "
+                + ", ".join(map(str, sorted(missing)))
+            )
+        for entry in plan:
+            if os.path.lexists(target / entry["name"]):
+                raise ValueError(
+                    f"trash export destination already exists: {target / entry['name']}"
+                )
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    if apply and plan:
+        # The engine supplies the rescue copies. Stage every item first so a
+        # failed item cannot publish a subset or overwrite an existing export.
+        from cquarry.write import WritableCalibreDB
+
+        try:
+            ensure_output_dir(str(target), db_path)
+            with tempfile.TemporaryDirectory(
+                prefix=".cquarry-trash-", dir=target
+            ) as temporary:
+                stage = Path(temporary)
+                with WritableCalibreDB(db_path) as adapter:
+                    for entry in plan:
+                        bid = entry["book"]
+                        destination = stage / entry["name"]
+                        if entry["category"] == "book":
+                            _check_trash_source(db_path, "b", bid)
+                            adapter.copy_book_from_trash(bid, destination)
+                        else:
+                            _check_trash_source(db_path, "f", bid, entry["formats"])
+                            for fmt in entry["formats"]:
+                                adapter.copy_format_from_trash(
+                                    bid, fmt, destination / fmt.lower()
+                                )
+                with ExitStack() as rollback:
+                    for entry in plan:
+                        destination = target / entry["name"]
+                        destination.mkdir()
+                        rollback.callback(
+                            shutil.rmtree, destination, ignore_errors=True
+                        )
+                        for child in (stage / entry["name"]).iterdir():
+                            child.rename(destination / child.name)
+                    rollback.pop_all()
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: trash export failed: {exc}", file=sys.stderr)
+            return 1
+    if getattr(args, "format", None) == "json":
+        print(
+            json.dumps(
+                {"destination": str(target), "entries": plan, "applied": apply},
+                indent=2,
+            )
+        )
+    else:
+        print(
+            f"{'Copied' if apply else 'Would copy'} {len(plan)} trash entr{'y' if len(plan) == 1 else 'ies'} to {target}."
+        )
+        for entry in plan:
+            print(f"  {entry['name']}")
+    return 0
+
+
+def _check_trash_source(db_path: str, category: str, book_id: int, formats=()) -> None:
+    """Reject links and special files before handing a source to the copier."""
+    parent = Path(db_path).absolute().parent / ".caltrash"
+    root = parent / category / str(book_id)
+    if any(
+        path.is_symlink() or not path.is_dir() for path in (parent, root.parent, root)
+    ):
+        raise ValueError(f"invalid trash directory for book #{book_id}")
+    candidates = (root / fmt.lower() for fmt in formats) if formats else root.rglob("*")
+    for path in candidates:
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise ValueError(f"invalid file in trash for book #{book_id}: {path.name}")
+
+
 def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
     """`run trash`: the .caltrash lifecycle over cquarry's trash verbs.
 
@@ -407,13 +534,16 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
     Calibre guard still applies). ``--restore ID[,ID...]`` (whole book or
     ``--formats FMT[,FMT...]``) mutates ``metadata.db`` and therefore
     demands ``--backup-dir`` at ``--apply``."""
-    from cquarry_cli.modes.trash import collect_trash_entries
+    from cquarry.db import CalibreDB
+    from cquarry_cli.modes.trash import trash_entries
 
     empty = bool(getattr(args, "empty", False))
     raw_days = getattr(args, "expire", None)
     raw_restore = getattr(args, "restore", None)
     raw_formats = getattr(args, "formats", None)
     raw_delete = getattr(args, "delete", None)
+    copy_to = getattr(args, "copy_to", None)
+    copy_ids = getattr(args, "copy_ids", None)
 
     active_modes = sum(
         bool(x)
@@ -422,6 +552,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
             raw_days is not None,
             raw_restore is not None,
             raw_delete is not None,
+            copy_to is not None,
         )
     )
     if active_modes > 1:
@@ -433,15 +564,18 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
         else:
             print(
                 "ERROR: run trash takes at most one of --empty, --expire, "
-                "--restore, --delete.",
+                "--restore, --delete, --copy-to.",
                 file=sys.stderr,
             )
         return 2
-    if raw_formats is not None and raw_restore is None:
+    if raw_formats is not None and raw_restore is None and copy_to is None:
         print(
-            "ERROR: --formats is only valid together with --restore.",
+            "ERROR: --formats is only valid together with --restore or --copy-to.",
             file=sys.stderr,
         )
+        return 2
+    if copy_ids is not None and copy_to is None:
+        print("ERROR: trash --ids requires --copy-to.", file=sys.stderr)
         return 2
 
     days: float | None = None
@@ -486,7 +620,10 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
         mode = "list"
 
     library_dir = os.path.dirname(os.path.abspath(db_path))
-    entries = collect_trash_entries(library_dir)
+    with CalibreDB(db_path) as reader:
+        entries = trash_entries(reader)
+    if copy_to is not None:
+        return _copy_trash(db_path, args, entries, apply=apply)
     book_entries = {e["book_id"]: e for e in entries if e["category"] == "book"}
     fmt_entries = {e["book_id"]: e for e in entries if e["category"] == "format"}
     as_json = getattr(args, "format", None) == "json"
@@ -802,24 +939,61 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
     rename_pair = getattr(args, "rename_file", None)
     remove_list = getattr(args, "remove_file", None)
     replace = bool(getattr(args, "replace", False))
+    get_file = getattr(args, "get_file", None)
+    output = getattr(args, "output", None)
+    auto_rename = bool(getattr(args, "auto_rename", False))
     as_json = getattr(args, "format", None) == "json"
 
-    ops = sum(bool(x) for x in (add_src, rename_pair, remove_list))
+    ops = sum(x is not None for x in (add_src, rename_pair, remove_list, get_file))
     if ops > 1:
         print(
-            "ERROR: run data-files takes at most one of --add, --rename, --remove.",
+            "ERROR: run data-files takes at most one of --add, --rename, --remove, --get.",
             file=sys.stderr,
         )
         return 2
     if relpath is not None and not add_src:
         print("ERROR: --relpath is only valid together with --add.", file=sys.stderr)
         return 2
-    if replace and not (add_src or rename_pair):
+    if replace and not (add_src or rename_pair or get_file is not None):
         print(
-            "ERROR: --replace is only valid together with --add or --rename.",
+            "ERROR: --replace requires --add, --rename, or --get.",
             file=sys.stderr,
         )
         return 2
+    if auto_rename and (not add_src or replace):
+        print(
+            "ERROR: --auto-rename requires --add and excludes --replace.",
+            file=sys.stderr,
+        )
+        return 2
+    if (output is None) != (get_file is None):
+        print(
+            "ERROR: data-files --get and --output must be supplied together.",
+            file=sys.stderr,
+        )
+        return 2
+    if get_file is not None:
+        from cquarry_cli.output import open_binary_export
+
+        try:
+            if not output:
+                raise ValueError("--output requires a file path")
+            with open_binary_export(output, db.db_path, replace=replace) as (
+                stream,
+                copied,
+            ):
+                db.copy_data_file_to(book_id, get_file, stream)
+        except (FileExistsError, FileNotFoundError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        except OSError as exc:
+            print(f"ERROR: could not export data file: {exc}", file=sys.stderr)
+            return 1
+        if as_json:
+            print(json.dumps({"book": book_id, "relpath": get_file, "output": copied}))
+        elif not getattr(args, "quiet", False):
+            print(f"Copied data/{get_file} to {copied}.")
+        return 0
 
     existing = db.list_data_files(book_id)
     existing_map = {entry["relpath"]: entry for entry in existing}
@@ -856,6 +1030,8 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
             "replace": replace,
             "exists": conflict,
         }
+        if auto_rename:
+            plan["auto_rename"] = True
         if not apply:
             if as_json:
                 print(json.dumps({"plan": plan}, indent=2, ensure_ascii=False))
@@ -863,7 +1039,15 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
                 note = (
                     " (exists; would overwrite)"
                     if conflict and replace
-                    else (" (exists; would skip without --replace)" if conflict else "")
+                    else (
+                        " (exists; would use a merge conflict path)"
+                        if conflict and auto_rename
+                        else (
+                            " (exists; would skip without --replace)"
+                            if conflict
+                            else ""
+                        )
+                    )
                 )
                 print(
                     f"data-files plan: book #{book_id} add {src_path} -> data/{target_rel}{note}"
@@ -880,7 +1064,11 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
         try:
             with WritableCalibreDB(db.db_path) as wdb:
                 written = wdb.add_data_file(
-                    book_id, target_rel, src_path, replace=replace
+                    book_id,
+                    target_rel,
+                    src_path,
+                    replace=replace,
+                    auto_rename=auto_rename,
                 )
         except ValueError as e:
             print(f"ERROR: {e}", file=sys.stderr)

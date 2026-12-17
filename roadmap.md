@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.8.0.
+What's done, what's next. Updated as of v4.9.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Expand library browsing and file recovery (v4.9.0, 2026-12-17)**.
+  Expand scoped health and FTS reports, add copy-out paths for trash and supplemental files, and bring the new browse actions into the TUI (#189).
 
 - [x] **Use native library maintenance and exports (v4.8.0, 2026-12-17)**.
   Adopt native OPF, export, library lifecycle, BibTeX and FTS queue APIs and verify plugins on an authentic schema (#187).

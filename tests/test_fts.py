@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from cquarry.db import CalibreDB
 
@@ -167,6 +168,36 @@ class TestFtsSearch(_FtsCase):
         self.assertEqual(data[0]["id"], 1)
         self.assertIn("Exported", err)
 
+    def test_engine_snippets_follow_selected_ids_and_format(self):
+        with sqlite3.connect(Path(self.tmpdir) / "full-text-search.db") as sidecar:
+            sidecar.execute(
+                "UPDATE books_text SET searchable_text = ? WHERE book = 2 AND format = 'PDF'",
+                ("Delany wrote SPÍCE into this PDF passage.",),
+            )
+        with mock.patch.object(
+            CalibreDB, "get_book_text", side_effect=AssertionError("per-format reread")
+        ):
+            code, out, err = self.run_cli(
+                "--fts",
+                "spice",
+                "--restrict",
+                "id:2",
+                "--fmt",
+                "pdf",
+                "--snippets",
+                "--format",
+                "json",
+                "--db",
+                self.db_path,
+            )
+        self.assertEqual(code, 0, err)
+        (hit,) = json.loads(out)
+        self.assertEqual(hit["id"], 2)
+        self.assertEqual(hit["formats"], ["PDF"])
+        self.assertEqual(
+            hit["snippets"], {"PDF": "Delany wrote SPÍCE into this PDF passage."}
+        )
+
     def test_restrict_composes(self):
         # Book 1 is the only content match; a universe without it finds none.
         code, out, _ = self.run_cli(
@@ -197,6 +228,24 @@ class TestFtsStaleness(_FtsCase):
         self.assertIn("Indexed empty (no extractable text): 1", out)
         self.assertIn("Stale, queued for re-index (dirtied_formats): 1", out)
         self.assertIn("Extraction errors: 1", out)
+
+    def test_status_adds_whole_library_indexing_progress(self):
+        code, out, err = self.run_cli(
+            "--fts-status",
+            "--restrict",
+            "id:2",
+            "--format",
+            "json",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(
+            data["indexing_progress"], {"queued_formats": 1, "total_formats": 4}
+        )
+        self.assertFalse(data["indexing_enabled"])
+        self.assertEqual(data["stale_queued"], [])
 
     def test_missing_sidecar_degrades(self):
         os.unlink(os.path.join(self.tmpdir, "full-text-search.db"))

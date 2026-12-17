@@ -8,6 +8,7 @@ a traceback. Main menu and Edit Book menus dispatch from declarative
 """
 
 from collections.abc import Callable
+from types import SimpleNamespace
 import os
 import sqlite3
 import sys
@@ -65,6 +66,7 @@ from cquarry_cli.modes.export import (
     run_export,
     run_search_export,
 )
+from cquarry_cli.modes.facets import show_categories, show_facets
 from cquarry_cli.modes.fts import run_fts_search, run_fts_status
 from cquarry_cli.modes.info import show_columns, show_info
 from cquarry_cli.modes.librarything import run_librarything_export
@@ -341,6 +343,37 @@ def _edit_remove_format(db_path: str, bid: int) -> None:
         )
 
 
+def _change_cover_image(db_path: str, bid: int, *, image: str | None) -> None:
+    from cquarry_cli.cli import main
+
+    verb = "Replace cover image" if image is not None else "Remove cover image"
+    if not confirm(f"{verb} for book #{bid}?"):
+        return
+    backups = prompt_path("Backup directory outside the library", must_exist=False)
+    argv = [
+        "--db",
+        db_path,
+        "run",
+        "cover",
+        "--ids",
+        str(bid),
+        "--apply",
+        "--backup-dir",
+        backups,
+    ]
+    argv += ["--cover", image] if image is not None else ["--remove-cover"]
+    _capture_report(verb, lambda: main(argv))
+
+
+def _edit_replace_cover_image(db_path: str, bid: int) -> None:
+    image = prompt_path("Cover image")
+    _change_cover_image(db_path, bid, image=image)
+
+
+def _edit_remove_cover_image(db_path: str, bid: int) -> None:
+    _change_cover_image(db_path, bid, image=None)
+
+
 _EDIT_BOOK_SPECS: list[tuple[str, Callable[[str, int], None]]] = [
     ("Set Title", _edit_set_title),
     ("Set Authors", _edit_set_authors),
@@ -366,6 +399,8 @@ _EDIT_BOOK_SPECS: list[tuple[str, Callable[[str, int], None]]] = [
     ("Set Cover Flag", _edit_set_cover),
     ("Add Format (metadata)", _edit_add_format),
     ("Remove Format", _edit_remove_format),
+    ("Replace Cover Image", _edit_replace_cover_image),
+    ("Remove Cover Image", _edit_remove_cover_image),
 ]
 
 
@@ -539,9 +574,10 @@ def _action_fts_search(db: CalibreDB, _db_path: str) -> None:
     output = ask("Output file (blank for pager)", "").strip() or None
     restricted = _restricted(db)
     reset_terminal()
+    snippets = ask_yn("Show matching excerpts? (y/N)")
     _capture_report(
         "FTS Content Search",
-        lambda q=query, o=output, v=restricted: run_fts_search(v, q, o),
+        lambda: run_fts_search(restricted, query, output, snippets=snippets),
     )
 
 
@@ -644,6 +680,31 @@ def _action_book_detail(db: CalibreDB, _db_path: str) -> None:
     if bid is not None:
         reset_terminal()
         run_with_capture("Book Detail", lambda b=bid: show_book(db, b))
+
+
+def _action_facets(db: CalibreDB, _db_path: str) -> None:
+    query = ask("Search expression (blank for all books)", "")
+    restricted = _restricted(db)
+    reset_terminal()
+    _capture_report("Facets", lambda: show_facets(restricted, query))
+
+
+def _action_categories(db: CalibreDB, _db_path: str) -> None:
+    restricted = _restricted(db)
+    reset_terminal()
+    _capture_report("Categories", lambda: show_categories(restricted))
+
+
+def _action_data_files(db: CalibreDB, _db_path: str) -> None:
+    from cquarry_cli.db_ops import run_data_files
+
+    bid = _pick_one_book(db, "Book ID for data files")
+    if bid is not None:
+        reset_terminal()
+        _capture_report(
+            "Data Files",
+            lambda: run_data_files(db, SimpleNamespace(book_id=bid), apply=False),
+        )
 
 
 def _action_reading_progress(db: CalibreDB, _db_path: str) -> None:
@@ -768,6 +829,9 @@ _MAIN_MENU_SPECS: list[tuple[str, list[tuple[str, _MenuHandler | None]]]] = [
             ("Library Info", _action_info),
             ("Entity Browser", _action_entities),
             ("Identifierless Books", _action_identifierless),
+            ("Facets", _action_facets),
+            ("Categories", _action_categories),
+            ("Data Files", _action_data_files),
         ],
     ),
     (

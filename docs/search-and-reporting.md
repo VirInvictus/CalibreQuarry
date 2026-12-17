@@ -171,3 +171,20 @@ Leave the output path blank in Catalog, Search & Export, Content Search, or
 Annotations to read the result in the pager. Enter a path to save the report.
 Book Detail and Edit Book use the book picker in a curses session. In the text
 menu, they prompt for an ID and check it before opening the book.
+
+
+### Filesystem checks and index progress
+
+Use `cquarry --health --ignore-names '*.tmp'` to skip matching filesystem
+names. Repeat the flag for additional globs. JSON includes all twelve
+Calibre checks under `filesystem_checks`. A restriction narrows checks tied
+to a catalogued book, while global checks still cover the whole library.
+
+Use `cquarry --fts 'spice' --fmt EPUB --snippets` for format-specific excerpts.
+`--fts-status` adds the whole library's indexing preference and extraction
+queue progress to the coverage report. `--wings --counts` follows the order of
+Calibre's virtual library tabs, including hidden libraries.
+
+The TUI includes Facets, Categories, Data Files, Library Health, and Trash.
+Edit Book can replace or remove a cover image with the same backup and
+closed-Calibre checks as `run cover`.

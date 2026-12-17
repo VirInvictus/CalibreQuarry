@@ -156,46 +156,6 @@ def print_staleness(db: CalibreDB, report: dict, titles: dict[int, str]) -> None
         print(color("Index coverage looks complete for text-capable formats.", C_DIM))
 
 
-def _extract_snippet(text: str, query: str, *, radius: int = 80) -> str | None:
-    """Extract a concise match-context window around the first folded hit."""
-    if not text or not query:
-        return None
-    import unicodedata
-
-    def _fold(s: str) -> str:
-        return "".join(
-            ch
-            for ch in unicodedata.normalize("NFKD", s)
-            if not unicodedata.combining(ch)
-        ).casefold()
-
-    folded_q = _fold(query.strip())
-    if not folded_q:
-        return None
-    folded_text = _fold(text)
-    idx = folded_text.find(folded_q)
-    if idx < 0:
-        return None
-    match_start, match_end = idx, idx + len(folded_q)
-    if not text.isascii():
-        # A folded glyph can expand into several characters or disappear.
-        offset = 0
-        for source_idx, ch in enumerate(text):
-            width = len(_fold(ch))
-            if offset <= idx < offset + width:
-                match_start = source_idx
-            offset += width
-            if offset >= match_end:
-                match_end = source_idx + 1
-                break
-    start = max(0, match_start - radius)
-    end = min(len(text), match_end + radius)
-    chunk = " ".join(text[start:end].split())
-    prefix = "..." if start > 0 else ""
-    suffix = "..." if end < len(text) else ""
-    return f"{prefix}{chunk}{suffix}"
-
-
 def run_fts_search(
     db: CalibreDB,
     query: str,
@@ -211,7 +171,9 @@ def run_fts_search(
         print("ERROR: --fts needs a non-empty query.", file=sys.stderr)
         return 2
     try:
-        matches = db.search_book_text(query, fmt=fts_fmt.upper() if fts_fmt else None)
+        matches = db.search_book_text(
+            query, fmt=fts_fmt, snippets=snippets, snippet_size=20
+        )
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
@@ -227,14 +189,9 @@ def run_fts_search(
             "formats": sorted(matches[bid]),
         }
         if snippets:
-            snip_map: dict[str, str] = {}
-            for fmt_name in row["formats"]:
-                rec = db.get_book_text(bid, fmt_name)
-                if rec and rec.get("searchable_text"):
-                    snip = _extract_snippet(rec["searchable_text"], query)
-                    if snip:
-                        snip_map[fmt_name] = snip
-            row["snippets"] = snip_map
+            row["snippets"] = {
+                fmt_name: matches[bid][fmt_name] for fmt_name in row["formats"]
+            }
         rows.append(row)
 
     if fmt is not None and fmt != "json":
@@ -284,8 +241,13 @@ def run_fts_status(
 ) -> None:
     """The index-staleness report on its own (the --fts tail, standalone)."""
     report = fts_staleness(db)
+    origin = getattr(db, "origin", db)
+    enabled = origin.is_fts_enabled()
+    queued, total = origin.fts_indexing_progress()
     if fmt == "json":
         payload = {
+            "indexing_enabled": enabled,
+            "indexing_progress": {"queued_formats": queued, "total_formats": total},
             "sidecar_present": report["sidecar_present"],
             "never_indexed": [
                 {"book": bid, "format": f} for bid, f in report["never_indexed"]
@@ -306,6 +268,11 @@ def run_fts_status(
     titles = {b["id"]: b["title"] or "" for b in db.get_all_books()}
     if not quiet:
         print(color("=== FTS Index Status ===", C_HEADER))
+        print(f"Indexing preference: {'enabled' if enabled else 'disabled'}")
+        if report["sidecar_present"]:
+            print(
+                f"Extraction queue: {queued} of {total} catalogue format(s) (whole library)"
+            )
         print()
     print_staleness(db, report, titles)
     if not quiet:
