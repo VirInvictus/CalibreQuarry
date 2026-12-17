@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.9
+**Version:** 4.4.10
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -74,7 +74,7 @@ The floor is `cquarry >= 2.1.1`. A test pins the floor against `pyproject.toml`.
 | `headless.py` / `db_ops.py` / `opf_apply.py` | Split headless Calibre verbs, DB/trash lifecycle verbs, and shared OPF metadata applier. |
 | `modes/*.py` | Feature-specific read-mode implementations plus shared JSON/custom/plugin helpers in `modes/common.py`. |
 ### 2.2 Virtual Library (Wing) Resolution
-CalibreQuarry parses search expressions directly from the `preferences` table using the same engine that backs `--search` (`cquarry/search.py`). It supports hierarchical tag matching (`tags:Fic.Fantasy`), boolean operators, and `vl:` cross-references.
+The shared `cquarry` engine reads virtual-library expressions from Calibre preferences and evaluates them through `cquarry.search`, the same module that backs `--search`. It supports hierarchical tag matching (`tags:Fic.Fantasy`), boolean operators, and `vl:` cross-references.
 
 ### 2.3 Search Engine
 
@@ -155,11 +155,12 @@ display the command's own result, including failures and empty exports.
 | LibraryThing | `--exportlt` | LibraryThing import CSVs (fixed eleven-column template), batched, self-checked; failures exit 1 ("do not upload") |
 | Format stats | `--format-stats` | Per-format book counts and total catalogued bytes (`--format json` and `--output`) |
 | Run: phase1 | `run phase1 DIR` | Vet a downloads directory into an `acquisition-manifest/1` batch (duplicate screen, temporary DRM audit, PDF/DJVU battery, Bindery's EPUB slice over the intake inventory); embedded-metadata stamp seeds (via `ebook-meta`, filename parse as fallback; ISBN never seeded) and provenance seeds land in the manifest for the review step to verify (since 3.66.0 the seeder has no None case: marker files seed their site, bare names seed `Z-Lib`, per the standing ruling); read-only against `metadata.db`; each same-day batch gets a distinct manifest, unsigned until `run sign` seals it |
+| Run: approve | `run approve --manifest FILE` | Rebuild `approved_for_import` from the per-file verdicts. Saves the new list and refreshes the seal if the manifest was already signed. |
 | Run: sign | `run sign --manifest FILE` | Seal the reviewed manifest for phase 2: structure checks (no seal check, so re-signing after a deliberate edit works), then an HMAC seal over the approved set, the per-file stamps, provenance, and lossy flags, and the decisions list. The approved set must equal what the per-file verdicts imply (both divergence directions refused); `run approve --manifest FILE` re-derives the list from the verdicts, the sanctioned propagation for a reviewer flip |
 | Run: phase2 | `run phase2 --manifest FILE` | Import the SIGNED, SEALED manifest as ONE `batch()` through `add_book` (the seal is recomputed at load; a post-sign edit refuses to load until re-signed); `#source`/`#audience` stamped (`#source` verified in-batch: a stamp that writes no state rolls the import back), tags+rating cleared on the imported ids only, downloads after the commit (failures become decisions), resumable |
 | Run: phase3 | `run phase3 --manifest FILE` | Curate via TTY prompts or `--answer-file` in ONE `batch()`, then bindery phase3 + file reconciliation + re-validation to 0 errors and the prose batch record |
-| Run: integration verbs | `run convert\|polish\|cover\|cover-source\|export\|merge\|flush\|backfill\|trash\|backup-metadata\|restore-database\|clone\|fts-index\|catalog-epub\|catalog-bibtex\|customize\|debug-tools\|device\|data-files` | The Phase 19 C batch (dry-run by default; `--apply` requires a closed Calibre and, for metadata-mutating verbs, a `--backup-dir` outside the library). convert drives `ebook-convert` and registers the output through `add_format`; polish drives `ebook-polish` into a sibling temp file that atomically replaces the library EPUB only after a clean exit (a timeout or a failed polish leaves the file byte-identical) and re-syncs the size; cover drives cquarry's `set_cover`/`remove_cover`; cover-source runs the issue-#45 cover ladder over every coverless book (the default target; `--search`/`--ids` narrow it, the flush precedent) and writes through `set_cover`: the EPUB's declared cover (`coverfind.declared_epub_cover`), the book's own MOBI-family file's embedded cover (`ebook-meta --get-cover` over the AZW3/MOBI/AZW/PRC formats present, first clean extraction wins, issue #61), a gated PDF page-1 render (`pdftoppm` at 150 DPI; declined when the render is blank by a stdlib PNG modal-color walk, when a document-mill banner marker sits on page 1's text layer, or when it is landscape -- a likely cover spread -- unless `--spread-crop` takes the right half by a second render cropped in RENDER pixels measured from the PNG's IHDR, never the PDF's points; a page-1 BLANK decline retries ONE page-2 render through the same gates (issue #69), and the page-2 win reports the `page2-render` rung), a gated DJVU page-1 render (`ddjvu -page=1 -scale=150 -format=ppm` re-encoded to PNG in stdlib; the same blank and landscape gates, no wrapper gate -- pdftotext cannot read the format, issue #67), the cover of exactly one covered same-author sibling (two or more is a declined ambiguity, none a silent miss), and an explicit `--url ID=URL` (repeatable) that overrides the ladder for that book (image URLs are sniffed directly; an HTML product page's og:image/twitter:image is extracted and fetched in a second request (http/https only on both hops; any other scheme refuses the row); no search API, nothing scraped beyond the URL supplied); the dry run fully EVALUATES the offline ladder (the renders are read-only spawns, the phase-1 ebook-meta precedent) so the plan shows the cover each book would get, declined books are the report's worklist and never failures (exit 1 means failed rows only), and every row names its rung so a wrong write is visible and one `run cover --remove-cover` away; export drives `calibredb export --template`; merge folds a duplicate's unique formats into the keeper and sends the duplicate to cquarry 1.20's trash, any failed move aborting the whole merge instead (the duplicate keeps its row and files behind the failed report, partial registrations roll back, copied bytes are cleaned up, and a same-named keeper file is never overwritten); flush embeds the OPF queue via `calibredb embed_metadata` in chunks and re-syncs `data.uncompressed_size` for every EPUB the normalizers rewrote; backup-metadata regenerates the sidecar OPFs for the same queue through `calibredb backup_metadata` (`--all` widens to every book; backup required, Calibre closed); restore-database rebuilds a database from the stored OPFs under a required `--target` (an existing metadata.db there is replaced only under `--force`; the rebuild loses saved searches, user categories, plugboards, per-book conversion settings, and custom recipes, and the dry run says so); clone copies the SCHEMA into a fresh empty library under a required `--target` (custom columns, virtual libraries, saved searches, and settings; no books; the target must not exist or must be empty, and never collides with the source; no backup, the source is never opened writable); fts-index drives `calibredb fts_index` over the dirtied_formats queue read through cquarry's `get_dirtied_formats()` (the default action reindexes exactly the queued `book:FORMAT` pairs; `--fts-status` reports, upstream's disabled answer reads as a report; `--enable` writes the fts_enabled preference and carries its own backup rule); catalog-epub / catalog-bibtex drive `calibredb catalog` through the EPUB_MOBI and BIBTEX plugins over `--dest` (the extension decides the plugin and is enforced, because calibredb silently falls back to EPUB on anything else; targets resolve read-only, no selection meaning the whole library; the library is only ever read, no backup); customize drives `calibre-customize` (needs no library: `--list-plugins` reads, and `--add-plugin`/`--remove-plugin`/`--enable-plugin`/`--disable-plugin` are dry-run by default with `--apply` behind the closed-Calibre guard, because a live GUI keeps its plugin state in memory and writes its config on exit); debug-tools drives the curated calibre-debug subset (explode/implode/diff/kepubify/un-kepubify/inspect-mobi; the -e/--exec-file surface stays out: arbitrary code execution is not a verb; mutators dry-run by default with --apply behind the closed-Calibre guard; diff and inspect-mobi are reads); device drives the ebook-device USBMS subset (`--device-ls/--device-df/--device-books/--device-cat` read immediately; `--device-mkdir/--device-cp/--device-rm/--device-touch` are dry-run by default with `--apply`; no database involvement, so no closed-Calibre guard; MTP and the wireless Calibre-Companion stack stay excluded from parity); backfill drives `fetch-ebook-metadata` (network only at `--apply`) and applies the requested fields through cquarry writes; trash lists, empties, or expires `.caltrash` and can restore selected books or formats with `--restore` or delete selected entries with `--delete`. Applying a restore requires an out-of-library `--backup-dir`. `data-files` lists, adds, renames, or removes supplemental files for one book. `convert` and `polish` support `--save-original` and `--restore-original`. Targets resolve read-only from `--search`/`--ids`; unknown ids abort before anything opens writable |
-| Run: news | `run news` | Fetch news editions through Calibre's builtin news recipes (`ebook-convert "<Recipe Title>.recipe" out.epub`, the seam upstream's own help documents) into `--dest DIR` (default `./news/<date>/`, one `<title>.epub` per edition). **The default batch is a curated subset, not everything**: the free, subscription-free, automation-tolerant sources in `cquarry_cli/news.py`'s DEFAULT_RECIPES, because the full recipe enumeration (from the installed Calibre version) would be hours of sequential fetches against sites that actively refuse automation; `--recipe TITLE` (exact, repeatable) overrides, `--all` deliberately floods every builtin recipe (colliding titles degrade to skip+warnings there), and `--list` prints the enumeration (one title per line; `--format json` wraps it). **Addressing is by exact recipe title**, the only CLI-documented seam; the handful of titles calibre ships more than once (Deutsche Welle ×7, The Economist ×2, The Wall Street Journal ×2, ...) are refused on an explicit ask naming the collision (upstream's title resolution would silently pick the first match; the GUI scheduler or a custom .recipe file is the escape hatch), and a curated default that went stale across a calibre upgrade degrades to a skip warning, never a dead batch. **Failure isolation**: one dead recipe is one report row (`failed`/`timeout`, its partial output deleted so a resume cannot skip on a half-written file), the batch continues, exit 1 iff anything failed; an interrupt reports the partial batch and keeps the fetched editions. **Resume/skip**: an existing non-empty edition file means `already` unless `--force`; the date-scoped default destination keeps yesterday's editions from shadowing today's. **Anti-bot caveats** (on the verb's help page too): news sites treat scripted fetchers as bots; upstream's recipes fight that war (browser user-agents, and calibre refreshes recipe sources from its own server at fetch time), but some recipes will can fail and be retried on the next run; fetches run strictly sequentially (no hammering). Needs no library: no database open, no backup, no closed-Calibre guard (routed headless like device); vet fetched EPUBs before import like any other downloads directory with `run phase1 <dest>`. Network at `--apply` only (plus the recipe-source refresh calibre itself performs); `--timeout SECONDS` bounds each fetch (default 1200: a full edition can be a 100+ MB download) |
+| Run: integration verbs | `run convert\|polish\|cover\|cover-source\|export\|merge\|flush\|backfill\|trash\|backup-metadata\|restore-database\|clone\|fts-index\|catalog-epub\|catalog-bibtex\|customize\|debug-tools\|device\|data-files` | Integration and library maintenance commands preview by default. Apply requires Calibre closed and, where the verb requires a database backup, an out-of-library `--backup-dir`. convert drives `ebook-convert` and registers the output through `add_format`; polish drives `ebook-polish` into a sibling temp file that atomically replaces the library EPUB only after a clean exit (a timeout or a failed polish leaves the file byte-identical) and re-syncs the size; cover drives cquarry's `set_cover`/`remove_cover`; cover-source runs the issue-#45 cover ladder over every coverless book (the default target; `--search`/`--ids` narrow it, the flush precedent) and writes through `set_cover`: the EPUB's declared cover (`coverfind.declared_epub_cover`), the book's own MOBI-family file's embedded cover (`ebook-meta --get-cover` over the AZW3/MOBI/AZW/PRC formats present, first clean extraction wins, issue #61), a gated PDF page-1 render (`pdftoppm` at 150 DPI; declined when the render is blank by a stdlib PNG modal-color walk, when a document-mill banner marker sits on page 1's text layer, or when it is landscape -- a likely cover spread -- unless `--spread-crop` takes the right half by a second render cropped in RENDER pixels measured from the PNG's IHDR, never the PDF's points; a page-1 BLANK decline retries ONE page-2 render through the same gates (issue #69), and the page-2 win reports the `page2-render` rung), a gated DJVU page-1 render (`ddjvu -page=1 -scale=150 -format=ppm` re-encoded to PNG in stdlib; the same blank and landscape gates, no wrapper gate -- pdftotext cannot read the format, issue #67), the cover of exactly one covered same-author sibling (two or more is a declined ambiguity, none a silent miss), and an explicit `--url ID=URL` (repeatable) that overrides the ladder for that book (image URLs are sniffed directly; an HTML product page's og:image/twitter:image is extracted and fetched in a second request (http/https only on both hops; any other scheme refuses the row); no search API, nothing scraped beyond the URL supplied); the dry run fully EVALUATES the offline ladder (the renders are read-only spawns, the phase-1 ebook-meta precedent) so the plan shows the cover each book would get, declined books are the report's worklist and never failures (exit 1 means failed rows only), and every row names its rung so a wrong write is visible and one `run cover --remove-cover` away; export drives `calibredb export --template`; merge folds a duplicate's unique formats into the keeper and sends the duplicate to cquarry 1.20's trash, any failed move aborting the whole merge instead (the duplicate keeps its row and files behind the failed report, partial registrations roll back, copied bytes are cleaned up, and a same-named keeper file is never overwritten); flush embeds the OPF queue via `calibredb embed_metadata` in chunks and re-syncs `data.uncompressed_size` for every EPUB the normalizers rewrote; backup-metadata regenerates the sidecar OPFs for the same queue through `calibredb backup_metadata` (`--all` widens to every book; backup required, Calibre closed); restore-database rebuilds a database from the stored OPFs under a required `--target` (an existing metadata.db there is replaced only under `--force`; the rebuild loses saved searches, user categories, plugboards, per-book conversion settings, and custom recipes, and the dry run says so); clone copies the SCHEMA into a fresh empty library under a required `--target` (custom columns, virtual libraries, saved searches, and settings; no books; the target must not exist or must be empty, and never collides with the source; no backup, the source is never opened writable); fts-index drives `calibredb fts_index` over the dirtied_formats queue read through cquarry's `get_dirtied_formats()` (the default action reindexes exactly the queued `book:FORMAT` pairs; `--fts-status` reports, upstream's disabled answer reads as a report; `--enable` writes the fts_enabled preference and carries its own backup rule); catalog-epub / catalog-bibtex drive `calibredb catalog` through the EPUB_MOBI and BIBTEX plugins over `--dest` (the extension decides the plugin and is enforced, because calibredb silently falls back to EPUB on anything else; targets resolve read-only, no selection meaning the whole library; the library is only ever read, no backup); customize drives `calibre-customize` (needs no library: `--list-plugins` reads, and `--add-plugin`/`--remove-plugin`/`--enable-plugin`/`--disable-plugin` are dry-run by default with `--apply` behind the closed-Calibre guard, because a live GUI keeps its plugin state in memory and writes its config on exit); debug-tools drives the curated calibre-debug subset (explode/implode/diff/kepubify/un-kepubify/inspect-mobi; the -e/--exec-file surface stays out: arbitrary code execution is not a verb; mutators dry-run by default with --apply behind the closed-Calibre guard; diff and inspect-mobi are reads); device drives the ebook-device USBMS subset (`--device-ls/--device-df/--device-books/--device-cat` read immediately; `--device-mkdir/--device-cp/--device-rm/--device-touch` are dry-run by default with `--apply`; no database involvement, so no closed-Calibre guard; MTP and the wireless Calibre-Companion stack stay excluded from parity); backfill drives `fetch-ebook-metadata` (network only at `--apply`) and applies the requested fields through cquarry writes; trash lists, empties, or expires `.caltrash` and can restore selected books or formats with `--restore` or delete selected entries with `--delete`. Applying a restore requires an out-of-library `--backup-dir`. `data-files` lists, adds, renames, or removes supplemental files for one book. `convert` and `polish` support `--save-original` and `--restore-original`. Targets resolve read-only from `--search`/`--ids`; unknown ids abort before anything opens writable |
+| Run: news | `run news` | Fetch news editions through Calibre's builtin news recipes (`ebook-convert "<Recipe Title>.recipe" out.epub`, the seam upstream's own help documents) into `--dest DIR` (default `./news/<date>/`, one `<title>.epub` per edition). **The default batch is a curated subset, not everything**: the free, subscription-free, automation-tolerant sources in `cquarry_cli/news.py`'s DEFAULT_RECIPES, because the full recipe enumeration (from the installed Calibre version) would be hours of sequential fetches against sites that actively refuse automation; `--recipe TITLE` (exact, repeatable) overrides, `--all` deliberately floods every builtin recipe (colliding titles degrade to skip+warnings there), and `--list` prints the enumeration (one title per line; `--format json` wraps it). **Addressing is by exact recipe title**, the only CLI-documented seam; the handful of titles calibre ships more than once (Deutsche Welle ×7, The Economist ×2, The Wall Street Journal ×2, ...) are refused on an explicit ask naming the collision (upstream's title resolution would silently pick the first match; the GUI scheduler or a custom .recipe file is the escape hatch), and a curated default that went stale across a calibre upgrade degrades to a skip warning, never a dead batch. **Failure isolation**: one dead recipe is one report row (`failed`/`timeout`, its partial output deleted so a resume cannot skip on a half-written file), the batch continues, exit 1 iff anything failed; an interrupt reports the partial batch and keeps the fetched editions. **Resume/skip**: an existing non-empty edition file means `already` unless `--force`; the date-scoped default destination keeps yesterday's editions from shadowing today's. **Anti-bot caveats** (on the verb's help page too): news sites treat scripted fetchers as bots; upstream's recipes fight that war (browser user-agents, and calibre refreshes recipe sources from its own server at fetch time), but some recipes can fail and be retried on the next run; fetches run strictly sequentially (no hammering). Needs no library: no database open, no backup, no closed-Calibre guard (routed headless like device); vet fetched EPUBs before import like any other downloads directory with `run phase1 <dest>`. Network at `--apply` only (plus the recipe-source refresh calibre itself performs); `--timeout SECONDS` bounds each fetch (default 1200: a full edition can be a 100+ MB download) |
 
 ### 3.1 Modifiers
 
@@ -170,8 +171,8 @@ display the command's own result, including failures and empty exports.
 | `--show-custom COL` | Load and display a Calibre custom column |
 | `--primary-only` | Collapse multi-author entries to first author |
 | `--show-author-details` | Append author sort keys and link URLs in catalog, all-wing, export, and search output |
-| `--format {json,csv,ai,md,text}` | Output format for `--export` (json/csv/ai; default json) and `--search` (json/csv/ai; default: text listing); `md` renders Markdown for catalog and search output. Annotation exports support `json`, `md`, and `text`. Reports that support `--format json` can write to `--output` |
-| `--plugin-data NAME` | Append a `books_plugin_data` value (e.g. `goodreads_id`, `wordcount`) to catalog/search book lines |
+| `--format {json,csv,ai,md,text}` | `--export` accepts `json`, `csv`, and `ai` (default `json`). `--search` supports those formats and `md` (default text listing). Markdown is also available for `--catalog`, `--all-wings`, `--all-saved-searches`, and standalone `--wing`. `--facets` and `--categories` take `json` or `csv`. Annotation exports support `json`, `md`, and `text`. Use `--output` where the mode accepts a file destination. |
+| `--plugin-data NAME` | Append a `books_plugin_data` value (e.g. `goodreads_id` or `wordcount`) to book lines from `--catalog`, `--search`, `--all-wings`, `--all-saved-searches`, and standalone `--wing`. |
 | `--output PATH` | Write to a file instead of stdout |
 | `--quiet` | Suppress decorative output |
 | `--theme {default,hacker}` | Terminal color and TUI theme preset (overrides `VIR_TUI_THEME`; via `vir-tui >= 2.6.0`) |
@@ -272,10 +273,9 @@ upstream's `create_custom_column` DDL-for-DDL and sets Calibre's
 book's last_modified), and deletion only FLAGS the column
 (`mark_for_delete`) for the purge Calibre runs at its next start.
 `--vl-add NAME EXPR`, `--vl-delete NAME`, and `--vl-rename OLD NEW`
-manage virtual-library expressions. These library-wide operations refuse
-any book verb or set-mode source
-in the same invocation is refused, exactly one write runs per invocation, and
-the rails hold in full (dry-run by default, `--apply` with the closed-Calibre
+manage virtual-library expressions. Each library-wide invocation runs one
+schema or preference write. Combining it with a book verb or set-mode
+source is a usage error. The write rails apply (dry-run by default, `--apply` with the closed-Calibre
 guard and an out-of-tree timestamped backup, exit 0/1/2). The rename resolves
 the old name exactly then case-insensitively and refuses to overwrite an
 existing name, where upstream's `saved_searches add` silently replaces; the
@@ -284,28 +284,6 @@ column doors refuse the NON-NEGOTIABLES labels (`#reading_status`, `status`,
 biggest write to it there is. The shared check ignores surrounding
 whitespace, a leading `#`, and letter case. An empty removal label is a
 usage error.
-
-Phase 1 skips reserved directories below the acquisition root and checks
-`--bindery-report` against the database and its sidecars. Phase 2 records a
-staged repair as applied only after its file is in place. A matching
-`#source` default still satisfies the import when the provenance stamp can
-be confirmed. Phase 3 validates answer types before opening the writer,
-including a non-empty list of strings for `fixes.authors`.
-
-Database restore uses the explicit target's metadata sidecars and can plan
-or apply when its database is corrupt or missing. Apply requires Calibre
-closed. Data-file add and rename conflicts return exit 1 and include
-`plan`, `result`, and `detail` in JSON mode.
-
-Reconcile normalizes and verifies sibling EPUBs after a book-wide embed.
-After embedding, reconcile and `run flush` normalize dates, identifiers,
-and NCX UIDs in one archive pass per EPUB. Commented markup is ignored,
-and a rewrite keeps one member per ZIP name using the last entry's
-contents. A changed archive is replaced atomically with its permission
-bits preserved. An already-canonical archive needs no normalization write.
-PDF repair verifies the page count before accepting a rebuilt file.
-The stampers reserve separate backups and restore an original if its
-stamping or read-back tool times out.
 
 ### 3.3 Read-surface output guard
 
@@ -372,18 +350,46 @@ The extractor format set is deliberately conservative: formats outside
 it are never reported as never indexed. A missing sidecar is the
 "never indexed everything" case with a prose note, never an error.
 
+
+### 3.6 Acquisition and integration behavior
+
+Phase 1 skips reserved directories below the acquisition root and checks
+`--bindery-report` against the database and its sidecars. Phase 2 records a
+staged repair as applied only after its file is in place. A matching
+`#source` default still satisfies the import when the provenance stamp can
+be confirmed. Phase 3 validates answer types before opening the writer,
+including a non-empty list of strings for `fixes.authors`.
+
+If a consented EPUB is already clean when phase 2 rechecks it, the
+manifest records the repair as satisfied before removing the consent.
+The import can resume after a later database failure.
+
+Metadata downloads
+and backfill accept unroled creators and creators with the author role
+(`aut`). An OPF with only non-author contributors leaves the existing
+authors in place.
+
+Database restore uses the explicit target's metadata sidecars and can plan
+or apply when its database is corrupt or missing. Apply requires Calibre
+closed. Data-file add and rename conflicts return exit 1 and include
+`plan`, `result`, and `detail` in JSON mode.
+
+Headless verbs report tool timeouts as runtime failures. Convert,
+polish, backfill, and FTS enable check required executables before
+backing up the database. Polish skips unsupported books. Empty OPF
+queues still produce JSON when requested. News requires a positive
+timeout and installs an edition only after its fetch completes.
+
 ---
 
 ## 4. What CalibreQuarry Is Not
 
-- **Not a Calibre replacement.** It reads the database; it does not manage it.
-- **Read-only by default; writes are explicit, opt-in verbs only.** Every read mode (`--catalog`, `--stats`, `--search`, `--export`, …) opens `metadata.db` strictly `mode=ro`. The only write paths are the explicit `--set-*` / `--remove-book` verbs and the set-mode `--batch-*` verbs (§3.2), which route through cquarry's separate `WritableCalibreDB` module and require Calibre to be closed. Nothing in the read path can ever mutate the database.
-- **Not a converter in its own right.** The package's native surface never
-  rewrites a book file: every read mode and every in-package write verb touches
-  only `metadata.db` and its reports. What the toolkit does ship is
-  orchestration of Calibre's own headless tools: `run convert` drives
-  `ebook-convert` and registers the output through cquarry, `run polish` drives
-  `ebook-polish`, and the §5 intake commands perform the package, navigation, and file metadata edits used by acquisition.
+- **Library management.** Calibre remains the full library manager. CalibreQuarry provides terminal reports and explicit maintenance commands.
+- **Read-only by default; writes are explicit, opt-in verbs only.** Every read mode (`--catalog`, `--stats`, `--search`, `--export`, …) opens `metadata.db` strictly `mode=ro`. Single-book edits, set mode, schema changes, and native library writes route through cquarry's separate `WritableCalibreDB` module. Acquisition, integrations, intake commands, and approved plugins have their own gates described in §3, §5, and §6.
+- **File conversion and editing.** `run convert` drives `ebook-convert` and
+  registers the output through cquarry. `run polish` drives `ebook-polish`.
+  The intake commands in §5 handle package, navigation, and metadata
+  edits for acquisition.
 - **Not a server.** It has no web interface, and the read surface has no network access. Four verbs touch the network: `run backfill` at `--apply` and `run phase2`'s post-commit download segment (both drive `fetch-ebook-metadata`, an external calibre tool, per book), `run news` at `--apply` (its `ebook-convert` recipe fetches; the anti-bot caveats are on the verb's help page), and `run cover-source` at `--apply` (only the URLs the caller supplied via `--url`; no search API). The fifth in-package fetch seam is the plugin host's declared `network` capability (`plugin run` on a network-capable plugin): §6's gate, every fetch http/https-only and logged, never a search surface. Everything else runs entirely offline.
 
 Intake commands follow the read and apply contracts in §5.
@@ -397,12 +403,6 @@ same database argument as the top-level forms. Reconcile requires
 `ebook-meta`, `exiftool`, and `djvused` for reads. Apply also requires
 `calibredb`.
 
-Headless verbs report tool timeouts as runtime failures. Convert,
-polish, backfill, and FTS enable check required executables before
-backing up the database. Polish skips unsupported books. Empty OPF
-queues still produce JSON when requested. News requires a positive
-timeout and installs an edition only after its fetch completes.
-
 Recursive DRM and PDF scans inspect files. Leading hyphens in file names
 and stamp values pass through to the file and metadata tools. EPUB
 normalization accepts prefixed package, manifest-item, and spine elements,
@@ -413,12 +413,15 @@ its parent directories. An unusable destination discovered before
 stamping exits 2. A failed report write after stamping exits 1.
 `validate` requires a JSON object when it loads a taxonomy.
 
-If a consented EPUB is already clean when phase 2 rechecks it, the
-manifest records the repair as satisfied before removing the consent.
-The import can resume after a later database failure. Metadata downloads
-and backfill accept unroled creators and creators with the author role
-(`aut`). An OPF with only non-author contributors leaves the existing
-authors in place.
+Reconcile normalizes and verifies sibling EPUBs after a book-wide embed.
+After embedding, reconcile and `run flush` normalize dates, identifiers,
+and NCX UIDs in one archive pass per EPUB. Commented markup is ignored,
+and a rewrite keeps one member per ZIP name using the last entry's
+contents. A changed archive is replaced atomically with its permission
+bits preserved. An already-canonical archive needs no normalization write.
+PDF repair verifies the page count before accepting a rebuilt file.
+The stampers reserve separate backups and restore an original if its
+stamping or read-back tool times out.
 
 These commands ship in the `calibrequarry` wheel. The acquisition phases
 and stamp driver call their implementations directly. They still use the
@@ -500,7 +503,9 @@ configuration.
   read-only database, the library root, `library_key()` (UUID first,
   path-hash fallback), `cache_dir()`, `open_output()` (guarded against
   overwriting `metadata.db`), host `vir-tui` `progress()`/`page()` hooks,
-  and the engine's format-path index. Network is declared and logged. The
+  and `format_paths(book_id)`, which maps formats to paths from the engine's
+  `get_formats(book_id)` records. `config_path()`, `load_config()`, and
+  `save_config()` manage per-plugin JSON settings. Network is declared and logged. The
   trust boundary is procedural, not a sandbox (Python plugins load
   in-process); the gates make accidents hard and the records complete.
 - Plugin API 4 on host 3.103.0 adds planning actions for format replacement,

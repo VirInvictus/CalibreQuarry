@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 4.4.10 (2026-12-16): Refresh the intake and maintenance documentation
+
+- Bring the specification, programmer guidance, and maintenance guide in line with the current CLI. Document manifest approval, report modifiers, plugin settings, and the cover, export, backfill, and supplemental-file commands.
+- Reduce the open roadmap to remaining work. Keep shipped details in the release ledger, patchnotes, and Git history.
+- Remove the obsolete YAML taxonomy example. Point readers to the JSON template and add runnable evidence and stamping examples.
+
 # 4.4.9 (2026-12-16): Keep intake checks and metadata writes reliable
 
 - Reconcile compares visible comments, handles DJVU escapes and leading-dash paths, and rejects nonpositive samples. Apply reports format-limited drift without embedding or taking an unnecessary backup.

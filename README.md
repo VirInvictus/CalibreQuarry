@@ -74,20 +74,22 @@ A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag an
 
 - **To manage book files**, use `run data-files` for supplemental files and `run trash` to inspect trashed items, restore them with `--restore`, or delete them with `--delete`. Conversion and polishing support `--save-original` and `--restore-original`.
 
+## Intake tools
+
+Use `cquarry stamp evidence FILE --out REPORT.json` to collect metadata and
+ISBN evidence before stamping. It checks the end of an EPUB or PDF when
+the front yields no ISBN. The [intake guide](docs/companion-scripts.md)
+covers the full set of checks and stamp commands.
+
 ## Plugins and related tools
 
-Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds tools for ISBN checks, duplicates, and metadata cleanup. Use `cquarry --help plugin` to get started. The plugin commands are `add`, `list`, `install`, `remove`, `update`, `verify`, and `run`. The intake commands are `audit drm`, `check pdf`, `screen`, `reconcile`, `validate`, and `stamp evidence`, `stamp epub`, `stamp pdf`, and `stamp drive`. [bindery-cli](https://github.com/VirInvictus/bindery-cli) handles EPUB repair. If you're writing Python code against a Calibre library, use the separate [cquarry library](https://github.com/VirInvictus/cquarry).
-
-`cquarry stamp evidence` checks the end of an EPUB or PDF when the front
-matter yields no ISBN. `reconcile --apply` and `run flush --apply` normalize
-EPUB dates, identifiers, and navigation UIDs together and preserve file
-permissions.
+Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds tools for ISBN checks, duplicates, and metadata cleanup. Use `cquarry --help plugin` to get started. The plugin commands are `add`, `list`, `install`, `remove`, `update`, `verify`, and `run`. [bindery-cli](https://github.com/VirInvictus/bindery-cli) handles EPUB repair. If you're writing Python code against a Calibre library, use the separate [cquarry library](https://github.com/VirInvictus/cquarry).
 
 ## Engineering reference
 
 CalibreQuarry separates library inspection from explicit mutation, with database access provided by [cquarry](https://github.com/VirInvictus/cquarry).
 
-- [Specification](spec.md) and [contract notes](docs/contract-notes.md): intended behavior and compatibility.
+- [Specification](spec.md) and [programmer contracts](docs/programmer-contracts.md) document current behavior and compatibility. [Earlier contract notes](docs/contract-notes.md) record the release history.
 - [CLI reference](docs/cli-reference.md) and [maintenance guide](docs/library-maintenance.md): operational interfaces.
 - [Regression tests](tests/) cover search, reporting, schema writes, and command behavior. Run `./run_tests.sh` with the package dependencies installed. Pass a database path, or set `CQUARRY_SMOKE_DB`, to add a few read-only CLI smoke checks. The suite runs without a Calibre library configured.
 

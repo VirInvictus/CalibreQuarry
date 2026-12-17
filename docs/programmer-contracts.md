@@ -191,7 +191,7 @@ one-line pointer.
   anything (every write manifest-scoped); no replacement of the manual path (the
   skills' command lists remain the fallback and the documentation of record).
 - **Do not "fix" as bugs:** the B023 hits in `tui.py` are false positives; every
-  flagged lambda is invoked within the same loop iteration by `_run_with_capture`,
+  flagged lambda is invoked within the same loop iteration by `vir_tui.run_with_capture()`,
   so late binding never bites. Bind defaults only if the lint should be quiet.
 - **Deferred with dated notes:** the two CI skips (`/usr/share/dict/words`,
   ghostscript (host tools, not code)); the db_util consolidation (the private

@@ -9,8 +9,8 @@ A CLI and TUI toolkit for Calibre users who treat their libraries as curated col
 
 ## Hard constraints
 - **Frontend Only.** The core database logic and search evaluation are delegated to the external `cquarry` shared library. Do not add database reads or search parsing logic here; contribute them to `cquarry` instead.
-- **Minimal Dependencies.** Only `cquarry`, `vir-tui`, and `tqdm`. No `calibredb` required.
-- **Immersive Output.** All commands that dump extensive output must be wrapped in `_run_with_capture()` so they display in the curses pager, unless redirected.
+- **Minimal Dependencies.** Python dependencies are `cquarry`, `vir-tui`, and `tqdm`. Basic reports, search, and native database edits run without Calibre's binaries. Selected intake and integration commands require `calibredb` or other external tools.
+- **Immersive Output.** In the TUI, use `vir_tui.run_with_capture()` to show extensive command output in the pager. CLI redirection stays available.
 
 ## Conventions
 - Single source of truth for version is `src/cquarry_cli/__init__.py`; `tests/test_version.py` pins it equal to the root `VERSION` file, `pyproject.toml`, and the newest `patchnotes.md` heading.
@@ -53,8 +53,9 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   dry-run default, exit 0/1/2 (argparse misuse is 2 before validation), one
   `batch()` per pass, HMAC-sealed acquisition manifests.
 - **Read/write separation.** Read modes never import `cquarry.write` or
-  `writeops`; the read surface's output guard lives in output.py; set-mode
-  and write plumbing live in setwrite.py/writeops.py.
+  `writeops`. `output.py` guards report destinations. `writeops.py`,
+  `setwrite.py`, and `schemawrite.py` route changes through the shared
+  preflight checks in `guards.py` and the backup helper in `backups.py`.
 - **The decode blanket.** Every text-mode subprocess call carries
   errors="replace"; tests/test_scripts.py's AST tripwire
   (test_every_text_spawn_carries_errors_replace) refuses any new seam
@@ -82,8 +83,14 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 - `src/cquarry_cli/cli.py` & `tui.py`: Core CLI arguments and the Curses UI menu.
 - `src/cquarry_cli/modes/`: Implementations for each CLI flag (`catalog.py`, `export.py`, `stats.py`, `detail.py`, `info.py`, etc).
 - `src/cquarry_cli/writeops.py`: Shared write-verb plumbing: `run_write()` owns the WritableCalibreDB lifecycle; `dispatch_write()` maps CLI flags onto per-verb executors the TUI also calls.
-- `src/cquarry_cli/run.py`: The acquisition run verbs (Phase 17): `cquarry run phase1/sign/phase2/phase3` orchestrate the manifest (`manifest.py`, `acquisition-manifest/1`), the installed `src/cquarry_cli/intake/` commands, bindery's run slices, and cquarry 1.14's `add_book` into the three-phase pathway. Phase 1 is read-only against `metadata.db`; `run sign` seals the reviewed manifest (structure checks only, so re-signing after a deliberate edit works); phase 2 requires a SIGNED, SEALED manifest, no blocking decisions, Calibre closed, and `--backup-dir`, then commits as ONE `batch()`; `metadata_download` decisions are phase 2's own product and never block a resume, every other kind blocks; phase 3 writes only what its answer sources decided, then re-validates to 0 errors or exits 1.
+- `src/cquarry_cli/run.py`: The acquisition verbs `phase1`, `approve`, `sign`, `phase2`, and `phase3` coordinate the `acquisition-manifest/1` format in `manifest.py`, the installed intake commands, Bindery's checks, and the engine's `add_book`. `run approve` rebuilds the approved list from per-file verdicts. Phase 1 is read-only against `metadata.db`; `run sign` seals the reviewed manifest (structure checks only, so re-signing after a deliberate edit works); phase 2 requires a SIGNED, SEALED manifest, no blocking decisions, Calibre closed, and `--backup-dir`, then commits as one `batch()`. Metadata download decisions wait for phase 3, and phase 2 can consume resolved lossy consent or honor a recorded duplicate refusal. Phase 3 applies reviewed answers and re-validates to zero errors or exits 1.
 - `src/cquarry_cli/setwrite.py`: Set-oriented writes (Phase 16): target-set resolution, `--batch-*` verbs over the writeops action builders, the dry-run/apply lifecycle, and the set-mode report (text + `--format json`). Write-path code; read modes never import it.
+- `src/cquarry_cli/plugins/`: Manifest parsing, source registry, approvals, verification, and read, plan, write, and network gates.
+- `src/cquarry_cli/intake/`: DRM audit, PDF checks, duplicate screening, reconciliation, validation, and stamping.
+- `src/cquarry_cli/schemawrite.py`, `guards.py`, and `backups.py`: Library schema edits, write preflight, and database snapshots.
+- `src/cquarry_cli/integrate.py`, `db_ops.py`, `headless.py`, and `news.py`: Run verbs for book files, library maintenance, Calibre tools, and recipe downloads.
+- `src/cquarry_cli/coversource.py`, `opf_apply.py`, `epubdates.py`, and `dests.py`: Cover lookup, metadata import from OPF, EPUB normalization, and destination checks.
+- `src/cquarry_cli/helpcli.py`, `restrict.py`, and `style.py`: Help and machine contracts, read scopes, and terminal formatting.
 - `src/cquarry_cli/output.py`: The read surface's output guard (`open_output`, `ensure_output_dir`, `OutputRefusedError`). Read-path code; see the 3.32.0 contract notes.
 - `tests/`: End-to-end integration tests using `cquarry_cli` directly against the database (the unit tests for `cquarry.db` and `cquarry.search` were moved to the `cquarry` library).
 
