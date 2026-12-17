@@ -47,6 +47,13 @@ def restrict_refusal(args: argparse.Namespace) -> str | None:
     return None
 
 
+def evaluate_search(db: CalibreDB, expression: str) -> set[int]:
+    """Validate before reading book rows and honor the active view's candidate set."""
+    query = db.compile_search(expression)
+    candidates = db.restrict_ids if isinstance(db, RestrictedView) else None
+    return query.evaluate(candidates)
+
+
 class RestrictedView(CalibreDB):
     """A CalibreDB read view limited to a fixed set of book ids.
 

@@ -14,7 +14,7 @@ from cquarry.db import CalibreDB
 
 from cquarry_cli.modes.common import emit_json
 from cquarry_cli.output import open_output
-from cquarry_cli.restrict import RestrictedView
+from cquarry_cli.restrict import RestrictedView, evaluate_search
 from cquarry_cli.style import C_DIM, C_HEADER, C_TITLE, color
 
 
@@ -32,7 +32,7 @@ def show_facets(
 
     if query and query.strip():
         try:
-            ids = db.search(query)
+            ids = evaluate_search(db, query)
         except (ParseException, ValueError) as e:
             print(f"ERROR: could not parse the facet query: {e}", file=sys.stderr)
             return 1

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "calibrequarry"
-version = "4.4.10"
+version = "4.5.0"
 description = "Calibre library toolkit: catalog, stats, audit, export"
 readme = "README.md"
 keywords = ["calibre", "ebooks", "library", "tui", "cli"]
@@ -26,7 +26,7 @@ authors = [
 dependencies = [
   "tqdm",
   "vir-tui>=2.6.0",
-  "cquarry>=2.1.1",
+  "cquarry>=2.9.1",
 ]
 
 [project.scripts]

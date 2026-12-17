@@ -13,7 +13,8 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from cquarry.db import CalibreDB
@@ -89,6 +90,117 @@ def _build(db_path):
     con.execute("INSERT INTO custom_column_1 (book,value) VALUES (1,'1')")
     con.commit()
     con.close()
+
+
+class TestCompiledSearchAndAuditRules(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = root
+        self.db_path = str(root / "metadata.db")
+        _build(self.db_path)
+        with closing(sqlite3.connect(self.db_path)) as con, con:
+            con.execute(
+                "INSERT INTO books (id,title,sort,author_sort,path) VALUES "
+                "(2,'Dune: Illustrated','Dune Illustrated','Herbert, Frank','herbert/illustrated'),"
+                "(3,'Dune','Dune','Herbert, Frank','herbert/other')"
+            )
+            con.execute(
+                "INSERT INTO books_authors_link (book,author) VALUES (2,1),(3,1)"
+            )
+            con.execute(
+                "INSERT INTO identifiers (book,type,val) VALUES (2,'isbn','978-0-441-17271-9')"
+            )
+            con.execute("UPDATE data SET uncompressed_size=4 WHERE book=1")
+            con.execute(
+                "INSERT INTO data (book,format,name,uncompressed_size) VALUES (2,'EPUB','Illustrated',4)"
+            )
+        for rel in ("herbert/dune/Dune.epub", "herbert/illustrated/Illustrated.epub"):
+            path = root / rel
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"BOOK")
+
+    def _cli(self, *args):
+        with (
+            redirect_stdout(io.StringIO()) as out,
+            redirect_stderr(io.StringIO()) as err,
+        ):
+            rc = main(["--db", self.db_path, *args])
+        return rc, out.getvalue(), err.getvalue()
+
+    def _audit(self, *args):
+        report = self.root / "audit.csv"
+        rc, _, err = self._cli("--audit", "--output", str(report), "--quiet", *args)
+        self.assertEqual(rc, 0, err)
+        with report.open(newline="") as stream:
+            return [
+                row
+                for row in csv.DictReader(stream)
+                if row["issue_type"] == "duplicate"
+            ]
+
+    def test_malformed_queries_fail_before_reading_book_ids(self):
+        for args, message in (
+            (("--search", 'vl:"Missing shelf"'), "search query"),
+            (("--stats", "--restrict", 'vl:"Missing shelf"'), "--restrict expression"),
+            (("--facets", 'vl:"Missing shelf"'), "facet query"),
+        ):
+            with (
+                self.subTest(args=args),
+                mock.patch.object(CalibreDB, "_get_all_book_ids") as read_ids,
+                mock.patch.object(CalibreDB, "get_all_books") as hydrate,
+            ):
+                rc, _, err = self._cli(*args)
+                self.assertEqual(rc, 1, err)
+                self.assertIn(message, err)
+                read_ids.assert_not_called()
+                hydrate.assert_not_called()
+
+    def test_compiled_query_respects_restriction_for_negation(self):
+        rc, out, err = self._cli(
+            "--restrict", "id:1", "--search", "not id:2", "--ids-only"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.splitlines(), ["1"])
+
+    def test_duplicate_keys_are_opt_in_and_share_the_csv_columns(self):
+        self.assertEqual(
+            self._audit(),
+            [
+                {
+                    "id": "1, 3",
+                    "title": "dune",
+                    "author": "herbert, frank",
+                    "issue_type": "duplicate",
+                    "issues": "duplicate_books",
+                }
+            ],
+        )
+        rows = self._audit(
+            "--duplicate-key",
+            "isbn",
+            "--duplicate-key",
+            "format_hash",
+            "--duplicate-key",
+            "fuzzy_title_author",
+        )
+        self.assertEqual(len(rows), 3, rows)
+        for row, key, ids in zip(
+            rows,
+            ("isbn", "format_hash", "fuzzy_title_author"),
+            ("1, 2", "1, 2", "1, 2, 3"),
+            strict=True,
+        ):
+            self.assertEqual(row["id"], ids)
+            self.assertIn(f"({key}:", row["issues"])
+            self.assertIn("canonical #1", row["issues"])
+        self.assertEqual(
+            self._audit("--duplicate-key", "isbn", "--restrict", "id:2"), []
+        )
+
+    def test_duplicate_key_requires_audit(self):
+        rc, _, err = self._cli("--health", "--duplicate-key", "isbn")
+        self.assertEqual(rc, 2)
+        self.assertIn("modifier of --audit", err)
 
 
 class _TempDBCase(unittest.TestCase):

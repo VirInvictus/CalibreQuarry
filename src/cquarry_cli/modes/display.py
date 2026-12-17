@@ -1,6 +1,6 @@
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
-    calibre_rating_to_stars,
+    normalize_rating,
     detect_series_gaps,
     format_stars,
     normalize_author_display,
@@ -33,7 +33,7 @@ def show_recent(
                 "title": b["title"],
                 "authors": b["authors"] or [],
                 "added": (b["timestamp"] or "")[:10],
-                "rating": calibre_rating_to_stars(b["rating"]),
+                "rating": normalize_rating(b["rating"]),
                 "tags": b["tags"] or [],
                 "series": b["series"] or None,
                 "series_index": b["series_index"],
@@ -52,7 +52,7 @@ def show_recent(
     for b in rows:
         date = (b["timestamp"] or "")[:10]
         author = normalize_author_display(b["authors"], primary_only=True)
-        rating = calibre_rating_to_stars(b["rating"])
+        rating = normalize_rating(b["rating"])
         rating_str = format_stars(rating)
         tags = b["tags"] or []
         tag_str = f" ({tags[0]})" if tags else ""

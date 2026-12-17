@@ -64,6 +64,7 @@ cquarry --db "$db" --analytics reading
 
 - Catalogs group titles by author. Add `--show-id` for Calibre book IDs, `--show-tags` to see tags instead of ratings, `--show-author-details` for author sort names and links, or `--plugin-data goodreads_id` for recorded plugin values. `--primary-only` lists each book under its first author.
 - Start with `--health` for counts. `--audit` writes the detailed CSV, including missing or low-resolution covers, unrated or untagged books, duplicate groups, series gaps, and discrepancies between the catalog and files on disk. `--health --fail-on-findings` is an opt-in exit status for scripted checks.
+- To choose duplicate rules, use `cquarry --db "$db" --audit --duplicate-key isbn --duplicate-key fuzzy_title_author --output audit.csv`. The other choices are `title_author` and `format_hash`. Each selected rule reports its own groups and a suggested canonical book ID. `format_hash` reads candidate format files, so it can take longer than metadata-only rules.
 - `--restrict` scopes supported reports. For example, scope a stats report to a virtual library or an audit to a dotted tag. It isn't a write selector, and the trash listing stays library-wide.
 
 ### Reading the results

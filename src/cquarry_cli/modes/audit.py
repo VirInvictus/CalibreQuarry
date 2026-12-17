@@ -1,6 +1,7 @@
 import csv
 import os
 from collections import Counter
+from collections.abc import Sequence
 
 from cquarry.db import CalibreDB
 from cquarry.integrity import (
@@ -14,6 +15,7 @@ from cquarry.integrity import (
     find_missing_cover_files,
     find_sentinel_pubdates,
     find_duplicate_books,
+    find_duplicate_groups,
     find_series_gaps,
     find_untagged,
     find_unrated,
@@ -28,7 +30,7 @@ from cquarry_cli.style import C_ERR, C_HEADER, C_TITLE, C_WARN, color
 
 
 def collect_issues(
-    db: CalibreDB, *, quiet: bool = False
+    db: CalibreDB, *, quiet: bool = False, duplicate_keys: Sequence[str] | None = None
 ) -> tuple[list[dict[str, str]], dict]:
     """Derive every audit row once for both renderers (the CSV audit
     and the --health digest). Returns (issues, extras); extras carries
@@ -84,22 +86,34 @@ def collect_issues(
                 }
             )
 
-        # Group for duplicate detection
-
-    # Duplicate detection is the engine's predicate now (cquarry 1.8's
-    # find_duplicate_books: same (title.lower(), primary author.lower())
-    # grouping, ids sorted numerically -- the hand-rolled accumulation
-    # this replaces emitted them in book-iteration order).
-    for (title, author), book_ids in find_duplicate_books(db).items():
-        issues.append(
-            {
-                "id": ", ".join(str(i) for i in book_ids),
-                "title": title,
-                "author": author,
-                "issue_type": "duplicate",
-                "issues": "duplicate_books",
-            }
-        )
+    if duplicate_keys:
+        books_by_id = {book["id"]: book for book in books}
+        for group in find_duplicate_groups(db, keys=duplicate_keys):
+            keeper = books_by_id[group.canonical_id]
+            evidence = " / ".join(group.key)
+            issues.append(
+                {
+                    "id": ", ".join(str(i) for i in group.book_ids),
+                    "title": keeper["title"] or "",
+                    "author": keeper["author_sort"] or "",
+                    "issue_type": "duplicate",
+                    "issues": (
+                        f"duplicate_books ({group.rule}: {evidence}; "
+                        f"canonical #{group.canonical_id})"
+                    ),
+                }
+            )
+    else:
+        for (title, author), book_ids in find_duplicate_books(db).items():
+            issues.append(
+                {
+                    "id": ", ".join(str(i) for i in book_ids),
+                    "title": title,
+                    "author": author,
+                    "issue_type": "duplicate",
+                    "issues": "duplicate_books",
+                }
+            )
 
     series_gaps = find_series_gaps(db)
     for s in all_series:
@@ -329,9 +343,15 @@ def collect_issues(
     }
 
 
-def run_audit(db: CalibreDB, output: str, *, quiet: bool = False) -> None:
+def run_audit(
+    db: CalibreDB,
+    output: str,
+    *,
+    quiet: bool = False,
+    duplicate_keys: Sequence[str] | None = None,
+) -> None:
     """Report library issues to CSV."""
-    issues, extras = collect_issues(db, quiet=quiet)
+    issues, extras = collect_issues(db, quiet=quiet, duplicate_keys=duplicate_keys)
     staleness = extras["staleness"]
     override_issues = extras["override_issues"]
     uuid_rows = extras["uuid_rows"]
@@ -375,6 +395,8 @@ def run_audit(db: CalibreDB, output: str, *, quiet: bool = False) -> None:
             print("\n" + color(f"Duplicates found: {len(duplicate_issues)}", C_WARN))
             for i in duplicate_issues[:10]:
                 print(f"  {i['title']} by {i['author']} (IDs: {i['id']})")
+                if duplicate_keys:
+                    print(f"    {i['issues']}")
 
         if series_issues:
             print("\n" + color(f"Series with gaps: {len(series_issues)}", C_WARN))

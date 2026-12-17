@@ -3,8 +3,9 @@ import json
 import sys
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import calibre_rating_to_stars
+from cquarry.helpers import normalize_rating
 
+from cquarry_cli.restrict import evaluate_search
 from cquarry_cli.modes.catalog import write_catalog
 from cquarry_cli.modes.common import emit_json, load_custom_map, load_plugin_map
 from cquarry_cli.output import open_output
@@ -49,7 +50,7 @@ def _book_to_dict(
         "series_index": b["series_index"],
         "formats": b["formats"],
         "pages": b.get("pages"),
-        "rating": calibre_rating_to_stars(b["rating"]),
+        "rating": normalize_rating(b["rating"]),
         "publisher": b["publisher"],
         "languages": b["languages"],
         "added": (b["timestamp"] or "")[:10],
@@ -124,7 +125,7 @@ def _serialize(
         w.writeheader()
         with progress_bar(len(books), "Exporting CSV", quiet=quiet) as bar:
             for b in books:
-                stars = calibre_rating_to_stars(b["rating"])
+                stars = normalize_rating(b["rating"])
                 row = {
                     "id": b["id"],
                     "title": b["title"],
@@ -177,7 +178,7 @@ def _serialize(
                     line.append(f"{b['pages']}p")
                 if b["tags"]:
                     line.append(f"[{', '.join(b['tags'])}]")
-                stars = calibre_rating_to_stars(b["rating"])
+                stars = normalize_rating(b["rating"])
                 if stars is not None:
                     line.append(f"{stars}/5")
                 if show_custom:
@@ -316,7 +317,7 @@ def run_search_export(
         return 2
 
     try:
-        matching_ids = db.search(query)
+        matching_ids = evaluate_search(db, query)
     except ParseException as e:
         print(f"ERROR: could not parse the search query: {e}", file=sys.stderr)
         return 1

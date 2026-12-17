@@ -33,7 +33,7 @@ from cquarry_cli.helpcli import (
 )
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
 from cquarry_cli.output import OutputRefusedError
-from cquarry_cli.restrict import RestrictedView, restrict_refusal
+from cquarry_cli.restrict import RestrictedView, evaluate_search, restrict_refusal
 from cquarry_cli.modes.analytics import (
     show_author_stats,
     show_genre_breakdown,
@@ -197,6 +197,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--audit",
         action="store_true",
         help="Report issues (untagged, unrated, series gaps, conversion overrides)",
+    )
+    mods.add_argument(
+        "--duplicate-key",
+        action="append",
+        choices=("title_author", "fuzzy_title_author", "isbn", "format_hash"),
+        help="With --audit: select duplicate grouping rules and show ranked "
+        "canonical IDs (repeatable; format_hash reads candidate files)",
     )
     group.add_argument(
         "--health",
@@ -2197,6 +2204,12 @@ def _main(argv: list[str] | None = None) -> int:
         for flag, supplied, valid, owner in (
             ("--untagged", root_args.untagged, root_args.book is not None, "--book"),
             (
+                "--duplicate-key",
+                root_args.duplicate_key,
+                read_mode == "audit",
+                "--audit",
+            ),
+            (
                 "--fail-on-findings",
                 root_args.fail_on_findings,
                 root_args.health,
@@ -2304,7 +2317,7 @@ def _main(argv: list[str] | None = None) -> int:
                 from cquarry.search import ParseException
 
                 try:
-                    restrict_ids = set(db.search(args.restrict))
+                    restrict_ids = db.compile_search(args.restrict).evaluate()
                 except (ParseException, ValueError) as e:
                     print(
                         f"ERROR: could not parse the --restrict expression: {e}",
@@ -2337,7 +2350,7 @@ def _main(argv: list[str] | None = None) -> int:
                 matching_ids = None
                 if args.search is not None:
                     try:
-                        matching_ids = set(db.search(args.search))
+                        matching_ids = evaluate_search(db, args.search)
                     except Exception as e:
                         print(f"Error parsing search query: {e}", file=sys.stderr)
                         return 1
@@ -2458,7 +2471,9 @@ def _main(argv: list[str] | None = None) -> int:
 
             if args.audit:
                 output = args.output or "audit.csv"
-                run_audit(db, output, quiet=args.quiet)
+                run_audit(
+                    db, output, quiet=args.quiet, duplicate_keys=args.duplicate_key
+                )
                 return 0
 
             if args.recent is not None:

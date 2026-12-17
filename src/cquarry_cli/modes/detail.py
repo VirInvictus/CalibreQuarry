@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
-    calibre_rating_to_stars,
+    normalize_rating,
     format_stars,
     normalize_author_display,
     to_isbn13,
@@ -340,7 +340,7 @@ def show_book(db: CalibreDB, book_id: int, *, quiet: bool = False) -> bool:
 
     print()
     facts = []
-    stars = calibre_rating_to_stars(b["rating"])
+    stars = normalize_rating(b["rating"])
     if stars is not None:
         facts.append(f"rating {format_stars(stars)}")
     if b["publisher"]:

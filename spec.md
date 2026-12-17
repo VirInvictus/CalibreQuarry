@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.4.10
+**Version:** 4.5.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 2.1.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 2.9.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,12 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 2.1.1`. A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 2.9.1`. A test pins the floor against `pyproject.toml`.
+The frontend uses `normalize_rating()` to convert catalogue ratings to stars.
+Search, facets, LibraryThing export with a search, and `--restrict` compile
+expressions before evaluating book rows. A restricted search evaluates over
+the IDs in that view.
+
 
 - **2.1.1**: cover audits report dimensions from valid JPEG headers and
   skip malformed headers whose dimensions cannot be read (#180).
@@ -172,6 +177,7 @@ display the command's own result, including failures and empty exports.
 | `--primary-only` | Collapse multi-author entries to first author |
 | `--show-author-details` | Append author sort keys and link URLs in catalog, all-wing, export, and search output |
 | `--format {json,csv,ai,md,text}` | `--export` accepts `json`, `csv`, and `ai` (default `json`). `--search` supports those formats and `md` (default text listing). Markdown is also available for `--catalog`, `--all-wings`, `--all-saved-searches`, and standalone `--wing`. `--facets` and `--categories` take `json` or `csv`. Annotation exports support `json`, `md`, and `text`. Use `--output` where the mode accepts a file destination. |
+| `--duplicate-key KEY` | With `--audit`, select `title_author`, `fuzzy_title_author`, `isbn`, or `format_hash`. Repeat the flag for several rules. The CSV identifies the rule and canonical book ID, with members ranked best first by cquarry. Format hashing reads candidate files that share a stored size. |
 | `--plugin-data NAME` | Append a `books_plugin_data` value (e.g. `goodreads_id` or `wordcount`) to book lines from `--catalog`, `--search`, `--all-wings`, `--all-saved-searches`, and standalone `--wing`. |
 | `--output PATH` | Write to a file instead of stdout |
 | `--quiet` | Suppress decorative output |
