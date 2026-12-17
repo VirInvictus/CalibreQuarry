@@ -1,5 +1,6 @@
 import csv
 import os
+import shlex
 from collections import Counter
 from collections.abc import Sequence
 
@@ -25,7 +26,7 @@ from cquarry_cli.modes.common import emit_json
 from cquarry_cli.modes.detail import opf_drift_for_book, verify_formats_for_book
 from cquarry_cli.modes.fts import fts_staleness
 from cquarry_cli.modes.treeaudit import print_tree_summary, tree_audit
-from cquarry_cli.output import open_output
+from cquarry_cli.output import open_output, validate_output_file
 from cquarry_cli.style import C_ERR, C_HEADER, C_TITLE, C_WARN, color
 
 
@@ -352,6 +353,7 @@ def run_audit(
     duplicate_keys: Sequence[str] | None = None,
 ) -> None:
     """Report library issues to CSV."""
+    output = validate_output_file(output, db.db_path)
     issues, extras = collect_issues(db, quiet=quiet, duplicate_keys=duplicate_keys)
     staleness = extras["staleness"]
     override_issues = extras["override_issues"]
@@ -520,6 +522,34 @@ def run_audit(
         print(f"\nFull report: {color(out_path, C_TITLE)}")
 
 
+def _health_suggestions(db_path, issues, dirtied) -> dict[str, str]:
+    prefix = ["cquarry", "--db", db_path]
+    suggestions = {}
+    if dirtied:
+        suggestions["pending_opf_sync"] = shlex.join([*prefix, "run", "flush"])
+    if any(row["issue_type"] == "opf_drift" for row in issues):
+        suggestions["opf_drift"] = shlex.join(
+            [*prefix, "run", "backup-metadata", "--all"]
+        )
+    size_ids = sorted(
+        {int(row["id"]) for row in issues if row["issue_type"] == "format_size_drift"}
+    )
+    if size_ids:
+        suggestions["format_size_drift"] = shlex.join(
+            [*prefix, "reconcile", "--id", ",".join(map(str, size_ids))]
+        )
+    cover_ids = sorted(
+        int(row["id"])
+        for row in issues
+        if row["issue_type"] == "book" and "no_cover" in row["issues"].split(", ")
+    )
+    if cover_ids:
+        suggestions["coverless"] = shlex.join(
+            [*prefix, "run", "cover-source", "--ids", ",".join(map(str, cover_ids))]
+        )
+    return suggestions
+
+
 def show_health(
     db: CalibreDB,
     *,
@@ -527,6 +557,7 @@ def show_health(
     fmt: str | None = None,
     fail_on_findings: bool = False,
     output: str | None = None,
+    suggest: bool = False,
 ) -> int:
     """The one-shot health digest: every audit class's row count in a
     short form, always exit 0 by default (a dashboard, not --audit's
@@ -557,6 +588,7 @@ def show_health(
             problem_counts[problem] += 1
 
     findings = len(issues)
+    suggestions = _health_suggestions(db.db_path, issues, dirtied) if suggest else {}
 
     if fmt == "json":
         payload = {
@@ -581,11 +613,15 @@ def show_health(
             "pending_opf_sync": len(dirtied),
             "pending_annotations_sync": annotations_dirtied,
         }
+        if suggest:
+            payload["suggestions"] = suggestions
         # --output works on the JSON path (#102); stdout stays
         # byte-identical without it.
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2, ensure_ascii=True)
         return 1 if (fail_on_findings and findings) else 0
     if quiet:
+        for code, command in suggestions.items():
+            print(f"  {code}: {command}")
         # quiet scripts still gate on the exit code when asked
         return 1 if (fail_on_findings and findings) else 0
 
@@ -626,4 +662,8 @@ def show_health(
     print(f"  pending OPF sync     : {len(dirtied)} book(s)")
     print(f"  pending annotations  : {annotations_dirtied} book(s)")
     print("  Full detail: --audit (CSV); tree/metadata rows carry their own views.")
+    if suggestions:
+        print("  Suggested commands (dry run):")
+        for code, command in suggestions.items():
+            print(f"    {code}: {command}")
     return 1 if (fail_on_findings and findings) else 0

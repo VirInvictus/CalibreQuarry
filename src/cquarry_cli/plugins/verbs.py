@@ -314,8 +314,9 @@ def cmd_list(args) -> int:
         try:
             plugin_dir = Path(entry["dir"])
             manifest = load_manifest(plugin_dir / MANIFEST_NAME)
-        except (KeyError, TypeError, ManifestError) as e:
-            _err(f"{name}: could not read installed manifest: {e}")
+            live = payload_hash(plugin_dir)
+        except (KeyError, TypeError, ManifestError, OSError) as e:
+            _err(f"{name}: could not read installed plugin: {e}")
             if as_json:
                 payload["plugins"][name] = {
                     **entry,
@@ -324,29 +325,33 @@ def cmd_list(args) -> int:
                 }
             failed = True
             continue
+        re_gated = manifest.writes and not approvals.approves(name, live)
+        floor_error = None
+        try:
+            check_floors(manifest)
+        except FloorError as exc:
+            floor_error = str(exc)
         if as_json:
-            payload["plugins"][name] = {**entry, "approval": active}
+            payload["plugins"][name] = {
+                **entry,
+                "approval": active,
+                "live_payload_sha256": live,
+                "re_gated": re_gated,
+                "floor_error": floor_error,
+            }
             continue
-        live = payload_hash(plugin_dir)
         bits = [
             f"plugin {name} {manifest.version} [{'/'.join(manifest.capabilities)}]",
             f"from {entry['source']}",
             f"payload {live[:12]}",
         ]
-        if manifest.writes:
-            if approvals.approves(name, live):
-                bits.append("approved")
-            else:
-                bits.append(
-                    "RE-GATED (payload changed; cquarry plugin verify " + name + ")"
-                )
-        elif active:
+        if re_gated:
+            bits.append(
+                "RE-GATED (payload changed; cquarry plugin verify " + name + ")"
+            )
+        elif manifest.writes or active:
             bits.append("approved")
-        try:
-            check_floors(manifest)
-            bits.append("floors ok")
-        except FloorError as e:
-            bits.append(f"BLOCKED: {e}")
+        bits.append("floors ok" if floor_error is None else f"BLOCKED: {floor_error}")
         print("  " + " | ".join(bits))
     if as_json:
         print(json.dumps(payload, indent=2, sort_keys=True))

@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.6.0 (2026-12-16): Make validation and health findings actionable
+
+- Surface phase-3 validation failures on stderr. Preflight audit and Bindery report paths before scanning.
+- Include live payload, approval and dependency-floor status in plugin list JSON.
+- Add guarded validate reports, machine-readable findings, and opt-in follow-up commands for validate and health.
+- Extract ISBN evidence across typographic dashes and spaces while retaining the original excerpt.
+
 # 4.5.1 (2026-12-16): Batch library reads and consolidate intake helpers
 
 - Read reconciliation inputs through cquarry's bulk book, comment, and format-path APIs. Reindex FTS in batches of up to 100 pairs and report the failing span.

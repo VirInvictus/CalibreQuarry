@@ -6,6 +6,9 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Make validation and health findings actionable (4.6.0, #207, #209, #210).**
+  Validation JSON preserves complete findings under --quiet. Diagnostics use the guarded report writer. Phase 3 surfaces failed validator detail on stderr. Plugin listing derives live health once for both renderers.
+
 - **Batch library reads and consolidate intake helpers (4.5.1, #145, #154, #206, #211, #212).**
   Reconcile uses the engine for metadata and paths but leaves file inspection in the frontend. An empty set apply verifies the closed-Calibre and backup destination checks without creating a snapshot.
 

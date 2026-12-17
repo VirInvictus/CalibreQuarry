@@ -380,6 +380,26 @@ class TestRunPhase1(RunCase):
         self.assertEqual(rc, 2)
         inventory.assert_not_called()
 
+    def test_bindery_report_directory_is_refused_before_inventory(self):
+        with (
+            mock.patch("cquarry_cli.run._inventory") as inventory,
+            redirect_stderr(io.StringIO()) as err,
+        ):
+            rc = main(
+                [
+                    "--db",
+                    self.db_path,
+                    "run",
+                    "phase1",
+                    self.downloads,
+                    "--bindery-report",
+                    self.temp_dir,
+                ]
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn("needs a file path", err.getvalue())
+        inventory.assert_not_called()
+
     def test_bindery_report_creates_parent_directories(self):
         self._make_file("Fixture.epub")
         report = Path(self.temp_dir) / "reports" / "summary.json"
@@ -4674,6 +4694,30 @@ class TestRunPhase3(RunCase):
         with open(os.path.join(self.library, ".claude", records[-1])) as f:
             record = f.read()
         self.assertIn("bindery/reconcile trouble: yes", record)
+
+    def test_validator_failure_keeps_stdout_and_stderr_under_quiet(self):
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        answers = self._answers()
+        ok = mock.Mock(returncode=0, stderr="", stdout="")
+        invalid = mock.Mock(
+            returncode=1,
+            stdout="ERRORS: EVERY_BOOK_LANGUAGE",
+            stderr="taxonomy warning",
+        )
+        self.capture.side_effect = [ok, invalid]
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch("cquarry_cli.run._run", return_value=ok),
+            redirect_stdout(io.StringIO()) as out,
+            redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(
+                run_phase3(man_path, self.db_path, answer_file=answers, quiet=True), 1
+            )
+        self.assertNotIn(invalid.stdout, out.getvalue())
+        self.assertIn(invalid.stdout, err.getvalue())
+        self.assertIn(invalid.stderr, err.getvalue())
 
     def test_missing_bindery_refuses_before_the_curation_batch(self):
         # Issue #84: the old shape raised FileNotFoundError AFTER the

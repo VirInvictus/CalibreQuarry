@@ -220,6 +220,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --health: exit 1 when the digest found anything "
         "(default stays 0; the flag turns the dashboard into a gate)",
     )
+    mods.add_argument(
+        "--suggest",
+        action="store_true",
+        help="With --health: show dry-run commands for actionable findings",
+    )
     group.add_argument(
         "--recent",
         type=int,
@@ -2215,6 +2220,7 @@ def _main(argv: list[str] | None = None) -> int:
                 root_args.health,
                 "--health",
             ),
+            ("--suggest", root_args.suggest, root_args.health, "--health"),
             (
                 "--column-is-multiple",
                 root_args.column_is_multiple,
@@ -2467,6 +2473,7 @@ def _main(argv: list[str] | None = None) -> int:
                     fmt=args.format,
                     fail_on_findings=args.fail_on_findings,
                     output=args.output,
+                    suggest=args.suggest,
                 )
 
             if args.audit:

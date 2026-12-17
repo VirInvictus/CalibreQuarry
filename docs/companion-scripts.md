@@ -189,7 +189,8 @@ cquarry validate                   # integrity checks on ./metadata.db
 cquarry validate --db ~/Calibre    # a library directory
 cquarry validate library/metadata.db
 cquarry validate --strict          # also flag non-canonical identifier types
-cquarry validate --quiet           # only problems; truncate long lists
+cquarry validate --quiet           # only problems; truncate long lists in text
+cquarry validate --format json --suggest --output reports/validation.json
 
 # Opinionated mode: copy the template, edit it to match your tree, drop it
 # beside your library (it is auto-detected), or pass it explicitly.
@@ -221,13 +222,25 @@ FAIL: 2 error(s), 2 warning(s).
 
 A `taxonomy.json` next to the library or in the working directory is loaded automatically; `taxonomy.example.json` is a template and is never auto-loaded.
 
-Exit codes: `0` clean (warnings do not fail), `1` one or more errors, `2` setup error (no `metadata.db`, or a bad taxonomy file).
+JSON output carries the paths in `db` and `taxonomy` (null when skipped),
+the `errors` and `warnings` arrays, and the Boolean `passed`. JSON includes
+all findings even with `--quiet`. Findings carry a stable `code` and a
+`message`. With `--suggest`, actionable findings also carry a shell-quoted
+`suggestion`. Review any command before running it. Publisher renames apply
+immediately when run. You can use `--health --suggest` for dry-run previews
+for size drift, OPF sync and missing covers.
+
+`--output` writes text or JSON through the guarded report path. Exit codes
+are `0` for clean results or warnings, `1` for one or more errors, and `2`
+for setup errors.
 
 ### `cquarry stamp evidence` the stamp-research evidence feeder (read-only)
 
 Write a JSON list with one row per ebook. Each row records embedded
 metadata, publication and ISBN snippets, a provenance hint, and any
-read error. The evidence comes from the first four EPUB spine documents
+read error. ISBN snippets accept typographic dashes and spaces and use ASCII separators
+in the report. The surrounding excerpt keeps the original text.
+The evidence comes from the first four EPUB spine documents
 or PDF pages. The PDF search widens to pages 1 through 12 when the first
 pass finds neither an ISBN nor copyright evidence. If the search still
 finds no ISBN, it samples the last two unread EPUB spine documents or PDF

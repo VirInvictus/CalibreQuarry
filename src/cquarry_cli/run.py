@@ -59,7 +59,7 @@ from cquarry_cli.intake import (
 from cquarry_cli.intake.common import capture
 from cquarry_cli.coverfind import declared_epub_cover
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
-from cquarry_cli.output import open_output, refused_target
+from cquarry_cli.output import OutputRefusedError, open_output, validate_output_file
 
 #: The library NON-NEGOTIABLES columns (single source of truth in writeops).
 _BANNED_ANSWER_FIELDS = writeops.FORBIDDEN_COLUMNS
@@ -907,12 +907,10 @@ def run_phase1(
         print(f"ERROR: no such directory: {downloads_dir}", file=sys.stderr)
         return 2
     if bindery_report:
-        reason = refused_target(bindery_report, db_path)
-        if reason:
-            print(
-                f"ERROR: refusing to write the bindery report: {reason}",
-                file=sys.stderr,
-            )
+        try:
+            bindery_report = validate_output_file(bindery_report, db_path)
+        except OutputRefusedError as exc:
+            print(f"ERROR: cannot write the bindery report: {exc}", file=sys.stderr)
             return 2
     library_dir = os.path.dirname(db_path)
     files = _inventory(downloads_dir)
@@ -2078,6 +2076,11 @@ def run_phase3(
             print(f"reconcile reported: {reconcile.stderr.strip()}", file=sys.stderr)
         validate = capture(validate_metadata.validate_library, [db_path])
         validator_clean = validate.returncode == 0
+        if not validator_clean:
+            print("validator NOT clean", file=sys.stderr)
+            for detail in (validate.stdout, validate.stderr):
+                if detail.strip():
+                    print(detail.strip(), file=sys.stderr)
         # Any nonzero bindery exit is mechanical trouble: 2 is bindery's
         # own "trouble found", and 1 is an invocation error (epubcheck
         # missing, bad args), not a clean pass (issue #84: the old

@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import shutil
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -4835,6 +4836,83 @@ class TestValidatorCoreChecks(unittest.TestCase):
                     open_db.assert_not_called()
                     self.assertIn(field, error.getvalue())
 
+    def test_json_report_suggestions_and_output_guard(self):
+        from _fixtures import SCHEMA, seed_book
+
+        with tempfile.TemporaryDirectory(prefix="validate scratch ") as tmp:
+            root = Path(tmp)
+            database = root / "metadata.db"
+            report = root / "reports" / "validate.json"
+            taxonomy = root / "taxonomy.json"
+            taxonomy.write_text(
+                json.dumps({"publisher_canonicals": {"O'Neil Press": ["Old Press"]}})
+            )
+            with contextlib.closing(sqlite3.connect(database)) as con, con:
+                con.executescript(SCHEMA)
+                seed_book(con, 1, "Fixture")
+                con.execute(
+                    "INSERT INTO identifiers (book, type, val) VALUES (1, 'url', 'x')"
+                )
+                con.execute("INSERT INTO publishers (id, name) VALUES (1, 'Old Press')")
+            before = database.read_bytes()
+            args = ["validate", "--db", str(database), "--format", "json"]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(args), 1)
+            data = json.loads(out.getvalue())
+            self.assertEqual(
+                set(data), {"db", "taxonomy", "errors", "warnings", "passed"}
+            )
+            self.assertEqual(data["db"], str(database))
+            self.assertEqual(data["taxonomy"], str(taxonomy))
+            self.assertFalse(data["passed"])
+            self.assertNotIn(
+                "suggestion",
+                next(
+                    row for row in data["errors"] if row["code"] == "ID_TYPE_FORBIDDEN"
+                ),
+            )
+
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(
+                    main([*args, "--quiet", "--suggest", "--output", str(report)]), 1
+                )
+            self.assertEqual(out.getvalue(), "")
+            payload = json.loads(report.read_text())
+            commands = {
+                row["code"]: shlex.split(row["suggestion"])
+                for row in payload["errors"] + payload["warnings"]
+                if "suggestion" in row
+            }
+            prefix = ["cquarry", "--db", str(database)]
+            self.assertEqual(
+                commands["PUBLISHER_NOT_CONSOLIDATED"],
+                [*prefix, "--rename-entity", "publishers", "Old Press", "O'Neil Press"],
+            )
+            self.assertEqual(
+                commands["ID_TYPE_FORBIDDEN"],
+                [
+                    *prefix,
+                    "--batch-clear-identifier",
+                    "url",
+                    "--from-search",
+                    "identifiers:=url:true",
+                ],
+            )
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(commands["ID_TYPE_FORBIDDEN"][1:]), 0)
+            self.assertIn("Resolved 1 book(s): 1", out.getvalue())
+
+            with (
+                mock.patch.object(validate_metadata, "CalibreDB") as open_db,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                self.assertEqual(main([*args, "--output", str(database)]), 2)
+                open_db.assert_not_called()
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("database itself", err.getvalue())
+            self.assertEqual(database.read_bytes(), before)
+
     def test_taxonomy_requires_an_object_and_quiet_hides_header(self):
         from _fixtures import SCHEMA
 
@@ -5493,6 +5571,40 @@ class TestExtractStampEvidence(unittest.TestCase):
             extract_stamp_evidence._isbn_snips("ISBN 0-306-40615-X, isbn 030640615x"),
             ["0-306-40615-X"],
         )
+
+    def test_unicode_isbn_separators_preserve_front_text(self):
+        for sep in ("‐", "‑", "–", "−", "\u00ad", "\u00a0", "\u2009", "\u200b"):
+            with self.subTest(separator=ord(sep)):
+                for label in ("ISBN: ", ""):
+                    self.assertEqual(
+                        extract_stamp_evidence._isbn_snips(
+                            label + sep.join(("978", "1", "63893", "180", "5"))
+                        ),
+                        [
+                            (" " if sep in "\u00a0\u2009\u200b" else "-").join(
+                                ("978", "1", "63893", "180", "5")
+                            )
+                        ],
+                    )
+                    self.assertEqual(
+                        extract_stamp_evidence._isbn_snips(
+                            label + sep.join(("0", "306", "40615", "2"))
+                        ),
+                        [
+                            (" " if sep in "\u00a0\u2009\u200b" else "-").join(
+                                ("0", "306", "40615", "2")
+                            )
+                        ],
+                    )
+        isbn = "978‑1‑63893‑180‑5"
+        self._make_epub(
+            self.wave / "Unicode.epub", [("front", f"Copyright. ISBN: {isbn}")]
+        )
+        self._run_main("--thin-chars", "1")
+        row = self._rows()[0]
+        self.assertIn(isbn, row["front"])
+        self.assertEqual(row["isbn_snips"], ["978-1-63893-180-5"])
+        self.assertEqual(extract_stamp_evidence._isbn_snips("ISBN: 0‑000‑00000‑0"), [])
 
     def test_copyright_snips_read_edition_and_lccn_lines(self):
         # Issue #41's evidence classes, in the live spellings: the
