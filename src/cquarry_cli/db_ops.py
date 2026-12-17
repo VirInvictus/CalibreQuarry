@@ -16,16 +16,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-#: The restore plan's walk is bounded so a huge (or cyclic-through-symlink)
-#: tree cannot hang the dry run; a real library's book dirs number in the
-#: thousands, not tens of thousands.
-_RESTORE_WALK_CAP = 20000
-
 
 def plan_backup_metadata(db, args) -> list[dict]:
-    """One sidecar-OPF regeneration per queued book; --all widens to every
-    book (upstream marks the whole library dirty first, so a full pass is a
-    deliberate flood, not a refresh)."""
+    """An OPF per queued book, or every book with --all."""
     if getattr(args, "all", False):
         return [
             {"book": bid, "action": "backup_opf", "detail": "--all"}
@@ -35,20 +28,12 @@ def plan_backup_metadata(db, args) -> list[dict]:
 
 
 def run_backup_metadata(db, args, *, apply: bool, before_apply=None) -> int:
-    """`run backup-metadata`: calibredb backup_metadata, the headless form of
-    the daemon job cquarry's metadata_dirtied feed exists for. Pairs with
-    run flush: flush embeds into the format files, this refreshes the
-    sidecar OPFs. Dry run lists the queue; --apply demands the same rails
-    as flush (Calibre closed, backup outside the library) because calibre
-    owns the queue rows it consumes."""
+    """Regenerate sidecar OPFs without embedding metadata into book formats."""
+    from cquarry.write import WritableCalibreDB
     from cquarry_cli.integrate import _print_plan, _print_results
 
-    try:
-        plans = plan_backup_metadata(db, args)
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 2
-    if not plans and not getattr(args, "all", False):
+    plans = plan_backup_metadata(db, args)
+    if not plans:
         if getattr(args, "format", None) == "json":
             return (
                 _print_results(plans, args, 0, 0)
@@ -59,147 +44,139 @@ def run_backup_metadata(db, args, *, apply: bool, before_apply=None) -> int:
         return 0
     if not apply:
         return _print_plan(plans, args, "backup-metadata plan")
-    if not shutil.which("calibredb"):
-        print("ERROR: calibredb is not on PATH.", file=sys.stderr)
-        return 2
     if before_apply and (rc := before_apply()):
         return rc
-    library = str(Path(db.db_path).resolve().parent)
-    cmd = ["calibredb", "backup_metadata", "--library", library]
-    if getattr(args, "all", False):
-        cmd.append("--all")
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, errors="replace", timeout=3600
-    )
-    if proc.returncode != 0:
-        print(f"ERROR: backup_metadata failed: {proc.stderr[:300]}", file=sys.stderr)
-        return 1
+    with WritableCalibreDB(db.db_path) as writer:
+        outcome = writer.backup_metadata(book_ids=[row["book"] for row in plans])
+    written = set(outcome["written"])
+    failed = outcome["failed"]
+    for row in plans:
+        bid = row["book"]
+        if bid in written:
+            row["result"] = "applied"
+        elif bid in failed:
+            row.update(result="failed", detail=failed[bid])
+        else:
+            row.update(result="skipped", detail="no book directory")
     if getattr(args, "format", None) == "json":
-        for plan in plans:
-            plan["result"] = "applied"
-        return _print_results(plans, args, len(plans), 0)
+        return _print_results(plans, args, len(written), len(failed))
+    for bid, detail in failed.items():
+        print(f"ERROR: backup metadata for book #{bid}: {detail}", file=sys.stderr)
     print(
-        f"Regenerated sidecar OPFs for {len(plans)} book(s)"
-        + (" (--all)." if getattr(args, "all", False) else ".")
+        f"Regenerated sidecar OPFs for {len(written)} book(s); {len(outcome['skipped'])} skipped."
     )
-    return 0
+    return 1 if failed else 0
 
 
-def count_opf_book_dirs(target: Path) -> tuple[int, int]:
-    """(book dirs holding a metadata.opf, dirs walked) under target."""
-    seen = 0
-    found = 0
-    for _dirpath, _dirnames, filenames in os.walk(target):
-        seen += 1
-        if seen > _RESTORE_WALK_CAP:
-            break
-        if "metadata.opf" in {name.lower() for name in filenames}:
-            found += 1
-    return found, seen
-
-
-def plan_restore_database(db, args) -> dict:
-    """The restore plan and its guards. This verb CREATES a database, so
-    destination confusion is refused at the plan door: an explicit --target,
-    an existing metadata.db only over --force, and at least one stored OPF
-    to rebuild from (an empty rebuild would silently mint an empty
-    library)."""
-    raw = getattr(args, "target", None)
-    if not raw:
-        raise ValueError("run restore-database needs --target DIR")
+def _empty_library_target(raw: str) -> Path:
     target = Path(raw).expanduser()
-    if not target.is_dir():
+    if target.is_symlink():
+        raise ValueError(f"--target is a symbolic link: {target}")
+    if target.exists() and not target.is_dir():
         raise ValueError(f"--target is not a directory: {target}")
-    db_present = (target / "metadata.db").exists()
-    if db_present and not getattr(args, "force", False):
-        raise ValueError(
-            f"--target already holds a metadata.db ({target}); restore would "
-            "replace it (upstream keeps the old one as "
-            "metadata_pre_restore.db). Re-run with --force if that is the "
-            "point."
+    if target.exists() and any(target.iterdir()):
+        raise ValueError(f"--target is not empty: {target}")
+    return target
+
+
+def run_create_library(args, *, apply: bool, before_apply=None) -> int:
+    from cquarry.write import create_library
+
+    if not getattr(args, "target", None):
+        print("ERROR: run create-library needs --target DIR.", file=sys.stderr)
+        return 2
+    try:
+        target = _empty_library_target(args.target)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    if not apply:
+        print(
+            f"create-library plan: create an empty Calibre library in {target}. Pass --apply to create it."
         )
-    found, _walked = count_opf_book_dirs(target)
-    if not found:
-        raise ValueError(
-            f"no metadata.opf book folders under {target}: there is nothing "
-            "to restore from"
-        )
-    return {"target": str(target), "opf_dirs": found, "db_present": db_present}
+        return 0
+    if before_apply and (rc := before_apply()):
+        return rc
+    try:
+        database = create_library(target)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: could not create library: {exc}", file=sys.stderr)
+        return 1
+    print(f"Created {database}.")
+    return 0
 
 
 def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
-    """`run restore-database`: calibredb restore_database over --target, the
-    rebuild-a-corrupt-database door. The rebuilt library loses saved
-    searches, user categories, plugboards, per-book conversion settings,
-    and custom recipes; restored rows are only as good as the stored OPFs,
-    so the dry run says so before --apply does it. No --backup-dir: the
-    verb's --force gate covers the existing-database case, and upstream
-    keeps its own metadata_pre_restore.db copy."""
-    try:
-        plan = plan_restore_database(db, args)
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+    """Plan or recover a catalogue from its stored OPFs."""
+    from cquarry.write import restore_database
+
+    raw = getattr(args, "target", None)
+    if not raw:
+        print("ERROR: run restore-database needs --target DIR.", file=sys.stderr)
         return 2
-    note = (
-        f"restore plan: {plan['opf_dirs']} OPF-bearing book folder(s) under "
-        f"{plan['target']}; existing metadata.db: "
-        f"{'YES (replaced under --force)' if plan['db_present'] else 'none (fresh build)'}"
-    )
-    if not apply:
-        print(note)
+    target = Path(raw).expanduser()
+    if target.is_symlink() or not target.is_dir():
+        print(f"ERROR: --target is not a directory: {target}", file=sys.stderr)
+        return 2
+    db_present = os.path.lexists(target / "metadata.db")
+    if db_present and not getattr(args, "force", False):
         print(
-            "Dry run: nothing executed. --apply runs calibredb "
-            "restore_database (Calibre closed). WARNING: the rebuild loses "
-            "saved searches, user categories, plugboards, per-book "
-            "conversion settings, and custom recipes."
+            f"ERROR: --target already holds a metadata.db ({target}); use --force to replace it.",
+            file=sys.stderr,
         )
-        return 0
-    if not shutil.which("calibredb"):
-        print("ERROR: calibredb is not on PATH.", file=sys.stderr)
         return 2
+
+    try:
+        plan = restore_database(target, dry_run=True)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: could not plan restore: {exc}", file=sys.stderr)
+        return 2
+
+    print(
+        f"restore plan: {plan['recoverable']} recoverable book(s) under {target}; "
+        f"existing metadata.db: {'YES' if db_present else 'none'}"
+    )
+    for error in plan["errors"]:
+        print(f"Restore finding: {error}", file=sys.stderr)
+    if not plan["recoverable"]:
+        if plan["errors"]:
+            return 1
+        print(
+            f"ERROR: no metadata.opf book folders under {target}: nothing to restore from.",
+            file=sys.stderr,
+        )
+        return 2
+    if not apply:
+        print(
+            "Dry run: nothing executed. --apply rebuilds the database from the stored OPFs "
+            "and available preferences with Calibre closed. Recovery cannot recover "
+            "unrecorded settings or content."
+        )
+        return 1 if plan["failed"] else 0
     if before_apply and (rc := before_apply()):
         return rc
+    # Respect the force gate again after the recovery scan.
+    if not getattr(args, "force", False) and os.path.lexists(target / "metadata.db"):
+        print(
+            "ERROR: a metadata.db appeared at --target; use --force to replace it.",
+            file=sys.stderr,
+        )
+        return 2
     try:
-        proc = subprocess.run(
-            [
-                "calibredb",
-                "restore_database",
-                "--library",
-                plan["target"],
-                "--really-do-it",
-            ],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=3600,
-        )
-    except subprocess.TimeoutExpired:
-        print(
-            "ERROR: restore_database timed out after 3600s; a "
-            "whole-library rebuild can be slow, but a hung calibredb is a "
-            "failure, not a wait.",
-            file=sys.stderr,
-        )
+        outcome = restore_database(target)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: restore_database failed: {exc}", file=sys.stderr)
         return 1
-    if proc.returncode != 0:
-        print(
-            f"ERROR: restore_database failed: {proc.stderr[:300]}",
-            file=sys.stderr,
-        )
-        return 1
-    print(
-        f"Restored a database under {plan['target']} from {plan['opf_dirs']} book folder(s)."
-    )
-    if proc.stdout.strip():
-        print(proc.stdout.strip())
-    return 0
+    for error in outcome["errors"]:
+        if error not in plan["errors"]:
+            print(f"Restore finding: {error}", file=sys.stderr)
+    print(f"Restored {outcome['restored']} book(s) under {target}.")
+    if outcome["pre_restore_path"]:
+        print(f"Previous database: {outcome['pre_restore_path']}")
+    return 1 if not outcome["restored"] or outcome["failed"] else 0
 
 
 def plan_clone(db, args) -> dict:
-    """The clone plan and its guards. calibredb clone creates a FRESH-SCHEMA
-    EMPTY library (same custom columns, virtual libraries, saved searches,
-    and other settings; no books), so the target must not exist or must be
-    empty, and must never collide with the source library."""
     raw = getattr(args, "target", None)
     if not raw:
         raise ValueError("run clone needs --target DIR")
@@ -209,145 +186,145 @@ def plan_clone(db, args) -> dict:
     if resolved == library:
         raise ValueError(f"--target is the current library ({library})")
     if resolved.is_relative_to(library):
-        raise ValueError(
-            f"--target ({resolved}) sits inside the library ({library}): a "
-            "clone nested in its source would be scanned as library content"
-        )
-    if target.exists() and not target.is_dir():
-        raise ValueError(f"--target is not a directory: {target}")
-    if target.exists() and any(target.iterdir()):
-        raise ValueError(
-            f"--target is not empty: {target}. calibredb clone refuses to "
-            "clone over content (an empty folder or a new path only)"
-        )
-    return {"target": str(target), "source": str(library)}
+        raise ValueError(f"--target ({resolved}) sits inside the library ({library})")
+    return {"target": str(_empty_library_target(raw)), "source": str(library)}
 
 
 def run_clone(db, args, *, apply: bool, before_apply=None) -> int:
-    """`run clone`: calibredb clone, the schema-fresh half of a library copy
-    (cquarry's backup_to() is the consistent-with-books half). The clone
-    carries the column schema and settings but NO books; the dry run says
-    so loudly, because the verb's name promises more than it does. No
-    backup: the source database is never opened writable."""
+    from cquarry.write import clone_library
+
     try:
         plan = plan_clone(db, args)
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     if not apply:
         print(
             f"clone plan: {plan['source']} -> {plan['target']} "
-            "(fresh schema: custom columns, virtual libraries, saved "
-            "searches, and settings; NO books)"
+            "(fresh schema: custom columns, virtual libraries, saved searches, and settings; NO books)"
         )
-        print(
-            "Dry run: nothing executed. --apply runs calibredb clone "
-            "(Calibre closed). For a full duplicate including books, copy "
-            "the library folder with filesystem tools."
-        )
+        print("Dry run: nothing executed. --apply creates the empty clone.")
         return 0
-    if not shutil.which("calibredb"):
-        print("ERROR: calibredb is not on PATH.", file=sys.stderr)
-        return 2
     if before_apply and (rc := before_apply()):
         return rc
-    proc = subprocess.run(
-        [
-            "calibredb",
-            "clone",
-            "--library",
-            plan["source"],
-            str(Path(plan["target"]).absolute()),
-        ],
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=1800,
-    )
-    if proc.returncode != 0:
-        print(f"ERROR: calibredb clone failed: {proc.stderr[:300]}", file=sys.stderr)
+    try:
+        clone_library(db, plan["target"])
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: clone failed: {exc}", file=sys.stderr)
         return 1
     print(f"Cloned the schema of {plan['source']} into {plan['target']} (no books).")
     return 0
 
 
-def run_fts_index(db, args, *, apply: bool, before_apply=None) -> int:
-    """`run fts-index`: calibredb fts_index, the extraction half of the FTS
-    story (cquarry contractually never touches the FTS5 tables; Calibre's
-    own tokenizer does). The default action re-indexes the sidecar's
-    dirtied_formats queue (read through cquarry's get_dirtied_formats(),
-    the same feed --fts-status reports); --status reports Calibre's own
-    progress view; --enable turns indexing on."""
-    status = bool(getattr(args, "fts_status", False))
-    enable = bool(getattr(args, "enable", False))
-    if status and enable:
+def _change_fts_state(db, args, verb: str, *, apply: bool, before_apply) -> int:
+    from cquarry.write import WritableCalibreDB
+    from cquarry_cli.backups import make_backup
+    from cquarry_cli.integrate import resolve_targets
+    from cquarry_cli.modes.fts import fts_sidecar_path
+
+    queue_action = verb.startswith("queue_")
+    ids = None
+    if (
+        getattr(args, "ids", None) is not None
+        or getattr(args, "search", None) is not None
+    ):
+        if not queue_action:
+            print(
+                "ERROR: FTS targets are only valid with a queue action.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            ids = resolve_targets(db, args)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        if not ids:
+            print("No books matched the FTS queue selection.")
+            return 0
+    sidecar = fts_sidecar_path(db.db_path)
+    if queue_action and not os.path.isfile(sidecar):
         print(
-            "ERROR: run fts-index takes --fts-status or --enable, not both "
-            "(no flags means: reindex the dirtied queue).",
-            file=sys.stderr,
+            "No FTS sidecar is present. Start Calibre with indexing enabled to initialize the queue."
         )
-        return 2
-    library = str(Path(db.db_path).resolve().parent)
-
-    if status:
-        if not shutil.which("calibredb"):
-            print("ERROR: calibredb is not on PATH.", file=sys.stderr)
+        return 1
+    if not apply:
+        if queue_action:
+            scope = "all books" if ids is None else f"{len(ids)} selected book(s)"
+            print(f"FTS {verb.replace('_', '-')} plan for {scope}.")
+        else:
+            print(
+                f"FTS {verb} plan: set the indexing preference. Calibre manages its extraction workers."
+            )
+        print("Dry run: nothing executed. Use --apply with --backup-dir.")
+        return 0
+    if before_apply and (rc := before_apply()):
+        return rc
+    if queue_action:
+        try:
+            make_backup(sidecar, args.backup_dir, sidecar=True)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
             return 2
-        proc = subprocess.run(
-            ["calibredb", "fts_index", "--library", library, "status"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=300,
-        )
-        if proc.returncode == 2:
+    with WritableCalibreDB(db.db_path) as writer, writer.batch():
+        if verb in ("enable", "disable"):
+            writer.set_preference("fts_enabled", verb == "enable")
+            summary = f"FTS indexing preference {'enabled' if verb == 'enable' else 'disabled'}."
+        elif verb == "queue_reindex":
+            count = (
+                writer.fts_reindex_all()
+                if ids is None
+                else sum(writer.fts_reindex_book(bid) for bid in ids)
+            )
+            summary = f"Added {count} pair(s) to the FTS queue."
+        else:
+            count = (
+                writer.fts_queue_clear()
+                if ids is None
+                else sum(writer.fts_queue_clear(bid) for bid in ids)
+            )
+            summary = f"Removed {count} pair(s) from the FTS queue."
+    print(summary)
+    return 0
+
+
+def run_fts_index(db, args, *, apply: bool, before_apply=None) -> int:
+    """Read and manage FTS state natively; let Calibre extract format text."""
+    if getattr(args, "fts_status", False):
+        if (
+            getattr(args, "ids", None) is not None
+            or getattr(args, "search", None) is not None
+        ):
+            print(
+                "ERROR: FTS targets are only valid with a queue action.",
+                file=sys.stderr,
+            )
+            return 2
+        if not db.is_fts_enabled():
             print("FTS indexing is disabled for this library.")
-            return 0
-        if proc.returncode != 0:
+        elif not Path(db.db_path).with_name("full-text-search.db").is_file():
             print(
-                f"ERROR: fts_index status failed: {proc.stderr[:300]}",
-                file=sys.stderr,
+                "FTS indexing is enabled. Calibre has not initialized the index sidecar."
             )
-            return 1
-        print(proc.stdout.strip() or "FTS indexing is enabled.")
+        else:
+            dirty, total = db.fts_indexing_progress()
+            print(
+                f"FTS indexing is enabled: {dirty} queued format(s) of {total} catalogued."
+            )
         return 0
-
-    if enable:
-        note = "enable plan: turn FTS indexing on for this library (Calibre "
-        "builds the sidecar and drains the queue on its next start)"
-        if not apply:
-            print(note)
-            print("Dry run: nothing executed. --apply with --backup-dir runs it.")
-            return 0
-        if not getattr(args, "backup_dir", None):
-            print(
-                "ERROR: run fts-index --enable --apply requires --backup-dir "
-                "(outside the library): enabling writes the fts_enabled "
-                "preference row.",
-                file=sys.stderr,
+    for verb in ("enable", "disable", "queue_reindex", "queue_clear"):
+        if getattr(args, verb, False):
+            return _change_fts_state(
+                db, args, verb, apply=apply, before_apply=before_apply
             )
-            return 2
-        if not shutil.which("calibredb"):
-            print("ERROR: calibredb is not on PATH.", file=sys.stderr)
-            return 2
-        if before_apply and (rc := before_apply()):
-            return rc
-        proc = subprocess.run(
-            ["calibredb", "fts_index", "--library", library, "enable"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=300,
-        )
-        if proc.returncode != 0:
-            print(
-                f"ERROR: fts_index enable failed: {proc.stderr[:300]}",
-                file=sys.stderr,
-            )
-            return 1
-        print("FTS indexing enabled.")
-        return 0
+    if (
+        getattr(args, "ids", None) is not None
+        or getattr(args, "search", None) is not None
+    ):
+        print("ERROR: FTS targets are only valid with a queue action.", file=sys.stderr)
+        return 2
 
+    library = str(Path(db.db_path).resolve().parent)
     queue = db.get_dirtied_formats()
     if not queue:
         print("The extraction queue is empty: nothing to index.")

@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from contextlib import suppress
+import tempfile
+from contextlib import closing, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -40,7 +41,7 @@ def validate_backup_dir(db_path: str, backup_dir: str) -> Path:
     return resolved
 
 
-def make_backup(db_path: str, backup_dir: str) -> str:
+def make_backup(db_path: str, backup_dir: str, *, sidecar: bool = False) -> str:
     """A pre-run backup that a second run cannot destroy: the copy is
     timestamped (a fixed name let a rerun overwrite the only restore
     point) and taken through sqlite's backup API, so a hot journal can
@@ -75,8 +76,11 @@ def make_backup(db_path: str, backup_dir: str) -> str:
         if dest is None:
             raise OSError(f"could not reserve a backup name in {resolved}")
         try:
-            with CalibreDB(db_path) as db:
-                db.backup_to(str(dest))
+            if sidecar:
+                _backup_sidecar(db_path, dest)
+            else:
+                with CalibreDB(db_path) as db:
+                    db.backup_to(str(dest))
         except BaseException:
             # The engine atomically publishes a complete copy at our
             # reserved name. Clean up the reservation if the copy failed.
@@ -86,3 +90,18 @@ def make_backup(db_path: str, backup_dir: str) -> str:
     except (OSError, sqlite3.Error, ValueError) as e:
         raise ValueError(f"could not write the backup: {e}") from None
     return str(dest)
+
+
+def _backup_sidecar(db_path: str, destination: Path) -> None:
+    """Snapshot a SQLite sidecar, whose schema has no Calibre books table."""
+    uri = Path(db_path).absolute().as_uri() + "?mode=ro"
+    with tempfile.TemporaryDirectory(
+        prefix=".cquarry-sidecar-", dir=destination.parent
+    ) as tmp:
+        staged = Path(tmp, destination.name)
+        with (
+            closing(sqlite3.connect(uri, uri=True)) as source,
+            closing(sqlite3.connect(staged)) as backup,
+        ):
+            source.backup(backup)
+        os.replace(staged, destination)

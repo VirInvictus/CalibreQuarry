@@ -108,6 +108,19 @@ def opf_drift_for_book(db: CalibreDB, book: dict) -> list[dict[str, object]]:
     return drift
 
 
+def show_book_opf(db: CalibreDB, book_id: int, output: str | None) -> int:
+    from cquarry_cli.output import open_output
+
+    try:
+        opf = db.book_to_opf(book_id)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    with open_output(output, db.db_path) as (stream, _):
+        stream.write(opf)
+    return 0
+
+
 def verify_formats_for_book(
     db: CalibreDB, book_id: int, formats: dict, *, include_hash: bool = True
 ) -> dict[str, dict]:

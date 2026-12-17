@@ -126,7 +126,6 @@ class TestConvertVerb(_IntegrateCase):
                 "ebook-polish",
             ),
             (["backfill", "--ids", "1", "--fields", "authors"], "fetch-ebook-metadata"),
-            (["fts-index", "--enable"], "calibredb"),
         ):
             with (
                 self.subTest(args=args),
@@ -169,12 +168,7 @@ class TestConvertVerb(_IntegrateCase):
     def test_external_timeout_reports_a_runtime_failure(self):
         cases = (
             ("customize", "--list-plugins"),
-            (
-                "clone",
-                "--target",
-                str(self.tmpdir.with_name(self.tmpdir.name + "-clone")),
-                "--apply",
-            ),
+            ("catalog-epub", "--dest", str(self.backups / "test.epub"), "--apply"),
         )
         for args in cases:
             with (
@@ -928,6 +922,7 @@ class TestCalibredbSeams(unittest.TestCase):
                 output,
                 "--ids",
                 "1",
+                "--update-metadata",
                 "--apply",
                 "--db",
                 str(self.db_path),
@@ -1970,36 +1965,12 @@ class TestBackupMetadata(_IntegrateCase):
         self.assertEqual(code, 2)
         self.assertIn("--backup-dir", err)
 
-    def test_missing_calibredb_is_a_setup_refusal(self):
-        self._dirty(1)
-        with mock.patch("cquarry_cli.integrate.shutil.which", return_value=None):
-            code, _, err = self.run_cli(
-                "run",
-                "backup-metadata",
-                "--apply",
-                "--backup-dir",
-                str(self.backups),
-                "--db",
-                str(self.db_path),
-            )
-        self.assertEqual(code, 2)
-        self.assertIn("calibredb is not on PATH", err)
+    def test_apply_writes_queued_opfs_natively(self):
+        from cquarry.opf import parse_opf
 
-    def test_apply_drives_calibredb_with_the_library_directory(self):
         self._dirty(1, 2)
-        calls = []
-
-        def fake_run(cmd, capture_output, text, timeout, **kwargs):
-            calls.append(cmd)
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
-        with (
-            mock.patch(
-                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
-            ),
-            mock.patch("subprocess.run", side_effect=fake_run),
-        ):
-            code, out, _ = self.run_cli(
+        with mock.patch("subprocess.run") as spawn:
+            code, out, err = self.run_cli(
                 "run",
                 "backup-metadata",
                 "--apply",
@@ -2008,13 +1979,20 @@ class TestBackupMetadata(_IntegrateCase):
                 "--db",
                 str(self.db_path),
             )
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 0, err)
         self.assertIn("Regenerated sidecar OPFs for 2 book(s)", out)
-        cmd = calls[0]
-        self.assertEqual(cmd[:2], ["calibredb", "backup_metadata"])
-        self.assertIn("--library", cmd)
-        # The --all widening rides its own flag, never a book list.
-        self.assertNotIn("--all", cmd)
+        spawn.assert_not_called()
+        for bid, title, relpath in _BOOKS[:2]:
+            self.assertEqual(
+                parse_opf((self.tmpdir / relpath / "metadata.opf").read_bytes())[
+                    "title"
+                ],
+                title,
+            )
+        self.assertFalse((self.tmpdir / _BOOKS[2][2] / "metadata.opf").exists())
+        with CalibreDB(self.db_path) as db:
+            self.assertEqual(db.get_dirtied_books(), [])
+        self.assertEqual(len(list(self.backups.glob("metadata-*.db"))), 1)
 
 
 class TestRestoreDatabase(_IntegrateCase):
@@ -2025,10 +2003,12 @@ class TestRestoreDatabase(_IntegrateCase):
     def _target(self, *, opfs=2, db=False):
         d = self.tmpdir / "restore_target"
         d.mkdir(exist_ok=True)
-        for i in range(opfs):
-            book = d / f"Author - Book {i} ({i})"
-            book.mkdir(exist_ok=True)
-            (book / "metadata.opf").write_text("<opf/>")
+        for i in range(1, opfs + 1):
+            book = d / "Author" / f"Book {i} ({i})"
+            book.mkdir(parents=True, exist_ok=True)
+            (book / "metadata.opf").write_text(
+                f"<package><metadata><title>Book {i}</title><creator>Author</creator></metadata></package>"
+            )
         if db:
             (d / "metadata.db").write_bytes(b"corrupt")
         return d
@@ -2040,26 +2020,20 @@ class TestRestoreDatabase(_IntegrateCase):
                 "cquarry_cli.cli.find_db",
                 side_effect=AssertionError("resolved library"),
             ),
-            mock.patch(
-                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
-            ),
-            mock.patch(
-                "subprocess.run",
-                return_value=subprocess.CompletedProcess([], 0, "", ""),
-            ) as restore,
+            mock.patch("subprocess.run") as spawn,
         ):
-            code, out, _ = self.run_cli(
-                "run", "restore-database", "--target", str(target), "--force"
-            )
-            self.assertEqual(code, 0)
-            self.assertIn("2 OPF-bearing", out)
-            restore.assert_not_called()
-            code, out, _ = self.run_cli(
-                "run", "restore-database", "--target", str(target), "--force", "--apply"
-            )
-            self.assertEqual(code, 0)
-            self.assertIn("Restored a database", out)
-            restore.assert_called_once()
+            args = ("run", "restore-database", "--target", str(target), "--force")
+            code, out, err = self.run_cli(*args)
+            self.assertEqual(code, 0, err)
+            self.assertIn("2 recoverable book(s)", out)
+            self.assertEqual((target / "metadata.db").read_bytes(), b"corrupt")
+            code, out, err = self.run_cli(*args, "--apply")
+            self.assertEqual(code, 0, err)
+            self.assertIn("Restored 2 book(s)", out)
+        spawn.assert_not_called()
+        self.assertEqual((target / "metadata_pre_restore.db").read_bytes(), b"corrupt")
+        with CalibreDB(target / "metadata.db") as db:
+            self.assertEqual(db.all_ids(), {1, 2})
 
     def test_missing_target_is_a_usage_error(self):
         code, _, err = self.run_cli(
@@ -2117,56 +2091,21 @@ class TestRestoreDatabase(_IntegrateCase):
             str(self.db_path),
         )
         self.assertEqual(code, 0)
-        self.assertIn("2 OPF-bearing book folder(s)", out)
+        self.assertIn("2 recoverable book(s)", out)
         self.assertIn("Dry run", out)
-        self.assertIn("loses", out)
+        self.assertIn("unrecorded settings", out)
+        self.assertFalse((target / "metadata.db").exists())
 
-    def test_apply_drives_calibredb_against_the_target(self):
-        target = self._target(db=True)
-        calls = []
-
-        def fake_run(cmd, capture_output, text, timeout, **kwargs):
-            calls.append(cmd)
-            return mock.Mock(
-                returncode=0, stdout="Restoring database succeeded", stderr=""
-            )
-
-        with (
-            mock.patch(
-                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
-            ),
-            mock.patch("subprocess.run", side_effect=fake_run),
-        ):
-            code, out, _ = self.run_cli(
-                "run",
-                "restore-database",
-                "--target",
-                str(target),
-                "--force",
-                "--apply",
-                "--db",
-                str(self.db_path),
-            )
-        self.assertEqual(code, 0, out)
-        cmd = calls[0]
-        self.assertEqual(cmd[:2], ["calibredb", "restore_database"])
-        self.assertIn("--really-do-it", cmd)
-        self.assertEqual(cmd[cmd.index("--library") + 1], str(target))
-
-    def test_missing_calibredb_is_a_setup_refusal(self):
-        target = self._target()
-        with mock.patch("cquarry_cli.integrate.shutil.which", return_value=None):
-            code, _, err = self.run_cli(
-                "run",
-                "restore-database",
-                "--target",
-                str(target),
-                "--apply",
-                "--db",
-                str(self.db_path),
-            )
-        self.assertEqual(code, 2)
-        self.assertIn("calibredb is not on PATH", err)
+    def test_invalid_opf_is_reported_before_mutating(self):
+        target = self._target(opfs=1, db=True)
+        (target / "Author/Book 1 (1)/metadata.opf").write_text("<bad/>")
+        code, out, err = self.run_cli(
+            "run", "restore-database", "--target", str(target), "--force"
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("0 recoverable", out)
+        self.assertIn("No <metadata>", err)
+        self.assertEqual((target / "metadata.db").read_bytes(), b"corrupt")
 
 
 class TestClone(_IntegrateCase):
@@ -2227,67 +2166,61 @@ class TestClone(_IntegrateCase):
         self.assertIn("NO books", out)
         self.assertIn("Dry run", out)
 
-    def test_apply_drives_calibredb_clone(self):
-        target = self._target()
-        calls = []
+    def test_clone_natively_copies_settings_without_books(self):
+        from cquarry.write import WritableCalibreDB
 
-        def fake_run(cmd, capture_output, text, timeout, **kwargs):
-            calls.append(cmd)
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
-        with (
-            mock.patch(
-                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
-            ),
-            mock.patch("subprocess.run", side_effect=fake_run),
-        ):
-            code, out, _ = self.run_cli(
+        target = self.backups / "clone"
+        with WritableCalibreDB(self.db_path) as db:
+            db.set_preference("virtual_libraries", {"Example": "id:1"})
+        before = self.db_path.read_bytes()
+        with mock.patch("subprocess.run") as spawn:
+            code, _, err = self.run_cli(
                 "run",
                 "clone",
                 "--target",
                 str(target),
-                "--apply",
                 "--db",
                 str(self.db_path),
-            )
-        self.assertEqual(code, 0, out)
-        cmd = calls[0]
-        self.assertEqual(cmd[:2], ["calibredb", "clone"])
-        self.assertEqual(cmd[-1], str(target))
-        # The clone's --library is the source library DIRECTORY.
-        self.assertEqual(cmd[cmd.index("--library") + 1], str(self.tmpdir))
-
-    def test_clone_passes_an_absolute_path_for_a_hyphenated_directory(self):
-        with (
-            contextlib.chdir(self.backups),
-            mock.patch("shutil.which", return_value="/usr/bin/calibredb"),
-            mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as spawn,
-        ):
-            code, _, err = self.run_cli(
-                "run",
-                "clone",
-                "--target=-library",
                 "--apply",
-                "--db",
-                str(self.db_path),
             )
         self.assertEqual(code, 0, err)
-        self.assertEqual(spawn.call_args.args[0][-1], str(self.backups / "-library"))
+        spawn.assert_not_called()
+        with CalibreDB(target / "metadata.db") as db:
+            self.assertEqual(db.all_ids(), set())
+            self.assertEqual(db.get_virtual_libraries(), {"Example": "id:1"})
+        self.assertEqual(self.db_path.read_bytes(), before)
 
-    def test_missing_calibredb_is_a_setup_refusal(self):
-        target = self._target()
-        with mock.patch("cquarry_cli.integrate.shutil.which", return_value=None):
-            code, _, err = self.run_cli(
-                "run",
-                "clone",
-                "--target",
-                str(target),
-                "--apply",
-                "--db",
-                str(self.db_path),
-            )
-        self.assertEqual(code, 2)
-        self.assertIn("calibredb is not on PATH", err)
+    def test_clone_accepts_a_hyphenated_directory(self):
+        target = self.backups / "-library"
+        code, _, err = self.run_cli(
+            "run",
+            "clone",
+            "--target",
+            str(target),
+            "--apply",
+            "--db",
+            str(self.db_path),
+        )
+        self.assertEqual(code, 0, err)
+        self.assertTrue((target / "metadata.db").is_file())
+
+    def test_standalone_create_library_has_no_source_and_refuses_content(self):
+        target = self.backups / "empty"
+        with (
+            mock.patch(
+                "cquarry_cli.cli.find_db",
+                side_effect=AssertionError("resolved library"),
+            ),
+            mock.patch("subprocess.run") as spawn,
+        ):
+            args = ("run", "create-library", "--target", str(target))
+            self.assertEqual(self.run_cli(*args)[0], 0)
+            self.assertFalse(target.exists())
+            self.assertEqual(self.run_cli(*args, "--apply")[0], 0)
+            self.assertEqual(self.run_cli(*args, "--apply")[0], 2)
+        spawn.assert_not_called()
+        with CalibreDB(target / "metadata.db") as db:
+            self.assertEqual(db.all_ids(), set())
 
 
 class TestFtsIndex(_IntegrateCase):
@@ -2319,16 +2252,14 @@ class TestFtsIndex(_IntegrateCase):
         con.commit()
         con.close()
 
-    def test_missing_binary_is_a_setup_refusal(self):
-        # The refusal lives with the spawns: --fts-status executes
-        # immediately, so it refuses; the dry runs and honest no-ops do not
-        # (a runner without calibredb still gets plans).
-        with mock.patch("cquarry_cli.integrate.shutil.which", return_value=None):
-            code, _, err = self.run_cli(
+    def test_status_runs_without_extraction_tool(self):
+        with mock.patch("subprocess.run") as spawn:
+            code, out, err = self.run_cli(
                 "run", "fts-index", "--fts-status", "--db", str(self.db_path)
             )
-        self.assertEqual(code, 2)
-        self.assertIn("calibredb is not on PATH", err)
+        self.assertEqual(code, 0, err)
+        self.assertIn("FTS indexing is disabled", out)
+        spawn.assert_not_called()
 
     def test_dry_run_runs_without_the_binary(self):
         # The CI shape: no calibredb anywhere, and the plan still prints.
@@ -2339,16 +2270,20 @@ class TestFtsIndex(_IntegrateCase):
         self.assertIn("fts-index plan", out)
 
     def test_status_and_enable_are_exclusive(self):
-        code, _, err = self.run_cli(
-            "run",
-            "fts-index",
-            "--fts-status",
-            "--enable",
-            "--db",
-            str(self.db_path),
-        )
-        self.assertEqual(code, 2)
-        self.assertIn("not both", err)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as status:
+                main(
+                    [
+                        "run",
+                        "fts-index",
+                        "--fts-status",
+                        "--enable",
+                        "--db",
+                        str(self.db_path),
+                    ]
+                )
+        self.assertEqual(status.exception.code, 2)
+        self.assertIn("not allowed with", err.getvalue())
 
     def test_empty_queue_is_an_honest_no_op(self):
         self._sidecar_queue()
@@ -2533,48 +2468,26 @@ class TestCatalogVerbs(_IntegrateCase):
             spawn.call_args.args[0][2], str(self.backups / "-catalog.epub")
         )
 
-    def test_apply_drives_calibredb_catalog_with_ids(self):
-        calls = []
-
-        def fake_run(cmd, capture_output, text, timeout, **kwargs):
-            calls.append(cmd)
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
-        with (
-            mock.patch(
-                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
-            ),
-            mock.patch("subprocess.run", side_effect=fake_run),
-        ):
-            code, out, _ = self.run_cli(
+    def test_native_bibtex_preserves_selection(self):
+        output = self.backups / "refs.bib"
+        with mock.patch("subprocess.run") as spawn:
+            code, _, err = self.run_cli(
                 "run",
                 "catalog-bibtex",
                 "--dest",
-                "refs.bib",
+                str(output),
                 "--ids",
-                "1,2",
+                "2,1",
                 "--apply",
                 "--db",
                 str(self.db_path),
             )
-        self.assertEqual(code, 0, out)
-        cmd = calls[0]
-        # Live-drill pin: catalog's parser wants the output filename FIRST
-        # and every option after it, the library via --library-path (the
-        # after-the-command --library shape every other verb uses dies with
-        # "Must specify the catalog output filename before any options").
-        self.assertEqual(
-            cmd,
-            [
-                "calibredb",
-                "catalog",
-                str(Path("refs.bib").absolute()),
-                "--library-path",
-                str(self.tmpdir),
-                "--ids",
-                "1,2",
-            ],
-        )
+        self.assertEqual(code, 0, err)
+        spawn.assert_not_called()
+        text = output.read_text()
+        self.assertLess(text.index("@book{calibre1,"), text.index("@book{calibre2,"))
+        self.assertIn("title = {Keeper Book}", text)
+        self.assertNotIn("Polish Me", text)
 
 
 class TestCustomize(unittest.TestCase):
@@ -2946,18 +2859,44 @@ class TestVerbFailureArms(_IntegrateCase):
 
     def test_backup_metadata_failure_arm(self):
         self._dirty(1)
-        self._assert_failure_arm(
-            "run", "backup-metadata", "--apply", "--backup-dir", str(self.backups)
-        )
+        with mock.patch(
+            "cquarry.write.WritableCalibreDB.backup_metadata",
+            return_value={
+                "written": [],
+                "skipped": [],
+                "failed": {1: "read-only book folder"},
+            },
+        ):
+            code, _, err = self.run_cli(
+                "run",
+                "backup-metadata",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("read-only book folder", err)
 
     def test_restore_database_failure_arm(self):
-        self._assert_failure_arm(
-            "run",
-            "restore-database",
-            "--target",
-            str(self._restore_target()),
-            "--apply",
-        )
+        with mock.patch(
+            "cquarry.write.restore_database",
+            side_effect=[
+                {"recoverable": 1, "errors": [], "failed": 0},
+                OSError("cannot swap"),
+            ],
+        ):
+            code, _, err = self.run_cli(
+                "run",
+                "restore-database",
+                "--target",
+                str(self._restore_target()),
+                "--apply",
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("cannot swap", err)
+        self.assertNotIn("Traceback", err)
 
     def _restore_target(self):
         d = self.tmpdir / "restore_target"
@@ -2967,36 +2906,23 @@ class TestVerbFailureArms(_IntegrateCase):
         return d
 
     def test_clone_failure_arm(self):
-        target = Path(tempfile.mkdtemp(prefix="cquarry_arm_")) / "t"
-        self.addCleanup(_rm, target.parent)
-        target.mkdir()
-        self._assert_failure_arm("run", "clone", "--target", str(target), "--apply")
-
-    def test_catalog_failure_arm(self):
-        self._assert_failure_arm("run", "catalog-epub", "--dest", "out.epub", "--apply")
-
-    def test_restore_database_timeout_is_an_exit_not_a_traceback(self):
-        def hang(cmd, capture_output, text, timeout, **kwargs):
-            raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
-
-        with (
-            mock.patch(
-                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
-            ),
-            mock.patch("subprocess.run", side_effect=hang),
+        with mock.patch(
+            "cquarry.write.clone_library", side_effect=OSError("cannot clone")
         ):
             code, _, err = self.run_cli(
                 "run",
-                "restore-database",
+                "clone",
                 "--target",
-                str(self._restore_target()),
-                "--apply",
+                str(self.backups / "clone"),
                 "--db",
                 str(self.db_path),
+                "--apply",
             )
         self.assertEqual(code, 1)
-        self.assertIn("timed out", err)
-        self.assertNotIn("Traceback", err)
+        self.assertIn("cannot clone", err)
+
+    def test_catalog_failure_arm(self):
+        self._assert_failure_arm("run", "catalog-epub", "--dest", "out.epub", "--apply")
 
     def test_clone_refuses_a_file_target_without_a_traceback(self):
         target = Path(tempfile.mkdtemp(prefix="cquarry_file_")) / "a_file"
@@ -3035,34 +2961,34 @@ class TestFtsIndexGaps(_IntegrateCase):
         con.commit()
         con.close()
 
-    def test_enable_apply_writes_the_preference_behind_a_backup(self):
-        calls = []
-
-        def fake_run(cmd, capture_output, text, timeout, **kwargs):
-            calls.append(cmd)
-            return mock.Mock(returncode=0, stdout="enabled", stderr="")
-
-        with (
-            mock.patch(
-                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
-            ),
-            mock.patch("subprocess.run", side_effect=fake_run),
-        ):
-            code, out, _ = self.run_cli(
-                "run",
-                "fts-index",
-                "--enable",
-                "--apply",
-                "--backup-dir",
-                str(self.backups),
-                "--db",
-                str(self.db_path),
-            )
-        self.assertEqual(code, 0, out)
-        self.assertIn("FTS indexing enabled", out)
-        self.assertEqual(calls[0][1:4], ["fts_index", "--library", str(self.tmpdir)])
-        self.assertEqual(calls[0][4], "enable")
-        self.assertTrue(any(self.backups.glob("metadata-*.db")))
+    def test_enable_and_disable_apply_write_the_preference_behind_a_backup(self):
+        with mock.patch("subprocess.run") as spawn:
+            for action in ("enable", "disable"):
+                code, _, err = self.run_cli(
+                    "run",
+                    "fts-index",
+                    f"--{action}",
+                    "--apply",
+                    "--backup-dir",
+                    str(self.backups),
+                    "--db",
+                    str(self.db_path),
+                )
+                self.assertEqual(code, 0, err)
+                with CalibreDB(self.db_path) as db:
+                    self.assertIs(db.is_fts_enabled(), action == "enable")
+                code, out, err = self.run_cli(
+                    "run", "fts-index", "--fts-status", "--db", str(self.db_path)
+                )
+                self.assertEqual(code, 0, err)
+                self.assertIn(
+                    "has not initialized the index sidecar"
+                    if action == "enable"
+                    else "disabled",
+                    out,
+                )
+            spawn.assert_not_called()
+        self.assertEqual(len(list(self.backups.glob("metadata-*.db"))), 2)
 
     def test_reindex_failure_arm_surfaces_calibres_message(self):
         self._sidecar_queue((1, "EPUB"))
@@ -3095,8 +3021,8 @@ class TestFtsIndexGaps(_IntegrateCase):
         self.assertEqual(code, 2)
         self.assertIn("calibredb is not on PATH", err)
 
-    def test_enable_spawn_refuses_without_the_binary(self):
-        with mock.patch("cquarry_cli.integrate.shutil.which", return_value=None):
+    def test_enable_refuses_when_calibre_is_running(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
             code, _, err = self.run_cli(
                 "run",
                 "fts-index",
@@ -3107,8 +3033,11 @@ class TestFtsIndexGaps(_IntegrateCase):
                 "--db",
                 str(self.db_path),
             )
-        self.assertEqual(code, 2)
-        self.assertIn("calibredb is not on PATH", err)
+        self.assertEqual(code, 1)
+        self.assertIn("Calibre is running", err)
+        self.assertEqual(list(self.backups.glob("metadata-*.db")), [])
+        with CalibreDB(self.db_path) as db:
+            self.assertFalse(db.is_fts_enabled())
 
 
 class TestCustomizeMapping(_IntegrateCase):
@@ -3424,6 +3353,168 @@ class TestRemoveCover(_IntegrateCase):
         self.assertEqual(code, 0)
         plan = json.loads(out)["plan"]
         self.assertEqual(plan, [{"book": 1, "action": "remove_cover", "cover": None}])
+
+
+class TestNativeMaintenance(_IntegrateCase):
+    def test_export_checks_file_collisions_and_copies_without_a_spawn(self):
+        destination = self.backups / "export"
+        args = (
+            "run",
+            "export",
+            "--db",
+            str(self.db_path),
+            "--ids",
+            "1,2",
+            "--dest",
+            str(destination),
+            "--template",
+            "{title}",
+            "--write-opf",
+            "--single-dir",
+            "--replace-whitespace",
+            "--to-lowercase",
+        )
+        with mock.patch("subprocess.run") as spawn:
+            code, out, err = self.run_cli(*args)
+            self.assertEqual(code, 0, err)
+            self.assertIn("keeper_book.opf", out)
+            self.assertFalse(destination.exists())
+            code, _, err = self.run_cli(*args, "--apply")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                {p.name for p in destination.iterdir()},
+                {
+                    "keeper_book.epub",
+                    "keeper_book.opf",
+                    "duplicate_book.pdf",
+                    "duplicate_book.epub",
+                    "duplicate_book.opf",
+                },
+            )
+            code, _, err = self.run_cli(*args)
+            self.assertEqual(code, 2)
+            self.assertIn("destination collision", err)
+            spawn.assert_not_called()
+
+    def test_opf_is_guarded_round_trip_with_supported_custom_values(self):
+        from cquarry.opf import parse_opf
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(self.db_path) as db:
+            db.create_custom_column("shelf", "Shelf", "text")
+            db.set_custom_column(1, "shelf", "Reference")
+        opf = self.backups / "portable.opf"
+        export = ("--db", str(self.db_path), "--book", "1", "--as-opf")
+        self.assertEqual(self.run_cli(*export, "--output", str(self.db_path))[0], 2)
+        code, _, err = self.run_cli(*export, "--output", str(opf))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(parse_opf(opf.read_bytes())["title"], "Keeper Book")
+
+        with CalibreDB(self.db_path) as db:
+            original_uuid = db.get_book(2)["uuid"]
+        args = ("--db", str(self.db_path), "--set-from-opf", "2", str(opf))
+        snapshot = self.db_path.read_bytes()
+        self.assertEqual(self.run_cli(*args)[0], 0)
+        self.assertEqual(self.db_path.read_bytes(), snapshot)
+        self.assertEqual(self.run_cli(*args, "--apply")[0], 2)
+        code, _, err = self.run_cli(*args, "--apply", "--backup-dir", str(self.backups))
+        self.assertEqual(code, 0, err)
+        with CalibreDB(self.db_path) as db:
+            self.assertEqual(db.get_book(2)["title"], "Keeper Book")
+            self.assertEqual(db.get_book(2)["uuid"], original_uuid)
+            self.assertEqual(db.field(2, "#shelf"), "Reference")
+        self.assertEqual(len(list(self.backups.glob("metadata-*.db"))), 1)
+
+        with WritableCalibreDB(self.db_path) as db:
+            db.create_custom_column("reading_status", "Reading Status", "text")
+            db.set_custom_column(1, "reading_status", "read")
+        self.assertEqual(self.run_cli(*export, "--output", str(opf))[0], 0)
+        snapshot = self.db_path.read_bytes()
+        code, _, err = self.run_cli(*args, "--apply", "--backup-dir", str(self.backups))
+        self.assertEqual(code, 2)
+        self.assertIn("reading_status is banned", err)
+        self.assertEqual(self.db_path.read_bytes(), snapshot)
+        self.assertEqual(len(list(self.backups.glob("metadata-*.db"))), 1)
+
+    def test_queue_actions_back_up_the_sidecar_and_keep_other_books(self):
+        sidecar = self.tmpdir / "full-text-search.db"
+        with contextlib.closing(sqlite3.connect(sidecar)) as conn, conn:
+            conn.execute(
+                "CREATE TABLE dirtied_formats(book INT, format TEXT, UNIQUE(book, format))"
+            )
+            conn.execute("INSERT INTO dirtied_formats VALUES(3, 'EPUB')")
+        common = (
+            "--db",
+            str(self.db_path),
+            "--ids",
+            "2",
+            "--apply",
+            "--backup-dir",
+            str(self.backups),
+        )
+        with mock.patch("subprocess.run") as spawn:
+            code, out, err = self.run_cli(
+                "run", "fts-index", "--queue-reindex", *common
+            )
+            self.assertEqual(code, 0, err)
+            self.assertIn("Added 2 pair(s)", out)
+            code, out, err = self.run_cli("run", "fts-index", "--queue-clear", *common)
+            self.assertEqual(code, 0, err)
+            self.assertIn("Removed 2 pair(s)", out)
+        spawn.assert_not_called()
+        with contextlib.closing(sqlite3.connect(sidecar)) as conn:
+            self.assertEqual(
+                conn.execute("SELECT book, format FROM dirtied_formats").fetchall(),
+                [(3, "EPUB")],
+            )
+        snapshots = sorted(self.backups.glob("full-text-search-*.db"))
+        self.assertEqual(len(snapshots), 2)
+        sizes = set()
+        for path in snapshots:
+            with contextlib.closing(sqlite3.connect(path)) as conn:
+                sizes.add(
+                    conn.execute("SELECT COUNT(*) FROM dirtied_formats").fetchone()[0]
+                )
+        self.assertEqual(sizes, {1, 3})
+
+    def test_trash_restore_reads_fresh_opf_with_custom_values_and_annotations(self):
+        from cquarry.write import WritableCalibreDB, create_library
+
+        library = self.backups / "authentic"
+        db_path = create_library(library)
+        ebook = self.backups / "Fixture.epub"
+        ebook.write_bytes(b"fixture")
+        with WritableCalibreDB(db_path) as db:
+            db.add_book("Fixture", ["Author"], formats=[ebook])
+            db.create_custom_column("shelf", "Shelf", "text")
+            db.set_custom_column(1, "shelf", "Reference")
+            db.merge_annotations(
+                1,
+                "EPUB",
+                [
+                    {
+                        "type": "bookmark",
+                        "title": "Return here",
+                        "pos_type": "epubcfi",
+                        "pos": "epubcfi(/2)",
+                        "timestamp": "2026-12-16T00:00:00Z",
+                    }
+                ],
+            )
+            db.remove_book(1, delete_files="trash")
+        args = ("run", "trash", "--restore", "1", "--db", str(db_path))
+        code, out, err = self.run_cli(*args)
+        self.assertEqual(code, 0, err)
+        self.assertIn("restore_book", out)
+        self.assertNotIn("missing metadata.opf", out)
+        code, _, err = self.run_cli(*args, "--apply", "--backup-dir", str(self.backups))
+        self.assertEqual(code, 0, err)
+        with CalibreDB(db_path) as db:
+            self.assertEqual(db.field(1, "#shelf"), "Reference")
+            self.assertEqual(
+                [row["annot_data"]["title"] for row in db.get_annotations(1)],
+                ["Return here"],
+            )
 
 
 if __name__ == "__main__":

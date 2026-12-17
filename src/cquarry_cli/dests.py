@@ -23,6 +23,7 @@ from __future__ import annotations
 # remove_tag are append-list dests: dispatch_write counts their extra
 # occurrences separately (three tag adds are three mutations).
 SINGLE_BOOK_DESTS: list[str] = [
+    "set_from_opf",
     "set_title",
     "set_authors",
     "set_rating",

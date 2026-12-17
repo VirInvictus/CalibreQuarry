@@ -62,7 +62,7 @@ cquarry run trash --db "$db"
 - `run customize --list-plugins` lists Calibre's installed plugins. For a local Calibre plugin ZIP, see `run --help customize`. CalibreQuarry plugins use the separate `cquarry plugin` commands instead.
 - `run debug-tools` exposes a subset of Calibre's format tools, including EPUB explode/implode, comparison, and Kepub conversion. It doesn't expose arbitrary script execution.
 - `run device --device-ls /` lists a supported USB mass-storage device. This interface isn't for MTP or wireless devices. Inspect the transfer flags and path before applying writes.
-- `run catalog-epub` and `run catalog-bibtex` use Calibre's catalog plugins; match the file extension to the format. The BibTeX plugin can omit records missing required bibliographic fields.
+- `run catalog-epub` uses Calibre's catalog plugin. `run catalog-bibtex` writes a `.bib` catalog natively with optional metadata when available.
 - `run news --list` lists recipes from the installed Calibre. Use `--recipe TITLE` to choose one; fetching needs `--apply`. Downloads aren't automatically imported.
 
 ## Review downloads before importing
@@ -73,3 +73,24 @@ cquarry run trash --db "$db"
 4. **Curate:** use `cquarry run --help phase3` for the optional follow-up. Phase 3 can apply reviewed metadata answers with `--answer-file`; keep Calibre closed.
 
 The [intake guide](companion-scripts.md) covers individual commands such as `screen`, `check pdf`, `reconcile`, and `validate`, the old-script migration map, and the optional tools needed for particular formats. For EPUB repairs outside this workflow, see [bindery-cli](https://github.com/VirInvictus/bindery-cli).
+
+
+### Native library maintenance
+
+- `cquarry run create-library --target DIR --apply` initializes a new or
+  empty directory. `run clone` copies schema and preferences from a source
+  library into an empty destination.
+- `cquarry run restore-database --target DIR` previews recoverable books and
+  OPF errors. Add `--apply` to rebuild from the sidecars. Replacing an
+  existing database also needs `--force` and preserves the original as
+  `metadata_pre_restore.db`.
+- `cquarry run export --ids 1,2 --dest DIR --write-opf` previews files and
+  checks collisions before any native copy. Add `--apply` to export. Use
+  `--update-metadata` when Calibre should embed metadata inside the copies.
+- `cquarry --book 1 --as-opf --output book.opf` exports an OPF.
+  `cquarry --set-from-opf 2 book.opf` previews importing its metadata into
+  book 2. Apply with Calibre closed and an out-of-library `--backup-dir`.
+- `cquarry run fts-index --fts-status` reports the stored preference and
+  progress. `--enable` and `--disable` change the preference. Use
+  `--queue-reindex` and `--queue-clear` to edit the pending queue before
+  Calibre extracts it. Queue edits back up the FTS sidecar and the catalogue.

@@ -1287,3 +1287,60 @@ def dispatch_write(args, db_path: str) -> int | None:
         )
         return 2
     return run_write_batch(db_path, collected, quiet=getattr(args, "quiet", False))
+
+
+def write_from_opf(args) -> int:
+    """Import one reviewed OPF through the library's native writer."""
+    from pathlib import Path
+
+    from cquarry.db import CalibreDB
+    from cquarry.helpers import find_db, safe_data_relpath
+    from cquarry.opf import parse_opf
+    from cquarry.write import WritableCalibreDB
+
+    raw_id, raw_path = args.set_from_opf
+    try:
+        book_id = _require_id(raw_id)
+        path = Path(raw_path).expanduser().resolve(strict=True)
+        content = path.read_bytes()
+        metadata = parse_opf(content)
+        for label in (*metadata["custom_columns"], *metadata["link_maps"]):
+            _refuse_forbidden_column(label)
+        cover = None
+        if href := metadata["cover_href"]:
+            parts = safe_data_relpath(href, strict=True)
+            if parts is None:
+                raise ValueError("Invalid OPF cover path")
+            cover = path.parent.joinpath(*parts).resolve()
+            if not cover.is_relative_to(path.parent):
+                raise ValueError("OPF cover path must stay beside the source OPF")
+            cover = cover if cover.is_file() else None
+    except (_ArgError, OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    db_path = find_db(args.db)
+    with CalibreDB(db_path) as db:
+        if book_id not in db.all_ids():
+            print(f"ERROR: unknown book ID {book_id}.", file=sys.stderr)
+            return 2
+    if not args.apply:
+        print(
+            f"OPF import plan: {path} -> book #{book_id}. Use --apply with --backup-dir."
+        )
+        return 0
+    rc, _ = guards.preflight_write_rails(
+        db_path, backup_dir=args.backup_dir, require_backup=True
+    )
+    if rc:
+        return rc
+    try:
+        with WritableCalibreDB(db_path) as writer:
+            changed = writer.set_metadata_from_opf(book_id, content, cover=cover)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: OPF import failed: {exc}", file=sys.stderr)
+        return 1
+    if not args.quiet:
+        print(
+            f"{'Imported OPF into' if changed else 'No OPF changes for'} book #{book_id}."
+        )
+    return 0
