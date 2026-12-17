@@ -2419,7 +2419,7 @@ class TestApplyOpfWritesNoReaderCuratedFields(RunCase):
                     if backfill:
                         with CalibreDB(self.db_path) as db:
                             plan = {"book": book_id, "fields": ["authors"]}
-                            self.assertTrue(_apply_backfill(db, plan, opf, None), plan)
+                            self.assertTrue(_apply_backfill(db, plan, opf), plan)
                     else:
                         self.assertTrue(_apply_opf(book_id, opf, self.db_path))
                     with CalibreDB(self.db_path) as db:
@@ -2732,7 +2732,7 @@ class TestRunPhase2(RunCase):
     def _import(self, manifest_path, **kw):
         backup = os.path.join(self.temp_dir, "backups")
         with (
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run._fetch_metadata", return_value="no_result"),
         ):
             rc = run_phase2(manifest_path, self.db_path, backup_dir=backup, **kw)
@@ -2743,7 +2743,7 @@ class TestRunPhase2(RunCase):
         unsigned = self._manifest(path, signed=False)
         self.assertEqual(self._import(unsigned)[0], 2)
         signed = self._manifest(path)
-        with mock.patch("cquarry_cli.run.calibre_running", return_value=True):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
             rc = run_phase2(
                 signed, self.db_path, backup_dir=os.path.join(self.temp_dir, "b")
             )
@@ -2751,7 +2751,7 @@ class TestRunPhase2(RunCase):
         # while set mode exited 1; unified to the recorded discipline
         # (usage problems exit 2, an open Calibre is not a usage problem).
         self.assertEqual(rc, 1)
-        with mock.patch("cquarry_cli.run.calibre_running", return_value=False):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
             rc = run_phase2(signed, self.db_path, backup_dir=None)
         self.assertEqual(rc, 2)
         con = sqlite3.connect(self.db_path)
@@ -3444,7 +3444,7 @@ class TestRunPhase2(RunCase):
         man_path = self._manifest(path)
         backup = os.path.join(self.temp_dir, "backups")
         with (
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.run._fetch_metadata",
                 side_effect=RuntimeError("network exploded"),
@@ -3462,7 +3462,7 @@ class TestRunPhase2(RunCase):
         man_path = self._manifest(path)
         backup = os.path.join(self.temp_dir, "backups")
         with (
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run._fetch_metadata", return_value="no_result"),
         ):
             rc = main(
@@ -3518,7 +3518,7 @@ class TestRunPhase2(RunCase):
             return "ok"
 
         with (
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run._fetch_metadata", side_effect=fake_fetch),
         ):
             rc = run_phase2(man_path, self.db_path, backup_dir=backup)
@@ -3546,7 +3546,7 @@ class TestRunPhase2(RunCase):
         man_path = self._manifest(path)
         backup = os.path.join(self.temp_dir, "backups")
         with (
-            mock.patch("cquarry_cli.run.calibre_running", side_effect=[False, True]),
+            mock.patch("cquarry_cli.guards.calibre_running", side_effect=[False, True]),
             mock.patch("cquarry_cli.run._fetch_metadata") as fetch,
         ):
             rc = run_phase2(man_path, self.db_path, backup_dir=backup)
@@ -3679,7 +3679,7 @@ class TestRunPhase2(RunCase):
         man_path = self._manifest(path)
         backup = os.path.join(self.temp_dir, "backups")
         with (
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run._fetch_metadata", return_value="no_result"),
             mock.patch(
                 "cquarry_cli.run.manifest.save", side_effect=OSError("disk full")
@@ -3693,8 +3693,15 @@ class TestRunPhase2(RunCase):
         self.assertEqual(count, 1)  # committed
         man = manifest.load(man_path)
         self.assertIsNone(manifest.file_by_path(man, path)["import"]["imported_id"])
-        # The retry: recovery restores the id, nothing re-imports.
-        rc, _ = self._import(man_path)
+        # The retry restores the id from the public format index.
+        from cquarry.db import CalibreDB
+
+        with mock.patch.object(
+            CalibreDB,
+            "get_formats",
+            side_effect=AssertionError("per-book format query"),
+        ):
+            rc, _ = self._import(man_path)
         self.assertEqual(rc, 0)
         con = sqlite3.connect(self.db_path)
         count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
@@ -3719,7 +3726,7 @@ class TestRunPhase2(RunCase):
         backup = os.path.join(self.temp_dir, "backups")
 
         with (
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run._fetch_metadata", return_value="ok") as fetch,
             mock.patch("cquarry_cli.run._apply_opf", return_value=True) as apply,
         ):
@@ -3952,7 +3959,7 @@ class TestRunPhase2(RunCase):
             return mock.Mock(returncode=0, stdout=opf, stderr="")
 
         with (
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run.subprocess.run", side_effect=fake_fetch),
         ):
             rc = run_phase2(man_path, self.db_path, backup_dir=backup)
@@ -4284,7 +4291,7 @@ class TestRunPhase3(RunCase):
         # exercises the guard itself (it overrides this patch). Without
         # it, a desktop Calibre that happens to be open flips every
         # outcome to the guard's exit 2.
-        pg = mock.patch("cquarry_cli.run.calibre_running", return_value=False)
+        pg = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
         self.capture = self.enterContext(
@@ -4533,7 +4540,7 @@ class TestRunPhase3(RunCase):
             mock.patch("sys.stdin.isatty", return_value=True),
             mock.patch("builtins.input", side_effect=EOFError),
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry.write.WritableCalibreDB") as writer,
             redirect_stderr(io.StringIO()) as err,
         ):
@@ -4548,7 +4555,7 @@ class TestRunPhase3(RunCase):
         man_path = self._ready_manifest([10])
         answers = self._answers()
         with (
-            mock.patch("cquarry_cli.run.calibre_running", return_value=True),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=True),
             mock.patch("cquarry_cli.run._run") as run_mock,
         ):
             rc = run_phase3(man_path, self.db_path, answer_file=answers)
@@ -4573,7 +4580,7 @@ class TestRunPhase3(RunCase):
         with (
             # The pre-answer environment gates (Calibre, the bindery
             # probe) restore hits so the ANSWER gate is what refuses.
-            mock.patch("cquarry_cli.run.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
         ):
             rc = run_phase3(man_path, self.db_path, answer_file=answers)

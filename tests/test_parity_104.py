@@ -845,9 +845,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
                 "--format",
                 "json",
             ]
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 self.assertEqual(_run_cli([*common, "--add", str(source)])[0], 0)
                 for args, action in (
                     (["--add", str(source)], "add"),
@@ -909,9 +907,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
             self.assertFalse(book_data.exists())
 
             # Add --apply writes file (no backup-dir required, closed-Calibre checked)
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, out, err = _run_cli(
                     [
                         "run",
@@ -931,9 +927,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
             self.assertTrue((book_data / "maps" / "arrakis.txt").is_file())
 
             # Conflict without --replace fails exit 1; with --replace succeeds
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, _ = _run_cli(
                     [
                         "run",
@@ -952,9 +946,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
             self.assertEqual(rc, 1)
 
             # Unsafe traversal relpath refused exit 2
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, _ = _run_cli(
                     [
                         "run",
@@ -984,9 +976,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
             )
 
             # Rename --apply
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, err = _run_cli(
                     [
                         "run",
@@ -1005,9 +995,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
             self.assertTrue((book_data / "maps" / "dune.txt").is_file())
 
             # Remove --apply
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, err = _run_cli(
                     [
                         "run",
@@ -1058,9 +1046,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
             (trash_del / "orphan.epub").write_bytes(b"gone")
 
             # Restore --apply WITHOUT --backup-dir exits 2
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, err = _run_cli(
                     ["run", "trash", "--restore", "99", "--apply", "--db", str(db_path)]
                 )
@@ -1086,9 +1072,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
             )
 
             # Restore book 99 --apply --backup-dir
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, out, err = _run_cli(
                     [
                         "run",
@@ -1110,9 +1094,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
                 self.assertIn("EPUB", restored["formats"])
 
             # Restore format MOBI on book 3 --apply --backup-dir
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, out, err = _run_cli(
                     [
                         "run",
@@ -1133,9 +1115,7 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
                 self.assertIn("MOBI", db.get_book(3)["formats"])
 
             # Selective --delete 88 (pure filesystem, no --backup-dir)
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, out, err = _run_cli(
                     ["run", "trash", "--delete", "88", "--apply", "--db", str(db_path)]
                 )
@@ -1160,9 +1140,7 @@ class TestVirtualLibraryCrud(unittest.TestCase):
                 self.assertNotIn("Fantasy", db.get_virtual_libraries())
 
             # Apply adds VL
-            with mock.patch(
-                "cquarry_cli.schemawrite._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, err = _run_cli(
                     [
                         "--vl-add",
@@ -1182,9 +1160,7 @@ class TestVirtualLibraryCrud(unittest.TestCase):
                 )
 
             # Rename refuses colliding target (exit 1 at apply, matching saved-search-rename)
-            with mock.patch(
-                "cquarry_cli.schemawrite._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, _ = _run_cli(
                     [
                         "--vl-rename",
@@ -1200,9 +1176,7 @@ class TestVirtualLibraryCrud(unittest.TestCase):
             self.assertEqual(rc, 1)
 
             # Rename to fresh name succeeds
-            with mock.patch(
-                "cquarry_cli.schemawrite._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, err = _run_cli(
                     [
                         "--vl-rename",
@@ -1222,9 +1196,7 @@ class TestVirtualLibraryCrud(unittest.TestCase):
                 self.assertEqual(vls["Mythic"], "tags:Fic.Fantasy")
 
             # Delete removes VL
-            with mock.patch(
-                "cquarry_cli.schemawrite._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, err = _run_cli(
                     [
                         "--vl-delete",
@@ -1617,9 +1589,7 @@ class TestDriftVerificationRemoveEntityAndOriginals(unittest.TestCase):
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
             with (
-                mock.patch(
-                    "cquarry_cli.integrate._calibre_running", return_value=False
-                ),
+                mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
                 mock.patch(
                     "cquarry_cli.integrate.shutil.which",
                     return_value="/usr/bin/ebook-polish",
@@ -1653,9 +1623,7 @@ class TestDriftVerificationRemoveEntityAndOriginals(unittest.TestCase):
             )
 
             # Now --restore-original restores the original bytes over the polished EPUB
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=False
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
                 rc, _, err = _run_cli(
                     [
                         "run",
@@ -1706,9 +1674,7 @@ class TestDriftVerificationRemoveEntityAndOriginals(unittest.TestCase):
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
             with (
-                mock.patch(
-                    "cquarry_cli.integrate._calibre_running", return_value=False
-                ),
+                mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
                 mock.patch(
                     "cquarry_cli.integrate.shutil.which",
                     return_value="/usr/bin/ebook-convert",

@@ -169,6 +169,9 @@ Run again with --apply to embed the database metadata into the drifted files.
 
 After the embed, every written EPUB's OPF and NCX are also parsed strictly: files the embed left unparseable (calibre's writer can emit unbound XML prefixes) are reported as SCARS rows and fail the run, with the exact scoped `bindery library ... --fix-unbound-prefix` follow-up command printed beneath the block, so the remediation never has to be remembered.
 
+Existing scripts can still pass the deprecated `reconcile --force` flag.
+It prints a warning and has no effect on the write checks.
+
 Exit codes: `0` no drift (or `--apply` finished cleanly), `1` drift found (dry run) or an apply/embed step failed, `2` setup error (no `metadata.db`, or a missing external tool).
 
 ### `cquarry validate` lint database integrity (read-only)

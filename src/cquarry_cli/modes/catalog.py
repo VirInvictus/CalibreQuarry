@@ -12,6 +12,7 @@ from cquarry.helpers import (
     normalize_author_display,
 )
 
+from cquarry_cli.modes.common import series_index_value
 from cquarry_cli.modes.common import load_custom_map, load_plugin_map
 from cquarry_cli.output import ensure_output_dir, open_output
 from cquarry_cli.style import C_HEADER, C_TITLE, color
@@ -134,10 +135,8 @@ def write_catalog(
             series_str = ""
             if book["series"]:
                 idx = book["series_index"]
-                if idx is not None and idx == int(idx):
-                    series_str = f" ({book['series']} #{int(idx)})"
-                elif idx is not None:
-                    series_str = f" ({book['series']} #{idx})"
+                if idx is not None:
+                    series_str = f" ({book['series']} #{series_index_value(idx)})"
                 else:
                     series_str = f" ({book['series']})"
 
@@ -202,6 +201,17 @@ def _remove_stale_catalog(output: str, scope_prefix: str, library_uuid: str | No
             path.unlink(missing_ok=True)
 
 
+def _unique_catalog_stem(name: str, used: set[str], fallback: str) -> str:
+    base = re.sub(r"[^\w\s-]", "", name).strip().replace(" ", "_") or fallback
+    stem = base
+    suffix = 1
+    while stem.lower() in used:
+        suffix += 1
+        stem = f"{base}_{suffix}"
+    used.add(stem.lower())
+    return stem
+
+
 def write_all_wings(
     db: CalibreDB,
     outdir: str,
@@ -229,19 +239,7 @@ def write_all_wings(
     written = 0
     failed: list[str] = []
     for i, name in enumerate(sorted(vls.keys())):
-        safe_name = re.sub(r"[^\w\s-]", "", name).strip().replace(" ", "_")
-        # Sanitizing is lossy: "Tabletop: RPG" and "Tabletop RPG" both reduce to
-        # Tabletop_RPG, and a punctuation-only name reduces to nothing at all.
-        # Without a uniqueness pass one wing's catalog silently overwrote
-        # another's, so both files claimed to be a wing that only one of them was.
-        if not safe_name:
-            safe_name = f"wing_{i + 1}"
-        base = safe_name
-        n = 1
-        while safe_name.lower() in used:
-            n += 1
-            safe_name = f"{base}_{n}"
-        used.add(safe_name.lower())
+        safe_name = _unique_catalog_stem(name, used, f"wing_{i + 1}")
         ext = ".md" if fmt == "md" else ".txt"
         output = os.path.join(outdir, f"{safe_name}_Library{ext}")
         if not quiet:
@@ -339,15 +337,7 @@ def run_all_saved_searches(
                 file=sys.stderr,
             )
             continue
-        safe_name = re.sub(r"[^\w\s-]", "", name).strip().replace(" ", "_")
-        if not safe_name:
-            safe_name = f"saved_search_{i + 1}"
-        base = safe_name
-        n = 1
-        while safe_name.lower() in used:
-            n += 1
-            safe_name = f"{base}_{n}"
-        used.add(safe_name.lower())
+        safe_name = _unique_catalog_stem(name, used, f"saved_search_{i + 1}")
         if not quiet:
             print(f"\u2192 {color(name, C_HEADER)}: {len(ids)} book(s)")
         ext = ".md" if fmt == "md" else ".txt"

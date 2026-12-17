@@ -35,7 +35,7 @@ class _SchemaWriteCase(unittest.TestCase):
         )
         con.commit()
         con.close()
-        pg = mock.patch("cquarry_cli.schemawrite._calibre_running", return_value=False)
+        pg = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
 
@@ -264,7 +264,7 @@ class TestSavedSearchWrites(_SchemaWriteCase):
         self.assertTrue(glob.glob(os.path.join(self.backups(), "metadata-*.db")))
 
     def test_live_calibre_refuses_apply(self):
-        with mock.patch("cquarry_cli.schemawrite._calibre_running", return_value=True):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
             code, _, err = self.run_cli(
                 "--saved-search-add",
                 "Fic",

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.5.0.
+What's done, what's next. Updated as of v4.5.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Batch library reads and consolidate intake helpers (v4.5.1, 2026-12-16)**.
+  Moved reconciliation reads to the engine, bounded FTS reindex calls, reduced duplicate work, and warned on the legacy reconcile force flag. (#145, #154, #206, #211, #212).
 
 - [x] **Compile searches early and add audit duplicate rules (v4.5.0, 2026-12-16)**.
   Adopted cquarry 2.9.1, validated search expressions early, and added optional duplicate-group rules to the audit. (#190, #213).

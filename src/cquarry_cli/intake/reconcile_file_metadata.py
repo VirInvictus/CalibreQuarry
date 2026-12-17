@@ -137,6 +137,7 @@ import subprocess
 import tempfile
 from cquarry.db import CalibreDB
 from cquarry.helpers import strip_html, unpipe_author
+from cquarry_cli.modes.common import series_index_value
 from cquarry_cli.backups import make_backup, validate_backup_dir
 from cquarry_cli.guards import calibre_running, preflight_write_rails
 from cquarry_cli.intake.stamp_pdf import _rebuild_in_place
@@ -290,80 +291,28 @@ def parse_identifiers(value: str | None) -> dict[str, str]:
 # --- database side ---------------------------------------------------------
 
 
-def db_record(cur, book_id: int, library_root: Path) -> dict:
-    """Curated metadata for one book, plus its on-disk format files."""
-    b = cur.execute(
-        "SELECT title, pubdate, series_index, path, uuid FROM books WHERE id=?",
-        (book_id,),
-    ).fetchone()
-    authors = [
-        unpipe_author(r["name"])
-        for r in cur.execute(
-            "SELECT a.name FROM books_authors_link al JOIN authors a ON a.id=al.author "
-            "WHERE al.book=? ORDER BY al.id",
-            (book_id,),
-        )
-    ]
-    tags = [
-        r["name"]
-        for r in cur.execute(
-            "SELECT t.name FROM books_tags_link bl JOIN tags t ON t.id=bl.tag WHERE bl.book=?",
-            (book_id,),
-        )
-    ]
-    langs = [
-        r["lang_code"]
-        for r in cur.execute(
-            "SELECT l.lang_code FROM books_languages_link bl "
-            "JOIN languages l ON l.id=bl.lang_code WHERE bl.book=? ORDER BY bl.item_order",
-            (book_id,),
-        )
-    ]
-    pub = cur.execute(
-        "SELECT p.name FROM books_publishers_link pl JOIN publishers p ON p.id=pl.publisher "
-        "WHERE pl.book=?",
-        (book_id,),
-    ).fetchone()
-    ser = cur.execute(
-        "SELECT s.name FROM books_series_link bl JOIN series s ON s.id=bl.series WHERE bl.book=?",
-        (book_id,),
-    ).fetchone()
-    # Identifier values compare whitespace-collapsed on both sides: the file
-    # side collapses runs through norm_text (parse_identifiers over ebook-
-    # meta's line) while calibre preserves the stored spelling verbatim in
-    # the OPF, so a value carrying an internal multi-space run (the stored
-    # LC call number 'PR6045.Y64 C48  1992', issue #31) read file-side
-    # single-spaced and flagged identifiers drift no writer could close.
-    idents = {
-        r["type"].lower(): norm_text(r["val"]).lower()
-        for r in cur.execute(
-            "SELECT type, val FROM identifiers WHERE book=?", (book_id,)
-        )
-    }
-    com = cur.execute("SELECT text FROM comments WHERE book=?", (book_id,)).fetchone()
-    series_name = ser["name"] if ser else ""
-    idx = b["series_index"]
-    series_idx = ""
-    if series_name and idx is not None:
-        series_idx = str(int(idx)) if float(idx).is_integer() else str(idx)
-    formats = {}
-    for r in cur.execute("SELECT format, name FROM data WHERE book=?", (book_id,)):
-        formats[r["format"].upper()] = (
-            library_root / b["path"] / f"{r['name']}.{r['format'].lower()}"
-        )
+def db_record(book: dict, comments: str, formats: dict[str, Path]) -> dict:
+    """Prepare an engine book row for the per-format metadata comparison."""
+    series = book["series"] or ""
+    index = book["series_index"]
     return {
-        "id": book_id,
-        "title": b["title"],
-        "uuid": b["uuid"] or "",
-        "authors": authors,
-        "series": series_name,
-        "series_index": series_idx,
-        "publisher": pub["name"] if pub else "",
-        "pubdate": b["pubdate"],
-        "languages": langs,
-        "tags": tags,
-        "identifiers": idents,
-        "comments": com["text"] if com else "",
+        "id": book["id"],
+        "title": book["title"],
+        "uuid": book.get("uuid") or "",
+        "authors": [unpipe_author(author) for author in book["authors"]],
+        "series": series,
+        "series_index": str(series_index_value(index))
+        if series and index is not None
+        else "",
+        "publisher": book["publisher"] or "",
+        "pubdate": book["pubdate"],
+        "languages": book["languages"],
+        "tags": book["tags"],
+        "identifiers": {
+            label.lower(): norm_text(value).lower()
+            for label, value in book["identifiers"].items()
+        },
+        "comments": comments,
         "formats": formats,
     }
 
@@ -824,19 +773,44 @@ def ids_from_flags(tokens: list[str] | None) -> set[int] | None:
     return parse_id_list(" ".join(tokens))
 
 
-def select_ids(cur, args) -> list[int]:
+def load_records(db: CalibreDB, args) -> list[dict]:
+    """Read the selected book rows, comments, and catalogue paths in bulk."""
+    if args.id:
+        requested = ids_from_flags(args.id) or set()
+        if len(requested) == 1:
+            (book_id,) = requested
+            book = db.get_book(book_id, include_comments=True)
+            if book is None:
+                return []
+            formats = {
+                fmt.upper(): Path(detail["path"])
+                for fmt, detail in db.get_formats(book_id).items()
+                if detail.get("path")
+            }
+            return [db_record(book, book.get("comments") or "", formats)]
+    ids = sorted(db.all_ids())
     if args.id:
         wanted = ids_from_flags(args.id) or set()
-        return [
-            r[0]
-            for r in cur.execute("SELECT id FROM books ORDER BY id")
-            if r[0] in wanted
-        ]
-    ids = [r[0] for r in cur.execute("SELECT id FROM books ORDER BY id")]
-    if args.sample and args.sample < len(ids):
-        random.seed(args.seed)
-        ids = sorted(random.sample(ids, args.sample))
-    return ids
+        ids = [book_id for book_id in ids if book_id in wanted]
+    elif args.sample and args.sample < len(ids):
+        ids = sorted(random.Random(args.seed).sample(ids, args.sample))
+    if not ids:
+        return []
+    selected = set(ids)
+    books = sorted(
+        (book for book in db.get_all_books() if book["id"] in selected),
+        key=lambda book: book["id"],
+    )
+    comments = db.get_comments()
+    formats: dict[int, dict[str, Path]] = {}
+    for name, book_id in db.format_path_index().items():
+        if book_id in selected:
+            path = Path(name)
+            formats.setdefault(book_id, {})[path.suffix.lstrip(".").upper()] = path
+    return [
+        db_record(book, comments.get(book["id"], ""), formats.get(book["id"], {}))
+        for book in books
+    ]
 
 
 def build_parser(*, add_help=True, prog="cquarry reconcile"):
@@ -862,7 +836,7 @@ def build_parser(*, add_help=True, prog="cquarry reconcile"):
     parser.add_argument(
         "--force",
         action="store_true",
-        help="deprecated compatibility flag; apply requires Calibre closed",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--backup-dir",
@@ -901,6 +875,11 @@ def main(argv=None) -> int:
 
 
 def execute(args) -> int:
+    if getattr(args, "force", False):
+        print(
+            "WARNING: reconcile --force is deprecated and has no effect.",
+            file=sys.stderr,
+        )
     ui.print_header("cquarry reconcile")
 
     if args.id and ids_from_flags(args.id) is None:
@@ -959,9 +938,7 @@ def execute(args) -> int:
 
     try:
         with CalibreDB(str(db_path)) as db:
-            cur = db.conn.cursor()
-            ids = select_ids(cur, args)
-            records = [db_record(cur, i, library_root) for i in ids]
+            records = load_records(db, args)
     except (OSError, sqlite3.Error) as e:
         print(f"ERROR: cannot read {db_path}: {e}", file=sys.stderr)
         return 2

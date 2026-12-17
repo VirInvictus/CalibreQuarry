@@ -81,3 +81,8 @@ def load_plugin_map(db: CalibreDB, plugin_data: str | None) -> dict[int, str]:
         for row in db.get_plugin_data(name=plugin_data)
         if row.get("val")
     }
+
+
+def series_index_value(index: int | float | None) -> int | float | None:
+    """Use whole numbers for integral series positions."""
+    return int(index) if index is not None and float(index).is_integer() else index

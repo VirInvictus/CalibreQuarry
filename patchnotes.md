@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 4.5.1 (2026-12-16): Batch library reads and consolidate intake helpers
+
+- Read reconciliation inputs through cquarry's bulk book, comment, and format-path APIs. Reindex FTS in batches of up to 100 pairs and report the failing span.
+- Recover interrupted imports through the public format-path index, reuse audit and overlap results, and skip database snapshots for empty set changes after checking the write rails.
+- Share reading statistics, catalogue filenames, series positions, intake parsing and stamp checks, and plugin lookup and help formatting. Keep accepting the hidden reconcile --force flag with a deprecation warning.
+
 # 4.5.0 (2026-12-16): Compile searches early and add audit duplicate rules
 
 - Require cquarry 2.9.1 and use its rating conversion helper.

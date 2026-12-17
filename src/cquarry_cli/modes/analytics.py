@@ -2,6 +2,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date
 from statistics import mean, median
+from types import SimpleNamespace
 
 from cquarry.analytics import (
     addition_timeline,
@@ -202,16 +203,17 @@ def show_wing_overlap(
 ) -> None:
     """Show which books appear in multiple virtual libraries."""
     vls = db.get_virtual_libraries()
-    usable = []
+    usable = {}
     for name in sorted(vls):
         try:
-            db.resolve_vl(name)
-            usable.append(name)
+            usable[name] = db.resolve_vl(name)
         except Exception:
-            pass  # ignore unparseable, exactly as before
-
+            pass
+    # The engine owns the grouping and ordering. Give it the already-resolved
+    # memberships so an invalid definition is skipped and each wing is read once.
+    resolved = SimpleNamespace(resolve_vl=usable.__getitem__)
     overlap_counts = Counter(
-        {wings: len(ids) for wings, ids in vl_overlap(db, usable).items()}
+        {wings: len(ids) for wings, ids in vl_overlap(resolved, list(usable)).items()}
     )
 
     if fmt == "json":
@@ -259,108 +261,14 @@ def _parse_date(value) -> date | None:
         return None
 
 
-def show_reading_stats(
-    db: CalibreDB,
-    *,
-    quiet: bool = False,
-    fmt: str | None = None,
-    output: str | None = None,
-) -> None:
-    """Reading analytics over #reading_status and #date_read."""
+def _collect_reading_stats(db: CalibreDB) -> dict:
+    """Build the common reading statistics for the JSON and text reports."""
     books = db.get_all_books()
     total = len(books)
     status_meta = _find_column(db, "reading_status")
     date_meta = _find_column(db, "date_read")
 
-    if fmt == "json":
-        funnel: list[dict] = []
-        if status_meta is not None:
-            try:
-                values = db.load_custom_column("#" + status_meta["label"])
-            except ValueError:
-                values = {}
-            enum_order = [
-                str(v)
-                for v in (status_meta.get("display") or {}).get("enum_values") or []
-            ]
-            counts: Counter = Counter()
-            for b in books:
-                raw = values.get(b["id"])
-                text = str(raw).strip() if raw is not None else ""
-                counts[text or "(no status)"] += 1
-            known = [v for v in enum_order if counts.get(v)]
-            unknown = [v for v in counts if v not in enum_order and v != "(no status)"]
-            order = (
-                known
-                + sorted(unknown)
-                + (["(no status)"] if counts.get("(no status)") else [])
-            )
-            funnel = [{"status": label, "count": counts[label]} for label in order]
-
-        finished_rows: list[dict] = []
-        spans: list[int] = []
-        if date_meta is not None:
-            try:
-                finished_raw = db.load_custom_column("#" + date_meta["label"])
-            except ValueError:
-                finished_raw = {}
-            finished = []
-            for b in books:
-                parsed = _parse_date(finished_raw.get(b["id"]))
-                if parsed is not None:
-                    finished.append((parsed, b))
-            finished.sort(key=lambda pair: pair[0], reverse=True)
-            for parsed, b in finished:
-                finished_rows.append(
-                    {
-                        "book_id": b["id"],
-                        "title": b["title"],
-                        "authors": b["authors"] or [],
-                        "date_read": parsed.isoformat(),
-                    }
-                )
-                added = _parse_date(b["timestamp"])
-                if added is not None:
-                    spans.append((parsed - added).days)
-
-        def _span_summary(vals: list[int]) -> dict | None:
-            if not vals:
-                return None
-            return {
-                "count": len(vals),
-                "median": median(vals),
-                "mean": mean(vals),
-                "min": min(vals),
-                "max": max(vals),
-            }
-
-        era = [s for s in spans if s >= 0]
-        pre = [s for s in spans if s < 0]
-        payload = {
-            "total_books": total,
-            "has_reading_status": status_meta is not None,
-            "has_date_read": date_meta is not None,
-            "status_funnel": funnel,
-            "finished": finished_rows,
-            "days_to_read": {
-                "library_era": _span_summary(era),
-                "pre_library": _span_summary(pre),
-            },
-        }
-        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
-        return
-
-    if not quiet:
-        print(f"=== Reading Analytics ({total} books) ===\n")
-
-    if status_meta is None and date_meta is None:
-        print(
-            "No #reading_status or #date_read column in this library; "
-            "nothing to report."
-        )
-        return
-
-    # --- the status funnel ---
+    funnel: list[dict] = []
     if status_meta is not None:
         try:
             values = db.load_custom_column("#" + status_meta["label"])
@@ -381,17 +289,10 @@ def show_reading_stats(
             + sorted(unknown)
             + (["(no status)"] if counts.get("(no status)") else [])
         )
-        if not quiet:
-            print(color("Reading status funnel:", C_HEADER))
-        for label in order:
-            count = counts[label]
-            pct = f"{count * 100 / total:5.1f}%" if total else "  N/A"
-            bar = "\u2588" * (count * 40 // total) if total else ""
-            print(f"  {label:<20} {count:5d}  {pct}  {bar}")
-        if not quiet:
-            print()
+        funnel = [{"status": label, "count": counts[label]} for label in order]
 
-    # --- the finish dates ---
+    finished_rows: list[dict] = []
+    spans: list[int] = []
     if date_meta is not None:
         try:
             finished_raw = db.load_custom_column("#" + date_meta["label"])
@@ -403,6 +304,82 @@ def show_reading_stats(
             if parsed is not None:
                 finished.append((parsed, b))
         finished.sort(key=lambda pair: pair[0], reverse=True)
+        for parsed, b in finished:
+            finished_rows.append(
+                {
+                    "book_id": b["id"],
+                    "title": b["title"],
+                    "authors": b["authors"] or [],
+                    "date_read": parsed.isoformat(),
+                }
+            )
+            added = _parse_date(b["timestamp"])
+            if added is not None:
+                spans.append((parsed - added).days)
+
+    def _span_summary(vals: list[int]) -> dict | None:
+        if not vals:
+            return None
+        return {
+            "count": len(vals),
+            "median": median(vals),
+            "mean": mean(vals),
+            "min": min(vals),
+            "max": max(vals),
+        }
+
+    era = [s for s in spans if s >= 0]
+    pre = [s for s in spans if s < 0]
+    return {
+        "total_books": total,
+        "has_reading_status": status_meta is not None,
+        "has_date_read": date_meta is not None,
+        "status_funnel": funnel,
+        "finished": finished_rows,
+        "days_to_read": {
+            "library_era": _span_summary(era),
+            "pre_library": _span_summary(pre),
+        },
+    }
+
+
+def show_reading_stats(
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    fmt: str | None = None,
+    output: str | None = None,
+) -> None:
+    """Reading analytics over #reading_status and #date_read."""
+    payload = _collect_reading_stats(db)
+    total = payload["total_books"]
+    if fmt == "json":
+        emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
+        return
+
+    if not quiet:
+        print(f"=== Reading Analytics ({total} books) ===\n")
+
+    if not payload["has_reading_status"] and not payload["has_date_read"]:
+        print(
+            "No #reading_status or #date_read column in this library; "
+            "nothing to report."
+        )
+        return
+
+    if payload["has_reading_status"]:
+        if not quiet:
+            print(color("Reading status funnel:", C_HEADER))
+        for row in payload["status_funnel"]:
+            label, count = row["status"], row["count"]
+            pct = f"{count * 100 / total:5.1f}%" if total else "  N/A"
+            bar = "█" * (count * 40 // total) if total else ""
+            print(f"  {label:<20} {count:5d}  {pct}  {bar}")
+        if not quiet:
+            print()
+
+    if payload["has_date_read"]:
+        finished = payload["finished"]
         if not quiet:
             print(
                 color(
@@ -410,9 +387,9 @@ def show_reading_stats(
                     C_HEADER,
                 )
             )
-        for parsed, b in finished[:15]:
-            author = normalize_author_display(b["authors"], primary_only=True)
-            print(f"  {parsed.isoformat()}  {b['title']} \u2014 {author}")
+        for row in finished[:15]:
+            author = normalize_author_display(row["authors"], primary_only=True)
+            print(f"  {row['date_read']}  {row['title']} \u2014 {author}")
         if len(finished) > 15 and not quiet:
             print(f"  ... and {len(finished) - 15} more")
         if not finished and not quiet:
@@ -420,29 +397,24 @@ def show_reading_stats(
         if not quiet:
             print()
 
-        spans = []
-        for parsed, b in finished:
-            added = _parse_date(b["timestamp"])
-            if added is not None:
-                spans.append((parsed - added).days)
-        if spans and not quiet:
+        era = payload["days_to_read"]["library_era"]
+        pre = payload["days_to_read"]["pre_library"]
+        if (era or pre) and not quiet:
             print(color("Days from added to finished:", C_HEADER))
-            era = [s for s in spans if s >= 0]
-            pre = [s for s in spans if s < 0]
             if pre:
                 # The era cut (2026-09-13): backfilled pre-library reads
                 # dominated the combined median (the real library's was
                 # -489), so the two populations report separately.
                 if era:
                     print(
-                        f"  library era:  median {median(era):.0f}   "
-                        f"mean {mean(era):.1f}   min {min(era)}   "
-                        f"max {max(era)}   ({len(era)} books)"
+                        f"  library era:  median {era['median']:.0f}   "
+                        f"mean {era['mean']:.1f}   min {era['min']}   "
+                        f"max {era['max']}   ({era['count']} books)"
                     )
                 print(
-                    f"  pre-library:  median {median(pre):.0f}   "
-                    f"mean {mean(pre):.1f}   min {min(pre)}   "
-                    f"max {max(pre)}   ({len(pre)} book(s) finished "
+                    f"  pre-library:  median {pre['median']:.0f}   "
+                    f"mean {pre['mean']:.1f}   min {pre['min']}   "
+                    f"max {pre['max']}   ({pre['count']} book(s) finished "
                     "before their added date)"
                 )
                 print(
@@ -454,8 +426,8 @@ def show_reading_stats(
                 )
             else:
                 print(
-                    f"  median {median(spans):.0f}   mean {mean(spans):.1f}   "
-                    f"min {min(spans)}   max {max(spans)}   ({len(spans)} books)"
+                    f"  median {era['median']:.0f}   mean {era['mean']:.1f}   "
+                    f"min {era['min']}   max {era['max']}   ({era['count']} books)"
                 )
             print(
                 color(

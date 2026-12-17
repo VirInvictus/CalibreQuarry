@@ -60,7 +60,7 @@ def is_forbidden_column(label: str) -> bool:
     return str(label).strip().lstrip("#").strip().casefold() in FORBIDDEN_COLUMNS
 
 
-def _refuse_forbidden_column(label, verb: str) -> None:
+def _refuse_forbidden_column(label) -> None:
     if is_forbidden_column(label):
         raise _ArgError(
             f"#{str(label).lstrip('#')} is banned for column writes "
@@ -252,7 +252,7 @@ def action_clear_comments(book_id, *, quiet=False):
 
 
 def action_set_column(book_id, label, value, *, quiet=False):
-    _refuse_forbidden_column(label, "--set-column")
+    _refuse_forbidden_column(label)
 
     def _do(wdb):
         # set_custom_column refuses non-editable/composite columns
@@ -266,7 +266,7 @@ def action_set_column(book_id, label, value, *, quiet=False):
 
 
 def action_clear_column(book_id, label, *, quiet=False):
-    _refuse_forbidden_column(label, "--clear-column")
+    _refuse_forbidden_column(label)
 
     def _do(wdb):
         changed = wdb.set_custom_column(book_id, label, None)
@@ -357,7 +357,7 @@ def action_set_series(book_id, name, index=None, *, quiet=False):
 
 
 def action_set_custom_series(book_id, label, name, index, *, quiet=False):
-    _refuse_forbidden_column(label, "--set-column")
+    _refuse_forbidden_column(label)
 
     def _do(wdb):
         changed_name = wdb.set_custom_column(book_id, label, name)
@@ -371,7 +371,7 @@ def action_create_series_book(
     title, authors, series, index, *, label=None, pubdate=None, quiet=False
 ):
     if label is not None:
-        _refuse_forbidden_column(label, "--set-column")
+        _refuse_forbidden_column(label)
     authors = list(authors)
 
     def _do(wdb):
@@ -463,7 +463,7 @@ def action_clear_rating(book_id, *, quiet=False):
 
 
 def action_add_column_value(book_id, label, value, *, quiet=False):
-    _refuse_forbidden_column(label, "--batch-add-column-value")
+    _refuse_forbidden_column(label)
 
     def _do(wdb):
         # cquarry >= 1.13: append to an is_multiple Pattern-A column,

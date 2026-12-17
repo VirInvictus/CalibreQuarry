@@ -109,3 +109,51 @@ def backup_original(source: Path, directory: Path) -> Path:
             target.unlink()
             raise
         return target
+
+
+def stamp_derive_from_filename(path: Path) -> tuple[str, str]:
+    """Preview Calibre's filename-based title and author guess."""
+    stem = path.stem.strip()
+    if " - " in stem:
+        title, _, author = stem.partition(" - ")
+        return title.strip(), author.strip()
+    return stem, ""
+
+
+def stamp_check_isbn(isbn: str) -> int | None:
+    """The tool-boundary checksum guard (stamp_pdf 3.52.0's, same shape): an
+    ISBN failing its check digit (10- or 13-form, separators tolerated) is
+    refused before anything stamps. A stamped wrong ISBN pulls the wrong
+    book's metadata wholesale on import."""
+    from cquarry.helpers import isbn_check_digit_is_valid
+
+    if isbn and not isbn_check_digit_is_valid(isbn):
+        print(
+            f"ERROR: --isbn {isbn!r} fails its check digit; refusing to stamp "
+            "garbage. Re-verify the number against the book itself (a wrong "
+            "ISBN pulls in the wrong book's metadata on import).",
+            file=sys.stderr,
+        )
+        return 2
+    return None
+
+
+def stamp_validate_backup_dir(backup_dir: Path, files: list[Path]) -> int | None:
+    """--backup-dir is required for --apply and must sit outside every target
+    directory: a backup parked beside the file gets imported."""
+    try:
+        resolved = backup_dir.expanduser().resolve()
+    except OSError as e:
+        print(f"ERROR: unusable --backup-dir: {e}", file=sys.stderr)
+        return 2
+    for f in files:
+        target_dir = f.resolve().parent
+        if resolved == target_dir or target_dir in resolved.parents:
+            print(
+                f"ERROR: --backup-dir ({resolved}) must be OUTSIDE the directory "
+                f"holding the target files ({target_dir}) — a backup beside the "
+                f"file gets imported.",
+                file=sys.stderr,
+            )
+            return 2
+    return None

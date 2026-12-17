@@ -331,12 +331,10 @@ def dispatch_headless(args) -> int:
     """The no-library run verbs: routed by dispatch_run before any database
     resolution, because none of them opens one. customize, debug-tools,
     device, and news."""
-    from cquarry_cli import integrate
-
     if args.phase == "customize":
-        return run_customize(args, calibre_probe=integrate._calibre_running)
+        return run_customize(args)
     if args.phase == "debug-tools":
-        return run_debug_tools(args, calibre_probe=integrate._calibre_running)
+        return run_debug_tools(args)
     if args.phase == "news":
         from cquarry_cli.news import run_news
 

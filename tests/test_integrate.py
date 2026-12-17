@@ -89,7 +89,7 @@ class _IntegrateCase(unittest.TestCase):
         self.backups = Path(tempfile.mkdtemp(prefix="cquarry_int_bak_"))
         self.addCleanup(_rm, self.backups)
         # Everything runs closed-Calibre: the pgrep guard must say so.
-        pg = mock.patch("cquarry_cli.integrate._calibre_running", return_value=False)
+        pg = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
 
@@ -312,7 +312,7 @@ class TestConvertVerb(_IntegrateCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("subprocess.run", side_effect=fake_ebook_convert),
         ):
             code, out, _ = self.run_cli(
@@ -339,7 +339,7 @@ class TestConvertVerb(_IntegrateCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("subprocess.run", side_effect=fake_ebook_convert),
             mock.patch(
                 "cquarry_cli.integrate.WritableCalibreDB",
@@ -601,7 +601,7 @@ class TestPolishCoverFlush(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("subprocess.run", side_effect=fake_polish),
         ):
             code, out, _ = self.run_cli(
@@ -636,7 +636,7 @@ class TestPolishCoverFlush(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("subprocess.run", side_effect=fake_polish),
         ):
             code, out, _ = self.run_cli(
@@ -672,7 +672,7 @@ class TestPolishCoverFlush(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         with (
-            mock.patch.object(integrate, "_calibre_running", return_value=False),
+            mock.patch.object(integrate.guards, "calibre_running", return_value=False),
             mock.patch("subprocess.run", side_effect=fake_polish),
             mock.patch.object(
                 integrate,
@@ -707,7 +707,7 @@ class TestPolishCoverFlush(unittest.TestCase):
             return mock.Mock(returncode=1, stdout="", stderr="polish exploded")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("subprocess.run", side_effect=failing_polish),
         ):
             code, out, _ = self.run_cli(
@@ -731,7 +731,7 @@ class TestPolishCoverFlush(unittest.TestCase):
         epub = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.epub"
         original = epub.read_bytes()
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "subprocess.run",
                 side_effect=subprocess.TimeoutExpired(cmd="ebook-polish", timeout=1800),
@@ -762,7 +762,7 @@ class TestPolishCoverFlush(unittest.TestCase):
             raise subprocess.TimeoutExpired(cmd="ebook-convert", timeout=1800)
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("subprocess.run", side_effect=timeout_convert),
         ):
             code, out, _ = self.run_cli(
@@ -794,7 +794,7 @@ class TestPolishCoverFlush(unittest.TestCase):
             return mock.Mock(returncode=1, stdout="", stderr="convert exploded")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("subprocess.run", side_effect=failing_convert),
         ):
             code, out, _ = self.run_cli(
@@ -816,7 +816,7 @@ class TestPolishCoverFlush(unittest.TestCase):
     def test_cover_set_and_remove(self):
         cover = self.tmpdir / "newcover.jpg"
         cover.write_bytes(b"\xff\xd8fakejpeg")
-        with mock.patch("cquarry_cli.integrate._calibre_running", return_value=False):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
             code, out, _ = self.run_cli(
                 "run",
                 "cover",
@@ -885,7 +885,7 @@ class TestCalibredbSeams(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -915,7 +915,7 @@ class TestCalibredbSeams(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1004,7 +1004,7 @@ class TestMatrixCFixes(unittest.TestCase):
         self.assertIn("unknown field", err)
 
     def test_backfill_apply_requires_backup_dir(self):
-        with mock.patch("cquarry_cli.integrate._calibre_running", return_value=False):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
             code, _, err = self.run_cli(
                 "run",
                 "backfill",
@@ -1039,7 +1039,7 @@ class TestMatrixCFixes(unittest.TestCase):
             return mock.Mock(returncode=0, stdout=opf_text, stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/fetch"
             ),
@@ -1118,11 +1118,11 @@ class TestCalibreGuard(unittest.TestCase):
             "subprocess.run",
             side_effect=sp.TimeoutExpired(cmd="pgrep", timeout=10),
         ):
-            self.assertTrue(integrate._calibre_running())
+            self.assertTrue(integrate.guards.calibre_running())
 
     def test_pgrep_unavailable_assumes_running(self):
         with mock.patch("subprocess.run", side_effect=OSError("no pgrep")):
-            self.assertTrue(integrate._calibre_running())
+            self.assertTrue(integrate.guards.calibre_running())
 
     def test_preflight_names_probe_failure_and_fails_closed(self):
         from cquarry_cli.guards import preflight_write_rails
@@ -1142,9 +1142,9 @@ class TestCalibreGuard(unittest.TestCase):
 
     def test_a_clean_answer_passes_through(self):
         with mock.patch("subprocess.run", return_value=mock.Mock(returncode=1)):
-            self.assertFalse(integrate._calibre_running())
+            self.assertFalse(integrate.guards.calibre_running())
         with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)):
-            self.assertTrue(integrate._calibre_running())
+            self.assertTrue(integrate.guards.calibre_running())
 
 
 class TestDispatchDiscipline(_IntegrateCase):
@@ -1180,7 +1180,7 @@ class TestDispatchDiscipline(_IntegrateCase):
             ("trash", "--expire", "nan"),
         ]
         with mock.patch.object(
-            integrate, "_calibre_running", return_value=True
+            integrate.guards, "calibre_running", return_value=True
         ) as probe:
             for args in cases:
                 with self.subTest(args=args):
@@ -1240,7 +1240,7 @@ class TestDispatchDiscipline(_IntegrateCase):
             spawn.assert_not_called()
 
     def test_calibre_running_refusal_is_exit_one(self):
-        with mock.patch("cquarry_cli.integrate._calibre_running", return_value=True):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
             code, _, err = self.run_cli(
                 "run",
                 "convert",
@@ -1314,7 +1314,7 @@ class TestFlushIdTargets(unittest.TestCase):
             return EpubNormalization(True, True, True)
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1354,7 +1354,7 @@ class TestFlushIdTargets(unittest.TestCase):
             return EpubNormalization(False, False, False)
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1389,7 +1389,7 @@ class TestFlushIdTargets(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1425,7 +1425,7 @@ class TestFlushIdTargets(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1485,7 +1485,7 @@ class TestFlushIdTargets(unittest.TestCase):
         # silence.
         self._dirty(1)
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1510,7 +1510,7 @@ class TestFlushIdTargets(unittest.TestCase):
     def test_apply_json_carries_queue_remaining(self):
         self._dirty(1)
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1541,7 +1541,7 @@ class TestFlushIdTargets(unittest.TestCase):
         # shared with reconcile_file_metadata via cquarry_cli.epubdates).
         self._dirty(1, 3)  # both EPUB books; book 2 stays untouched
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1571,7 +1571,7 @@ class TestFlushIdTargets(unittest.TestCase):
     def test_apply_normalization_failure_fails_flush(self):
         self._dirty(1)
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1600,7 +1600,7 @@ class TestFlushIdTargets(unittest.TestCase):
     def test_apply_json_carries_epub_normalized(self):
         self._dirty(1)
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1630,7 +1630,7 @@ class TestFlushIdTargets(unittest.TestCase):
         # feeds the stale unique-identifier rewrite in the shared pass).
         self._dirty(1, 3)  # both EPUB books; book 2 stays untouched
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1660,7 +1660,7 @@ class TestFlushIdTargets(unittest.TestCase):
     def test_apply_json_carries_epub_identifiers_normalized(self):
         self._dirty(1)
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1687,7 +1687,7 @@ class TestFlushIdTargets(unittest.TestCase):
     def test_apply_identifier_normalization_failure_fails_flush(self):
         self._dirty(1)
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1720,7 +1720,7 @@ class TestFlushIdTargets(unittest.TestCase):
         # gets it.
         self._dirty(1, 3)  # both EPUB books; book 2 stays untouched
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1746,7 +1746,7 @@ class TestFlushIdTargets(unittest.TestCase):
     def test_apply_json_carries_epub_ncx_normalized(self):
         self._dirty(1)
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1773,7 +1773,7 @@ class TestFlushIdTargets(unittest.TestCase):
     def test_apply_ncx_normalization_failure_fails_flush(self):
         self._dirty(1)
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
@@ -1826,7 +1826,7 @@ class TestBackfillHardening(unittest.TestCase):
             return mock.Mock(returncode=0, stdout=stdout, stderr="")
 
         with (
-            mock.patch("cquarry_cli.integrate._calibre_running", return_value=False),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/fetch"
             ),
@@ -2388,6 +2388,29 @@ class TestFtsIndex(_IntegrateCase):
         self.assertIn("1:EPUB", cmd)
         self.assertIn("3:PDF", cmd)
 
+    def test_apply_chunks_the_queue_and_stops_on_a_failed_span(self):
+        self._sidecar_queue(*((book_id, "EPUB") for book_id in range(1, 206)))
+        results = [
+            mock.Mock(returncode=0, stdout="", stderr=""),
+            mock.Mock(returncode=1, stdout="", stderr="fixture reindex failure"),
+        ]
+        with (
+            mock.patch(
+                "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
+            ),
+            mock.patch("subprocess.run", side_effect=results) as run,
+        ):
+            code, _, err = self.run_cli(
+                "run", "fts-index", "--apply", "--db", str(self.db_path)
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("101–200 of 205", err)
+        self.assertIn("fixture reindex failure", err)
+        chunks = [call.args[0][5:] for call in run.call_args_list]
+        self.assertEqual(
+            chunks, [[f"{i}:EPUB" for i in range(a, a + 100)] for a in (1, 101)]
+        )
+
     def test_status_disabled_reads_as_a_report(self):
         # Upstream exits 2 when indexing is disabled: a report outcome here,
         # not a usage error.
@@ -2567,7 +2590,7 @@ class TestCustomize(unittest.TestCase):
 
     def setUp(self):
         # Everything runs closed-Calibre; the guard tests override.
-        pg = mock.patch("cquarry_cli.integrate._calibre_running", return_value=False)
+        pg = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
 
@@ -2655,9 +2678,7 @@ class TestCustomize(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             zip_path = Path(tmp) / "plugin.zip"
             zip_path.write_bytes(b"zip")
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=True
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
                 code, _, err = self.run_cli(
                     "run", "customize", "--add-plugin", str(zip_path), "--apply"
                 )
@@ -2683,7 +2704,7 @@ class TestDebugTools(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def setUp(self):
-        pg = mock.patch("cquarry_cli.integrate._calibre_running", return_value=False)
+        pg = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         pg.start()
         self.addCleanup(pg.stop)
 
@@ -2790,9 +2811,7 @@ class TestDebugTools(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             book = Path(tmp) / "book.epub"
             book.write_bytes(b"epub")
-            with mock.patch(
-                "cquarry_cli.integrate._calibre_running", return_value=True
-            ):
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
                 code, _, err = self.run_cli(
                     "run", "debug-tools", "--kepubify", str(book), "--apply"
                 )

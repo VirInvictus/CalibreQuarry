@@ -60,7 +60,7 @@ class _DestructiveCase(unittest.TestCase):
         self._tmp = tempfile.mkdtemp(prefix="cquarry_destructive_")
         self.db_path = build_library(os.path.join(self._tmp, "metadata.db"), _BOOKS)
         # The suite must not depend on whether the real Calibre is running.
-        guard = mock.patch("cquarry_cli.setwrite._calibre_running", return_value=False)
+        guard = mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         guard.start()
         self.addCleanup(guard.stop)
         self.addCleanup(shutil.rmtree, self._tmp, True)

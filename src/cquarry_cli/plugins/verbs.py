@@ -198,9 +198,8 @@ def cmd_add(args) -> int:
         if is_local:
             root = Path(url)
         else:
-            cache = cache_root().resolve()
-            root = cache / slug
-            if root.is_symlink() or root.resolve().parent != cache:
+            root = _source_cache_path(slug)
+            if root is None:
                 return _usage(f"invalid cache directory for source {slug!r}")
             if root.exists():
                 if not args.force:
@@ -354,23 +353,32 @@ def cmd_list(args) -> int:
     return 1 if failed else 0
 
 
-def cmd_install(args) -> int:
-    registry = Registry.load()
-    approvals = Approvals.load()
-    if args.name in registry.plugins:
-        return _usage(f"{args.name} is already installed")
-    found: tuple[str, Manifest] | None = None
+def _find_source_plugin(registry: Registry, name: str) -> tuple[str, Manifest] | None:
     for source in registry.sources:
         try:
             discovered = discover(Path(source["path"]))
         except Exception:
             continue
         for manifest in discovered.plugins:
-            if manifest.name == args.name:
-                found = (source["slug"], manifest)
-                break
-        if found:
-            break
+            if manifest.name == name:
+                return source["slug"], manifest
+    return None
+
+
+def _source_cache_path(slug: str) -> Path | None:
+    cache = cache_root().resolve()
+    candidate = cache / slug
+    if candidate.is_symlink() or candidate.resolve().parent != cache:
+        return None
+    return candidate
+
+
+def cmd_install(args) -> int:
+    registry = Registry.load()
+    approvals = Approvals.load()
+    if args.name in registry.plugins:
+        return _usage(f"{args.name} is already installed")
+    found = _find_source_plugin(registry, args.name)
     if found is None:
         return _usage(
             f"{args.name} is not provided by any registered source "
@@ -397,12 +405,10 @@ def cmd_remove(args) -> int:
         slug = entry["slug"]
         clone = None
         if entry["kind"] == "git":
-            cache = cache_root().resolve()
-            candidate = cache / slug
+            candidate = _source_cache_path(slug)
             if (
-                candidate.is_dir()
-                and not candidate.is_symlink()
-                and candidate.resolve().parent == cache
+                candidate is not None
+                and candidate.is_dir()
                 and Path(entry["path"]).resolve() == candidate
             ):
                 try:
@@ -609,15 +615,8 @@ def cmd_update(args) -> int:
 def _resolve_plugin(name: str, registry: Registry) -> Path | None:
     if name in registry.plugins:
         return Path(registry.plugins[name]["dir"])
-    for source in registry.sources:
-        try:
-            discovered = discover(Path(source["path"]))
-        except Exception:
-            continue
-        for manifest in discovered.plugins:
-            if manifest.name == name:
-                return manifest.dir
-    return None
+    found = _find_source_plugin(registry, name)
+    return found[1].dir if found else None
 
 
 def cmd_verify(args) -> int:
