@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.6.0
+**Version:** 4.7.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.9.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -136,6 +136,7 @@ display the command's own result, including failures and empty exports.
 | All wings | `--all-wings` | Separate catalog per virtual library (`--format md` names the files `.md`); a per-file failure drops the stale file and fails the sweep |
 | All saved searches | `--all-saved-searches` | Separate catalog per saved search (`--outdir`), each headed with the search's expression |
 | Statistics | `--stats` | Format breakdown, ratings, tags, publishers |
+| Book picker | `--pick` | Filter the title, author, series, formats, or ID in an interactive terminal. Tab marks books and Enter emits selected IDs in title order, one per line. Esc exits cleanly with no output. `--pick-field path` emits absolute paths, preferring an existing EPUB and then other formats alphabetically. If a selected book has no eligible format, path mode exits 1 before emitting any lines. `--restrict` scopes the picker and `--theme` sets its colors. Missing or unusable terminals exit 2. A closed output pipe exits cleanly. |
 | Health digest | `--health` | The audit's finding counts in one short screen; same `collect_issues` derivation as `--audit` (the two renderers cannot drift); book-level classes follow the active `--restrict` view, library-shape classes stay global; exit 0 unless `--fail-on-findings` (the gate form). `--suggest` lists dry-run follow-up commands and adds a `suggestions` object keyed by finding code in JSON |
 | Audit | `--audit` | Untagged, unrated, coverless/low-res books, and covers the DB claims but the disk lacks; deprecated formats; duplicates; series gaps; manual conversion overrides (per-book `conversion_options`, surfaced by size and format, never unpickled); metadata-quality rows (invalid uuid, sentinel pubdate, bad language; advisory inventory from the cquarry 1.21 predicates, false-positive notes in the renderer); filesystem-vs-database tree rows (missing book dirs/format files, extra/unknown files, extra covers, orphan book/author dirs, malformed paths, root strays) |
 | Full-text search | `--fts QUERY` | Content search over the `full-text-search.db` sidecar's plain `books_text` table (read-only; no FTS5 machinery), with an index-staleness summary after the matches; `--fmt FORMAT` narrows to one format and `--snippets` attaches context excerpts; `--fts-status` reports the staleness classes on their own; both accept `--format json` and `--output` |

@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 4.7.0 (2026-12-16): Pick books in the terminal and page reports
+
+- Add a filterable book picker that prints IDs or absolute format paths to stdout and keeps the interface on the terminal. Use the same picker in Book Detail and Edit Book.
+- Page Catalog, Search, Content Search, and Annotations when the output path is blank. Keep the save-to-file option.
+- Cancel blank custom-column edits and show the compact CLI help when no mode is selected.
+
 # 4.6.0 (2026-12-16): Make validation and health findings actionable
 
 - Surface phase-3 validation failures on stderr. Preflight audit and Bindery report paths before scanning.

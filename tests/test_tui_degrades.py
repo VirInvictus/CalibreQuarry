@@ -7,8 +7,10 @@ a valid sqlite file that is not a Calibre library, and a healthy fixture
 all get handled without a traceback.
 """
 
+import contextlib
 import io
 import os
+from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
@@ -17,9 +19,10 @@ from unittest import mock
 
 from cquarry.db import CalibreDB
 
-from cquarry_cli import tui
+from cquarry_cli import picker, tui
+from cquarry_cli.cli import main
 
-from _fixtures import SCHEMA
+from _fixtures import SCHEMA, seed_book
 
 _GARBAGE = b"this is definitely not a sqlite database\n" * 8
 
@@ -296,7 +299,6 @@ class TestMenuEdges(unittest.TestCase):
         with (
             mock.patch.object(tui, "ask", return_value=""),
             mock.patch.object(tui, "ask_yn", return_value=False),
-            mock.patch.object(tui, "prompt_out", return_value="fixture.txt"),
             mock.patch.object(tui, "reset_terminal"),
             mock.patch.object(tui, "run_with_capture") as capture,
         ):
@@ -316,6 +318,73 @@ class TestMenuEdges(unittest.TestCase):
                 notify.assert_called_once()
                 capture.assert_not_called()
 
+    def test_invalid_book_id_never_opens_edit_menu(self):
+        db = mock.Mock()
+        db.get_book.return_value = None
+        for bid in (0, -1, 400):
+            with (
+                self.subTest(bid=bid),
+                mock.patch.object(tui, "session_screen", return_value=None),
+                mock.patch.object(tui, "prompt_int", return_value=bid),
+                mock.patch.object(tui, "_notify") as notify,
+                mock.patch.object(tui, "tui_select") as select,
+            ):
+                tui._edit_book_session("fixture.db", db)
+                notify.assert_called_once_with(f"No book with ID {bid}.")
+                select.assert_not_called()
+
+    def test_blank_custom_column_does_not_write(self):
+        with (
+            mock.patch.object(tui, "ask", side_effect=["audience", ""]),
+            mock.patch.object(tui, "run_with_capture") as capture,
+        ):
+            tui._edit_set_custom_column("fixture.db", 1)
+        capture.assert_not_called()
+
+    def test_pager_output_uses_shared_read_modes_without_a_destination(self):
+        cases = (
+            (tui._action_catalog, "write_catalog", ["", "", "", ""], (None,), {}),
+            (
+                tui._action_search,
+                "run_search_export",
+                ["dune", "", "", ""],
+                ("dune", None),
+                {},
+            ),
+            (
+                tui._action_fts_search,
+                "run_fts_search",
+                ["spice", ""],
+                ("spice", None),
+                {},
+            ),
+            (
+                tui._action_annotations,
+                "run_annotations_export",
+                [""],
+                (None, None),
+                {"fmt": "text"},
+            ),
+        )
+        for action, renderer, prompts, tail, expected_kwargs in cases:
+            with (
+                self.subTest(action=action.__name__),
+                mock.patch.object(tui, "ask", side_effect=prompts),
+                mock.patch.object(tui, "ask_yn", return_value=False),
+                mock.patch.object(tui, "prompt_int", return_value=0),
+                mock.patch.object(tui, "reset_terminal"),
+                mock.patch.object(tui, "_restricted", side_effect=lambda db: db),
+                mock.patch.object(
+                    tui, "run_with_capture", side_effect=lambda title, fn: fn()
+                ),
+                mock.patch.object(tui, renderer) as render,
+            ):
+                db = mock.Mock()
+                action(db, "fixture.db")
+                self.assertEqual(render.call_args.args, (db, *tail))
+                for key, value in expected_kwargs.items():
+                    self.assertEqual(render.call_args.kwargs[key], value)
+
     def test_cancelled_edit_returns_to_the_edit_book_menu(self):
         cancelled = mock.Mock(side_effect=tui.CancelledError)
         with (
@@ -324,9 +393,71 @@ class TestMenuEdges(unittest.TestCase):
             mock.patch.object(tui, "tui_select", side_effect=[(0, 0), None]) as select,
             mock.patch.object(tui, "reset_terminal"),
         ):
-            tui._edit_book_session("fixture.db")
+            tui._edit_book_session("fixture.db", mock.Mock())
         self.assertEqual(select.call_count, 2)
         cancelled.assert_called_once_with("fixture.db", 7)
+
+
+class TestCliPicker(unittest.TestCase):
+    def test_missing_terminal_is_a_usage_error_before_opening_db(self):
+        with (
+            mock.patch.object(
+                picker.os, "open", side_effect=OSError("no controlling tty")
+            ),
+            mock.patch.object(picker, "CalibreDB") as open_library,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(main(["--pick", "--db", "missing.db"]), 2)
+        open_library.assert_not_called()
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("needs an interactive terminal", err.getvalue())
+
+    def test_ids_and_preferred_existing_paths_are_one_per_line(self):
+        temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        db_path = temp / "metadata.db"
+        for name in ("Folder One", "Folder Two"):
+            (temp / name).mkdir()
+        epub = temp / "Folder Two" / "File with spaces.epub"
+        epub.write_bytes(b"epub")
+        (epub.parent / "A format.pdf").write_bytes(b"pdf")
+        with contextlib.closing(sqlite3.connect(db_path)) as db, db:
+            db.executescript(SCHEMA)
+            seed_book(db, 1, "First book", path="Folder One")
+            seed_book(db, 2, "Second book", path="Folder Two")
+            db.executemany(
+                "INSERT INTO data (book, format, name, uncompressed_size) VALUES (?, ?, ?, 4)",
+                [(2, "PDF", "A format"), (2, "EPUB", "File with spaces")],
+            )
+
+        def pick_visible(screen, db, *, multiple):
+            self.assertTrue(multiple)
+            books = db.list_books()
+            self.assertEqual([book["id"] for book in books], [2])
+            return books
+
+        with (
+            mock.patch.object(picker.os, "open", return_value=99),
+            mock.patch.object(picker.os, "close"),
+            mock.patch("curses.setupterm"),
+            mock.patch.object(
+                picker, "_terminal_stdio", return_value=contextlib.nullcontext()
+            ),
+            mock.patch.object(
+                picker,
+                "interactive_session",
+                side_effect=lambda: contextlib.nullcontext(object()),
+            ),
+            mock.patch.object(picker, "pick_books", side_effect=pick_visible),
+        ):
+            args = ["--db", str(db_path), "--pick", "--restrict", "id:2"]
+            for field, expected in (("id", "2"), ("path", str(epub))):
+                with (
+                    self.subTest(field=field),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    self.assertEqual(main([*args, "--pick-field", field]), 0)
+                self.assertEqual(out.getvalue(), expected + "\n")
 
 
 if __name__ == "__main__":

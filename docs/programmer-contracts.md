@@ -6,6 +6,9 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Pick books in the terminal and page reports (4.7.0, #151, #208).**
+  Picker screen traffic uses the controlling terminal. Confirmed IDs or resolved paths reach stdout only after the terminal is restored.
+
 - **Make validation and health findings actionable (4.6.0, #207, #209, #210).**
   Validation JSON preserves complete findings under --quiet. Diagnostics use the guarded report writer. Phase 3 surfaces failed validator detail on stderr. Plugin listing derives live health once for both renderers.
 

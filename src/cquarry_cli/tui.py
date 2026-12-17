@@ -29,12 +29,14 @@ from vir_tui import (
     prompt_path,
     reset_terminal,
     run_with_capture,
+    session_screen,
     text_mode,
     tui_select,
 )
 
 from cquarry_cli import writeops
 from cquarry_cli.output import OutputRefusedError
+from cquarry_cli.picker import pick_books
 from cquarry_cli.modes.analytics import (
     show_author_stats,
     show_genre_breakdown,
@@ -290,6 +292,8 @@ def _edit_set_custom_column(db_path: str, bid: int) -> None:
     if not label:
         return
     value = ask("Value", "")
+    if not value:
+        return
     run_with_capture(
         "Set Custom Column",
         lambda lb=label, v=value: writeops.op_set_column(db_path, bid, lb, v),
@@ -365,9 +369,23 @@ _EDIT_BOOK_SPECS: list[tuple[str, Callable[[str, int], None]]] = [
 ]
 
 
-def _edit_book_session(db_path: str) -> None:
+def _pick_one_book(db: CalibreDB, prompt: str) -> int | None:
+    screen = session_screen()
+    if screen is not None:
+        selected = pick_books(screen, db)
+        return selected[0]["id"] if selected else None
+    bid = prompt_int(prompt, 1)
+    if bid <= 0 or db.get_book(bid) is None:
+        _notify(f"No book with ID {bid}.")
+        return None
+    return bid
+
+
+def _edit_book_session(db_path: str, db: CalibreDB) -> None:
     """Nested menu that applies one cquarry write verb to one book id."""
-    bid = prompt_int("Book ID to edit", 1)
+    bid = _pick_one_book(db, "Book ID to edit")
+    if bid is None:
+        return
     labels = [label for label, _handler in _EDIT_BOOK_SPECS]
     while True:
         reset_terminal()
@@ -451,7 +469,7 @@ def _action_catalog(db: CalibreDB, _db_path: str) -> None:
     show_custom = ask("Custom column to show (blank = none)", "") or None
     plugin_data = ask("Plugin data key to show (blank = none)", "") or None
     md = ask_yn("Markdown format? (y/N)")
-    output = prompt_out("Output file", "catalog.md" if md else "catalog.txt")
+    output = ask("Output file (blank for pager)", "").strip() or None
     reset_terminal()
     _capture_report(
         "Catalog",
@@ -503,7 +521,7 @@ def _action_search(db: CalibreDB, _db_path: str) -> None:
         return
     show_custom = ask("Custom column to show (blank = none)", "") or None
     plugin_data = ask("Plugin data key to show (blank = none)", "") or None
-    output = prompt_out("Output file", "search_results.txt")
+    output = ask("Output file (blank for pager)", "").strip() or None
     reset_terminal()
     _capture_report(
         "Search Results",
@@ -518,7 +536,7 @@ def _action_fts_search(db: CalibreDB, _db_path: str) -> None:
     if not query.strip():
         _notify("Content search needs a non-empty query.")
         return
-    output = prompt_out("Output file", "fts_results.txt")
+    output = ask("Output file (blank for pager)", "").strip() or None
     restricted = _restricted(db)
     reset_terminal()
     _capture_report(
@@ -622,9 +640,10 @@ def _action_tag_dump(db: CalibreDB, _db_path: str) -> None:
 
 
 def _action_book_detail(db: CalibreDB, _db_path: str) -> None:
-    bid = prompt_int("Book ID", 1)
-    reset_terminal()
-    run_with_capture("Book Detail", lambda b=bid: show_book(db, b))
+    bid = _pick_one_book(db, "Book ID")
+    if bid is not None:
+        reset_terminal()
+        run_with_capture("Book Detail", lambda b=bid: show_book(db, b))
 
 
 def _action_reading_progress(db: CalibreDB, _db_path: str) -> None:
@@ -672,11 +691,13 @@ def _action_export_db(db: CalibreDB, _db_path: str) -> None:
 
 def _action_annotations(db: CalibreDB, _db_path: str) -> None:
     bid = prompt_int("Book ID (0 for the whole library)", 0)
-    output = prompt_out("Output JSON", "annotations.json")
+    output = ask("Output JSON file (blank for pager)", "").strip() or None
     reset_terminal()
     _capture_report(
         "Annotations",
-        lambda b=bid, o=output: run_annotations_export(db, b if b else None, o),
+        lambda: run_annotations_export(
+            db, bid or None, output, fmt="text" if output is None else None
+        ),
     )
 
 
@@ -689,8 +710,8 @@ def _action_librarything(db: CalibreDB, _db_path: str) -> None:
     )
 
 
-def _action_edit_book(_db: CalibreDB, db_path: str) -> None:
-    _edit_book_session(db_path)
+def _action_edit_book(db: CalibreDB, db_path: str) -> None:
+    _edit_book_session(db_path, db)
 
 
 def _action_remove_book(_db: CalibreDB, db_path: str) -> None:
@@ -710,8 +731,8 @@ _MAIN_MENU_SPECS: list[tuple[str, list[tuple[str, _MenuHandler | None]]]] = [
     (
         "",
         [
-            ("Catalog (TXT)", _action_catalog),
-            ("Catalog Wings (TXT/Dir)", _action_all_wings),
+            ("Catalog", _action_catalog),
+            ("Catalog Wings", _action_all_wings),
             ("Statistics", _action_stats),
             ("Audit Database", _action_audit),
             ("Search & Export", _action_search),

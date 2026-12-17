@@ -30,6 +30,8 @@ from cquarry_cli.helpcli import (
     SCOPING_TITLE,
     SET_TITLE,
     WRITE_TITLE,
+    overview,
+    paint,
 )
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
 from cquarry_cli.output import OutputRefusedError
@@ -204,6 +206,16 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("title_author", "fuzzy_title_author", "isbn", "format_hash"),
         help="With --audit: select duplicate grouping rules and show ranked "
         "canonical IDs (repeatable; format_hash reads candidate files)",
+    )
+    group.add_argument(
+        "--pick",
+        action="store_true",
+        help="Filter and select books interactively, then print one result per line",
+    )
+    mods.add_argument(
+        "--pick-field",
+        choices=("id", "path"),
+        help="With --pick: print book IDs (default) or absolute format paths",
     )
     group.add_argument(
         "--health",
@@ -1938,6 +1950,7 @@ _READ_MODE_IO: dict[str, tuple[str, tuple[str, ...], bool | str]] = {
     "stats": ("--stats", ("json",), "json"),
     "analytics": ("--analytics", ("json",), "json"),
     "health": ("--health", ("json",), "json"),
+    "pick": ("--pick", (), False),
     "audit": ("--audit", ("csv",), True),
     "recent": ("--recent", ("json",), "json"),
     "series": ("--series", ("json",), "json"),
@@ -1980,6 +1993,8 @@ def _active_read_mode(args) -> str | None:
         return "analytics"
     if args.health:
         return "health"
+    if args.pick:
+        return "pick"
     if args.audit:
         return "audit"
     if args.recent is not None:
@@ -2221,6 +2236,7 @@ def _main(argv: list[str] | None = None) -> int:
                 "--health",
             ),
             ("--suggest", root_args.suggest, root_args.health, "--health"),
+            ("--pick-field", root_args.pick_field, root_args.pick, "--pick"),
             (
                 "--column-is-multiple",
                 root_args.column_is_multiple,
@@ -2278,8 +2294,6 @@ def _main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        db_path = find_db(args.db)
-
         # --restrict is a read-surface modifier (Phase 19 A.2). It composes
         # with every read mode through the RestrictedView; the combinations
         # where scoping is meaningless or dangerous are refused here,
@@ -2290,6 +2304,21 @@ def _main(argv: list[str] | None = None) -> int:
                 print(f"ERROR: --restrict {refusal}.", file=sys.stderr)
                 return 2
 
+        if not writes and (args.apply or args.backup_dir or args.commit_per_book):
+            # The set dispatcher reports dangling modifiers without opening a DB.
+            return dispatch_set_write(args, None)
+        if read_mode is None and not writes:
+            print(paint(overview(parser)))
+            return 2
+        if args.pick:
+            from cquarry_cli.picker import run_picker
+
+            if io_error := _validate_mode_io(args):
+                print(f"ERROR: {io_error}", file=sys.stderr)
+                return 2
+            return run_picker(args.db, args.restrict, args.pick_field or "id")
+
+        db_path = find_db(args.db)
         # Set writes dispatch FIRST so a single-book/set combination is
         # rejected before any single-book verb executes; it returns None
         # when no set-mode flag is present. Write verbs (opt-in) are
@@ -2685,7 +2714,7 @@ def _main(argv: list[str] | None = None) -> int:
                     fmt=args.format,
                 )
 
-            parser.print_help()
+            print(paint(overview(parser)))
             return 2
 
     except OutputRefusedError as e:

@@ -93,6 +93,18 @@ CalibreQuarry separates library inspection from explicit mutation, with database
 - [CLI reference](docs/cli-reference.md) and [maintenance guide](docs/library-maintenance.md): operational interfaces.
 - [Regression tests](tests/) cover search, reporting, schema writes, and command behavior. Run `./run_tests.sh` with the package dependencies installed. Pass a database path, or set `CQUARRY_SMOKE_DB`, to add a few read-only CLI smoke checks. The suite runs without a Calibre library configured.
 
+## Interactive book picker
+
+Use `cquarry --pick` to filter and mark books interactively and send the
+selected IDs to a shell command. Tab marks a book, Enter confirms, and Esc
+cancels. Add `--restrict 'tags:Unread'` to scope the list or
+`--pick-field path` to emit one absolute format path per book.
+
+```sh
+ids=$(cquarry --pick | paste -sd,)
+[ -z "$ids" ] || cquarry --book "$ids"
+```
+
 ## More help
 
 ```bash
