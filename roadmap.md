@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.5.1.
+What's done, what's next. Updated as of v4.6.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Make validation and health findings actionable (v4.6.0, 2026-12-16)**.
+  Expose phase-3 and plugin diagnostics, add validation JSON and remediation previews, and recognize Unicode ISBN separators (#207, #209, #210).
 
 - [x] **Batch library reads and consolidate intake helpers (v4.5.1, 2026-12-16)**.
   Moved reconciliation reads to the engine, bounded FTS reindex calls, reduced duplicate work, and warned on the legacy reconcile force flag. (#145, #154, #206, #211, #212).

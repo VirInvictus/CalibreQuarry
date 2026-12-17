@@ -62,6 +62,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from cquarry.helpers import isbn_check_digit_is_valid
 from cquarry_cli.epubdates import _container_opf_name
 from cquarry_cli.intake.common import (
     file_operand,
@@ -122,6 +123,13 @@ _ISBN_SNIP_RE = re.compile(
 #: so the match ends at the check digit instead of eating a trailing
 #: hyphen run.
 _ISBN_BARE_RE = re.compile(r"97[89](?:[ -]?[0-9]){10}")
+_ISBN_BARE_10_RE = re.compile(
+    r"(?<![0-9]-)(?<![0-9])(?:[0-9][ -]?){9}[0-9Xx](?![0-9]|-[0-9])"
+)
+_ISBN_SEPARATORS = str.maketrans(
+    dict.fromkeys("\u00ad\u2010\u2011\u2012\u2013\u2212", "-")
+    | dict.fromkeys("\u00a0\u2009\u200a\u200b\u202f", " ")
+)
 
 #: The copyright page's edition line ("First Edition: June 2024") with
 #: the month/year tail when one rides the line.
@@ -336,11 +344,23 @@ def _isbn_snips(text: str) -> list[str]:
     verdicts: every candidate is checksum-validated by the research pass
     before it becomes a stamp."""
     per_key: dict[str, set[str]] = {}
+    normalized = text.translate(_ISBN_SEPARATORS)
+    spans = []
     for regex, group in ((_ISBN_SNIP_RE, 1), (_ISBN_BARE_RE, 0)):
-        for m in regex.finditer(text):
+        for m in regex.finditer(normalized):
             value = m.group(group).strip()
             digits = _snip_digits(value)
+            spans.append(m.span(group))
             if not is_placeholder_isbn10(digits):
+                per_key.setdefault(digits, set()).add(value)
+    if normalized != text:
+        for m in _ISBN_BARE_10_RE.finditer(normalized):
+            start, end = m.span()
+            value = m.group()
+            if value == text[start:end] or any(a < end and start < b for a, b in spans):
+                continue
+            digits = _snip_digits(value)
+            if not is_placeholder_isbn10(digits) and isbn_check_digit_is_valid(digits):
                 per_key.setdefault(digits, set()).add(value)
     return sorted(min(values) for values in per_key.values())[:_SNIP_CAP]
 

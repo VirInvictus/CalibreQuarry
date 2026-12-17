@@ -610,6 +610,30 @@ class TestVerbs(PluginHomeCase):
         self.assertIn("[read/write]", out.getvalue())
         self.assertIn("RE-GATED", out.getvalue())
 
+    def test_json_list_reports_live_hash_gating_and_floor(self):
+        plugin = _write_plugin(self.home, "changed_caps")
+        self.assertEqual(main(["plugin", "add", str(plugin)]), 0)
+
+        def listing():
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["plugin", "list", "--format", "json"]), 0)
+            return json.loads(out.getvalue())["plugins"]["changed_caps"]
+
+        before = listing()
+        self.assertEqual(before["live_payload_sha256"], payload_hash(plugin))
+        self.assertIs(before["re_gated"], False)
+        self.assertIsNone(before["floor_error"])
+        (plugin / "cquarry-plugin.toml").write_text(
+            _manifest_text("changed_caps", ("read", "write"), host_floor=">=99.0.0"),
+            encoding="utf-8",
+        )
+        after = listing()
+        self.assertEqual(after["live_payload_sha256"], payload_hash(plugin))
+        self.assertNotEqual(before["live_payload_sha256"], after["live_payload_sha256"])
+        self.assertIs(after["re_gated"], True)
+        self.assertIn("99.0.0", after["floor_error"])
+        self.assertEqual(after["approval"], before["approval"])
+
     def test_remove_git_source_cleans_its_clone(self):
         url = _git_source(self.home, "removable")
         self.assertEqual(main(["plugin", "add", url]), 0)

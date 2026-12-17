@@ -15,6 +15,7 @@ import io
 import json
 import os
 import shutil
+import shlex
 import sqlite3
 import tempfile
 import unittest
@@ -613,6 +614,44 @@ class TestHealthDigest(unittest.TestCase):
         # The fixture creates no book directories, so the tree audit sees them.
         self.assertIn("filesystem tree      : 2 finding(s)", out)
         self.assertIn("Full detail: --audit", out)
+
+    def test_suggestions_are_opt_in_and_follow_the_book_scope(self):
+        with tempfile.TemporaryDirectory(prefix="coffee and books ") as tmp:
+            db_path = self._library(tmp, uuids={1: _VALID_UUID, 2: _VALID_UUID})
+            args = ("--health", "--restrict", "id:2", "--db", db_path)
+            before = Path(db_path).read_bytes()
+            code, out, _ = self.run_cli(*args, "--format", "json")
+            self.assertEqual(code, 0)
+            plain = json.loads(out)
+            self.assertNotIn("suggestions", plain)
+            code, out, _ = self.run_cli(
+                *args, "--format", "json", "--suggest", "--quiet"
+            )
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            suggestions = payload.pop("suggestions")
+            self.assertEqual(plain, payload)
+            command = suggestions["coverless"]
+            self.assertEqual(
+                shlex.split(command),
+                ["cquarry", "--db", db_path, "run", "cover-source", "--ids", "2"],
+            )
+            self.assertEqual(self.run_cli(*shlex.split(command)[1:])[0], 0)
+            code, out, _ = self.run_cli(*args, "--suggest", "--quiet")
+            self.assertEqual(code, 0)
+            self.assertIn(command, out)
+            self.assertEqual(Path(db_path).read_bytes(), before)
+
+    def test_audit_refuses_output_before_collecting_issues(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._library(tmp, uuids={1: _VALID_UUID})
+            before = Path(db_path).read_bytes()
+            with mock.patch("cquarry_cli.modes.audit.collect_issues") as scan:
+                self.assertEqual(
+                    self.run_cli("--db", db_path, "--audit", "--output", db_path)[0], 2
+                )
+                scan.assert_not_called()
+            self.assertEqual(Path(db_path).read_bytes(), before)
 
     def test_restrict_scopes_the_book_classes(self):
         import tempfile

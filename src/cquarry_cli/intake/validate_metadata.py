@@ -66,11 +66,18 @@ import sys
 from pathlib import Path
 
 import json
+import re
+import shlex
 import sqlite3
 from typing import Any
 from cquarry.db import CalibreDB
 from cquarry.helpers import isbn_check_digit_is_valid
-from cquarry_cli.intake.common import is_placeholder_isbn10, resolve_db_path
+from cquarry_cli.intake.common import (
+    is_placeholder_isbn10,
+    report_db_path,
+    resolve_db_path,
+)
+from cquarry_cli.output import open_output
 
 
 from vir_tui import core as ui
@@ -154,9 +161,26 @@ DEFAULT_CANONICAL_TYPES = frozenset(
 class Reporter:
     """Collects findings, grouped by check code, into errors and warnings."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, suggest_for: Path | None = None) -> None:
+        self.suggest_for = suggest_for
+        self.suggestions: dict[tuple[str, str], str] = {}
         self.errors: list[tuple[str, str]] = []
         self.warnings: list[tuple[str, str]] = []
+
+    def add_suggestion(self, code: str, message: str, *argv: str) -> None:
+        if self.suggest_for is not None:
+            self.suggestions[code, message] = shlex.join(
+                ["cquarry", "--db", str(self.suggest_for), *argv]
+            )
+
+    def records(self, findings: list[tuple[str, str]]) -> list[dict[str, str]]:
+        records = []
+        for code, message in findings:
+            record = {"code": code, "message": message}
+            if suggestion := self.suggestions.get((code, message)):
+                record["suggestion"] = suggestion
+            records.append(record)
+        return records
 
     def error(self, code: str, message: str) -> None:
         self.errors.append((code, message))
@@ -298,10 +322,22 @@ def check_identifier_types(
     for r in cur.fetchall():
         t, n = r["type"], r["n"]
         if t in forbidden:
-            report.error(
-                "ID_TYPE_FORBIDDEN",
-                f"identifier type '{t}' is forbidden (on {n} book(s))",
-            )
+            code = "ID_TYPE_FORBIDDEN"
+            message = f"identifier type '{t}' is forbidden (on {n} book(s))"
+            report.error(code, message)
+            # Match an exact type and preview the bulk change first. Restrict
+            # the operand to type names the writer preserves as given.
+            if report.suggest_for is not None and re.fullmatch(
+                r"[a-z0-9_][a-z0-9_.-]*", t
+            ):
+                report.add_suggestion(
+                    code,
+                    message,
+                    "--batch-clear-identifier",
+                    t,
+                    "--from-search",
+                    f"identifiers:={t}:true",
+                )
         elif strict and t not in canonical:
             report.warning(
                 "ID_TYPE_UNDECLARED",
@@ -462,10 +498,16 @@ def check_publisher_canonicals(
     for canonical, aliases in canonicals.items():
         for alias in aliases:
             if alias in names:
-                report.warning(
-                    "PUBLISHER_NOT_CONSOLIDATED",
-                    f"publisher '{alias}' should be merged into '{canonical}'",
-                )
+                code = "PUBLISHER_NOT_CONSOLIDATED"
+                message = f"publisher '{alias}' should be merged into '{canonical}'"
+                report.warning(code, message)
+                if not any(
+                    operand.startswith("-") or any(ord(char) < 32 for char in operand)
+                    for operand in (alias, canonical)
+                ):
+                    report.add_suggestion(
+                        code, message, "--rename-entity", "publishers", alias, canonical
+                    )
 
 
 def check_format_fiction_pdf(cur, report: Reporter, fiction_roots: list[str]) -> None:
@@ -512,18 +554,26 @@ def resolve_taxonomy_path(
     return None
 
 
-def print_group(findings: list[tuple[str, str]], colour: str, quiet: bool) -> None:
+def print_group(
+    findings: list[tuple[str, str]],
+    colour: str,
+    quiet: bool,
+    suggestions: dict[tuple[str, str], str],
+    stream,
+) -> None:
     by_code: dict[str, list[str]] = {}
     for code, msg in findings:
         by_code.setdefault(code, []).append(msg)
     for code in sorted(by_code):
         msgs = by_code[code]
-        print(f"  {ui.color(code, colour)} ({len(msgs)})")
+        print(f"  {ui.color(code, colour)} ({len(msgs)})", file=stream)
         shown = msgs if not quiet else msgs[:5]
         for m in shown:
-            print(f"    {m}")
+            print(f"    {m}", file=stream)
+            if command := suggestions.get((code, m)):
+                print(f"      Suggested command: {command}", file=stream)
         if quiet and len(msgs) > len(shown):
-            print(f"    ... and {len(msgs) - len(shown)} more")
+            print(f"    ... and {len(msgs) - len(shown)} more", file=stream)
 
 
 def build_parser(*, add_help=True, prog="cquarry validate"):
@@ -556,6 +606,20 @@ def build_parser(*, add_help=True, prog="cquarry validate"):
     parser.add_argument(
         "--quiet", action="store_true", help="print only problems; truncate long lists"
     )
+    parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default=argparse.SUPPRESS,
+        help="render the findings as text (default) or JSON",
+    )
+    parser.add_argument(
+        "--output", default=argparse.SUPPRESS, help="write the report to a file"
+    )
+    parser.add_argument(
+        "--suggest",
+        action="store_true",
+        help="include follow-up commands with actionable findings",
+    )
     return parser
 
 
@@ -569,7 +633,9 @@ def validate_library(argv: list[str]) -> int:
 
 
 def execute(args, *, use_working_directory: bool = True) -> int:
-    if not args.quiet:
+    as_json = getattr(args, "format", None) == "json"
+    output = getattr(args, "output", None)
+    if not args.quiet and not as_json and not output:
         ui.print_header("cquarry validate")
 
     path = args.path or getattr(args, "db", None)
@@ -578,6 +644,9 @@ def execute(args, *, use_working_directory: bool = True) -> int:
         where = path or "the current directory"
         print(f"ERROR: no metadata.db found at {where}.", file=sys.stderr)
         return 2
+
+    if output:
+        report_db_path(output, db_path)
 
     spec: dict | None = None
     spec_path: Path | None = None
@@ -631,7 +700,9 @@ def execute(args, *, use_working_directory: bool = True) -> int:
 
     try:
         cur = db.conn.cursor()
-        report = Reporter()
+        report = Reporter(
+            suggest_for=db_path if getattr(args, "suggest", False) else None
+        )
         # Integrity layer
         check_every_book_language(cur, report)
         check_no_duplicate_isbn(cur, report)
@@ -653,28 +724,52 @@ def execute(args, *, use_working_directory: bool = True) -> int:
     finally:
         db.close()
 
+    with open_output(output, str(db_path)) as (stream, _):
+        if as_json:
+            json.dump(
+                {
+                    "db": str(db_path),
+                    "taxonomy": str(spec_path) if spec_path is not None else None,
+                    "errors": report.records(report.errors),
+                    "warnings": report.records(report.warnings),
+                    "passed": not report.errors,
+                },
+                stream,
+                indent=2,
+            )
+            stream.write("\n")
+        else:
+            _print_report(report, db_path, spec_path, args.quiet, stream)
+    return 1 if report.errors else 0
+
+
+def _print_report(report, db_path, spec_path, quiet, stream) -> None:
     n_err, n_warn = len(report.errors), len(report.warnings)
-    if not args.quiet:
-        print(f"{ui.color('Validating', BOLD)} {db_path}")
-        print(f"Taxonomy: {spec_path if spec_path else 'none (integrity checks only)'}")
+    if not quiet:
+        print(f"{ui.color('Validating', BOLD)} {db_path}", file=stream)
+        print(
+            f"Taxonomy: {spec_path if spec_path else 'none (integrity checks only)'}",
+            file=stream,
+        )
     if n_err:
-        print(f"\n{ui.color('ERRORS', BOLD)} ({n_err})")
-        print_group(report.errors, RED, args.quiet)
+        print(f"\n{ui.color('ERRORS', BOLD)} ({n_err})", file=stream)
+        print_group(report.errors, RED, quiet, report.suggestions, stream)
     if n_warn:
-        print(f"\n{ui.color('WARNINGS', BOLD)} ({n_warn})")
-        print_group(report.warnings, YELLOW, args.quiet)
+        print(f"\n{ui.color('WARNINGS', BOLD)} ({n_warn})", file=stream)
+        print_group(report.warnings, YELLOW, quiet, report.suggestions, stream)
 
     if n_err:
-        print(f"\n{ui.color('FAIL', RED)}: {n_err} error(s), {n_warn} warning(s).")
-        return 1
-    if n_warn:
         print(
-            f"\n{ui.color('PASS WITH WARNINGS', YELLOW)}: 0 errors, {n_warn} warning(s)."
+            f"\n{ui.color('FAIL', RED)}: {n_err} error(s), {n_warn} warning(s).",
+            file=stream,
         )
-        return 0
-    if not args.quiet:
-        print(f"\n{ui.color('PASS', GREEN)}: 0 errors, 0 warnings.")
-    return 0
+    elif n_warn:
+        print(
+            f"\n{ui.color('PASS WITH WARNINGS', YELLOW)}: 0 errors, {n_warn} warning(s).",
+            file=stream,
+        )
+    elif not quiet:
+        print(f"\n{ui.color('PASS', GREEN)}: 0 errors, 0 warnings.", file=stream)
 
 
 if __name__ == "__main__":
