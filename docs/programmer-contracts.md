@@ -6,6 +6,9 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Use native library maintenance and exports (4.8.0, #187).**
+  Native export previews reject collisions. OPF import preserves the destination binary formats and UUID and refuses protected columns. FTS queue mutations snapshot the catalogue and index sidecar.
+
 - **Pick books in the terminal and page reports (4.7.0, #151, #208).**
   Picker screen traffic uses the controlling terminal. Confirmed IDs or resolved paths reach stdout only after the terminal is restored.
 

@@ -217,7 +217,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("polish", "ebook-polish EPUBs (smarten, subset, jacket, ...)"),
             ("cover", "set or remove covers"),
             ("cover-source", "source covers for coverless books (the ladder)"),
-            ("export", "copy format files out with calibredb export"),
+            ("export", "copy format files and sidecars to a directory"),
             ("merge", "fold a duplicate into a keeper book"),
             ("flush", "embed the OPF-dirty queue (calibredb embed_metadata)"),
             ("backfill", "fetch title/authors/publisher/isbn from metadata sources"),
@@ -231,9 +231,10 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("backup-metadata", "regenerate sidecar OPFs over the dirtied queue"),
             ("restore-database", "rebuild a metadata.db from stored OPFs"),
             ("clone", "create a fresh-schema empty library"),
+            ("create-library", "initialize an empty Calibre library"),
             ("fts-index", "drive Calibre's full-text extractor / report status"),
             ("catalog-epub", "calibredb's EPUB catalog plugin"),
-            ("catalog-bibtex", "calibredb's BIBTEX catalog plugin"),
+            ("catalog-bibtex", "export a BibTeX catalog"),
             ("customize", "manage Calibre plugins without the GUI"),
             ("debug-tools", "explode / implode / diff / kepubify / inspect-mobi"),
             ("device", "list, read, and (at --apply) change files on a reader"),
@@ -266,6 +267,7 @@ APPLY_VERBS = frozenset(
         "data-files",
         "backup-metadata",
         "restore-database",
+        "create-library",
         "clone",
         "fts-index",
         "catalog-epub",
@@ -398,10 +400,9 @@ VERB_PROSE: dict[str, str] = {
         "default 60). --apply needs Calibre closed and --backup-dir."
     ),
     "export": (
-        "Copy the targeted books' format files out with calibredb export into\n"
-        "--dest DIR (--template is calibredb's save template). The library\n"
-        "itself is never written and no backup is taken, but --apply still\n"
-        "observes the house closed-Calibre guard (exit 1 while Calibre runs)."
+        "Plan concrete export files and refuse destination collisions. --apply copies "
+        "formats and requested sidecars outside the library. --update-metadata uses "
+        "Calibre to embed library metadata in the exported copies."
     ),
     "merge": (
         "Fold --duplicate ID into --keeper ID: the keeper gains every format\n"
@@ -463,13 +464,15 @@ VERB_PROSE: dict[str, str] = {
         "be empty, and never collides with the source. The source is only\n"
         "read."
     ),
+    "create-library": (
+        "Initialize an empty Calibre library at --target DIR. Requires a new or "
+        "empty destination and --apply with Calibre closed."
+    ),
     "fts-index": (
-        "Drive Calibre's full-text extractor over the dirtied queue\n"
-        "(--fts-status reports Calibre's own indexing state; --enable turns\n"
-        "FTS indexing on for the library, a preference write backed up at\n"
-        "--apply). Note the upstream seam: reindex only QUEUES extraction;\n"
-        "headless completion needs Calibre's --wait-for-completion or\n"
-        "Calibre's next start."
+        "--fts-status reports the stored preference and format counts. --enable and "
+        "--disable change the preference. --queue-reindex and --queue-clear manage "
+        "pending format pairs for all books or a target set. These writes need Calibre "
+        "closed and --backup-dir. --extract-now (the default action) uses Calibre."
     ),
     "catalog-epub": (
         "Write an EPUB catalog of the library (or a --search/--ids subset) to\n"
@@ -478,9 +481,8 @@ VERB_PROSE: dict[str, str] = {
         "EPUB plugin). Read-only: no backup."
     ),
     "catalog-bibtex": (
-        "Write a BIBTEX catalog to --dest FILE (.bib enforced). Upstream's\n"
-        "plugin silently omits any book missing title, authors, publisher,\n"
-        "or pubdate. Read-only: no backup."
+        "Write a native BibTeX catalog to --dest FILE (.bib) over all books or a "
+        "--search/--ids subset. Optional fields are included when available."
     ),
     "customize": (
         "Calibre plugin management without the GUI: --list-plugins (read\n"

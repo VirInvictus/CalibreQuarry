@@ -2238,6 +2238,7 @@ INTEGRATE_PHASES = (
     "trash",
     "backup-metadata",
     "restore-database",
+    "create-library",
     "clone",
     "fts-index",
     "catalog-epub",

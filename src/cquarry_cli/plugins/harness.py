@@ -32,7 +32,7 @@ from cquarry_cli.plugins.manifest import (
     check_floors,
     load_manifest,
 )
-from cquarry_cli.plugins.scratch import build_scratch
+from cquarry_cli.plugins.scratch import build_verification_library
 
 
 def payload_hash(plugin_dir: Path) -> str:
@@ -288,9 +288,11 @@ def verify(
         if not probes:
             report.good("no probes declared; the load pass is the whole test")
             return report, manifest, digest
-        for probe in probes:
+        for index, probe in enumerate(probes, 1):
             try:
-                scratch_db = build_scratch(Path(directory) / "library")
+                scratch_db = build_verification_library(
+                    Path(directory) / f"library-{index}"
+                )
                 code, log_lines = run_probe(probe, manifest, scratch_db)
             except Exception as e:
                 report.bad(f"probe {probe!r} raised: {e}")

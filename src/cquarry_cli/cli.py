@@ -400,6 +400,11 @@ def build_parser() -> argparse.ArgumentParser:
         "aside): category, book id, age, files; library-shape, so "
         "--restrict does not scope it",
     )
+    mods.add_argument(
+        "--as-opf",
+        action="store_true",
+        help="With a single --book ID: emit a Calibre OPF sidecar",
+    )
     group.add_argument(
         "--book",
         dest="book",
@@ -601,6 +606,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     # --- Write verbs (opt-in; all funnel through writeops/cquarry.write) ---
     w = p.add_argument_group(WRITE_TITLE)
+    w.add_argument(
+        "--set-from-opf",
+        nargs=2,
+        metavar=("BOOK_ID", "FILE"),
+        help="Import Calibre OPF metadata into one book (dry run unless --apply with --backup-dir)",
+    )
     w.add_argument(
         "--set-title",
         dest="set_title",
@@ -1376,7 +1387,7 @@ def _build_run_subparser(sub) -> None:
     exp = rsub.add_parser(
         "export",
         parents=[common_p, apply_p, targets_p],
-        help="copy format files out with calibredb export",
+        help="copy formats and optional sidecars to a directory",
     )
     exp.add_argument(
         "--dest",
@@ -1390,7 +1401,44 @@ def _build_run_subparser(sub) -> None:
         dest="template",
         default=None,
         metavar="TPL",
-        help="calibredb save template (default '{author_sort}/{title} {id}')",
+        help="save template (default '{author_sort}/{title} {id}')",
+    )
+    exp.add_argument(
+        "--write-opf", action="store_true", help="write an OPF beside each book"
+    )
+    exp.add_argument(
+        "--save-cover",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="copy standalone cover images (default: yes)",
+    )
+    exp.add_argument(
+        "--save-extra-files",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="copy supplemental data files (default: yes)",
+    )
+    exp.add_argument(
+        "--single-dir", action="store_true", help="save every format into one directory"
+    )
+    exp.add_argument(
+        "--asciiize",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="use ASCII filenames (default: yes)",
+    )
+    exp.add_argument(
+        "--to-lowercase", action="store_true", help="lowercase output names"
+    )
+    exp.add_argument(
+        "--replace-whitespace",
+        action="store_true",
+        help="replace spaces with underscores",
+    )
+    exp.add_argument(
+        "--update-metadata",
+        action="store_true",
+        help="use Calibre to embed fresh metadata into exported format copies",
     )
 
     mrg = rsub.add_parser(
@@ -1576,23 +1624,45 @@ def _build_run_subparser(sub) -> None:
         help="the empty folder receiving the fresh schema",
     )
 
+    create = rsub.add_parser(
+        "create-library",
+        parents=[common_p, apply_p],
+        help="initialize an empty Calibre library at a new destination",
+    )
+    create.add_argument(
+        "--target", metavar="DIR", help="new or empty library directory"
+    )
+
     ftsi = rsub.add_parser(
         "fts-index",
-        parents=[common_p, apply_p, backup_p],
-        help="drive Calibre's full-text extractor / report status",
+        parents=[common_p, apply_p, backup_p, targets_p],
+        help="report or configure FTS, manage its queue, or extract with Calibre",
     )
-    ftsi.add_argument(
-        "--enable",
-        dest="enable",
-        action="store_true",
-        help="turn FTS indexing on for this library (the default action reindexes the dirtied queue)",
+    fts_actions = ftsi.add_mutually_exclusive_group()
+    fts_actions.add_argument(
+        "--enable", action="store_true", help="enable the durable FTS preference"
     )
-    ftsi.add_argument(
+    fts_actions.add_argument(
+        "--disable", action="store_true", help="disable the durable FTS preference"
+    )
+    fts_actions.add_argument(
         "--fts-status",
-        dest="fts_status",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="report Calibre's own indexing status",
+        help="report the durable preference and queued format count",
+    )
+    fts_actions.add_argument(
+        "--queue-reindex",
+        action="store_true",
+        help="queue format pairs for later extraction",
+    )
+    fts_actions.add_argument(
+        "--queue-clear", action="store_true", help="clear pending extraction pairs"
+    )
+    fts_actions.add_argument(
+        "--extract-now",
+        action="store_true",
+        help="use Calibre to index the pending queue (also the default)",
     )
 
     cepub = rsub.add_parser(
@@ -1611,7 +1681,7 @@ def _build_run_subparser(sub) -> None:
     cbib = rsub.add_parser(
         "catalog-bibtex",
         parents=[common_p, apply_p, targets_p],
-        help="calibredb's BIBTEX catalog plugin",
+        help="export a BibTeX catalog from Calibre metadata",
     )
     cbib.add_argument(
         "--dest",
@@ -2042,6 +2112,8 @@ def _validate_mode_io(args) -> str | None:
     mode = _active_read_mode(args)
     if mode is None:
         return None
+    if getattr(args, "as_opf", False):
+        return "--as-opf does not accept --format." if args.format is not None else None
     flag, allowed_formats, allows_output = _READ_MODE_IO[mode]
     fmt = getattr(args, "format", None)
     if fmt is not None and fmt not in allowed_formats:
@@ -2237,6 +2309,7 @@ def _main(argv: list[str] | None = None) -> int:
             ),
             ("--suggest", root_args.suggest, root_args.health, "--health"),
             ("--pick-field", root_args.pick_field, root_args.pick, "--pick"),
+            ("--as-opf", root_args.as_opf, read_mode == "book", "--book"),
             (
                 "--column-is-multiple",
                 root_args.column_is_multiple,
@@ -2303,6 +2376,14 @@ def _main(argv: list[str] | None = None) -> int:
             if refusal:
                 print(f"ERROR: --restrict {refusal}.", file=sys.stderr)
                 return 2
+
+        if args.set_from_opf:
+            if len(writes) != 1 or args.commit_per_book:
+                print("ERROR: --set-from-opf is a standalone write.", file=sys.stderr)
+                return 2
+            from cquarry_cli.writeops import write_from_opf
+
+            return write_from_opf(args)
 
         if not writes and (args.apply or args.backup_dir or args.commit_per_book):
             # The set dispatcher reports dangling modifiers without opening a DB.
@@ -2660,6 +2741,16 @@ def _main(argv: list[str] | None = None) -> int:
                     return 2
                 else:
                     ids = args.book
+                if args.as_opf:
+                    if len(ids) != 1 or args.untagged:
+                        print(
+                            "ERROR: --as-opf requires one explicit --book ID.",
+                            file=sys.stderr,
+                        )
+                        return 2
+                    from cquarry_cli.modes.detail import show_book_opf
+
+                    return show_book_opf(db, ids[0], args.output)
                 if args.format == "json":
                     # Phase 17: machine-readable dossiers (phase 3's input).
                     ok = show_book_json(db, ids, quiet=args.quiet, output=args.output)

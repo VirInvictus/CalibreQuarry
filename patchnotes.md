@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.8.0 (2026-12-17): Use native library maintenance and exports
+
+- Use native cquarry for OPF backup, import and export, filesystem export, BibTeX, library creation, cloning, and OPF recovery.
+- Preview native export collisions and recoverable OPFs before applying. Keep the explicit Calibre routes for metadata embedding and text extraction.
+- Report FTS status and manage the preference and extraction queue through cquarry. Apply queue changes with catalogue and sidecar backups.
+- Run plugin verification against an isolated Calibre schema. Verify that trash recovery preserves custom values and annotations represented in the fresh OPF.
+
 # 4.7.0 (2026-12-16): Pick books in the terminal and page reports
 
 - Add a filterable book picker that prints IDs or absolute format paths to stdout and keeps the interface on the terminal. Use the same picker in Book Detail and Edit Book.

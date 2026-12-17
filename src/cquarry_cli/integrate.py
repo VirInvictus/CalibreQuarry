@@ -38,11 +38,8 @@ from pathlib import Path
 from cquarry.write import WritableCalibreDB
 from cquarry_cli import guards, opf_apply
 from cquarry_cli.db_ops import (
-    _RESTORE_WALK_CAP as _RESTORE_WALK_CAP,
-    count_opf_book_dirs as count_opf_book_dirs,
     plan_backup_metadata as plan_backup_metadata,
     plan_clone as plan_clone,
-    plan_restore_database as plan_restore_database,
     run_backup_metadata as run_backup_metadata,
     run_clone as run_clone,
     run_data_files as run_data_files,
@@ -485,44 +482,86 @@ def plan_export(db, args) -> list[dict]:
 
 
 def run_export(db, args, *, apply: bool, before_apply=None) -> int:
-    """Export touches nothing in the library: no backup, ever."""
+    """Copy original formats natively, or embed metadata through Calibre."""
+    from cquarry.export import export_books, plan_export as plan_files
+
     try:
-        plans = plan_export(db, args)
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+        books = plan_export(db, args)
+        ids = [row["book"] for row in books]
+        dest = books[0]["dest"]
+        options = {
+            "template": books[0]["template"],
+            "write_opf": getattr(args, "write_opf", False),
+            "save_cover": getattr(args, "save_cover", True),
+            "save_extra_files": getattr(args, "save_extra_files", True),
+            "single_dir": getattr(args, "single_dir", False),
+            "asciiize": getattr(args, "asciiize", True),
+            "lowercase": getattr(args, "to_lowercase", False),
+            "replace_whitespace": getattr(args, "replace_whitespace", False),
+        }
+        files = plan_files(db, ids, dest, **options)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    ids = ",".join(str(p["book"]) for p in plans)
-    library = str(Path(db.db_path).resolve().parent)
-    cmd = [
-        "calibredb",
-        "export",
-        "--library",
-        library,
-        "--to-dir",
-        plans[0]["dest"],
-        "--template",
-        plans[0]["template"],
-        "--dont-write-opf",
-        ids,
-    ]
+    embed = getattr(args, "update_metadata", False)
     if not apply:
         print(
-            f"export plan: {len(plans)} book(s) -> {args.dest} "
-            f"(template {plans[0]['template']!r})"
+            f"export plan: {len(ids)} book(s), {len(files)} file(s) -> {dest} "
+            f"(template {options['template']!r})"
         )
+        for row in files:
+            print(f"  #{row.book_id} {row.destination}")
+        if embed:
+            print("Calibre will embed metadata into the exported copies.")
         return 0
-    if not shutil.which("calibredb"):
-        print("ERROR: calibredb is not on PATH.", file=sys.stderr)
+    if embed and not shutil.which("calibredb"):
+        print("ERROR: calibredb is required for --update-metadata.", file=sys.stderr)
         return 2
     if before_apply and (rc := before_apply()):
         return rc
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, errors="replace", timeout=3600
-    )
-    if proc.returncode != 0:
-        print(f"ERROR: calibredb export failed: {proc.stderr[:300]}", file=sys.stderr)
-        return 1
-    print(f"Exported {len(plans)} book(s) to {args.dest}.")
+    if embed:
+        library = str(Path(db.db_path).resolve().parent)
+        cmd = [
+            "calibredb",
+            "export",
+            "--library",
+            library,
+            "--to-dir",
+            dest,
+            "--template",
+            options["template"],
+        ]
+        for key, flag in (
+            ("write_opf", "--dont-write-opf"),
+            ("save_cover", "--dont-save-cover"),
+            ("save_extra_files", "--dont-save-extra-files"),
+            ("asciiize", "--dont-asciiize"),
+        ):
+            if not options[key]:
+                cmd.append(flag)
+        for key, flag in (
+            ("single_dir", "--single-dir"),
+            ("lowercase", "--to-lowercase"),
+            ("replace_whitespace", "--replace-whitespace"),
+        ):
+            if options[key]:
+                cmd.append(flag)
+        cmd.append(",".join(map(str, ids)))
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace", timeout=3600
+        )
+        if proc.returncode != 0:
+            print(
+                f"ERROR: calibredb export failed: {proc.stderr[:300]}", file=sys.stderr
+            )
+            return 1
+    else:
+        try:
+            export_books(db, ids, dest, **options)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: export failed: {exc}", file=sys.stderr)
+            return 1
+    print(f"Exported {len(ids)} book(s) to {dest}.")
     return 0
 
 
@@ -1023,11 +1062,16 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
         return 0
     library = str(Path(db.db_path).resolve().parent)
     if not apply:
-        print(
-            f"{phase} plan: {len(ids)} book(s) -> {dest} (calibredb catalog "
-            "through the plugin; the library is only read)"
-        )
-        print("Dry run: nothing executed. --apply runs calibredb catalog.")
+        print(f"{phase} plan: {len(ids)} book(s) -> {dest}")
+        print("Dry run: nothing executed. Pass --apply to write the catalog.")
+        return 0
+    if phase == "catalog-bibtex":
+        from cquarry_cli.bibtex import write_bibtex
+
+        if before_apply and (rc := before_apply()):
+            return rc
+        write_bibtex(db, ids, output_path)
+        print(f"Wrote {dest} ({len(ids)} book(s)).")
         return 0
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
@@ -1158,7 +1202,13 @@ def dispatch_integrate(args) -> int:
     require_backup = (
         args.phase in needs_backup
         or (args.phase == "trash" and bool(getattr(args, "restore", None)))
-        or (args.phase == "fts-index" and bool(getattr(args, "enable", False)))
+        or (
+            args.phase == "fts-index"
+            and any(
+                getattr(args, flag, False)
+                for flag in ("enable", "disable", "queue_reindex", "queue_clear")
+            )
+        )
     )
     backup_dir = getattr(args, "backup_dir", None)
     if apply and require_backup and not backup_dir:
@@ -1171,7 +1221,9 @@ def dispatch_integrate(args) -> int:
     # Restore is driven entirely by the target's sidecars, even when
     # metadata.db is missing or unreadable.
     db_path = (
-        None if args.phase == "restore-database" else find_db(getattr(args, "db", None))
+        None
+        if args.phase in ("restore-database", "create-library")
+        else find_db(getattr(args, "db", None))
     )
 
     def before_apply() -> int:
@@ -1184,6 +1236,10 @@ def dispatch_integrate(args) -> int:
         return rc
 
     try:
+        if args.phase == "create-library":
+            from cquarry_cli.db_ops import run_create_library
+
+            return run_create_library(args, apply=apply, before_apply=before_apply)
         if args.phase == "restore-database":
             return run_restore_database(
                 None, args, apply=apply, before_apply=before_apply

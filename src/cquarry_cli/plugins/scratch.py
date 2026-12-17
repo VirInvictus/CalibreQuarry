@@ -1,8 +1,7 @@
-"""The scratch library: a throwaway Calibre-shaped database for plugin verify.
+"""Scratch libraries for plugin probes and fixture-based tests.
 
-The verify harness and ``tests/_fixtures.py`` use the same Calibre-shaped
-schema. Plugin probes exercise these tables without Calibre binaries or
-a configured library.
+Verification uses the engine's real schema. The lightweight fixture stays
+available for tests that seed specific rows directly.
 """
 
 from __future__ import annotations
@@ -113,4 +112,23 @@ def build_scratch(root: Path) -> Path:
         conn.commit()
     finally:
         conn.close()
+    return db_path
+
+
+def build_verification_library(root: Path) -> Path:
+    """Seed a real Calibre schema for plugin verification probes."""
+    from cquarry.write import WritableCalibreDB, create_library
+
+    db_path = Path(create_library(root))
+    with WritableCalibreDB(db_path) as db, db.batch():
+        db.add_book(
+            "Scratch One",
+            ["Scratch, Author"],
+            identifiers={"isbn": "9780140445688"},
+            timestamp="2026-01-01",
+            pubdate="2026-01-01",
+        )
+        db.add_book(
+            "Scratch Two", ["Unknown"], timestamp="2026-01-02", pubdate="2026-01-02"
+        )
     return db_path
