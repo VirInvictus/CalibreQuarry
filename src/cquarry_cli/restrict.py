@@ -241,13 +241,26 @@ class RestrictedView(CalibreDB):
         }
 
     def search_book_text(
-        self, query: str, *, fmt: str | None = None, ids: set[int] | None = None
-    ) -> dict[int, set[str]]:
-        if ids is not None:
-            ids = set(ids) & self._ids
-        else:
-            ids = set(self._ids)
-        return CalibreDB.search_book_text(self, query, fmt=fmt, ids=ids)
+        self,
+        query: str,
+        *,
+        fmt: str | None = None,
+        ids: set[int] | None = None,
+        snippets: bool = False,
+        match_start: str = "",
+        match_end: str = "",
+        snippet_size: int = 64,
+    ) -> dict[int, set[str]] | dict[int, dict[str, str]]:
+        scoped_ids = self._ids if ids is None else self._ids.intersection(ids)
+        return super().search_book_text(
+            query,
+            fmt=fmt,
+            ids=scoped_ids,
+            snippets=snippets,
+            match_start=match_start,
+            match_end=match_end,
+            snippet_size=snippet_size,
+        )
 
     # --- the per-book getters: outside the universe nothing exists ---
 

@@ -49,13 +49,13 @@ cquarry run trash --db "$db"
 | Set or remove covers | `run cover --cover FILE` sets the image on the selected books. Use `--remove-cover` to remove it. Applying needs Calibre closed and an out-of-library `--backup-dir`. |
 | Export copies of book files | `run export --dest DIR` previews the copy. Add `--apply` with Calibre closed. You can supply a Calibre save `--template`. |
 | Fill missing metadata | `run backfill --fields publisher,isbn` previews the selected fields. Applying fetches metadata and needs Calibre closed and an out-of-library `--backup-dir`. |
-| Manage supplemental files | `run data-files --book ID` lists a book's `data/` files. Use `--add`, `--rename`, or `--remove` to preview changes. `--apply` changes the files with Calibre closed. Back up supplemental files separately before removing or replacing them. |
+| Manage supplemental files | `run data-files --book ID` lists a book's `data/` files. Use `--add`, `--rename`, or `--remove` to preview changes. `--apply` changes the files with Calibre closed. Add `--auto-rename` to preserve an existing file when adding a conflicting path. `--get NAME --output FILE` immediately copies the file outside the library, with overwrite permitted by `--replace`. |
 | Find missing covers | `run cover-source` previews candidates from embedded covers, PDF or DJVU renderings, or a covered sibling where applicable. Its offline preview helps you see where the candidates come from. |
 | Merge duplicates | `run merge` previews moving unique formats to the keeper. An applied merge moves the duplicate to the library's trash; inspect it before expiring anything. |
 | Sync changed metadata | `run flush` works on queued embedded metadata; `run backup-metadata` works on per-book `metadata.opf` sidecars. A plain run previews. `run backup-metadata --all` widens the selection beyond the queue. |
 | Rebuild or clone | `run restore-database --target DIR` rebuilds from the OPFs; it can't recover items like saved searches, plugboards, or conversion overrides. Back up first; overwriting an existing database requires `--force`. `run clone --target DIR` copies the library schema and settings, not books. |
 | Refresh the full-text index | `run fts-index` can queue Calibre's extractor. Use `--fts-status` to check the index, or `cquarry --fts-status` for CalibreQuarry's coverage report. |
-| Manage trash | `run trash` lists entries by default. Check the restore and expiry flags before applying; expiry and permanent deletion are different from recoverable trash. |
+| Manage trash | `run trash` lists entries by default. Use `--copy-to DIR` to preview an outside-library copy. `--ids` and `--formats` can narrow the selection. Add `--apply` to save the copies. |
 
 ## Use Calibre tools without the GUI
 

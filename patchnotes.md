@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.9.0 (2026-12-17): Expand library browsing and file recovery
+
+- List trash with book metadata, formats, removal time, and restore eligibility. Export copies of trashed books or formats, or stream a supplemental file outside the library.
+- Add all twelve Calibre filesystem checks to health, with repeatable glob ignores and restriction-safe book findings.
+- Use cquarry for full-text excerpts and show indexing progress. Document supported search sort fields and add virtual-library counts in sidebar order.
+- Add Facets, Categories, and Data Files to the TUI, with guarded cover image replacement and removal.
+
 # 4.8.0 (2026-12-17): Use native library maintenance and exports
 
 - Use native cquarry for OPF backup, import and export, filesystem export, BibTeX, library creation, cloning, and OPF recovery.

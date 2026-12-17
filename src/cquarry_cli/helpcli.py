@@ -222,7 +222,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("flush", "embed the OPF-dirty queue (calibredb embed_metadata)"),
             ("backfill", "fetch title/authors/publisher/isbn from metadata sources"),
             ("trash", "list, restore, delete, empty, or expire .caltrash"),
-            ("data-files", "list, add, rename, or remove extra data/ files on a book"),
+            ("data-files", "list, export, or manage extra files on a book"),
         ),
     ),
     (
@@ -427,24 +427,18 @@ VERB_PROSE: dict[str, str] = {
         "segment. --apply needs Calibre closed and --backup-dir."
     ),
     "trash": (
-        "The .caltrash lifecycle: the dry run lists entries (category, book\n"
-        "id, age, files); --empty with --apply permanently deletes EVERYTHING\n"
-        "in .caltrash; --expire DAYS with --apply deletes entries older than\n"
-        "DAYS; --delete ID[,ID...] deletes specific entries; --restore\n"
-        "ID[,ID...] (optionally narrowed with --formats FMT[,FMT...])\n"
-        "restores trashed books or formats back into the library (mutates\n"
-        "metadata.db, so --restore --apply requires --backup-dir). Empty,\n"
-        "expire, and delete are pure filesystem (no backup). --apply always\n"
-        "observes the house closed-Calibre guard (exit 1 while Calibre runs)."
+        "List trash entries or preview a recovery action. --copy-to DIR exports "
+        "copies to a directory outside the library at --apply. Use --ids and "
+        "--formats to narrow the export. --restore IDs puts entries back into "
+        "the library and needs --backup-dir at --apply. Empty, expire, delete, "
+        "and restore require Calibre closed when applying."
     ),
     "data-files": (
-        "List or manage extra files stored under a book's data/ folder\n"
-        "(--book BOOK_ID required). Bare invocation lists the files; --add\n"
-        "FILE (with optional --relpath and --replace), --rename OLD NEW (with\n"
-        "optional --replace), and --remove RELPATH (repeatable) plan changes\n"
-        "on dry run and mutate data/ at --apply. Pure filesystem (no backup);\n"
-        "--apply observes the house closed-Calibre guard (exit 1 while\n"
-        "Calibre runs)."
+        "List extra files for --book BOOK_ID or copy one out with --get NAME "
+        "--output FILE. --replace permits replacing an existing export. "
+        "--add, --rename, and --remove preview changes and require Calibre "
+        "closed at --apply. With --add, --auto-rename preserves an existing "
+        "file by putting the incoming copy under a merge conflict directory."
     ),
     "backup-metadata": (
         "Regenerate the sidecar metadata.opf files over the dirtied queue\n"

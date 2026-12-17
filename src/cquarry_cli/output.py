@@ -140,6 +140,38 @@ def outside_library_target(path: str, db_path: str | None) -> str:
     return out
 
 
+@contextmanager
+def open_binary_export(output: str, db_path: str, *, replace: bool):
+    """Stage an outside-library file export and publish without partial writes."""
+    path = outside_library_target(output, db_path)
+    if os.path.realpath(path) == os.devnull:
+        with open(os.devnull, "wb") as stream:
+            yield stream, path
+        return
+    if os.path.lexists(path):
+        if not replace:
+            raise FileExistsError(f"destination already exists: {path}")
+        if not os.path.isfile(path):
+            raise OutputRefusedError(f"export destination needs a regular file: {path}")
+    path = validate_output_file(path, db_path)
+    with tempfile.NamedTemporaryFile(
+        dir=os.path.dirname(path), prefix=".cquarry-", suffix=".tmp", delete=False
+    ) as stream:
+        staged = Path(stream.name)
+        try:
+            yield stream, path
+            stream.close()
+            if replace:
+                os.replace(staged, path)
+            else:
+                # Unlike an existence check followed by replace, this cannot
+                # overwrite a destination created while the input was read.
+                os.link(staged, path)
+        finally:
+            stream.close()
+            staged.unlink(missing_ok=True)
+
+
 def ensure_output_dir(outdir: str, db_path: str | None) -> str:
     """Validate and create a directory-target exporter's output directory."""
     out = outside_library_target(outdir, db_path)

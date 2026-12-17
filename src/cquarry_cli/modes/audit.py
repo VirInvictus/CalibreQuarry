@@ -3,9 +3,11 @@ import os
 import shlex
 from collections import Counter
 from collections.abc import Sequence
+from fnmatch import fnmatchcase
 
 from cquarry.db import CalibreDB
 from cquarry.integrity import (
+    check_library_disk,
     find_authorless,
     find_bad_language_codes,
     find_coverless,
@@ -558,6 +560,7 @@ def show_health(
     fail_on_findings: bool = False,
     output: str | None = None,
     suggest: bool = False,
+    ignore_names: Sequence[str] = (),
 ) -> int:
     """The one-shot health digest: every audit class's row count in a
     short form, always exit 0 by default (a dashboard, not --audit's
@@ -571,6 +574,34 @@ def show_health(
     ``fail_on_findings`` flips the exit to 1 when anything was found
     (opt-in: scripts that gate on the exit code ask for it)."""
     issues, extras = collect_issues(db, quiet=quiet or fmt == "json")
+    origin = getattr(db, "origin", db)
+
+    def ignored(path: str) -> bool:
+        return any(
+            fnmatchcase(name, pattern)
+            for name in path.split("/")
+            for pattern in ignore_names
+        )
+
+    if ignore_names:
+        issues = [
+            row
+            for row in issues
+            if row["issue_type"] != "tree" or not ignored(row["title"])
+        ]
+    # Classify against the whole catalogue first, then narrow only findings
+    # attached to live books. Global directory findings remain visible.
+    disk = check_library_disk(origin, name_ignores=ignore_names, parity=True)
+    selected = db.all_ids()
+    live = origin.all_ids() if db is not origin else selected
+    filesystem_checks = {
+        category: sum(
+            (entry["book_id"] in selected or entry["book_id"] not in live)
+            and not ignored(entry["path"])
+            for entry in entries
+        )
+        for category, entries in disk.items()
+    }
     books = extras["books"]
     staleness = extras["staleness"]
     dirtied = extras["dirtied"]
@@ -588,6 +619,9 @@ def show_health(
             problem_counts[problem] += 1
 
     findings = len(issues)
+    status = (
+        1 if fail_on_findings and (findings or any(filesystem_checks.values())) else 0
+    )
     suggestions = _health_suggestions(db.db_path, issues, dirtied) if suggest else {}
 
     if fmt == "json":
@@ -606,6 +640,7 @@ def show_health(
                 "bad_language_values": len(extras["language_rows"]),
             },
             "filesystem_tree_findings": by_type["tree"],
+            "filesystem_checks": filesystem_checks,
             "fts_coverage_findings": by_type["fts_coverage"],
             "fts_sidecar_present": staleness["sidecar_present"],
             "opf_drift": len(extras.get("opf_drift_rows") or ()),
@@ -618,12 +653,12 @@ def show_health(
         # --output works on the JSON path (#102); stdout stays
         # byte-identical without it.
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2, ensure_ascii=True)
-        return 1 if (fail_on_findings and findings) else 0
+        return status
     if quiet:
         for code, command in suggestions.items():
             print(f"  {code}: {command}")
         # quiet scripts still gate on the exit code when asked
-        return 1 if (fail_on_findings and findings) else 0
+        return status
 
     print(f"=== Library health ({len(books)} books) ===")
     lib_uuid = db.get_library_uuid()
@@ -651,6 +686,9 @@ def show_health(
         if tree_count
         else "  filesystem tree      : no discrepancies"
     )
+    print("  Calibre filesystem checks")
+    for category, count in filesystem_checks.items():
+        print(f"    {category}: {count}")
     if staleness["sidecar_present"]:
         print(f"  FTS coverage         : {by_type['fts_coverage']} finding(s)")
     else:
@@ -666,4 +704,4 @@ def show_health(
         print("  Suggested commands (dry run):")
         for code, command in suggestions.items():
             print(f"    {code}: {command}")
-    return 1 if (fail_on_findings and findings) else 0
+    return status

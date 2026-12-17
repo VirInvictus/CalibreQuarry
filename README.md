@@ -32,7 +32,7 @@ cquarry --db "$db" --stats
 cquarry --db "$db" --health
 ```
 
-`--stats` describes the collection. `--health` gives you a short count of problems. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
+`--stats` describes the collection. `--health` summarizes problems and Calibre's filesystem checks. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
 
 Run `cquarry` with no arguments to open the interactive menu. It includes Identifierless Books and Rename Entity, and the Edit Book menu can set author and title sort keys. Use the CLI for `--facets` and `--categories`. If the CLI picks the wrong library, pass `--db` on the command you run.
 
@@ -72,7 +72,7 @@ A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag an
 - **For bulk or schema changes**, review the dry run before adding `--apply`. Applying those changes requires Calibre closed and a database backup directory outside the library. A backup of `metadata.db` isn't a backup of your book files.
 - **For conversion, file operations, and imports**, check the specific command's help. The acquisition workflow uses a reviewed, signed manifest for import rather than an `--apply` switch. Use `run approve` to rebuild the approved set from reviewed verdicts before signing. See `cquarry --help run` for the sequence and the [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md) for setup and file checks.
 
-- **To manage book files**, use `run data-files` for supplemental files and `run trash` to inspect trashed items, restore them with `--restore`, or delete them with `--delete`. Conversion and polishing support `--save-original` and `--restore-original`.
+- **To manage book files**, use `run data-files` for supplemental files. Use `run trash` to inspect entries, copy them out with `--copy-to`, restore with `--restore`, or delete with `--delete`. Conversion and polishing support `--save-original` and `--restore-original`.
 
 ## Intake tools
 

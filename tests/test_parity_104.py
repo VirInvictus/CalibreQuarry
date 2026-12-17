@@ -304,6 +304,71 @@ class TestSearchListParity(unittest.TestCase):
                     self.assertEqual(rc, 2, err)
                     self.assertIn("ERROR:", err)
 
+    def test_search_supports_engine_sort_fields_and_series_index_ties(self):
+        from cquarry.write import WritableCalibreDB
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            with WritableCalibreDB(db_path) as db:
+                db.set_series(1, "Fixture", 2)
+                db.set_series(2, "Fixture", 1)
+                db.create_custom_column("priority", "Priority", "int")
+                db.set_custom_column(1, "priority", 4)
+                db.set_custom_column(2, "priority", 2)
+            base = [
+                "--search",
+                "",
+                "--restrict",
+                "id:1 or id:2",
+                "--ids-only",
+                "--db",
+                str(db_path),
+            ]
+            for ordering in (
+                "authors,publisher,tags,size,pages,formats,languages,uuid,last_modified,cover,comments,identifiers",
+                "series",
+                "#priority",
+            ):
+                with self.subTest(ordering=ordering):
+                    rc, out, err = _run_cli([*base, "--sort-by", ordering])
+                    self.assertEqual(rc, 0, err)
+                    if ordering in ("series", "#priority"):
+                        self.assertEqual(out.splitlines(), ["2", "1"])
+
+    def test_wings_counts_follow_sidebar_order_and_restriction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.executemany(
+                    "INSERT OR REPLACE INTO preferences (key, val) VALUES (?, ?)",
+                    [
+                        ("virtual_libraries", json.dumps({"A": "id:1", "Z": "id:2"})),
+                        ("virt_libs_order", json.dumps(["Z", "A"])),
+                    ],
+                )
+            base = [
+                "--wings",
+                "--db",
+                str(db_path),
+                "--format",
+                "json",
+                "--restrict",
+                "id:1",
+            ]
+            rc, out, err = _run_cli(base)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(
+                [row["name"] for row in json.loads(out)["wings"]], ["A", "Z"]
+            )
+            rc, out, err = _run_cli([*base, "--counts"])
+            self.assertEqual(rc, 0, err)
+            data = json.loads(out)
+            self.assertEqual(
+                [(row["name"], row["book_count"]) for row in data["wings"]],
+                [("Z", 0), ("A", 1)],
+            )
+            self.assertEqual(data["total_books"], 1)
+
     def test_search_markdown_streams_sorted_detail(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = _make_library(Path(tmp))
@@ -858,6 +923,75 @@ class TestDataFilesAndTrashLifecycle(unittest.TestCase):
                         self.assertEqual(payload["plan"]["action"], action)
                         self.assertEqual(payload["result"], "failed")
                         self.assertTrue(payload["detail"])
+
+    def test_get_streams_outside_the_library_and_auto_rename_preserves_original(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = _make_library(root, with_files=True)
+            source = root / "attachment.bin"
+            data = bytes(range(256)) * 500
+            source.write_bytes(data)
+            base = [
+                "run",
+                "data-files",
+                "--db",
+                str(db_path),
+                "--book",
+                "1",
+                "--format",
+                "json",
+            ]
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+                self.assertEqual(
+                    _run_cli([*base, "--add", str(source), "--apply"])[0], 0
+                )
+                source.write_bytes(b"other")
+                rc, out, err = _run_cli(
+                    [*base, "--add", str(source), "--auto-rename", "--apply"]
+                )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(
+                json.loads(out)["relpath"], "merge conflict/attachment.bin"
+            )
+
+            before = db_path.read_bytes()
+            args = [*base, "--get", "attachment.bin", "--output"]
+            inside = db_path.parent / "forbidden.bin"
+            self.assertEqual(_run_cli([*args, str(inside)])[0], 2)
+            self.assertFalse(inside.exists())
+            output = root / "copies" / "result.bin"
+            with mock.patch("cquarry.write.WritableCalibreDB") as writer:
+                rc, out, err = _run_cli([*args, str(output)])
+                writer.assert_not_called()
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(output.read_bytes(), data)
+            self.assertEqual(_run_cli([*args, str(output)])[0], 2)
+            rc, _, err = _run_cli(
+                [
+                    *base,
+                    "--get",
+                    "merge conflict/attachment.bin",
+                    "--output",
+                    str(output),
+                    "--replace",
+                ]
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(output.read_bytes(), b"other")
+            self.assertEqual(db_path.read_bytes(), before)
+
+            race = root / "copies" / "concurrent.bin"
+            original_copy = CalibreDB.copy_data_file_to
+
+            def concurrent_copy(db, *args, **kwargs):
+                result = original_copy(db, *args, **kwargs)
+                race.write_bytes(b"other exporter won")
+                return result
+
+            with mock.patch.object(CalibreDB, "copy_data_file_to", new=concurrent_copy):
+                self.assertEqual(_run_cli([*args, str(race)])[0], 2)
+            self.assertEqual(race.read_bytes(), b"other exporter won")
+            self.assertFalse(list(race.parent.glob(".cquarry-*.tmp")))
 
     def test_run_data_files_lifecycle_and_book_surface(self):
         with tempfile.TemporaryDirectory() as tmp:

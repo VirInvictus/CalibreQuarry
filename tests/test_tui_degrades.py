@@ -341,6 +341,75 @@ class TestMenuEdges(unittest.TestCase):
             tui._edit_set_custom_column("fixture.db", 1)
         capture.assert_not_called()
 
+    def test_new_browse_menu_actions_display_fixture_data(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        db_path = tmp / "metadata.db"
+        with contextlib.closing(sqlite3.connect(db_path)) as db, db:
+            db.executescript(SCHEMA)
+            seed_book(
+                db, 1, "Fixture Book", tags=["FixtureTag"], path="Author/Fixture (1)"
+            )
+        data = tmp / "Author/Fixture (1)/data"
+        data.mkdir(parents=True)
+        (data / "attachment.txt").write_bytes(b"fixture")
+
+        cases = (
+            (tui._action_facets, "FixtureTag"),
+            (tui._action_categories, "FixtureTag"),
+            (tui._action_data_files, "attachment.txt"),
+        )
+        with (
+            CalibreDB(db_path) as db,
+            mock.patch.object(tui, "_restricted", side_effect=lambda db: db),
+            mock.patch.object(tui, "ask", return_value=""),
+            mock.patch.object(tui, "_pick_one_book", return_value=1),
+            mock.patch.object(tui, "reset_terminal"),
+            mock.patch.object(
+                tui, "run_with_capture", side_effect=lambda title, fn: fn()
+            ),
+        ):
+            for action, expected in cases:
+                with (
+                    self.subTest(action=action.__name__),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    action(db, str(db_path))
+                self.assertIn(expected, out.getvalue())
+
+    def test_cover_image_actions_use_the_guarded_cli(self):
+        from test_coversource import _solid_png
+
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        lib = tmp / "lib"
+        folder = lib / "Author/Fixture (1)"
+        folder.mkdir(parents=True)
+        db_path = lib / "metadata.db"
+        with contextlib.closing(sqlite3.connect(db_path)) as db, db:
+            db.executescript(SCHEMA)
+            seed_book(db, 1, "Fixture Book", path="Author/Fixture (1)")
+        replacement = tmp / "replacement.png"
+        replacement.write_bytes(_solid_png())
+        backups = tmp / "backups"
+        with (
+            mock.patch.object(tui, "confirm", return_value=True),
+            mock.patch.object(
+                tui,
+                "prompt_path",
+                side_effect=[str(replacement), str(backups), str(backups)],
+            ),
+            mock.patch.object(
+                tui, "run_with_capture", side_effect=lambda title, fn: fn()
+            ),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tui._edit_replace_cover_image(str(db_path), 1)
+            cover = folder / "cover.jpg"
+            self.assertEqual(cover.read_bytes(), replacement.read_bytes())
+            tui._edit_remove_cover_image(str(db_path), 1)
+            self.assertFalse(cover.exists())
+        self.assertEqual(len(list(backups.glob("metadata-*.db"))), 2)
+
     def test_pager_output_uses_shared_read_modes_without_a_destination(self):
         cases = (
             (tui._action_catalog, "write_catalog", ["", "", "", ""], (None,), {}),

@@ -237,6 +237,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --health: show dry-run commands for actionable findings",
     )
+    mods.add_argument(
+        "--ignore-names",
+        action="append",
+        metavar="GLOB",
+        help="With --health: ignore matching filesystem names (repeatable, case-sensitive)",
+    )
     group.add_argument(
         "--recent",
         type=int,
@@ -288,10 +294,10 @@ def build_parser() -> argparse.ArgumentParser:
         dest="sort_by",
         default=None,
         metavar="FIELD[,FIELD...]",
-        help="With --search: sort results by field(s) (sort, title, timestamp, "
-        "pubdate, rating, series_index, author_sort, series, id). Prefix a field "
-        "with + for ascending or - for descending. Use --sort-by=-rating,+id "
-        "when the first field starts with -",
+        help="With --search: sort by cquarry book fields or #custom columns. "
+        "Examples: authors, publisher, tags, size, pages, formats, languages, "
+        "uuid, last_modified, cover, comments, and identifiers. Add + or - for "
+        "direction (e.g. --sort-by=-rating,+id). Series includes its index.",
     )
     mods.add_argument(
         "--desc",
@@ -381,6 +387,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     group.add_argument(
         "--wings", action="store_true", help="List all virtual library wings"
+    )
+    mods.add_argument(
+        "--counts",
+        action="store_true",
+        help="With --wings: use Calibre sidebar order with book counts",
     )
     group.add_argument(
         "--tags", action="store_true", help="Dump every tag with its book count"
@@ -1519,7 +1530,7 @@ def _build_run_subparser(sub) -> None:
         dest="formats",
         default=None,
         metavar="FMT[,FMT...]",
-        help="with --restore: restore only these trashed format(s) instead of the whole book",
+        help="with --restore or --copy-to: select these trashed formats",
     )
     trsh.add_argument(
         "--delete",
@@ -1527,6 +1538,18 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="ID[,ID...]",
         help="with --apply, permanently delete specific trash entries by book id",
+    )
+
+    trsh.add_argument(
+        "--copy-to",
+        metavar="DIR",
+        help="export copies of trash entries to a folder outside the library",
+    )
+    trsh.add_argument(
+        "--ids",
+        dest="copy_ids",
+        metavar="ID[,ID...]",
+        help="with --copy-to: copy only these book IDs (default: all entries)",
     )
 
     dfiles = rsub.add_parser(
@@ -1576,7 +1599,24 @@ def _build_run_subparser(sub) -> None:
         "--replace",
         dest="replace",
         action="store_true",
-        help="with --add or --rename: overwrite an existing file at the destination",
+        help="with --add, --rename, or --get: overwrite an existing file at the destination",
+    )
+    dfiles.add_argument(
+        "--get",
+        dest="get_file",
+        metavar="NAME",
+        help="copy a book data file outside the library",
+    )
+    dfiles.add_argument(
+        "--output",
+        default=argparse.SUPPRESS,
+        metavar="FILE",
+        help="with --get: output file path outside the library",
+    )
+    dfiles.add_argument(
+        "--auto-rename",
+        action="store_true",
+        help="with --add: put collisions under a merge conflict directory",
     )
 
     # -- headless calibre verbs (Phase 20 parity) --------------------------
@@ -2308,6 +2348,8 @@ def _main(argv: list[str] | None = None) -> int:
                 "--health",
             ),
             ("--suggest", root_args.suggest, root_args.health, "--health"),
+            ("--ignore-names", root_args.ignore_names, root_args.health, "--health"),
+            ("--counts", root_args.counts, root_args.wings, "--wings"),
             ("--pick-field", root_args.pick_field, root_args.pick, "--pick"),
             ("--as-opf", root_args.as_opf, read_mode == "book", "--book"),
             (
@@ -2584,6 +2626,7 @@ def _main(argv: list[str] | None = None) -> int:
                     fail_on_findings=args.fail_on_findings,
                     output=args.output,
                     suggest=args.suggest,
+                    ignore_names=args.ignore_names or (),
                 )
 
             if args.audit:
@@ -2705,7 +2748,13 @@ def _main(argv: list[str] | None = None) -> int:
                 return 0
 
             if args.wings:
-                show_wings(db, quiet=args.quiet, fmt=args.format, output=args.output)
+                show_wings(
+                    db,
+                    quiet=args.quiet,
+                    fmt=args.format,
+                    output=args.output,
+                    counts=args.counts,
+                )
                 return 0
 
             if args.tags:

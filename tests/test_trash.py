@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from cquarry_cli.cli import main
@@ -67,6 +68,25 @@ class TestTrashListing(_TrashCase):
         self.assertEqual(code, 0)
         self.assertEqual(stable(collect_trash_entries(self.lib)), before)
 
+    def test_rich_listing_preserves_files_and_reports_opf_metadata(self):
+        book = Path(self.lib) / ".caltrash/b/7"
+        (book / "metadata.opf").write_text(
+            "<package><metadata><title>Old Book</title><creator>Writer</creator></metadata></package>"
+        )
+        with mock.patch("cquarry.write.WritableCalibreDB") as writer:
+            code, out, err = self.run_cli(
+                "--trash", "--db", self.db_path, "--format", "json"
+            )
+        self.assertEqual(code, 0, err)
+        writer.assert_not_called()
+        entry = json.loads(out)["entries"][0]
+        self.assertEqual(entry["title"], "Old Book")
+        self.assertEqual(entry["author"], "Writer")
+        self.assertEqual(entry["formats"], ["EPUB"])
+        self.assertEqual(entry["files"], ["Old Book.epub", "metadata.opf"])
+        self.assertTrue(entry["restorable"])
+        self.assertTrue(entry["removed"].endswith("+00:00"))
+
     def test_a_library_without_trash_reports_none(self):
         shutil.rmtree(os.path.join(self.lib, ".caltrash"))
         code, out, _ = self.run_cli("--trash", "--db", self.db_path)
@@ -89,6 +109,55 @@ class TestRunTrash(_TrashCase):
         self.assertIn("2 entries", out)
         self.assertTrue(os.path.exists(os.path.join(self.lib, ".caltrash", "b", "7")))
         self.assertTrue(os.path.exists(os.path.join(self.lib, ".caltrash", "f", "9")))
+
+    def test_copy_exports_book_and_format_without_changing_trash(self):
+        source = Path(self.lib) / ".caltrash"
+        (source / "f/9/Book.pdf").rename(source / "f/9/pdf")
+        output = Path(self.tmp) / "copies"
+        before = Path(self.db_path).read_bytes()
+        args = (
+            "run",
+            "trash",
+            "--db",
+            self.db_path,
+            "--copy-to",
+            str(output),
+            "--ids",
+            "7,9",
+        )
+        code, _, err = self.run_cli(*args)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(output.exists())
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
+            code, _, err = self.run_cli(*args, "--apply")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((output / "book-7/Old Book.epub").read_bytes(), b"x")
+        self.assertEqual((output / "formats-9/pdf").read_bytes(), b"y")
+        self.assertEqual((source / "f/9/pdf").read_bytes(), b"y")
+        self.assertEqual(Path(self.db_path).read_bytes(), before)
+        self.assertEqual(self.run_cli(*args, "--apply")[0], 2)
+
+    def test_format_copy_accepts_filter_and_refuses_library_target(self):
+        source = Path(self.lib) / ".caltrash/f/9"
+        (source / "Book.pdf").rename(source / "pdf")
+        (source / "epub").write_bytes(b"epub")
+        base = (
+            "run",
+            "trash",
+            "--db",
+            self.db_path,
+            "--ids",
+            "9",
+            "--formats",
+            "PDF",
+            "--apply",
+        )
+        refused = Path(self.lib) / "exports"
+        self.assertEqual(self.run_cli(*base, "--copy-to", str(refused))[0], 2)
+        self.assertFalse(refused.exists())
+        exported = Path(self.tmp) / "filtered"
+        self.assertEqual(self.run_cli(*base, "--copy-to", str(exported))[0], 0)
+        self.assertEqual([p.name for p in (exported / "formats-9").iterdir()], ["pdf"])
 
     def test_dry_run_names_what_would_go(self):
         code, out, _ = self.run_cli(
