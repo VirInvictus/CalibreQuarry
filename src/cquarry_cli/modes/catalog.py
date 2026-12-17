@@ -7,7 +7,7 @@ from pathlib import Path
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
     author_sort_key,
-    calibre_rating_to_stars,
+    normalize_rating,
     format_stars,
     normalize_author_display,
 )
@@ -128,7 +128,7 @@ def write_catalog(
                 tag_list = [t.strip() for t in (book["tags"] or []) if t.strip()]
                 meta_str = f" [{', '.join(tag_list)}]" if tag_list else ""
             else:
-                rating = calibre_rating_to_stars(book["rating"])
+                rating = normalize_rating(book["rating"])
                 meta_str = format_stars(rating)
 
             series_str = ""

@@ -755,6 +755,7 @@ def topic_read(parser) -> str:
         "composition notes:\n"
         "  --book --untagged          select every untagged book\n"
         "  --health --fail-on-findings  turn the dashboard into a gate (exit 1)\n"
+        "  --audit --duplicate-key KEY  select a duplicate rule (repeatable)\n"
         "  --analytics genres --genre-depth N   deeper tag-hierarchy levels\n"
         "  --restrict SEARCH          scopes every read mode except --trash\n"
         "                             (library-shape); refused with write verbs,\n"

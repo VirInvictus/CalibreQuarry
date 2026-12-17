@@ -6,6 +6,9 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Compile searches early and add audit duplicate rules (4.5.0, #190, #213).**
+  Search expressions compile before evaluating the library or restricted candidates. Opt-in audit duplicate rules use cquarry group ranking and include the canonical ID in the existing CSV schema.
+
 - **Keep intake checks and metadata writes reliable (4.4.9, #200, #201, #202).**
   DRM classification reports active PDF encryption as UNVERIFIED when qpdf cannot classify it. Phase 1 excludes the file from approval and records the reason.
 

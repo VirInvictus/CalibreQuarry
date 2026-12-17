@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 4.5.0 (2026-12-16): Compile searches early and add audit duplicate rules
+
+- Require cquarry 2.9.1 and use its rating conversion helper.
+- Compile search expressions before reading book rows. Evaluate searches within the active restriction when one is set.
+- Add repeatable audit duplicate keys for exact or fuzzy title and author, ISBN, and format hash. Report each group's suggested canonical book in the existing CSV columns.
+
 # 4.4.10 (2026-12-16): Refresh the intake and maintenance documentation
 
 - Bring the specification, programmer guidance, and maintenance guide in line with the current CLI. Document manifest approval, report modifiers, plugin settings, and the cover, export, backfill, and supplemental-file commands.

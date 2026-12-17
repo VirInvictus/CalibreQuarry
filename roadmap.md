@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.4.10.
+What's done, what's next. Updated as of v4.5.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,9 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Compile searches early and add audit duplicate rules (v4.5.0, 2026-12-16)**.
+  Adopted cquarry 2.9.1, validated search expressions early, and added optional duplicate-group rules to the audit. (#190, #213).
 
 - [x] **Refresh the intake and maintenance documentation (v4.4.10, 2026-12-16)**.
   Reconciled the reference guides and CLI contract, removed the obsolete YAML taxonomy example, and collapsed completed roadmap entries. (#192, #193).
