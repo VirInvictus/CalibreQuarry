@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.12.0
+**Version:** 4.13.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.13.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -267,6 +267,25 @@ applied/already-so/failed plus a per-id failure list (it survives
 results, committed, dry_run}`. Exit 0 committed/dry-run, 1 failures or
 lock, 2 usage.
 
+`--preview` upgrades the set dry run (#214): the same action closures
+execute against cquarry's isolated in-memory snapshot
+(`WritableCalibreDB.dry_run()`), so the report carries the structured
+ChangePlan: per-book old/new field diffs (including engine-computed
+fields and the catalogued-path relayout), set added/removed with both
+orders, cascaded book ids (changed without being directly targeted),
+and the engine's deferred file operations. Calibre must be closed (the
+same anchored probe as `--apply`; no backup, because nothing is
+written), and the engine refuses an uncheckpointed WAL or a catalogue
+that changes mid-pass. Operations outside the engine's preview
+whitelist report the typed `unsupported` status; any other row failure
+reports `failed`. Exit 0 when every previewed row would apply clean, 1
+when a row failed or is unsupported (or a guard refused), 2 usage; the
+combination with `--apply` is a usage error. In JSON the `results` rows
+carry the snapshot statuses and a `preview` key carries the plan
+(`books` keyed by string id, `preferences`/`custom_columns` present and
+empty when nothing changed, `file_ops`, `cascade_book_ids`); without
+the flag the dry-run text and JSON are unchanged.
+
 ### 3.2.1 Library-schema writes (saved searches, custom-column CRUD)
 
 Saved search delete and rename dry runs check that the source exists.
@@ -301,7 +320,13 @@ one schema or preference write (both hierarchy rows for
 `--hierarchy-remove` and `--hierarchy-separator`, in one batch).
 Combining it with a book verb or set-mode
 source is a usage error. The write rails apply (dry-run by default, `--apply` with the closed-Calibre
-guard and an out-of-tree timestamped backup, exit 0/1/2). The rename resolves
+guard and an out-of-tree timestamped backup, exit 0/1/2). `--preview`
+(#214) runs the schema verb against the same isolated engine snapshot as
+the set dry run and renders the plan's preference and custom-column
+diffs (the report is text; these verbs have no JSON surface). The
+closed-Calibre probe applies, nothing is written, an engine-time
+refusal such as a duplicate column label reports the typed failed row
+(exit 1), and `--preview` refuses `--apply` (exit 2). The rename resolves
 the old name exactly then case-insensitively and refuses to overwrite an
 existing name, where upstream's `saved_searches add` silently replaces; the
 column doors refuse the NON-NEGOTIABLES labels (`#reading_status`, `status`,

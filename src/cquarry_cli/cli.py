@@ -1181,6 +1181,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --apply: one transaction per book instead of one for the "
         "whole pass (escape hatch for very large sets)",
     )
+    s.add_argument(
+        "--preview",
+        dest="preview",
+        action="store_true",
+        help="With a set or schema write dry run: also execute the plan "
+        "against an isolated engine snapshot and report the structured "
+        "old/new changes, cascaded ids, and deferred file operations "
+        "(requires Calibre closed; nothing is written)",
+    )
 
     # --- The acquisition run verbs (Phase 17) & plugin system (Phase 21) ---
     _attach_subcommands(p)
@@ -2477,7 +2486,9 @@ def _main(argv: list[str] | None = None) -> int:
 
             return write_from_opf(args)
 
-        if not writes and (args.apply or args.backup_dir or args.commit_per_book):
+        if not writes and (
+            args.apply or args.backup_dir or args.commit_per_book or args.preview
+        ):
             # The set dispatcher reports dangling modifiers without opening a DB.
             return dispatch_set_write(args, None)
         if read_mode is None and not writes:

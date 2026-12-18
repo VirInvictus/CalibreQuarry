@@ -6,6 +6,30 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **The structured write previews (4.13.0, #214).** `--preview` upgrades
+  a set or schema dry run by running the SAME action closures against
+  cquarry's `WritableCalibreDB.dry_run()` snapshot (floor 2.13.0 carries
+  the current shape; the API landed in 2.9.0). `preview.py` is the one
+  seam: `preview_pass` runs the closed-Calibre rails (no backup; nothing
+  is written), the snapshot pass, and the refusal mapping (engine
+  RuntimeErrors to exit 1); `run_action` normalizes BOTH action shapes
+  (writeops `(rc, status)` tuples and the schema verbs' bare `changed`
+  values) and maps the engine's whitelist refusal
+  ("... is unavailable in a write preview") to the typed `unsupported`
+  row status by substring; `plan_payload` duck-types FieldDiff/SetDiff
+  on their payload keys because the diff dataclasses live in the
+  engine's private `_write_preview` module. Row semantics match apply:
+  a per-row catch keeps the snapshot batch un-poisoned, so the plan
+  still collects when rows fail. Exit 0 clean, 1 failed/unsupported row
+  or refusal, 2 usage (`--preview --apply` refuses; bare `--preview` is
+  the dangling-modifier error). Without the flag, dry-run text and JSON
+  are byte-identical to 4.12.0. Recorded limits: no live set-mode verb
+  produces a cascade today (the render is pinned from the payload shape;
+  the engine's own suite owns cascade truth), the schema preview is
+  text-only (those verbs have no JSON surface), and file_ops renders
+  exactly the engine's projected queue kinds. Follow-ups recorded, not
+  shipped: the TUI edit-menu preview and a plugin WriteGate preview seam.
+
 - **The bulk sidecar path in the catalogue-integrity lane (4.12.0, #248).**
   The floor is `cquarry >= 2.13.0`, the first tag carrying `CalibreDB.backup_path_index`. `collect_issues` reads the sidecar OPF paths with ONE `backup_path_index()` call before the per-book loop and streams each surviving book's bytes through `modes/audit._stream_opf_drift`, so the catalogue pays two queries for the whole lane (the stored-format rows were the first, 4.10.0); `read_backup` never runs per book there, and the per-book reader's answers are mirrored locally: a book absent from the index (an empty or unresolvable catalogued path, no sidecar file yet) and an unreadable sidecar both read as no drift, the zero-false-positive shape the synthetic fixtures pin. The compare half moved to `modes/detail.opf_drift_compare(raw, book)`, which takes bytes or `None` directly; `opf_drift_for_book` stays the single-book reader over `db.read_backup` for the `--book` dossier call sites. Drift rows in the audit CSV, the health digest, and the dossier JSON are identical to the per-book shape (pinned by `tests/test_parity_104.py`: `TestOpfDriftBulkPath` asserts a health pass with zero `read_backup` calls and the drift row still present).
 

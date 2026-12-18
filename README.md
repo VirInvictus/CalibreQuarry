@@ -69,7 +69,7 @@ A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag an
 ## Make changes
 
 - **Single-book edits can write immediately.** Don't use `--set-title`, `--set-authors`, or similar flags to preview an edit. Close Calibre first and keep a backup of your library.
-- **For bulk or schema changes**, review the dry run before adding `--apply`. Applying those changes requires Calibre closed and a database backup directory outside the library. A backup of `metadata.db` isn't a backup of your book files.
+- **For bulk or schema changes**, review the dry run before adding `--apply`. Adding `--preview` to the dry run executes it against an isolated snapshot and shows exactly what would change: old/new values per book, cascaded ids, and the file moves queued behind the scenes. Nothing is written. Applying those changes requires Calibre closed and a database backup directory outside the library. A backup of `metadata.db` isn't a backup of your book files.
 - **For conversion, file operations, and imports**, check the specific command's help. The acquisition workflow uses a reviewed, signed manifest for import rather than an `--apply` switch. Use `run approve` to rebuild the approved set from reviewed verdicts before signing. See `cquarry --help run` for the sequence and the [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md) for setup and file checks.
 
 - **To manage book files**, use `run data-files` for supplemental files. Use `run trash` to inspect entries, copy them out with `--copy-to`, restore with `--restore`, or delete with `--delete`. Conversion and polishing support `--save-original` and `--restore-original`.

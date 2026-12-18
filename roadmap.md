@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.12.0.
+What's done, what's next. Updated as of v4.13.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,14 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Structured write previews for set and schema dry runs (v4.13.0, 2026-12-18)**.
+  Add `--preview`: the same action closures execute against cquarry's
+  isolated in-memory snapshot and the dry-run report gains the structured
+  ChangePlan (per-book old/new diffs, set added/removed, cascaded ids,
+  deferred file operations), for the `--batch-*` set verbs and the schema
+  writes alike; typed `unsupported`/`failed` rows, closed-Calibre guard,
+  exit 1 on a failed preview, JSON `preview` key, nothing written (#214).
 
 - [x] **Bulk the catalogue-integrity OPF path reads (v4.12.0, 2026-12-18)**.
   Read every sidecar OPF path through one cquarry 2.13 `backup_path_index()`
