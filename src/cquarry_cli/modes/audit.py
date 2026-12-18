@@ -722,7 +722,7 @@ def show_health(
     print(f"  conversion overrides : {by_type['conversion_override']}")
     print(f"  OPF drift            : {by_type['opf_drift']}")
     print(f"  Format size drift    : {by_type['format_size_drift']}")
-    print(f"  Catalogue integrity : {by_type['catalogue_integrity']}")
+    print(f"  Catalogue integrity  : {by_type['catalogue_integrity']}")
     print(
         f"  metadata quality     : {len(extras['uuid_rows'])}"
         f" invalid uuid(s), {len(extras['sentinel_rows'])} sentinel pubdate(s), "

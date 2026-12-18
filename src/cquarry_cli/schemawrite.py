@@ -69,12 +69,35 @@ def _check_column_label(label: str, flag: str) -> None:
 
 def _hierarchy_state(db) -> tuple[list[str], dict[str, str]]:
     """The two preference rows behind Calibre's hierarchical categories:
-    the categories using a hierarchy and each one's level separator."""
-    using = [
-        str(name) for name in (db.get_preference("categories_using_hierarchy") or [])
-    ]
-    separators = dict(db.get_preference("categories_hierarchy_separators") or {})
-    return using, separators
+    the categories using a hierarchy and each one's level separator.
+    A row of another shape is refused, never coerced: a stored string
+    iterates as one category per character, and an apply would then
+    write that list back."""
+    using_row = db.get_preference("categories_using_hierarchy")
+    separators_row = db.get_preference("categories_hierarchy_separators")
+    if using_row is not None and not (
+        isinstance(using_row, list) and all(isinstance(name, str) for name in using_row)
+    ):
+        raise ValueError(
+            "the library's categories_using_hierarchy preference is not a "
+            f"list of category names (found {type(using_row).__name__}); the "
+            "hierarchy verbs refuse to guess: repair the preference in "
+            "Calibre before retrying"
+        )
+    if separators_row is not None and not (
+        isinstance(separators_row, dict)
+        and all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in separators_row.items()
+        )
+    ):
+        raise ValueError(
+            "the library's categories_hierarchy_separators preference is not "
+            f"a category-to-separator map (found {type(separators_row).__name__}); "
+            "the hierarchy verbs refuse to guess: repair the preference in "
+            "Calibre before retrying"
+        )
+    return [str(name) for name in (using_row or [])], dict(separators_row or {})
 
 
 def _hierarchy_category(value: str, *, flag: str) -> str:
@@ -295,7 +318,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 with CalibreDB(db_path) as rdb:
                     using, separators = _hierarchy_state(rdb)
                 if category not in using and category not in separators:
-                    return False
+                    # The apply door refuses like its dry run does; the
+                    # vl_delete precedent, never a silent already-so.
+                    raise ValueError(
+                        f"no hierarchical category named {category!r}; nothing to remove"
+                    )
                 changed = False
                 if category in using:
                     changed = wdb.set_preference(

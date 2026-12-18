@@ -293,8 +293,13 @@ manage Calibre's hierarchical categories (the `categories_using_hierarchy`
 and `categories_hierarchy_separators` rows); the separator must come from
 Calibre's own vocabulary, setting it names a category that is not yet
 hierarchical too, and `.` removes a stored override because it is the
-default. Each library-wide invocation runs one
-schema or preference write. Combining it with a book verb or set-mode
+default. A hierarchy preference row that is not a list of category
+names or a category-to-separator map is refused (exit 1) rather than
+coerced, and removing a category that is not hierarchical refuses at
+`--apply` as it does at the dry run. Each library-wide invocation runs
+one schema or preference write (both hierarchy rows for
+`--hierarchy-remove` and `--hierarchy-separator`, in one batch).
+Combining it with a book verb or set-mode
 source is a usage error. The write rails apply (dry-run by default, `--apply` with the closed-Calibre
 guard and an out-of-tree timestamped backup, exit 0/1/2). The rename resolves
 the old name exactly then case-insensitively and refuses to overwrite an

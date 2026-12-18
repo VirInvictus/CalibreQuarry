@@ -647,6 +647,83 @@ class TestHierarchyWrites(_SchemaWriteCase):
         self.assertIn("--backup-dir", err)
         self.assertEqual(self.prefs(), ([], {}))
 
+    def test_remove_of_an_unknown_category_refuses_at_apply_too(self):
+        # The apply door refuses like its dry run does (the vl_delete
+        # precedent, exit 1), never a silent already-so.
+        code, out, err = self.apply("--hierarchy-remove", "tags")
+        self.assertEqual(code, 1)
+        self.assertIn("no hierarchical category named 'tags'; nothing to remove", err)
+        self.assertNotIn("already-so", out)
+        self.assertEqual(self.prefs(), ([], {}))
+
+    def _plant(self, key, raw):
+        con = sqlite3.connect(self.db_path)
+        try:
+            con.execute(
+                "INSERT OR REPLACE INTO preferences (key, val) VALUES (?, ?)",
+                (key, raw),
+            )
+            con.commit()
+        finally:
+            con.close()
+
+    def _stored(self, key):
+        con = sqlite3.connect(self.db_path)
+        try:
+            return con.execute(
+                "SELECT val FROM preferences WHERE key = ?", (key,)
+            ).fetchone()
+        finally:
+            con.close()
+
+    def test_a_malformed_using_row_is_refused_and_never_rewritten(self):
+        # A stored string iterates as one category per character. Reading
+        # it that way and applying would write the expansion back, so
+        # every hierarchy verb refuses the row at both doors.
+        self._plant("categories_using_hierarchy", '"tags"')
+        for argv in (
+            ["--hierarchy-add", "series"],
+            ["--hierarchy-remove", "tags"],
+            ["--hierarchy-separator", "tags", "|"],
+        ):
+            with self.subTest(argv=argv):
+                code, _, err = self.run_cli(*argv, "--db", self.db_path)
+                self.assertEqual(code, 1)
+                self.assertIn(
+                    "categories_using_hierarchy preference is not a list of "
+                    "category names (found str); the hierarchy verbs refuse to "
+                    "guess",
+                    err,
+                )
+                code, _, err = self.apply(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn("refuse to guess", err)
+        self.assertEqual(self._stored("categories_using_hierarchy"), ('"tags"',))
+        self.assertIsNone(self._stored("categories_hierarchy_separators"))
+
+    def test_a_malformed_separators_row_is_refused_and_never_rewritten(self):
+        self._plant("categories_hierarchy_separators", '["tags", "."]')
+        for argv in (
+            ["--hierarchy-add", "tags"],
+            ["--hierarchy-remove", "tags"],
+            ["--hierarchy-separator", "series", "|"],
+        ):
+            with self.subTest(argv=argv):
+                code, _, err = self.run_cli(*argv, "--db", self.db_path)
+                self.assertEqual(code, 1)
+                self.assertIn(
+                    "categories_hierarchy_separators preference is not a "
+                    "category-to-separator map (found list)",
+                    err,
+                )
+                code, _, err = self.apply(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn("refuse to guess", err)
+        self.assertEqual(
+            self._stored("categories_hierarchy_separators"), ('["tags", "."]',)
+        )
+        self.assertIsNone(self._stored("categories_using_hierarchy"))
+
 
 if __name__ == "__main__":
     unittest.main()

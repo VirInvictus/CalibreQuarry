@@ -166,7 +166,8 @@ class TestCatalogueIntegrity(_AuditCase):
             "--health", "--fail-on-findings", "--db", str(self.db_path)
         )
         self.assertEqual(rc, 1, err)
-        self.assertRegex(text, r"Catalogue integrity\s*:\s*2")
+        # The label column lines up with its siblings in the health prose.
+        self.assertIn("  Format size drift    : 0\n  Catalogue integrity  : 2\n", text)
         text, rows = self.catalogue_rows()
         self.assertIn("Catalogue integrity: 2 finding(s)", text)
         self.assertIn("#2 Escapee: unsafe_book_path; skipped_format_rows [EPUB]", text)
