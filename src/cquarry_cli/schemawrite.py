@@ -116,6 +116,57 @@ def _check_separator(separator: str, flag: str) -> None:
         )
 
 
+def _schema_preview_tail(args, db_path: str, verb: str, action) -> int:
+    """The ``--preview`` dry run for one schema verb: the action against
+    the isolated engine snapshot, the ChangePlan's preference and
+    custom-column diffs in the report, nothing written. The dry-run
+    existence checks above have already refused unknown names (exit 2);
+    a refusal the ENGINE raises at apply time (a duplicate label, an
+    unparsable payload) surfaces here as the typed failed row, exit 1."""
+    from cquarry_cli.preview import preview_pass, render_plan_lines, run_action
+
+    def work(handle):
+        return [{"verb": verb, **run_action(handle, verb, action)}]
+
+    rc, rows, payload = preview_pass(db_path, work)
+    if rc:
+        return rc
+    if not args.quiet:
+        print("Preview (isolated engine snapshot; nothing written):")
+        for line in render_plan_lines(payload):
+            print(f"  {line}")
+        applied = sum(1 for r in rows if r["status"] == "applied")
+        already = sum(1 for r in rows if r["status"] == "already-so")
+        # Unsupported rows are a separate count, not a subset of failed.
+        plain_failed = sum(1 for r in rows if r["status"] == "failed")
+        unsupported = sum(1 for r in rows if r["status"] == "unsupported")
+        print(
+            f"Preview summary: {applied} would apply, {already} already-so, "
+            f"{plain_failed} failed, {unsupported} unsupported."
+        )
+        print(
+            "Preview only: nothing executed. --apply with --backup-dir "
+            "(outside the library, Calibre closed) runs it."
+            + (
+                " NOTE: a new column sets Calibre's "
+                "update_all_last_mod_dates_on_start, so the next Calibre "
+                "start refreshes every book's last_modified."
+                if verb == "add_custom_column"
+                else ""
+            )
+        )
+    failed = [r for r in rows if r["status"] in ("failed", "unsupported")]
+    if failed:
+        # The set-mode contract: quiet suppresses decoration, never
+        # failure detail; the report goes to stdout, refusals to stderr.
+        for r in failed:
+            print(
+                f"  [{r['status']}] {r['verb']}: {r['detail']}",
+                file=sys.stderr,
+            )
+    return 1 if failed else 0
+
+
 def dispatch_schema_write(args, db_path: str) -> int | None:
     """Dispatch the library-schema writes; None when none is present (the
     caller falls through). Returns the process exit code otherwise."""
@@ -145,6 +196,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             )
         verb = present[0]
         apply = bool(getattr(args, "apply", False))
+        preview = bool(getattr(args, "preview", False))
+        if preview and apply:
+            raise _UsageError(
+                "--preview upgrades the dry run; it cannot combine with --apply."
+            )
         column_multiple = bool(getattr(args, "column_is_multiple", False))
         if column_multiple and verb != "add_custom_column":
             raise _UsageError(
@@ -476,6 +532,8 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                         )
             finally:
                 db.close()
+            if preview:
+                return _schema_preview_tail(args, db_path, verb, action)
             print(
                 "Dry run: nothing executed. --apply with --backup-dir "
                 "(outside the library, Calibre closed) runs it."

@@ -30,6 +30,17 @@ committed, dry_run}`` for an AI caller. Exit 0 committed/dry-run, 1 failures or
 lock, 2 usage. ``--quiet`` suppresses the stdout report; failures and
 the exit codes still speak.
 
+``--preview`` upgrades the dry run: the same action closures run
+against cquarry's isolated in-memory snapshot (preview.py) and the
+report gains the structured old/new ChangePlan: per-book field diffs,
+set added/removed, cascaded ids, and the engine's deferred file
+operations. Calibre must be closed (the engine refuses an
+uncheckpointed WAL anyway) and no backup is taken because nothing is
+written. Exit 0 when every previewed row would apply clean, 1 when any
+row failed or is unsupported (or a guard refused), 2 usage. In JSON the
+``results`` rows carry the snapshot statuses and a ``preview`` key
+carries the plan; without the flag the dry-run output is unchanged.
+
 This module is write-path code (imports writeops and cquarry.write);
 read modes never import it.
 """
@@ -40,6 +51,7 @@ from pathlib import Path
 
 from cquarry_cli import guards, writeops
 from cquarry_cli.dests import BATCH_BOOL_DESTS, BATCH_VALUE_DESTS, SET_MODE_SOURCES
+from cquarry_cli.preview import preview_pass, render_plan_lines, run_action
 
 # Set mode's target sources and verb dests come from dests.py, the one
 # shared source for every parallel dest list (restrict's refusal gate
@@ -433,6 +445,10 @@ def _validate(args) -> None:
         raise _UsageError("set writes support --format json only.")
     if args.commit_per_book and not args.apply:
         raise _UsageError("--commit-per-book is only meaningful with --apply.")
+    if getattr(args, "preview", False) and args.apply:
+        raise _UsageError(
+            "--preview upgrades the dry run; it cannot combine with --apply."
+        )
 
 
 def _run_one(results, wdb, book_id: int, label: str, make) -> None:
@@ -515,18 +531,82 @@ def _report_json(
     committed: bool,
     dry_run: bool,
     ids: list[int],
+    preview: dict | None = None,
 ) -> None:
+    payload = {
+        "target": target,
+        "ids": ids,
+        "verbs": verbs,
+        "results": results,
+        "committed": committed,
+        "dry_run": dry_run,
+    }
+    if preview is not None:
+        payload["preview"] = preview
+    print(json.dumps(payload))
+
+
+def _dispatch_preview(args, db_path: str, target: str, specs, verbs, ids) -> int:
+    """The ``--preview`` dry run: the same action closures against an
+    isolated engine snapshot (preview.py), the structured ChangePlan in
+    the report, nothing written. Exit 0 clean, 1 failed/unsupported row
+    or a refusal, 2 usage (refusals up the call chain)."""
+
+    def work(handle):
+        rows = []
+        for book_id in ids:
+            for _name, label, make in specs:
+                row = run_action(handle, label, make(book_id))
+                rows.append({"id": book_id, **row})
+        return rows
+
+    rc, rows, payload = preview_pass(db_path, work if ids else None)
+    if rc:
+        # The refusal's reason is already on stderr; no report pretends
+        # the pass ran.
+        return rc
+    if getattr(args, "format", None) == "json":
+        _report_json(target, verbs, rows, False, True, ids, preview=payload)
+    else:
+        _report_preview_text(args, target, specs, ids, rows, payload)
+    return 1 if any(r["status"] in ("failed", "unsupported") for r in rows) else 0
+
+
+def _report_preview_text(args, target: str, specs, ids, rows, payload) -> None:
+    failed = [r for r in rows if r["status"] in ("failed", "unsupported")]
+    if failed:
+        # The module docstring's promise: quiet suppresses decoration,
+        # never failure detail.
+        print("Failures (the apply would fail):", file=sys.stderr)
+        for r in failed:
+            print(
+                f"  book {r['id']}, {r['verb']}: [{r['status']}] {r['detail']}",
+                file=sys.stderr,
+            )
+    if args.quiet:
+        return
     print(
-        json.dumps(
-            {
-                "target": target,
-                "ids": ids,
-                "verbs": verbs,
-                "results": results,
-                "committed": committed,
-                "dry_run": dry_run,
-            }
-        )
+        "SET WRITE PREVIEW (isolated engine snapshot; nothing written; "
+        "commit with --apply --backup-dir DIR)"
+    )
+    print(f"Target: {target}")
+    listing = ", ".join(str(i) for i in ids) if ids else "(none)"
+    print(f"Resolved {len(ids)} book(s): {listing}")
+    print("Planned verbs (each applies to every targeted book):")
+    for _name, label, _make in specs:
+        print(f"  - {label}")
+    print("Preview:")
+    for line in render_plan_lines(payload):
+        print(f"  {line}")
+    applied = sum(1 for r in rows if r["status"] == "applied")
+    already = sum(1 for r in rows if r["status"] == "already-so")
+    # Unsupported rows are a separate count, not a subset of failed:
+    # each status appears under exactly one number.
+    plain_failed = sum(1 for r in failed if r["status"] == "failed")
+    unsupported = sum(1 for r in rows if r["status"] == "unsupported")
+    print(
+        f"Preview summary: {applied} would apply, {already} already-so, "
+        f"{plain_failed} failed, {unsupported} unsupported."
     )
 
 
@@ -540,12 +620,13 @@ def dispatch_set_write(args, db_path: str) -> int | None:
         apply_mode
         or getattr(args, "backup_dir", None)
         or getattr(args, "commit_per_book", False)
+        or getattr(args, "preview", False)
     )
     if not any(_has_source(args, s) for s in _SOURCES) and not _has_verbs(args):
         if dangling:
             print(
-                "ERROR: --apply/--backup-dir/--commit-per-book need a target "
-                "source and at least one --batch-* verb.",
+                "ERROR: --apply/--backup-dir/--commit-per-book/--preview need "
+                "a target source and at least one --batch-* verb.",
                 file=sys.stderr,
             )
             return 2
@@ -605,6 +686,8 @@ def dispatch_set_write(args, db_path: str) -> int | None:
     verbs = list(dict.fromkeys(spec[1] for spec in specs))
 
     if not apply_mode:
+        if getattr(args, "preview", False):
+            return _dispatch_preview(args, db_path, target, specs, verbs, ids)
         if getattr(args, "format", None) == "json":
             # The resolved ids are part of the contract: a dry run that
             # hid them made the caller guess what --apply would touch.

@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.13.0 (2026-12-18): Structured write previews for set and schema dry runs
+
+- Add `--preview` to set mode. The dry run now executes the same `--batch-*` action closures against cquarry's isolated in-memory snapshot and reports the structured ChangePlan: per-book old/new field diffs (including engine-computed `title_sort` and the catalogued-path relayout), set added/removed with both orders, cascaded book ids, and the deferred file operations the engine queued (`move_book`, `rename_format`, and friends). Nothing touches the live database, its WAL state, or the library files; a previewed row that would fail reports itself, and the exit code says so (0 clean, 1 failed or unsupported row or a refusal, 2 usage).
+- The engine's preview whitelist is the support boundary: an operation outside it reports the typed `unsupported` status instead of a traceback. Calibre must be closed for `--preview` (the same anchored probe as `--apply`, no backup because nothing is written), and the engine refuses an uncheckpointed WAL with its own actionable message, mapped to exit 1.
+- Extend `--preview` to the schema writes: saved searches, virtual libraries, hierarchy categories, and custom-column CRUD preview against the same snapshot, rendering the plan's preference and custom-column diffs (the engine-time refusal for a duplicate column label surfaces as the typed failed row instead of dying at apply).
+- In set mode's `--format json`, the preview populates `results` with the snapshot's per-row statuses and adds a `preview` key carrying the plan (`books` keyed by string id, `preferences`/`custom_columns` present and empty when nothing changed, `file_ops`, `cascade_book_ids`). Without the flag the dry-run text and JSON are unchanged.
+
 # 4.12.0 (2026-12-18): Bulk the catalogue-integrity OPF path reads
 
 - Raise the cquarry floor to 2.13.0. The audit and health lanes read every book's sidecar OPF path through one bulk backup_path_index() query instead of one catalogue query per book, then stream the sidecar bytes themselves, so a whole-library catalogue-integrity pass pays two catalogue queries instead of one per book.
