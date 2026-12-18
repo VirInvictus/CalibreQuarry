@@ -681,6 +681,8 @@ class TestSearchListParity(unittest.TestCase):
                     )
                     self.assertEqual(rc, 0, err)
                     self.assertEqual(json.loads(out), expected)
+
+    def test_sort_desc_limit_offset_and_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = _make_library(Path(tmp))
             rc, out, err = _run_cli(
