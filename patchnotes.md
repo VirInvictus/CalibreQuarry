@@ -1,3 +1,5 @@
+# CalibreQuarry Patch Notes
+
 # 4.14.0 (2026-12-18): Split cli.py onto a declarative read-mode table
 
 - Split `cquarry_cli/cli.py` in half (issue #153): parser construction (`build_parser`, the per-verb `run` subparsers, the plugin subparser) now lives in `cquarry_cli/cli_parser.py`, and `cli.py` re-exports `build_parser`, so every existing import path keeps working.
@@ -5,7 +7,6 @@
 - The modifier-owner refusals (`--untagged` needs `--book`, `--duplicate-key` needs `--audit`, and friends) move to one `_MODIFIER_RULES` list in their original evaluation order.
 - No behavior changes: help output, machine help, error messages, and exit codes are byte-identical to 4.13.0; the refactor ships with the full suite green and a help/error battery diffed byte-for-byte.
 
-# CalibreQuarry Patch Notes
 
 # 4.13.0 (2026-12-18): Structured write previews for set and schema dry runs
 
