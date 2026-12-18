@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.15.0.
+What's done, what's next. Updated as of v4.16.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,16 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Native run add and run maintain (v4.16.0, 2026-12-18)**. The
+  calibredb-add parity door (issue #186 slice A): `run add` imports book
+  files (or one `--empty` record) through `add_book` with ebook-meta
+  seeding, `--automerge` duplicate policies (plan-time
+  `find_identical_books` plus the in-pass identity match), the engine's
+  own dry-run plan, and the full rails in one `batch()`; `run maintain`
+  drives the engine's vacuum/analyze/integrity pass with a read-only dry
+  report, outside `batch()` (VACUUM's own boundary). 34 new tests; no
+  floor change (#186).
 
 - [x] **Decompose run.py into acquisition-phase modules (v4.15.0, 2026-12-18)**.
   The phase bodies move to `run_phases/` (`phase1`, `phase2`, `phase3`,

@@ -138,6 +138,16 @@ def dispatch_run(args) -> int:
         return 2
     if args.phase == "approve":
         return _THIS_MODULE.approve_manifest(args.manifest)
+    if args.phase == "add":
+        # The direct book-add verb (issue #186): its usage doors run
+        # before the library resolves, so it takes only args.
+        from cquarry_cli.run_add import dispatch_add
+
+        return dispatch_add(args)
+    if args.phase == "maintain":
+        from cquarry_cli.db_ops import run_maintain
+
+        return run_maintain(args)
     db_path = find_db(getattr(args, "db", None))
     if args.phase == "phase1":
         return _THIS_MODULE.run_phase1(

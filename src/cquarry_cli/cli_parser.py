@@ -1626,6 +1626,124 @@ def _build_run_subparser(sub) -> None:
         help="with --add: put collisions under a merge conflict directory",
     )
 
+    # -- direct library writes (issue #186: calibredb parity) --------------
+    addp = rsub.add_parser(
+        "add",
+        parents=[common_p, apply_p, backup_p],
+        allow_abbrev=False,
+        help="import book files (or one --empty record) into the library",
+    )
+    addp.add_argument(
+        "files",
+        nargs="*",
+        default=None,
+        metavar="FILE",
+        help="book files to import; embedded metadata seeds "
+        "title/authors/publisher/pubdate/language/tags (sources are "
+        "copied, never moved)",
+    )
+    addp.add_argument(
+        "--empty",
+        dest="empty",
+        action="store_true",
+        help="create one empty book record instead of importing files "
+        "(requires --title and --authors)",
+    )
+    addp.add_argument(
+        "--title",
+        dest="title",
+        default=None,
+        metavar="TITLE",
+        help="override the seed title (required with --empty; one file "
+        "per pass when given)",
+    )
+    addp.add_argument(
+        "--authors",
+        dest="authors",
+        default=None,
+        metavar="NAME;NAME",
+        help="override the seed authors (';' = separator, the "
+        "--set-authors convention; required with --empty)",
+    )
+    addp.add_argument(
+        "--tags",
+        dest="tags",
+        default=None,
+        metavar="T[,T...]",
+        help="tags for the new book(s); replaces the file's embedded tags",
+    )
+    addp.add_argument(
+        "--series",
+        dest="series",
+        default=None,
+        metavar="NAME",
+        help="series for the new book(s) (without --series-index the row "
+        "lands at index 1.0)",
+    )
+    addp.add_argument(
+        "--series-index",
+        dest="series_index",
+        type=float,
+        default=None,
+        metavar="N",
+        help="series index (requires --series)",
+    )
+    addp.add_argument(
+        "--languages",
+        dest="languages",
+        default=None,
+        metavar="C[,C...]",
+        help="comma-separated languages for the new book(s) (canonicalized "
+        "like --set-languages)",
+    )
+    addp.add_argument(
+        "--automerge",
+        dest="automerge",
+        choices=("disabled", "ignore", "overwrite", "new_record"),
+        default="disabled",
+        help="duplicate policy against identical books (calibredb's "
+        "vocabulary; default: disabled, every file imports)",
+    )
+    addp.add_argument(
+        "--cover",
+        dest="cover",
+        default=None,
+        metavar="FILE",
+        help="image file (JPEG/PNG) to set as the new book(s)' cover",
+    )
+
+    mnt = rsub.add_parser(
+        "maintain",
+        parents=[common_p, apply_p, backup_p],
+        allow_abbrev=False,
+        help="vacuum/analyze/integrity-check the database and FTS sidecar",
+    )
+    mnt.add_argument(
+        "--no-vacuum",
+        dest="no_vacuum",
+        action="store_true",
+        help="skip VACUUM (the compacting rewrite of both files)",
+    )
+    mnt.add_argument(
+        "--no-analyze",
+        dest="no_analyze",
+        action="store_true",
+        help="skip ANALYZE (the query planner statistics refresh)",
+    )
+    mnt.add_argument(
+        "--integrity-check",
+        dest="integrity_check",
+        action="store_true",
+        help="run PRAGMA integrity_check at --apply (the dry run always "
+        "reports it read-only)",
+    )
+    mnt.add_argument(
+        "--no-fts",
+        dest="no_fts",
+        action="store_true",
+        help="leave full-text-search.db alone",
+    )
+
     # -- headless calibre verbs (Phase 20 parity) --------------------------
     bmeta = rsub.add_parser(
         "backup-metadata",
