@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import csv
 import filecmp
+import fnmatch
 import json
 import os
 import re
@@ -42,6 +43,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from datetime import datetime
 from itertools import count
 from pathlib import Path
@@ -102,17 +104,93 @@ def _now_stamp() -> str:
 # ---------------------------------------------------------------------------
 
 
-def _inventory(downloads_dir: str) -> list[str]:
-    files = []
-    excluded = {"_quarantine", "_stamp_backups", "completed"}
+#: Directory names the intake walk always prunes. A batch rooted in one
+#: of these directories still vets its own files.
+_RESERVED_DIRS = frozenset({"_quarantine", "_stamp_backups", "completed"})
+
+
+def _walk(
+    downloads_dir: str,
+    exclude_dirs: Sequence[str] = (),
+    exclude_globs: Sequence[str] = (),
+) -> tuple[list[str], list[str]]:
+    """(kept, dropped) ebook files under a downloads directory.
+
+    ``exclude_dirs`` matches a directory NAME at any depth below the root:
+    every ebook beneath one is dropped (issue #230: a homework folder
+    inside the batch root no longer lands in the vetting manifest).
+    ``exclude_globs`` drops files by a case-insensitive glob on the file
+    name. The reserved directories are pruned outright, as before; the
+    dropped list is what the exclusions removed, for the verb's summary."""
+    files: list[str] = []
+    dropped: list[str] = []
+    excluded_names = {str(name) for name in exclude_dirs}
+    patterns = [str(pattern).lower() for pattern in exclude_globs]
     for dirpath, dirnames, filenames in os.walk(downloads_dir):
-        # Prune reserved children. A batch rooted in one of these directories
-        # still vets its own files.
-        dirnames[:] = [name for name in dirnames if name not in excluded]
+        # Prune reserved children. A batch rooted in one of these
+        # directories still vets its own files.
+        dirnames[:] = [name for name in dirnames if name not in _RESERVED_DIRS]
+        relative = os.path.relpath(dirpath, downloads_dir)
+        parts = [] if relative == os.curdir else relative.split(os.sep)
+        under_excluded = any(part in excluded_names for part in parts)
         for name in sorted(filenames):
-            if os.path.splitext(name)[1].lower() in _EBOOK_EXTS:
-                files.append(os.path.join(dirpath, name))
-    return sorted(files)
+            if os.path.splitext(name)[1].lower() not in _EBOOK_EXTS:
+                continue
+            path = os.path.join(dirpath, name)
+            if under_excluded or any(
+                fnmatch.fnmatchcase(name.lower(), pattern) for pattern in patterns
+            ):
+                dropped.append(path)
+            else:
+                files.append(path)
+    return sorted(files), sorted(dropped)
+
+
+def _inventory(
+    downloads_dir: str,
+    exclude_dirs: Sequence[str] = (),
+    exclude_globs: Sequence[str] = (),
+) -> list[str]:
+    return _walk(downloads_dir, exclude_dirs, exclude_globs)[0]
+
+
+def _exclusion_refusal(
+    exclude_dirs: Sequence[str], exclude_globs: Sequence[str]
+) -> str | None:
+    """The usage message for an exclusion value that can never match, or
+    None. ``--exclude-dir`` is compared against whole directory names and
+    ``--exclude`` against the bare file name, so a path, ``.`` or ``..``,
+    an empty value, or one padded with whitespace would exclude nothing;
+    the door refuses it instead of a run that lists zero exclusions."""
+
+    def never_matches(value: object) -> str | None:
+        text = str(value)
+        if (
+            not text.strip()
+            or text != text.strip()
+            or os.sep in text
+            or (os.altsep and os.altsep in text)
+            or text in (os.curdir, os.pardir)
+        ):
+            return text
+        return None
+
+    for name in exclude_dirs:
+        bad = never_matches(name)
+        if bad is not None:
+            return (
+                "--exclude-dir takes a directory name, not a path, and "
+                f"refuses an empty or whitespace-padded value (got {bad!r})"
+            )
+    for pattern in exclude_globs:
+        bad = never_matches(pattern)
+        if bad is not None:
+            return (
+                "--exclude is matched against the file name alone, so it "
+                "takes a glob with no path separator and no padding "
+                f"whitespace (got {bad!r})"
+            )
+    return None
 
 
 def _stamps_from_filename(path: str) -> dict[str, Any]:
@@ -899,15 +977,23 @@ def run_phase1(
     apply_lossy: bool = False,
     quarantine: bool = False,
     quiet: bool = False,
+    exclude_dirs: Sequence[str] = (),
+    exclude_globs: Sequence[str] = (),
 ) -> int:
     """Vet a downloads directory and emit the batch manifest. Read-only
     against metadata.db; file-side writes only under --stamp (PDF
     stamping), --apply-lossy (bindery's gated repairs), or --quarantine
     (moving true DRM hits aside). Without --quarantine a DRM hit is
-    recorded in the manifest and the file stays where it is."""
+    recorded in the manifest and the file stays where it is.
+    ``exclude_dirs`` and ``exclude_globs`` keep non-book content out of
+    the manifest entirely (issue #230)."""
     downloads_dir = os.path.abspath(downloads_dir)
     if not os.path.isdir(downloads_dir):
         print(f"ERROR: no such directory: {downloads_dir}", file=sys.stderr)
+        return 2
+    refusal = _exclusion_refusal(exclude_dirs, exclude_globs)
+    if refusal:
+        print(f"ERROR: {refusal}.", file=sys.stderr)
         return 2
     if bindery_report:
         try:
@@ -916,7 +1002,13 @@ def run_phase1(
             print(f"ERROR: cannot write the bindery report: {exc}", file=sys.stderr)
             return 2
     library_dir = os.path.dirname(db_path)
-    files = _inventory(downloads_dir)
+    files, dropped = _walk(downloads_dir, exclude_dirs, exclude_globs)
+    if dropped and not quiet:
+        print(
+            f"Excluded {len(dropped)} file(s) by --exclude-dir/--exclude: "
+            + ", ".join(os.path.relpath(p, downloads_dir) for p in dropped),
+            file=sys.stderr,
+        )
     if not files:
         print(f"No ebook files under {downloads_dir}.")
         return 0
@@ -1466,6 +1558,12 @@ def run_phase2(
         # means the consented strip never landed), so it refuses like
         # any other unapplied repair.
         failed: list[str] = []
+        # The nochange-with-measured-errors class (issue #233): the
+        # re-drive changed nothing and bindery still reports the book as
+        # less than clean, so the refusal is named apart from the
+        # unapplied repairs instead of sending the operator probing.
+        # Path -> the book status bindery reported.
+        nochange_residual: dict[str, str] = {}
         for path in sorted(flip_set):
             absolute = os.path.abspath(path)
             if absolute in copy_failed:
@@ -1483,6 +1581,8 @@ def run_phase2(
                 or not (repair.get("summary") or "").strip()
             ):
                 failed.append(path)
+                if nochange and isinstance(book, dict):
+                    nochange_residual[path] = str(book.get("status") or "unknown")
                 continue
             entry = manifest.file_by_path(man, path)
             for record in entry["lossy"]["repairs"]:
@@ -1499,16 +1599,23 @@ def run_phase2(
                     d["kind"] == "manual_repair" and d.get("file") == path
                     for d in man["decisions_needed"]
                 ):
-                    manifest.add_decision(
-                        man,
-                        "manual_repair",
-                        file=path,
-                        detail=(
+                    if path in nochange_residual:
+                        detail = (
+                            "bindery's re-drive made no change and still reports "
+                            f"the book as {nochange_residual[path]} (repair "
+                            "nochange): the consented strip leaves errors bindery "
+                            "will not clear; fix the file by hand or exclude it "
+                            "from the batch"
+                        )
+                    else:
+                        detail = (
                             "bindery could not apply the pending repair "
                             "(still-fatal, refused, or bindery's equal "
                             "bar skipped it): fix the file by hand or "
                             "exclude it from the batch"
-                        ),
+                        )
+                    manifest.add_decision(
+                        man, "manual_repair", file=path, detail=detail
                     )
             manifest.save(man, manifest_path)
             print(
@@ -1519,6 +1626,14 @@ def run_phase2(
                 "resolve the manual_repair decision(s), then re-sign.",
                 file=sys.stderr,
             )
+            if nochange_residual:
+                statuses = ", ".join(sorted(set(nochange_residual.values())))
+                print(
+                    f"  {len(nochange_residual)} of those made no change and "
+                    f"still measure errors (repair nochange, book {statuses}): "
+                    + ", ".join(os.path.basename(p) for p in nochange_residual),
+                    file=sys.stderr,
+                )
             return 1
         man["decisions_needed"] = [
             d for d in man["decisions_needed"] if d["kind"] != "lossy_consent"
@@ -2311,6 +2426,8 @@ def dispatch_run(args) -> int:
             apply_lossy=args.apply_lossy,
             quarantine=args.quarantine,
             quiet=quiet,
+            exclude_dirs=args.exclude_dirs or (),
+            exclude_globs=args.exclude_globs or (),
         )
     if args.phase == "phase2":
         return run_phase2(

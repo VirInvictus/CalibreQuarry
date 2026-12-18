@@ -257,6 +257,11 @@ short front sample is flagged for review (`--thin-chars` defaults to 200).
 Exit codes are `0` report written, `1` thin evidence to inspect, and `2`
 setup error.
 
+Add `--copyright-doc` to also read every EPUB spine document whose file
+name says copyright (`copy` or `crt`). The row then lists those documents
+in `copyright_docs`, which spares the manual probe rounds a mid-archive
+copyright page otherwise costs.
+
 ### `cquarry stamp epub` pre-stamp EPUB metadata for clean imports (writes with `--apply`)
 
 Preview title, author, publisher, and ISBN changes before importing. Add
@@ -306,3 +311,18 @@ results beside the map unless you give `--results`. Apply requires
 ```bash
 cquarry stamp drive stamps.json ~/Downloads
 ```
+
+`--results` writes one envelope, not a per-file status map:
+
+| Key | Shape |
+| --- | --- |
+| `stamps_file`, `target_dir`, `backup_dir` | The run's inputs; `backup_dir` is `null` without `--backup-dir`. |
+| `apply` | `true` when the run wrote, `false` for the preview. |
+| `format_filter` | The `--format` value, or `null`. |
+| `loaded` | How many entries the driver planned from the stamps map (after `--discard`), before any skip. |
+| `done` | File names whose stamp command exited 0 (in a preview, its dry run). |
+| `failed` | Objects of `{file, detail}`. |
+| `skipped` | Objects of `{file, reason}`. |
+
+Count each list with jq: `.done | length`, `.failed | length`, and
+`.skipped | length`. There is no status object to look a file up in.

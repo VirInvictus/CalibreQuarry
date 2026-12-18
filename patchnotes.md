@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.11.0 (2026-12-18): Exclude non-book files from intake and name the no-change refusal
+
+- Add repeatable `--exclude-dir NAME` and `--exclude GLOB` to `run phase1`. Every ebook under a directory of that name, at any depth, and every file whose name matches the glob, case-insensitively, stay out of the manifest, and the run lists what it left out. The reserved staging directories are still skipped without a line. An empty or path-shaped value is refused as a usage error.
+- Add `stamp evidence --copyright-doc`. It reads each EPUB spine document whose file name says copyright into the ISBN and copyright scans, wherever it sits in the reading order, and names the documents it read in a `copyright_docs` row key.
+- Name the phase-2 refusal for a book whose consented re-drive made no change and still measures errors. Its `manual_repair` decision says so instead of listing the unapplied-repair causes, and the run lists those files under its ERROR line.
+- Document the `stamp drive --results` envelope in the intake guide: its `done`, `failed`, and `skipped` lists and what each entry holds.
+
 # 4.10.0 (2026-12-18): Adopt cquarry 2.12 with hierarchy settings, catalogue guards, and search comments
 
 - Raise the cquarry floor to 2.12.0. The tag tree splits on the library's configured tag separator instead of always a dot, so a separator-configured library's tree and subtree counts agree with its search behavior.

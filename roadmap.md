@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.10.0.
+What's done, what's next. Updated as of v4.11.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -32,6 +32,11 @@ Standing rules, unchanged:
 
 ## Completed phases (ledger)
 
+- [x] **Exclude non-book files from intake and name the no-change refusal (v4.11.0, 2026-12-18)**.
+  Add `--exclude-dir` and `--exclude` to `run phase1`, read copyright-named
+  spine documents under `stamp evidence --copyright-doc`, document the
+  `stamp drive` results envelope, and name the nochange-with-measured-errors
+  refusal class in phase 2 (#230, #231, #232, #233).
 - [x] **Adopt cquarry 2.12 with hierarchy settings, catalogue guards, and search comments (v4.10.0, 2026-12-18)**.
   Split the tag tree on the library's configured separator, add the hierarchy
   schema verbs, read audit format sizes in bulk with a catalogue-integrity lane,

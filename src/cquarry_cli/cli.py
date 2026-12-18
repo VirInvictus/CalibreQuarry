@@ -1292,6 +1292,24 @@ def _build_run_subparser(sub) -> None:
         help="MOVE true DRM hits into _quarantine/ (file-side write). "
         "Without it the verdict and decision are recorded and the file stays where it is",
     )
+    p1.add_argument(
+        "--exclude-dir",
+        dest="exclude_dirs",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="skip every directory named NAME at any depth (repeatable; a "
+        "name, not a path), so non-book folders never enter the manifest",
+    )
+    p1.add_argument(
+        "--exclude",
+        dest="exclude_globs",
+        action="append",
+        default=None,
+        metavar="GLOB",
+        help="skip files whose name matches GLOB, case-insensitively "
+        "(repeatable; the file name only, never a path)",
+    )
 
     sign_p = rsub.add_parser(
         "sign", parents=[common_p], help="seal the reviewed manifest for phase 2"
