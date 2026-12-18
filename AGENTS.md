@@ -80,7 +80,8 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   docs/companion-scripts.md.
 
 ## Layout
-- `src/cquarry_cli/cli.py` & `tui.py`: Core CLI arguments and the Curses UI menu.
+- `src/cquarry_cli/cli_parser.py`: Parser construction (`build_parser`, the per-verb `run` subparsers, the plugin subparser); `cli.py` re-exports `build_parser` (#153).
+- `src/cquarry_cli/cli.py` & `tui.py`: CLI dispatch (the declarative `_READ_MODE_SPECS` read-mode registry) and the Curses UI menu.
 - `src/cquarry_cli/modes/`: Implementations for each CLI flag (`catalog.py`, `export.py`, `stats.py`, `detail.py`, `info.py`, etc).
 - `src/cquarry_cli/writeops.py`: Shared write-verb plumbing: `run_write()` owns the WritableCalibreDB lifecycle; `dispatch_write()` maps CLI flags onto per-verb executors the TUI also calls.
 - `src/cquarry_cli/run.py`: The acquisition verbs `phase1`, `approve`, `sign`, `phase2`, and `phase3` coordinate the `acquisition-manifest/1` format in `manifest.py`, the installed intake commands, Bindery's checks, and the engine's `add_book`. `run approve` rebuilds the approved list from per-file verdicts. Phase 1 is read-only against `metadata.db`; `run sign` seals the reviewed manifest (structure checks only, so re-signing after a deliberate edit works); phase 2 requires a SIGNED, SEALED manifest, no blocking decisions, Calibre closed, and `--backup-dir`, then commits as one `batch()`. Metadata download decisions wait for phase 3, and phase 2 can consume resolved lossy consent or honor a recorded duplicate refusal. Phase 3 applies reviewed answers and re-validates to zero errors or exits 1.

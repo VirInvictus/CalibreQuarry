@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.13.0.
+What's done, what's next. Updated as of v4.14.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,13 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Split cli.py onto a declarative read-mode table (v4.14.0, 2026-12-18)**.
+  Parser construction moves to `cli_parser.py` (`build_parser` re-exported),
+  and the four parallel read-mode registries collapse onto one
+  `_READ_MODE_SPECS` table driving detection, the format/output contract,
+  and dispatch, with the modifier-owner checks in `_MODIFIER_RULES`;
+  byte-identical behavior, pinned by `tests/test_refactor_153.py` (#153).
 
 - [x] **Structured write previews for set and schema dry runs (v4.13.0, 2026-12-18)**.
   Add `--preview`: the same action closures execute against cquarry's
