@@ -213,6 +213,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "library operations (dry-run by default; --apply executes)",
         (
+            ("add", "import book files (or one --empty record) into the library"),
             ("convert", "ebook-convert targets to another format"),
             ("polish", "ebook-polish EPUBs (smarten, subset, jacket, ...)"),
             ("cover", "set or remove covers"),
@@ -223,6 +224,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("backfill", "fetch title/authors/publisher/isbn from metadata sources"),
             ("trash", "list, restore, delete, empty, or expire .caltrash"),
             ("data-files", "list, export, or manage extra files on a book"),
+            ("maintain", "vacuum/analyze/integrity-check the database and FTS sidecar"),
         ),
     ),
     (
@@ -255,6 +257,7 @@ SHARED_RUN_FLAGS = ("apply", "db", "format", "quiet")
 # document, so their pages must not advertise --apply.
 APPLY_VERBS = frozenset(
     {
+        "add",
         "convert",
         "polish",
         "cover",
@@ -276,6 +279,7 @@ APPLY_VERBS = frozenset(
         "debug-tools",
         "device",
         "news",
+        "maintain",
     }
 )
 
@@ -355,6 +359,19 @@ VERB_PROSE: dict[str, str] = {
         "mechanical pass (bindery + reconcile). Re-validates to 0 errors or\n"
         "exits 1 (curation rolls back; a mechanical-pass failure can leave\n"
         "applied file-side work behind, reported in the batch record)."
+    ),
+    "add": (
+        "Import book FILES into the library (or create one --empty record):\n"
+        "embedded metadata seeds title/authors/publisher/pubdate/language/\n"
+        "tags through ebook-meta; a file with no usable seed fails its row\n"
+        "naming --title/--authors (filename guesses are never written).\n"
+        "Sources are copied, never moved. --automerge picks the duplicate\n"
+        "policy against identical books (ignore/overwrite/new_record;\n"
+        "default: disabled, every file imports); the dry plan shows each\n"
+        "file against the library as it stands, while an --apply pass also\n"
+        "matches later files against the books that same pass created.\n"
+        "Dry run by default; --apply needs Calibre closed and --backup-dir\n"
+        "(outside the library); one failed file rolls the whole import back."
     ),
     "convert": (
         "Convert the targeted books to --to FORMAT with ebook-convert\n"
@@ -443,6 +460,18 @@ VERB_PROSE: dict[str, str] = {
     "backup-metadata": (
         "Regenerate the sidecar metadata.opf files over the dirtied queue\n"
         "(--all: every book). --apply needs Calibre closed and --backup-dir."
+    ),
+    "maintain": (
+        "Vacuum/analyze/integrity-check the library database and its FTS\n"
+        "sidecar (upstream's vacuum plus the two maintenance statements).\n"
+        "The dry run is a read-only report: integrity rows, page and\n"
+        "free-list counts with the reclaimable bytes, and the actions an\n"
+        "--apply would run. --apply needs Calibre closed and --backup-dir\n"
+        "(VACUUM rewrites the database file) and runs OUTSIDE batch():\n"
+        "VACUUM cannot run in a transaction, so the engine pass is this\n"
+        "verb's own transaction boundary. --no-vacuum/--no-analyze/\n"
+        "--no-fts narrow it; --integrity-check adds the PRAGMA check at\n"
+        "--apply (the dry run always reports it)."
     ),
     "restore-database": (
         "Rebuild a metadata.db from the library's stored OPFs into --target\n"

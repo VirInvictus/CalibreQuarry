@@ -439,6 +439,8 @@ class TestTruthedUpPages(unittest.TestCase):
             backup_verbs,
             {
                 "phase2",
+                "add",
+                "maintain",
                 "convert",
                 "polish",
                 "cover",
@@ -474,7 +476,7 @@ class TestJsonTopic(unittest.TestCase):
 
         self.assertEqual(data["version"], VERSION)
         self.assertEqual(data["tool"], "cquarry")
-        self.assertEqual(len(data["run"]["verbs"]), 26)
+        self.assertEqual(len(data["run"]["verbs"]), 28)
 
     def test_json_covers_every_top_level_flag(self):
         import json as jsonlib

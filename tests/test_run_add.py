@@ -1,0 +1,536 @@
+"""Tests for the direct library-write run verbs (issue #186):
+``cquarry run add`` (book files / one --empty record) and
+``cquarry run maintain`` (vacuum/analyze/integrity).
+
+The usage doors, the rails (backup required, closed-Calibre guard, the
+one-batch rollback), the dry-run plan shapes, the ebook-meta seed
+parser, and the maintain report all run against throwaway fixture
+databases; the ebook-meta spawn is mocked OFF by default exactly like
+test_run.py's harness (CI has no calibre; the seeding tests opt back in
+with explicit patches). The live-seam drill for these verbs runs the
+real calibre binaries over a scratch calibredb library (see the release
+drill notes) -- this file covers what mocks and fixtures can.
+"""
+
+import io
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+from _fixtures import SCHEMA as _BASE
+
+from cquarry_cli.cli import main
+
+# run add's INSERT path rides the same add_book hazards as phase 2's
+# fixture (books_insert_trg needs title_sort()/uuid4(); the pages trigger
+# mirrors every real library). No custom columns: run add stamps none.
+_ADD_SCHEMA = (
+    _BASE
+    + """
+CREATE TRIGGER books_insert_trg AFTER INSERT ON books
+BEGIN
+    UPDATE books SET sort = title_sort(NEW.title), uuid = uuid4()
+    WHERE id = NEW.id;
+END;
+CREATE TRIGGER books_pages_link_create_trigger AFTER INSERT ON books FOR EACH ROW
+BEGIN
+    INSERT INTO books_pages_link(book) VALUES (NEW.id);
+END;
+"""
+)
+
+
+def _build_library(db_path: str) -> None:
+    con = sqlite3.connect(db_path)
+    con.executescript(_ADD_SCHEMA)
+    con.commit()
+    con.close()
+
+
+class AddCase(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="cquarry_run_add_")
+        self.library = os.path.join(self.temp_dir, "library")
+        self.backup = os.path.join(self.temp_dir, "backup")
+        self.downloads = os.path.join(self.temp_dir, "downloads")
+        os.makedirs(self.library)
+        os.makedirs(self.backup)
+        os.makedirs(self.downloads)
+        self.db_path = os.path.join(self.library, "metadata.db")
+        _build_library(self.db_path)
+        # The ebook-meta seam is OFF by default (see module docstring);
+        # seeding tests patch it explicitly.
+        which = mock.patch("cquarry_cli.run_add.shutil.which", return_value=None)
+        which.start()
+        self.addCleanup(which.stop)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _make_file(self, name: str, payload: bytes = b"EPUBDATA") -> str:
+        path = os.path.join(self.downloads, name)
+        with open(path, "wb") as f:
+            f.write(payload)
+        return path
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--db", self.db_path, "run", "add", *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def _count(self, table: str) -> int:
+        con = sqlite3.connect(self.db_path)
+        try:
+            return con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+        finally:
+            con.close()
+
+
+class TestRunAddUsage(AddCase):
+    """Every refusal is exit 2 before the library opens, or the rails'
+    own 2/1 at apply."""
+
+    def test_no_targets(self):
+        code, _out, err = self._run()
+        self.assertEqual(code, 2)
+        self.assertIn("needs book files", err)
+
+    def test_files_and_empty_conflict(self):
+        code, _out, err = self._run(
+            "--empty", "--title", "T", "--authors", "A", "x.epub"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--empty", err)
+
+    def test_empty_needs_title_and_authors(self):
+        code, _out, err = self._run("--empty", "--title", "T")
+        self.assertEqual(code, 2)
+        self.assertIn("--empty requires --title and --authors", err)
+
+    def test_overrides_are_single_file(self):
+        f1 = self._make_file("a.epub")
+        f2 = self._make_file("b.epub")
+        code, _out, err = self._run(f1, f2, "--title", "T")
+        self.assertEqual(code, 2)
+        self.assertIn("ONE file's metadata", err)
+
+    def test_series_index_needs_series(self):
+        code, _out, err = self._run(
+            "--empty", "--title", "T", "--authors", "A", "--series-index", "2"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--series-index needs --series", err)
+
+    def test_empty_refuses_automerge(self):
+        code, _out, err = self._run(
+            "--empty", "--title", "T", "--authors", "A", "--automerge", "ignore"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("never matches", err)
+
+    def test_cover_must_exist(self):
+        code, _out, err = self._run(
+            "--empty", "--title", "T", "--authors", "A", "--cover", "/no/such.png"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--cover", err)
+
+    def test_blank_list_values_refused(self):
+        code, _out, err = self._run(
+            "--empty", "--title", "T", "--authors", "A", "--tags", " "
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("empty value is refused", err)
+
+    def test_apply_requires_backup_dir(self):
+        code, _out, err = self._run(
+            "--empty", "--title", "T", "--authors", "A", "--apply"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--backup-dir", err)
+        self.assertEqual(self._count("books"), 0)
+
+    def test_apply_refuses_running_calibre(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
+            code, _out, err = self._run(
+                "--empty",
+                "--title",
+                "T",
+                "--authors",
+                "A",
+                "--apply",
+                "--backup-dir",
+                self.backup,
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("Calibre is running", err)
+        self.assertEqual(self._count("books"), 0)
+
+
+class TestRunAddDryRun(AddCase):
+    def test_empty_plan_writes_nothing(self):
+        code, out, _err = self._run(
+            "--empty",
+            "--title",
+            "T",
+            "--authors",
+            "A;B",
+            "--series",
+            "S",
+            "--series-index",
+            "2",
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("run add plan", out)
+        self.assertIn("'T' (A & B)", out)
+        self.assertIn("-> A/T (1)", out)
+        self.assertIn("series: S #2", out)
+        self.assertIn("Dry run: nothing executed.", out)
+        self.assertEqual(self._count("books"), 0)
+
+    def test_empty_plan_json_shape(self):
+        code, out, _err = self._run(
+            "--empty", "--title", "T", "--authors", "A", "--format", "json"
+        )
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertIn("plan", data)
+        row = data["plan"][0]
+        self.assertEqual(row["title"], "T")
+        self.assertEqual(row["predicted_id"], 1)
+        self.assertIn("path", row)
+
+    def test_seeded_file_plans(self):
+        path = self._make_file("book.epub")
+        seed = (
+            "Title : Seeded Book\n"
+            "Author(s) : Seeded, One & Two, Author [One, Seeded & Author, Two]\n"
+            "Tags : alpha, beta\n"
+            "Languages : eng\n"
+            "Published : 2020-05-01\n"
+        )
+        proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
+        with (
+            mock.patch(
+                "cquarry_cli.run_add.shutil.which", return_value="/usr/bin/ebook-meta"
+            ),
+            mock.patch("cquarry_cli.run._run", return_value=proc),
+        ):
+            code, out, _err = self._run(path)
+        self.assertEqual(code, 0)
+        self.assertIn("'Seeded Book'", out)
+        self.assertIn("tags: alpha, beta", out)
+        self.assertEqual(self._count("books"), 0)
+
+    def test_missing_file_fails_its_row(self):
+        code, _out, err = self._run("/no/such/book.epub")
+        self.assertEqual(code, 1)
+        self.assertIn("no such file", err)
+
+    def test_seedless_file_fails_with_the_escape_hatch(self):
+        path = self._make_file("mystery.epub")
+        code, _out, err = self._run(path)
+        self.assertEqual(code, 1)
+        self.assertIn("pass --title and --authors", err)
+
+    def test_automerge_ignore_reports_the_duplicate(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, _out, _err = self._run(
+                "--empty",
+                "--title",
+                "T",
+                "--authors",
+                "A",
+                "--apply",
+                "--backup-dir",
+                self.backup,
+            )
+        self.assertEqual(code, 0)
+        path = self._make_file("book.epub")
+        code, out, _err = self._run(
+            path, "--title", "T", "--authors", "A", "--automerge", "ignore"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("duplicate of book 1: would be ignored", out)
+
+
+class TestRunAddApply(AddCase):
+    def _apply(self, *argv):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            return self._run(*argv, "--apply", "--backup-dir", self.backup)
+
+    def test_empty_record_applies_with_backup(self):
+        code, out, _err = self._apply("--empty", "--title", "T", "--authors", "A;B")
+        self.assertEqual(code, 0)
+        self.assertIn("applied: book 1", out)
+        self.assertIn("committed as one transaction", out)
+        self.assertEqual(self._count("books"), 1)
+        self.assertEqual(len(os.listdir(self.backup)), 1)
+        con = sqlite3.connect(self.db_path)
+        try:
+            authors = [
+                r[0]
+                for r in con.execute("SELECT name FROM authors ORDER BY id").fetchall()
+            ]
+        finally:
+            con.close()
+        self.assertEqual(sorted(authors), ["A", "B"])
+
+    def test_file_applies_format_and_directory(self):
+        path = self._make_file("book.epub")
+        code, out, _err = self._apply(path, "--title", "T", "--authors", "A")
+        self.assertEqual(code, 0)
+        self.assertIn("applied: book 1 'T' (A)", out)
+        con = sqlite3.connect(self.db_path)
+        try:
+            fmts = [r[0] for r in con.execute("SELECT format FROM data").fetchall()]
+            book_path = con.execute("SELECT path FROM books").fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(fmts, ["EPUB"])
+        # add_book writes the format as "Title - First Author.ext" (the
+        # engine's naming), not the source file's name.
+        landed = os.path.join(self.library, book_path, "T - A.epub")
+        self.assertTrue(os.path.isfile(landed), landed)
+        # Sources are copy-only.
+        self.assertTrue(os.path.isfile(path))
+
+    def test_one_failed_file_rolls_everything_back(self):
+        good = self._make_file("good.epub")
+        seed = "Title : Good Book\nAuthor(s) : A\n"
+        proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
+        with (
+            mock.patch(
+                "cquarry_cli.run_add.shutil.which", return_value="/usr/bin/ebook-meta"
+            ),
+            mock.patch("cquarry_cli.run._run", return_value=proc),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+        ):
+            # The second path does not exist: its plan row is failed, the
+            # apply raises inside the batch, and the good row rolls back.
+            code, _out, err = self._run(
+                good, "/no/such/book.epub", "--apply", "--backup-dir", self.backup
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("rolled back", err)
+        self.assertEqual(self._count("books"), 0)
+        self.assertEqual(self._count("data"), 0)
+
+    def test_automerge_ignore_skips_the_row(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, _out, _err = self._run(
+                "--empty",
+                "--title",
+                "T",
+                "--authors",
+                "A",
+                "--apply",
+                "--backup-dir",
+                self.backup,
+            )
+        self.assertEqual(code, 0)
+        path = self._make_file("book.epub")
+        code, out, _err = self._apply(
+            path, "--title", "T", "--authors", "A", "--automerge", "ignore"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("ignored: duplicate of book 1", out)
+        self.assertIn("Applied 0, ignored 1", out)
+        self.assertEqual(self._count("books"), 1)
+        self.assertEqual(self._count("data"), 0)
+
+    def test_automerge_overwrite_merges_formats_into_the_match(self):
+        # Two content-different files with the SAME seed: the first
+        # imports as book 1, the second matches it and --automerge
+        # overwrite reuses that row for its format (the engine's
+        # merge_into contract; no second book is created).
+        self._make_file("one.epub", b"FIRST")
+        self._make_file("two.epub", b"SECOND-DIFFERENT")
+        seed = "Title : T\nAuthor(s) : A\n"
+        proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
+        with (
+            mock.patch(
+                "cquarry_cli.run_add.shutil.which", return_value="/usr/bin/ebook-meta"
+            ),
+            mock.patch("cquarry_cli.run._run", return_value=proc),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+        ):
+            code, out, _err = self._run(
+                os.path.join(self.downloads, "one.epub"),
+                os.path.join(self.downloads, "two.epub"),
+                "--automerge",
+                "overwrite",
+                "--apply",
+                "--backup-dir",
+                self.backup,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(self._count("books"), 1)
+        con = sqlite3.connect(self.db_path)
+        try:
+            fmts = con.execute("SELECT format FROM data ORDER BY id").fetchall()
+            book_path = con.execute("SELECT path FROM books").fetchone()[0]
+        finally:
+            con.close()
+        # overwrite REPLACES the existing format row in place: one EPUB
+        # row whose bytes are the second file's.
+        self.assertEqual([f[0] for f in fmts], ["EPUB"])
+        landed = os.path.join(self.library, book_path, "T - A.epub")
+        with open(landed, "rb") as f:
+            self.assertEqual(f.read(), b"SECOND-DIFFERENT")
+        self.assertIn("Applied 2, ignored 0", out)
+
+    def test_apply_json_shape(self):
+        code, out, _err = self._apply(
+            "--empty", "--title", "T", "--authors", "A", "--format", "json"
+        )
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(data["applied"], 1)
+        self.assertEqual(data["ignored"], 0)
+        self.assertEqual(data["results"][0]["id"], 1)
+
+
+class TestRunAddEmbedded(unittest.TestCase):
+    """The ebook-meta seed parser's three calibre-display rules, mirrored
+    from phase 1's _stamps_from_embedded contract."""
+
+    def _seed(self, stdout="", stderr="", returncode=0, which="/usr/bin/ebook-meta"):
+        proc = subprocess.CompletedProcess(
+            ["ebook-meta"], returncode, stdout=stdout, stderr=stderr
+        )
+        patches = [
+            mock.patch("cquarry_cli.run_add.shutil.which", return_value=which),
+            mock.patch("cquarry_cli.run._run", return_value=proc),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        from cquarry_cli.run_add import _read_embedded
+
+        return _read_embedded("/fake/book.epub")
+
+    def test_full_seed_with_author_bracket_cut(self):
+        seed = self._seed(
+            stdout=(
+                "Title : The Book\n"
+                "Author(s) : Kemp, Paul & S., Egremont, Carlton [Kemp, Paul & Egremont, Carlton S.]\n"
+                "Publisher : Prismo\n"
+                "Published : 2021-02-03\n"
+                "Languages : eng, fra\n"
+                "Tags : One, Two Three\n"
+            )
+        )
+        self.assertEqual(seed["title"], "The Book")
+        self.assertEqual(seed["authors"], ["Kemp, Paul", "S., Egremont, Carlton"])
+        self.assertEqual(seed["publisher"], "Prismo")
+        self.assertEqual(seed["pubdate"], "2021-02-03")
+        self.assertEqual(seed["languages"], ["eng", "fra"])
+        self.assertEqual(seed["tags"], ["One", "Two Three"])
+
+    def test_unknown_placeholders_drop(self):
+        seed = self._seed(stdout="Title : Unknown\nAuthor(s) : Unknown\n")
+        self.assertEqual(seed, {})
+
+    def test_stderr_traceback_disables_the_read(self):
+        self.assertEqual(
+            self._seed(
+                stdout="Title : X\n", stderr="traceback (most recent call last)"
+            ),
+            {},
+        )
+
+    def test_failed_exit_disables_the_read(self):
+        self.assertEqual(self._seed(returncode=1, stdout="Title : X\n"), {})
+
+    def test_missing_ebook_meta_disables_the_read(self):
+        self.assertEqual(self._seed(stdout="Title : X\n", which=None), {})
+
+    def test_non_iso_pubdate_drops(self):
+        seed = self._seed(stdout="Title : X\nAuthor(s) : A\nPublished : 1921\n")
+        self.assertNotIn("pubdate", seed)
+
+
+class TestRunMaintain(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="cquarry_maintain_")
+        self.library = os.path.join(self.temp_dir, "library")
+        self.backup = os.path.join(self.temp_dir, "backup")
+        os.makedirs(self.library)
+        os.makedirs(self.backup)
+        self.db_path = os.path.join(self.library, "metadata.db")
+        _build_library(self.db_path)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--db", self.db_path, "run", "maintain", *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_dry_run_reports_and_writes_nothing(self):
+        code, out, _err = self._run()
+        self.assertEqual(code, 0)
+        self.assertIn("integrity ok", out)
+        self.assertIn("would run", out)
+        self.assertIn("Dry run: nothing executed.", out)
+
+    def test_dry_run_json_shape(self):
+        code, out, _err = self._run("--format", "json")
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(data["db"]["integrity"], ["ok"])
+        self.assertIsNone(data["fts"])
+        self.assertTrue(data["plan"]["vacuum"])
+
+    def test_apply_requires_backup_dir(self):
+        code, _out, err = self._run("--apply")
+        self.assertEqual(code, 2)
+        self.assertIn("--backup-dir", err)
+
+    def test_apply_refuses_running_calibre(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=True):
+            code, _out, err = self._run("--apply", "--backup-dir", self.backup)
+        self.assertEqual(code, 1)
+        self.assertIn("Calibre is running", err)
+
+    def test_apply_runs_vacuum_analyze_and_integrity(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, out, _err = self._run(
+                "--apply", "--backup-dir", self.backup, "--integrity-check"
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("vacuumed", out)
+        self.assertIn("analyzed", out)
+        self.assertIn("database integrity: ok", out)
+        self.assertEqual(len(os.listdir(self.backup)), 1)
+
+    def test_apply_narrowed_to_nothing(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, out, _err = self._run(
+                "--apply",
+                "--backup-dir",
+                self.backup,
+                "--no-vacuum",
+                "--no-analyze",
+                "--no-fts",
+                "--format",
+                "json",
+            )
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertFalse(data["results"]["vacuumed"])
+        self.assertFalse(data["results"]["analyzed"])
+
+
+if __name__ == "__main__":
+    unittest.main()
