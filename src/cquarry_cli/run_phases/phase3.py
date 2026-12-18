@@ -1,0 +1,424 @@
+"""Phase 3: curate, reconcile, and re-validate to zero errors.
+
+The bodies here were ``cquarry_cli.run``'s until the #153 split; the
+run module stays the import and patch surface. The seam rule: every
+name tests patch on ``cquarry_cli.run`` is referenced through the
+facade (``run.<name>``) at call time, so
+``mock.patch("cquarry_cli.run.<name>")`` keeps intercepting. Never
+import those helpers directly here.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from datetime import datetime
+from typing import Any
+
+from cquarry_cli import guards, manifest, run, writeops
+from cquarry_cli.intake import (
+    reconcile_file_metadata,
+    validate_metadata,
+)
+
+
+def _precedent_tags(db_path: str, authors: list[str]) -> list[str]:
+    """Tags shared by the same author's other books (tag-by-precedent).
+
+    The four-table JOIN is cquarry's since 1.22 (CalibreDB.precedent_tags;
+    the frontend-only split owns every SQL read, and this was the last
+    unrecorded raw-SQL read in the tier). This wrapper only opens the
+    read-only connection."""
+    from cquarry.db import CalibreDB
+
+    db = CalibreDB(db_path)
+    try:
+        return db.precedent_tags(authors)
+    finally:
+        db.close()
+
+
+def _prompt_answers(db_path: str, dossiers: list[dict]) -> dict[int, dict]:
+    """Interactive decision gates (tag-by-precedent, description rewrite,
+    field fixes). Only used on a TTY; scripts pass --answer-file."""
+    answers: dict[int, dict] = {}
+    for d in dossiers:
+        b = d["book"]
+        print(f"\n=== {b['id']}: {b['title']} ===")
+        suggestions = _precedent_tags(db_path, b["authors"])
+        if suggestions:
+            print(f"  precedent tags: {', '.join(suggestions)}")
+        raw = input("tags (comma-separated, empty to skip): ").strip()
+        entry: dict[str, Any] = {}
+        if raw:
+            entry["tags"] = [t.strip() for t in raw.split(",") if t.strip()]
+        raw = input("replace description with pasted HTML? (empty = keep): ").strip()
+        if raw:
+            entry["comments_html"] = raw
+        answers[b["id"]] = entry
+    return answers
+
+
+def run_phase3(
+    manifest_path: str,
+    db_path: str,
+    *,
+    answer_file: str | None = None,
+    quiet: bool = False,
+) -> int:
+    """Curate the phase-2 imports (one batch for the decided fixes), then
+    the mechanical pass: bindery phase3, file reconciliation, re-validate,
+    and the prose batch record."""
+    try:
+        man = manifest.load(manifest_path)
+    except (OSError, ValueError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    imported_ids = [
+        f["import"]["imported_id"] for f in man["files"] if f["import"]["imported_id"]
+    ]
+    if not imported_ids:
+        print(
+            "ERROR: the manifest records no imported ids; run phase 2 first.",
+            file=sys.stderr,
+        )
+        return 2
+
+    from cquarry.db import CalibreDB
+    from cquarry.integrity import find_untagged
+
+    db = CalibreDB(db_path)
+    try:
+        untagged = set(find_untagged(db))
+        batch_set = [i for i in imported_ids if i in untagged]
+        already = [i for i in imported_ids if i not in untagged]
+        dossiers = [
+            d
+            for d in (db.get_book_dossier(i, include_comments=True) for i in batch_set)
+            if d is not None
+        ]
+    finally:
+        db.close()
+    if already and not quiet:
+        print(f"{len(already)} imported book(s) already tagged; skipping them.")
+
+    # The same rail as phase 2 and set mode: no writable open against a
+    # live Calibre. It sits before the answer gates so a refused run
+    # never prompts.
+    rc, _ = guards.preflight_write_rails(
+        None,
+        require_backup=False,
+        check_calibre=True,
+        context_label="phase 3",
+    )
+    if rc:
+        return rc
+
+    if imported_ids and shutil.which("bindery") is None:
+        # The mechanical pass (bindery run phase3 + reconcile) runs later;
+        # a missing bindery used to raise FileNotFoundError AFTER the
+        # curation batch had already committed (issue #84). The check is
+        # the phase-3 gate, and it sits with the other pre-answer gates
+        # so a refused run never prompts the reviewer through the
+        # dossiers first.
+        print(
+            "ERROR: bindery is not on PATH; phase 3's mechanical pass "
+            "cannot run. Install it (uv tool install bindery-cli) and "
+            "re-run.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if answer_file:
+        try:
+            with open(answer_file, encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"ERROR: cannot read the answer file: {e}", file=sys.stderr)
+            return 2
+        if not isinstance(raw, dict):
+            print(
+                "ERROR: the answer file must be a JSON object keyed by book id.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            answers = {int(k): v for k, v in raw.items()}
+        except ValueError, TypeError:
+            print(
+                "ERROR: every answer-file key must be an integer book id.",
+                file=sys.stderr,
+            )
+            return 2
+        known = set(imported_ids)
+        unknown = sorted(set(answers) - known)
+        if unknown:
+            # Extra answers are never silently dropped: they name books
+            # this manifest did not import, which is usually a mistake.
+            print(
+                f"WARNING: answer file names ids this manifest did not "
+                f"import (ignored): {unknown}",
+                file=sys.stderr,
+            )
+        # The whole file is validated BEFORE the writer opens (#98): a
+        # string where the tag list belongs used to commit one tag per
+        # character at exit 0, and a non-object answer or fixes died
+        # inside the batch. One malformed answer refuses the file, so a
+        # valid first answer never half-applies around a bad second one.
+        for book_id, answer in answers.items():
+            if not isinstance(answer, dict):
+                print(
+                    f"ERROR: answer for book {book_id} must be a JSON object "
+                    f"(got {type(answer).__name__}).",
+                    file=sys.stderr,
+                )
+                return 2
+            tags = answer.get("tags")
+            if tags is not None and (
+                not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)
+            ):
+                print(
+                    f"ERROR: answer for book {book_id}: 'tags' must be a "
+                    "list of strings (a bare string would commit one tag "
+                    "per character).",
+                    file=sys.stderr,
+                )
+                return 2
+            comments = answer.get("comments_html")
+            if comments is not None and not isinstance(comments, str):
+                print(
+                    f"ERROR: answer for book {book_id}: 'comments_html' "
+                    "must be a string.",
+                    file=sys.stderr,
+                )
+                return 2
+            fixes = answer.get("fixes")
+            if fixes is not None and not isinstance(fixes, dict):
+                print(
+                    f"ERROR: answer for book {book_id}: 'fixes' must be a "
+                    "JSON object of field -> value.",
+                    file=sys.stderr,
+                )
+                return 2
+            for field, value in (fixes or {}).items():
+                if writeops.is_forbidden_column(field):
+                    print(
+                        f"ERROR: answer file for book {book_id} names {field!r}: "
+                        f"{'/'.join(run._BANNED_ANSWER_FIELDS)} are never written "
+                        "by tools (library NON-NEGOTIABLES).",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if field == "authors" and (
+                    not isinstance(value, list)
+                    or not value
+                    or any(not isinstance(author, str) for author in value)
+                ):
+                    print(
+                        f"ERROR: answer for book {book_id}: fixes.authors "
+                        "must be a non-empty list of strings.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if (
+                    field == "title"
+                    or (field in ("publisher", "pubdate") and value is not None)
+                ) and not isinstance(value, str):
+                    print(
+                        f"ERROR: answer for book {book_id}: fixes.{field} must be a string.",
+                        file=sys.stderr,
+                    )
+                    return 2
+    elif sys.stdin.isatty():
+        try:
+            answers = _prompt_answers(db_path, dossiers)
+        except EOFError:
+            print(
+                "ERROR: input ended during phase 3 review. Use --answer-file to provide answers.",
+                file=sys.stderr,
+            )
+            return 2
+    else:
+        print(
+            "ERROR: no --answer-file and stdin is not a TTY; phase 3's "
+            "decision gates need answers or a terminal.",
+            file=sys.stderr,
+        )
+        return 2
+
+    actions: list[tuple[str, Any]] = []
+    curated = 0
+    for d in dossiers:
+        book_id = d["book"]["id"]
+        answer = answers.get(book_id) or {}
+        if not answer:
+            continue
+        if answer.get("tags") is not None:
+            actions.append(
+                (
+                    f"clear tags on book {book_id}",
+                    writeops.action_clear_tags(book_id, quiet=True),
+                )
+            )
+            if answer["tags"]:
+                actions.append(
+                    (
+                        f"add tags on book {book_id}",
+                        writeops.action_add_tag(
+                            book_id, list(answer["tags"]), quiet=True
+                        ),
+                    )
+                )
+        if answer.get("comments_html") is not None:
+            actions.append(
+                (
+                    f"set comments on book {book_id}",
+                    writeops.action_set_comments(
+                        book_id, answer["comments_html"], quiet=True
+                    ),
+                )
+            )
+        for field, value in (answer.get("fixes") or {}).items():
+            if field == "title":
+                actions.append(
+                    (
+                        f"set title of book {book_id}",
+                        writeops.action_set_title(book_id, value, quiet=True),
+                    )
+                )
+            elif field == "authors":
+                actions.append(
+                    (
+                        f"set authors of book {book_id}",
+                        writeops.action_set_authors(book_id, value, quiet=True),
+                    )
+                )
+            elif field == "publisher":
+                if value:
+                    actions.append(
+                        (
+                            f"set publisher of book {book_id}",
+                            writeops.action_set_publisher(book_id, value, quiet=True),
+                        )
+                    )
+                else:
+                    actions.append(
+                        (
+                            f"clear publisher of book {book_id}",
+                            writeops.action_clear_publisher(book_id, quiet=True),
+                        )
+                    )
+            elif field == "pubdate":
+                actions.append(
+                    (
+                        f"set pubdate of book {book_id}",
+                        writeops.action_set_pubdate(book_id, value, quiet=True),
+                    )
+                )
+            else:
+                actions.append(
+                    (
+                        f"set #{str(field).lstrip('#')} on book {book_id}",
+                        writeops.action_set_column(book_id, field, value, quiet=True),
+                    )
+                )
+        curated += 1
+
+    if actions:
+        try:
+            rc = writeops.run_write_batch(
+                db_path, actions, quiet=True, check_calibre=False
+            )
+        except Exception as e:
+            print(f"ERROR: curation batch failed and rolled back: {e}", file=sys.stderr)
+            return 1
+        if rc != 0:
+            return rc
+
+    library_dir = os.path.dirname(db_path)
+    if imported_ids:
+        ids_csv = ",".join(str(i) for i in imported_ids)
+        bindery = run._run(
+            ["bindery", "run", "phase3", "--ids", ids_csv],
+            cwd=library_dir,
+            timeout=3600,
+        )
+        # Bindery's contract: 0 clean, 2 trouble, 1 an INVOCATION error
+        # (epubcheck missing, bad args) -- the old "not in (0, 1)" read
+        # that invocation failure as a clean pass (issue #84). Failure
+        # detail survives --quiet: quiet suppresses decoration, never
+        # trouble.
+        if bindery.returncode == 1:
+            print(
+                f"bindery run phase3 failed to run: {bindery.stderr.strip()}",
+                file=sys.stderr,
+            )
+        elif bindery.returncode == 2:
+            print(
+                f"bindery run phase3 reported: {bindery.stderr.strip()}",
+                file=sys.stderr,
+            )
+        reconcile = run.capture(
+            reconcile_file_metadata.main,
+            [
+                db_path,
+                "--apply",
+                "--repair-pdf",
+                "--id",
+                ids_csv,
+            ],
+        )
+        # Detail survives for ANY nonzero reconcile exit: a COMPLETED
+        # WITH ERRORS run (its 1) fails the verb below, so its captured
+        # detail must reach the console too.
+        if reconcile.returncode != 0:
+            print(f"reconcile reported: {reconcile.stderr.strip()}", file=sys.stderr)
+        validate = run.capture(validate_metadata.validate_library, [db_path])
+        validator_clean = validate.returncode == 0
+        if not validator_clean:
+            print("validator NOT clean", file=sys.stderr)
+            for detail in (validate.stdout, validate.stderr):
+                if detail.strip():
+                    print(detail.strip(), file=sys.stderr)
+        # Any nonzero bindery exit is mechanical trouble: 2 is bindery's
+        # own "trouble found", and 1 is an invocation error (epubcheck
+        # missing, bad args), not a clean pass (issue #84: the old
+        # "not in (0, 1)" read that invocation failure as success).
+        # Reconcile's own 1 means failed operations or unresolved drift
+        # (its COMPLETED WITH ERRORS contract) -- mechanical trouble too.
+        mechanical_trouble = bindery.returncode != 0 or reconcile.returncode != 0
+    else:
+        validator_clean = True
+        mechanical_trouble = False
+
+    record_path = os.path.join(
+        library_dir,
+        ".claude",
+        f"project_import_{datetime.now().strftime('%Y%m%d-%H%M%S')}.md",
+    )
+    os.makedirs(os.path.dirname(record_path), exist_ok=True)
+    with open(record_path, "w", encoding="utf-8") as f:
+        f.write(f"# Import batch {manifest_path}\n\n")
+        f.write(f"- imported: {len(imported_ids)} book(s)\n")
+        f.write(f"- curated this run: {curated}\n")
+        f.write(f"- validator clean: {validator_clean}\n")
+        f.write(
+            f"- bindery/reconcile trouble: {'yes' if mechanical_trouble else 'no'}\n"
+        )
+        f.write(f"- decisions still open: {len(man['decisions_needed'])}\n\n")
+        for entry in man["files"]:
+            if entry["import"]["imported_id"]:
+                f.write(
+                    f"- #{entry['import']['imported_id']} "
+                    f"{entry['stamps'].get('title', entry['path'])} "
+                    f"(source: {entry.get('provenance') or 'unrecorded'})\n"
+                )
+    if not quiet:
+        print(
+            f"Phase 3: curated {curated} book(s); validator "
+            f"{'clean' if validator_clean else 'NOT clean'}; record {record_path}."
+        )
+        print("Remember to declare any new taxonomy vocabulary.")
+    return 0 if validator_clean and not mechanical_trouble else 1

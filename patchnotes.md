@@ -1,5 +1,10 @@
 # CalibreQuarry Patch Notes
 
+# 4.15.0 (2026-12-18): Decompose run.py into acquisition-phase modules
+
+- Split `cquarry_cli/run.py` (issue #153): the phase bodies move to a `run_phases/` package (`phase1` vetting and manifest minting, `phase2` the signed-manifest import, `phase3` curation and re-validation, `sealing` the `run approve`/`run sign` verbs). `run.py` stays the facade: it keeps `dispatch_run`, the `_run` spawn helper, and `INTEGRATE_PHASES`, and resolves every historical name (imports and `mock.patch` targets alike) through a lazy module `__getattr__`, so no caller or test import changes.
+- The seam rule the facade enforces, documented in its docstring: every name the tests patch on `cquarry_cli.run` is referenced from the moved bodies as `run.<name>`, so the patches keep intercepting; a new AST tripwire in `tests/test_refactor_153.py` refuses any bare call to those names inside the phase modules, and pins that a patch on the facade actually intercepts a driven phase call.
+- No behavior changes: CLI output, exit codes, and help surfaces are byte-identical to 4.14.0; the suite (1,705 tests, the acquisition seam mocks included) is green and a live `run phase1`/`run approve`/`run sign` drill over a scratch `calibredb` library exercises the real spawn paths through the decomposed dispatch.
 # 4.14.0 (2026-12-18): Split cli.py onto a declarative read-mode table
 
 - Split `cquarry_cli/cli.py` in half (issue #153): parser construction (`build_parser`, the per-verb `run` subparsers, the plugin subparser) now lives in `cquarry_cli/cli_parser.py`, and `cli.py` re-exports `build_parser`, so every existing import path keeps working.

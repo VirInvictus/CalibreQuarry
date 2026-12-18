@@ -6,6 +6,47 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **The run facade seam rule (4.15.0, #153).** The acquisition phase
+  bodies live in `run_phases/` (`phase1`, `phase2`, `phase3`, `sealing`);
+  `run.py` is the facade: `dispatch_run`, `_run`, `_BANNED_ANSWER_FIELDS`,
+  `INTEGRATE_PHASES`, and a lazy module `__getattr__` that resolves every
+  historical `cquarry_cli.run` name from the phase modules (plus the two
+  import seams, `capture` and `declared_epub_cover`, from their origin
+  modules). THE RULE: any name the tests patch on `cquarry_cli.run` —
+  `_run`, `_walk`, `_screen_duplicates`, `_drm_verdicts`, `_pdf_battery`,
+  `_bindery_phase1`, `_stamps_from_embedded`, `_now_stamp`,
+  `_drive_stamp`, `_fetch_metadata`, `_apply_opf`, `capture`,
+  `declared_epub_cover`, and the phase entry functions — must be
+  referenced from moved or new code as `run.<name>`, never imported
+  directly, because the patch intercepts only when the caller resolves
+  the name through the run module's namespace at call time. A bare call
+  fails silently: the patch binds, the test passes, and the real
+  subprocess runs instead. `tests/test_refactor_153.py` enforces the
+  rule three ways: an AST tripwire refusing bare calls to those names
+  inside the phase modules, a patch-and-drive interception pin, and the
+  full historical-name resolution list. New run verbs follow the same
+  shape: body in the phase module, patched-name references through the
+  facade, dispatch in `dispatch_run`.
+- **The cli_parser split and the read-mode table (4.14.0, #153).**
+  Parser construction lives in `cli_parser.py` (`build_parser`, the
+  per-verb `run` subparsers, the plugin subparser; `cli` re-exports
+  `build_parser`, which is the import path every consumer uses). The
+  read surface has ONE registry, `_READ_MODE_SPECS` in `cli.py`: each
+  `_ReadModeSpec` row carries the dest, the presence-predicate kind
+  (truthiness for store_true modes, `is not None` for value modes —
+  an empty string is still a selection, the #139 class), the
+  `--format`/`--output` contract, and a handler defined at cli's module
+  level so the `cquarry_cli.cli.<name>` patch seams keep intercepting
+  (`run_librarything_export`, `find_db`). Row order is BOTH the
+  detection precedence and the dispatch order; `_MODIFIER_RULES`
+  carries the modifier-owner refusals in the original evaluation order,
+  so a multi-error input reports the same first refusal as before the
+  refactor. `pick` is the one handler-less row (it dispatches before
+  `find_db` and binds its own terminal). Adding a read mode means: the
+  parser flag in `cli_parser.py`, one spec row in detection/dispatch
+  order, and a `_mode_<key>` handler; the table-to-parser coverage pin
+  and the predicate-parity pins in `tests/test_refactor_153.py` refuse
+  drift.
 - **The structured write previews (4.13.0, #214).** `--preview` upgrades
   a set or schema dry run by running the SAME action closures against
   cquarry's `WritableCalibreDB.dry_run()` snapshot (floor 2.13.0 carries
