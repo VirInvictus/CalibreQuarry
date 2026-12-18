@@ -1,18 +1,21 @@
-"""Library-schema writes: --saved-search add/delete/rename.
+"""Library-schema writes: --saved-search, --vl, hierarchy, and custom-column verbs.
 
 The Phase 20 preference-parity verbs over cquarry 1.24's typed
-``set_preference`` writer (the five-key whitelist) and its
-``saved_search_add``/``saved_search_delete``/``saved_search_rename``
-wrappers. They change library-wide GUI state (one ``preferences`` row),
-not books, so they refuse the company of any book-targeting verb, and
-the standing rails apply in full: dry-run by default, ``--apply`` with
-the closed-Calibre guard and an out-of-tree timestamped backup, exit
-0/1/2. Read modes never import this module.
+``set_preference`` writer and its ``saved_search_*`` wrappers, the
+hierarchy verbs over the ``categories_using_hierarchy`` and
+``categories_hierarchy_separators`` keys (cquarry 2.12.0), and the
+custom-column verbs. They change library-wide GUI state (one
+``preferences`` row), not books, so they refuse the company of any
+book-targeting verb, and the standing rails apply in full: dry-run by
+default, ``--apply`` with the closed-Calibre guard and an out-of-tree
+timestamped backup, exit 0/1/2. Read modes never import this module.
 """
 
 import re
 import sqlite3
 import sys
+
+from cquarry.helpers import DEFAULT_HIERARCHY_SEPARATOR, HIERARCHY_SEPARATORS
 
 from cquarry_cli import guards
 from cquarry_cli.dests import (
@@ -61,6 +64,55 @@ def _check_column_label(label: str, flag: str) -> None:
             "NON-NEGOTIABLES: reading_status, status, and date_read are "
             "never written by tools; deleting the column is the biggest "
             "write there is)."
+        )
+
+
+def _hierarchy_state(db) -> tuple[list[str], dict[str, str]]:
+    """The two preference rows behind Calibre's hierarchical categories:
+    the categories using a hierarchy and each one's level separator.
+    A row of another shape is refused, never coerced: a stored string
+    iterates as one category per character, and an apply would then
+    write that list back."""
+    using_row = db.get_preference("categories_using_hierarchy")
+    separators_row = db.get_preference("categories_hierarchy_separators")
+    if using_row is not None and not (
+        isinstance(using_row, list) and all(isinstance(name, str) for name in using_row)
+    ):
+        raise ValueError(
+            "the library's categories_using_hierarchy preference is not a "
+            f"list of category names (found {type(using_row).__name__}); the "
+            "hierarchy verbs refuse to guess: repair the preference in "
+            "Calibre before retrying"
+        )
+    if separators_row is not None and not (
+        isinstance(separators_row, dict)
+        and all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in separators_row.items()
+        )
+    ):
+        raise ValueError(
+            "the library's categories_hierarchy_separators preference is not "
+            f"a category-to-separator map (found {type(separators_row).__name__}); "
+            "the hierarchy verbs refuse to guess: repair the preference in "
+            "Calibre before retrying"
+        )
+    return [str(name) for name in (using_row or [])], dict(separators_row or {})
+
+
+def _hierarchy_category(value: str, *, flag: str) -> str:
+    """A category lookup name (``tags``, ``series``, ``#genre``): stripped
+    and non-empty."""
+    _reject_empty((value,), flag)
+    return value.strip()
+
+
+def _check_separator(separator: str, flag: str) -> None:
+    """The level separator must come from Calibre's own vocabulary."""
+    if separator not in HIERARCHY_SEPARATORS:
+        raise _UsageError(
+            f"{flag}: {separator!r} is not a hierarchy separator "
+            f"(choose one of: {' '.join(repr(s) for s in HIERARCHY_SEPARATORS)})"
         )
 
 
@@ -115,6 +167,15 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                     f"--add-custom-column: the label must contain only "
                     f"lowercase letters, digits, and underscores and start "
                     f"with a letter, got {label!r}"
+                )
+            if label.endswith("_index"):
+                # Calibre 9.21's reserved-suffix guard, mirrored at the
+                # door (issue #240): the library's writer refuses it too,
+                # but only at apply time, after a clean-looking dry run.
+                raise _UsageError(
+                    f"--add-custom-column: the label must not end with "
+                    f"_index, got {label!r}; such names are reserved for "
+                    "the index of a series column"
                 )
             datatype = (datatype or "").strip().lower()
             if datatype not in _COLUMN_DATATYPES:
@@ -208,7 +269,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 return wdb.set_preference("virtual_libraries", vls)
 
             label_text = f"delete virtual library {vl_name!r}"
-        else:
+        elif verb == "vl_rename":
             old_name, new_name = args.vl_rename
             _reject_empty((old_name, new_name), "--vl-rename")
             old_vl = old_name.strip()
@@ -231,6 +292,94 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 return wdb.set_preference("virtual_libraries", vls)
 
             label_text = f"rename virtual library {old_vl!r} -> {new_vl!r}"
+        elif verb == "hierarchy_add":
+            category = _hierarchy_category(args.hierarchy_add, flag="--hierarchy-add")
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    using, _separators = _hierarchy_state(rdb)
+                if category in using:
+                    return False
+                return wdb.set_preference(
+                    "categories_using_hierarchy", [*using, category]
+                )
+
+            label_text = f"treat {category!r} as a hierarchical category"
+        elif verb == "hierarchy_remove":
+            category = _hierarchy_category(
+                args.hierarchy_remove, flag="--hierarchy-remove"
+            )
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    using, separators = _hierarchy_state(rdb)
+                if category not in using and category not in separators:
+                    # The apply door refuses like its dry run does; the
+                    # vl_delete precedent, never a silent already-so.
+                    raise ValueError(
+                        f"no hierarchical category named {category!r}; nothing to remove"
+                    )
+                changed = False
+                if category in using:
+                    changed = wdb.set_preference(
+                        "categories_using_hierarchy",
+                        [name for name in using if name != category],
+                    )
+                if category in separators:
+                    del separators[category]
+                    changed = (
+                        wdb.set_preference(
+                            "categories_hierarchy_separators", separators
+                        )
+                        or changed
+                    )
+                return changed
+
+            label_text = f"stop treating {category!r} as a hierarchical category"
+        elif verb == "hierarchy_separator":
+            raw_category, raw_separator = args.hierarchy_separator
+            category = _hierarchy_category(raw_category, flag="--hierarchy-separator")
+            # Not stripped: the vocabulary's " / ", " > ", and " | "
+            # spellings carry their own spaces.
+            separator = raw_separator
+            _check_separator(separator, "--hierarchy-separator")
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    using, separators = _hierarchy_state(rdb)
+                changed = False
+                if separator == DEFAULT_HIERARCHY_SEPARATOR:
+                    # Calibre's reader drops a default-valued entry, so
+                    # "." is the state of having no entry; store it that
+                    # way and a repeat reads already-so.
+                    if category in separators:
+                        del separators[category]
+                        changed = wdb.set_preference(
+                            "categories_hierarchy_separators", separators
+                        )
+                elif separators.get(category) != separator:
+                    separators[category] = separator
+                    changed = wdb.set_preference(
+                        "categories_hierarchy_separators", separators
+                    )
+                if category not in using:
+                    # A separator only takes effect for a category Calibre
+                    # treats as hierarchical, so the verb lists it too.
+                    changed = (
+                        wdb.set_preference(
+                            "categories_using_hierarchy", [*using, category]
+                        )
+                        or changed
+                    )
+                return changed
+
+            label_text = f"set the {category!r} hierarchy separator to {separator!r}"
 
         if not apply:
             print(f"schema-write plan: {label_text}")
@@ -279,6 +428,29 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                             raise _UsageError(
                                 f"virtual library {new_vl!r} already exists; refusing to overwrite"
                             )
+                elif verb.startswith("hierarchy_"):
+                    using, separators = _hierarchy_state(db)
+                    listed = ", ".join(
+                        f"{name} ('{separators.get(name, '.')}')" for name in using
+                    )
+                    print(
+                        f"Hierarchical categories now: {listed if using else '(none)'}."
+                    )
+                    if verb == "hierarchy_remove" and category not in (
+                        using + list(separators)
+                    ):
+                        raise _UsageError(
+                            f"no hierarchical category named {category!r}; "
+                            "nothing to remove"
+                        )
+                    if verb == "hierarchy_add" and category in using:
+                        print(f"{category!r} is already hierarchical.")
+                    if (
+                        verb == "hierarchy_separator"
+                        and category in using
+                        and separators.get(category, ".") == separator
+                    ):
+                        print(f"{category!r} already uses {separator!r}.")
                 else:
                     # get_custom_columns is keyed by display NAME; the
                     # lookup here is by label, so scan the values.

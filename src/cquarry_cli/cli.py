@@ -326,7 +326,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="fields",
         default=None,
         metavar="F[,F...]",
-        help="With --search: project only the listed fields in text/JSON/CSV output",
+        help="With --search: project only the listed fields in text/JSON/CSV output "
+        "(comments is opt-in: the stored HTML in JSON/CSV, plain text in the default listing)",
     )
     mods.add_argument(
         "--count",
@@ -865,6 +866,34 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Rename a virtual library (refuses to overwrite an existing name; "
         "dry run by default; --apply with --backup-dir and Calibre closed)",
+    )
+    w.add_argument(
+        "--hierarchy-add",
+        dest="hierarchy_add",
+        metavar="CATEGORY",
+        default=None,
+        help="Treat a category as hierarchical (Calibre's own list; a lookup "
+        "name such as tags, series, or #genre; dry run by default; --apply "
+        "with --backup-dir and Calibre closed)",
+    )
+    w.add_argument(
+        "--hierarchy-remove",
+        dest="hierarchy_remove",
+        metavar="CATEGORY",
+        default=None,
+        help="Stop treating a category as hierarchical and drop its level "
+        "separator (dry run by default; --apply with --backup-dir and Calibre "
+        "closed)",
+    )
+    w.add_argument(
+        "--hierarchy-separator",
+        dest="hierarchy_separator",
+        nargs=2,
+        metavar=("CATEGORY", "SEP"),
+        default=None,
+        help="Set a category's hierarchy level separator and treat it as "
+        "hierarchical (one of . / ' / ' > ' > ' | ' | '; dry run by default; "
+        "--apply with --backup-dir and Calibre closed)",
     )
     w.add_argument(
         "--saved-search-add",

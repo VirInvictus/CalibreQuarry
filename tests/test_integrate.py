@@ -2920,6 +2920,77 @@ class TestVerbFailureArms(_IntegrateCase):
             )
         self.assertEqual(code, 1)
         self.assertIn("cannot clone", err)
+        self.assertNotIn("_index", err)
+
+    def test_legacy_index_refusal_names_the_heal(self):
+        # Issue #243: a library carrying a column whose label ends in
+        # _index cannot be cloned or restored (the engine's guarded creator
+        # refuses the reserved suffix); each arm says what to do about it.
+        refusal = ValueError(
+            "The label must not end with _index, as such names are "
+            "reserved for the index of a series column"
+        )
+        with mock.patch("cquarry.write.clone_library", side_effect=refusal):
+            code, _, err = self.run_cli(
+                "run",
+                "clone",
+                "--target",
+                str(self.backups / "clone"),
+                "--db",
+                str(self.db_path),
+                "--apply",
+            )
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "rename or remove that column in Calibre before cloning or restoring.",
+            err,
+        )
+        self.assertIn("series column. The library holds", err)
+        # A restore that cannot even plan is the validation-class exit.
+        with mock.patch("cquarry.write.restore_database", side_effect=refusal):
+            code, _, err = self.run_cli(
+                "run", "restore-database", "--target", str(self._restore_target())
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("could not plan restore", err)
+        self.assertIn("rename or remove that column in Calibre", err)
+        # A planned restore that fails at apply is the runtime exit.
+        with mock.patch(
+            "cquarry.write.restore_database",
+            side_effect=[{"recoverable": 1, "errors": [], "failed": 0}, refusal],
+        ):
+            code, _, err = self.run_cli(
+                "run",
+                "restore-database",
+                "--target",
+                str(self._restore_target()),
+                "--apply",
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("rename or remove that column in Calibre", err)
+
+    def test_legacy_index_hint_stays_quiet_for_other_refusals(self):
+        from cquarry_cli.db_ops import _legacy_index_hint
+
+        for text in (
+            "cannot clone",
+            "invalid series_index value for book 3",
+            "disk full",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_legacy_index_hint(OSError(text)), "")
+        for text in (
+            "The label must not end with _index, as such names are reserved",
+            "cannot create custom column reading_index: reserved",
+            "column #foo_index cannot be recreated",
+        ):
+            with self.subTest(text=text):
+                hint = _legacy_index_hint(ValueError(text))
+                self.assertIn("rename or remove that column", hint)
+                self.assertTrue(hint.startswith(". The library"))
+        self.assertTrue(
+            _legacy_index_hint(ValueError("ends with _index.")).startswith(" The")
+        )
 
     def test_catalog_failure_arm(self):
         self._assert_failure_arm("run", "catalog-epub", "--dest", "out.epub", "--apply")

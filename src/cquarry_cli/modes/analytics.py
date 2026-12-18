@@ -106,11 +106,15 @@ def show_tag_tree(
 ) -> None:
     """Display the full hierarchical tag taxonomy as a tree, every node
     annotated with its subtree total (its own direct books plus every
-    tag beneath it; cquarry.helpers.tag_rollup's arithmetic)."""
+    tag beneath it; cquarry.helpers.tag_rollup's arithmetic). The tree
+    splits on the tag category's own level separator (cquarry 2.12.0,
+    issue #241), so a separator-configured library's tree agrees with
+    its search behavior; ``.`` is the default."""
     tags = db.get_all_tags()
     counts = dict(db.get_tag_counts())
-    tree = tags_to_tree(tags)
-    rolled = tag_rollup(counts)
+    sep = db.get_hierarchy_separators().get("tags", ".")
+    tree = tags_to_tree(tags, sep=sep)
+    rolled = tag_rollup(counts, sep=sep)
 
     if fmt == "json":
 
@@ -118,7 +122,7 @@ def show_tag_tree(
             out = []
             for key in sorted(node.keys()):
                 path = (*prefix, key)
-                full = ".".join(path)
+                full = sep.join(path)
                 out.append(
                     {
                         "name": key,
@@ -139,7 +143,7 @@ def show_tag_tree(
     def _print_tree(node, prefix=(), indent=0):
         for key in sorted(node.keys()):
             path = (*prefix, key)
-            total = rolled.get(".".join(path), 0)
+            total = rolled.get(sep.join(path), 0)
             print("  " * indent + "\u2514\u2500 " + key + f" ({total})")
             _print_tree(node[key], path, indent + 1)
 

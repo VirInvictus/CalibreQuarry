@@ -64,7 +64,7 @@ cquarry --db "$db" --analytics reading
 ```
 
 - Catalogs group titles by author. Add `--show-id` for Calibre book IDs (it prefixes `--recent` listings too), `--show-tags` to see tags instead of ratings, `--show-author-details` for author sort names and links, or `--plugin-data goodreads_id` for recorded plugin values. `--primary-only` lists each book under its first author.
-- Start with `--health` for counts. `--audit` writes the detailed CSV, including missing or low-resolution covers, unrated or untagged books, duplicate groups, series gaps, and discrepancies between the catalog and files on disk. `--health --fail-on-findings` is an opt-in exit status for scripted checks.
+- Start with `--health` for counts. `--audit` writes the detailed CSV, including missing or low-resolution covers, unrated or untagged books, duplicate groups, series gaps, and discrepancies between the catalog and files on disk. Its catalogue-integrity rows name books whose catalogued path was blanked or whose format rows the reader cannot resolve. `--health --fail-on-findings` is an opt-in exit status for scripted checks.
 - To choose duplicate rules, use `cquarry --db "$db" --audit --duplicate-key isbn --duplicate-key fuzzy_title_author --output audit.csv`. The other choices are `title_author` and `format_hash`. Each selected rule reports its own groups and a suggested canonical book ID. `format_hash` reads candidate format files, so it can take longer than metadata-only rules.
 - `--restrict` scopes supported reports. For example, scope a stats report to a virtual library or an audit to a dotted tag. It isn't a write selector, and the trash listing stays library-wide.
 
@@ -91,6 +91,12 @@ ascending or `-` for descending. The example lists highest-rated books
 first, with ties ordered by ascending book ID. Use `--sort-by=...` when
 the first field starts with `-`. The `--desc` flag applies to unprefixed
 fields.
+
+`--fields` narrows a search to named fields. Add `comments` to read a
+book's stored comments: JSON and CSV carry the HTML as stored, and the
+default text listing carries one line of plain text. A drafting agent
+calibrating against reference rewrites can run
+`cquarry --db "$db" --search 'id:42' --format json --fields id,title,comments`.
 
 `--fts` searches book text rather than metadata. It needs the full-text index built by Calibre. `--fts-status` shows missing or stale entries and extraction errors. An empty result doesn't rule out unindexed formats.
 

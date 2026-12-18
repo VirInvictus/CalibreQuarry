@@ -4,7 +4,7 @@ import sys
 from collections.abc import Sequence
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import normalize_rating
+from cquarry.helpers import normalize_rating, strip_html
 
 from cquarry_cli.restrict import evaluate_search
 from cquarry_cli.modes.catalog import write_catalog
@@ -35,6 +35,12 @@ _CSV_FIELDS = [
     "has_cover",
 ]
 
+#: Selectable through ``--search --fields`` but never in a default shape:
+#: the stored comments payload can be large, so it is read only on request
+#: (issue #235). JSON and CSV carry the stored HTML; the text listing
+#: carries plain text.
+_OPT_IN_FIELDS = ("comments",)
+
 
 def _custom_display(value):
     """Multi-valued custom columns are native lists since cquarry 1.16;
@@ -45,7 +51,13 @@ def _custom_display(value):
 
 
 def _book_to_dict(
-    b, custom_maps, show_custom, author_details=False, plugin_data=None, plugin_map=None
+    b,
+    custom_maps,
+    show_custom,
+    author_details=False,
+    plugin_data=None,
+    plugin_map=None,
+    comments_map=None,
 ) -> dict:
     d = {
         "id": b["id"],
@@ -70,6 +82,8 @@ def _book_to_dict(
         d[plugin_data] = plugin_map[b["id"]]
     for column in normalize_custom_columns(show_custom):
         d[column] = (custom_maps.get(column) or {}).get(b["id"])
+    if comments_map is not None:
+        d["comments"] = comments_map.get(b["id"], "")
     return d
 
 
@@ -85,6 +99,7 @@ def _serialize(
     *,
     fields: list[str] | None = None,
     quiet: bool = True,
+    comments_map: dict[int, str] | None = None,
 ) -> bool:
     """Write books to a stream as json/csv/ai. Returns False for unknown fmt.
 
@@ -92,9 +107,11 @@ def _serialize(
     than materializing a duplicate full-library list in RAM (#100); the
     rendered bytes match ``json.dump([...], indent=2, ensure_ascii=False)``.
     ``custom_maps`` is ``{column: {book_id: value}}`` for every requested
-    ``--show-custom`` column.
+    ``--show-custom`` column. ``comments_map`` (``{book_id: html}``, one
+    bulk read) is consulted only when ``fields`` selects ``comments``.
     """
     columns = normalize_custom_columns(show_custom)
+    with_comments = bool(fields and "comments" in fields)
     if fmt == "json":
         encoder = json.JSONEncoder(indent=2, ensure_ascii=False)
         stream.write("[")
@@ -111,6 +128,7 @@ def _serialize(
                     author_details,
                     plugin_data,
                     plugin_map,
+                    comments_map if with_comments else None,
                 )
                 if fields is not None:
                     rec = {k: rec.get(k) for k in fields}
@@ -166,6 +184,8 @@ def _serialize(
                     )
                 if plugin_data and plugin_map is not None:
                     row[plugin_data] = plugin_map.get(b["id"], "")
+                if with_comments:
+                    row["comments"] = (comments_map or {}).get(b["id"], "")
                 if fields is not None:
                     row = {k: row.get(k, "") for k in fieldnames}
                 w.writerow(row)
@@ -254,7 +274,7 @@ def _parse_search_fields(
     fields = [f.strip() for f in raw.split(",") if f.strip()]
     if not fields:
         raise ValueError("--fields requires at least one field name")
-    allowed = set(_CSV_FIELDS)
+    allowed = set(_CSV_FIELDS) | set(_OPT_IN_FIELDS)
     if author_details:
         allowed.update({"author_sorts", "author_links"})
     allowed.update(normalize_custom_columns(show_custom))
@@ -291,7 +311,9 @@ def run_search_export(
 
     Supports ``calibredb list`` parity modifiers (#104): ``sort_by``/``desc``
     and ``offset``/``limit`` via ``db.list_books()``, field projection via
-    ``fields``, ``count_only``, and pipe-friendly ``ids_only``.
+    ``fields``, ``count_only``, and pipe-friendly ``ids_only``. ``comments``
+    is an opt-in ``--fields`` entry (issue #235): one bulk read of the
+    comments table, stored HTML in JSON and CSV, plain text in the listing.
     """
     from cquarry.search import ParseException
 
@@ -417,6 +439,9 @@ def run_search_export(
         )
 
     columns = normalize_custom_columns(show_custom)
+    comments_map = (
+        db.get_comments() if selected_fields and "comments" in selected_fields else None
+    )
     custom_maps = load_custom_maps(db, columns)
     if custom_maps is None:
         return 1
@@ -440,6 +465,7 @@ def run_search_export(
                 plugin_data,
                 plugin_map,
                 fields=selected_fields,
+                comments_map=comments_map,
             )
         else:
             stream.write(f"Search Query: {query}\n")
@@ -454,10 +480,17 @@ def run_search_export(
                         author_details,
                         plugin_data,
                         plugin_map,
+                        comments_map,
                     )
                     parts = []
                     for field_name in selected_fields:
-                        val = _custom_display(rec.get(field_name))
+                        val = rec.get(field_name)
+                        if field_name == "comments":
+                            # Stored HTML: the listing carries one line of
+                            # plain text; JSON and CSV carry the payload.
+                            val = " ".join(strip_html(val).split())
+                        else:
+                            val = _custom_display(val)
                         parts.append(f"{field_name}={val if val is not None else ''}")
                     stream.write("  * " + " | ".join(parts) + "\n")
                     continue

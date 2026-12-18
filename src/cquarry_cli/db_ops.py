@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,36 @@ def _empty_library_target(raw: str) -> Path:
     return target
 
 
+#: The engine's refusal of a reserved ``_index`` label, or such a label
+#: named in a failure. ``series_index`` (the built-in column) is excluded,
+#: so an unrelated error that merely mentions it gains no hint.
+_LEGACY_INDEX_REFUSAL = re.compile(
+    r"\bends? (?:in|with) _index\b"
+    r"|\bending (?:in|with) _index\b"
+    r"|\bend with _index\b"
+    r"|\b(?!series_index\b)[a-z][a-z0-9]*_index\b"
+)
+
+
+def _legacy_index_hint(exc: BaseException) -> str:
+    """The heal-first advice for a library holding a legacy ``_index`` column.
+
+    cquarry's clone and restore rebuild the column schema through the
+    guarded creator, which refuses ``_index`` labels (upstream Calibre
+    9.21's reserved suffix), so a library that already carries such a
+    column cannot be cloned or restored until Calibre renames or removes
+    it (issue #243). Empty for every other refusal."""
+    if not _LEGACY_INDEX_REFUSAL.search(str(exc)):
+        return ""
+    # The engine's refusal carries no terminal punctuation; the hint is a
+    # sentence of its own.
+    gap = "" if str(exc).rstrip().endswith((".", "!", "?")) else "."
+    return (
+        f"{gap} The library holds a legacy column whose label ends in _index; "
+        "rename or remove that column in Calibre before cloning or restoring."
+    )
+
+
 def run_create_library(args, *, apply: bool, before_apply=None) -> int:
     from cquarry.write import create_library
 
@@ -131,7 +162,10 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         plan = restore_database(target, dry_run=True)
     except (ValueError, OSError) as exc:
-        print(f"ERROR: could not plan restore: {exc}", file=sys.stderr)
+        print(
+            f"ERROR: could not plan restore: {exc}{_legacy_index_hint(exc)}",
+            file=sys.stderr,
+        )
         return 2
 
     print(
@@ -167,7 +201,10 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         outcome = restore_database(target)
     except (ValueError, OSError) as exc:
-        print(f"ERROR: restore_database failed: {exc}", file=sys.stderr)
+        print(
+            f"ERROR: restore_database failed: {exc}{_legacy_index_hint(exc)}",
+            file=sys.stderr,
+        )
         return 1
     for error in outcome["errors"]:
         if error not in plan["errors"]:
@@ -212,7 +249,7 @@ def run_clone(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         clone_library(db, plan["target"])
     except (OSError, ValueError) as exc:
-        print(f"ERROR: clone failed: {exc}", file=sys.stderr)
+        print(f"ERROR: clone failed: {exc}{_legacy_index_hint(exc)}", file=sys.stderr)
         return 1
     print(f"Cloned the schema of {plan['source']} into {plan['target']} (no books).")
     return 0

@@ -1096,6 +1096,87 @@ class TestRepeatableShowCustom(_TempDBCase):
         self.assertEqual(rc, 0, err)
 
 
+class TestSearchCommentsField(_TempDBCase):
+    """Issue #235: ``--fields comments`` is the opt-in read of the stored
+    comments payload for drafting and verification consumers."""
+
+    #: Stored HTML: an entity, a paragraph break, and collapsed whitespace.
+    HTML = "<p>First &amp; foremost.</p><p>Second   line.</p>"
+
+    def setUp(self):
+        super().setUp()
+        with closing(sqlite3.connect(self.db_path)) as con, con:
+            con.execute(
+                "INSERT OR REPLACE INTO comments (book, text) VALUES (1, ?)",
+                (self.HTML,),
+            )
+            # A second book with no comments row.
+            con.execute(
+                "INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,"
+                "has_cover,last_modified,series_index,path,uuid) VALUES "
+                "(2,'Emma','Emma','Austen, Jane','2024-02-01','2024-02-01',0,"
+                "'2024-02-02 00:00:00',1.0,'austen/emma','uuid-2')"
+            )
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main([*argv, "--db", self.db_path, "--quiet"])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_json_and_csv_carry_the_stored_html(self):
+        rc, out, err = self._run(
+            "--search", "id:1", "--format", "json", "--fields", "id,comments"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), [{"id": 1, "comments": self.HTML}])
+        rc, out, err = self._run(
+            "--search", "id:1", "--format", "csv", "--fields", "id,comments"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            list(csv.reader(io.StringIO(out))), [["id", "comments"], ["1", self.HTML]]
+        )
+
+    def test_text_listing_prints_one_line_of_plain_text(self):
+        rc, out, err = self._run("--search", "id:1", "--fields", "id,comments")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("comments=First & foremost. Second line.", out)
+        self.assertNotIn("<p>", out)
+        listing = [line for line in out.splitlines() if line.startswith("  * ")]
+        self.assertEqual(len(listing), 1)
+
+    def test_a_book_without_comments_reads_empty(self):
+        rc, out, err = self._run(
+            "--search", "id:2", "--format", "json", "--fields", "id,comments"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), [{"id": 2, "comments": ""}])
+
+    def test_default_shapes_do_not_carry_comments(self):
+        rc, out, err = self._run("--search", "id:1", "--format", "json")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("comments", json.loads(out)[0])
+
+    def test_comments_table_is_read_only_when_selected(self):
+        from cquarry_cli.modes.export import run_search_export
+
+        with (
+            CalibreDB(self.db_path) as db,
+            mock.patch.object(db, "get_comments", wraps=db.get_comments) as bulk,
+        ):
+            rc = run_search_export(
+                db, "id:1", fmt="json", fields="id,title", quiet=True
+            )
+            self.assertEqual(rc, 0)
+            bulk.assert_not_called()
+            rc = run_search_export(
+                db, "id:1", fmt="json", fields="id,comments", quiet=True
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(bulk.call_count, 1)
+
+
 class TestRecentShowId(_TempDBCase):
     """Issue #234: --show-id is a listing modifier the --recent dispatch
     dropped, so a top-id confirmation needed a --search fallback."""
