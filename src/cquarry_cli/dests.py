@@ -102,6 +102,9 @@ SCHEMA_WRITE_DESTS: tuple[str, ...] = (
     "vl_add",
     "vl_delete",
     "vl_rename",
+    "hierarchy_add",
+    "hierarchy_remove",
+    "hierarchy_separator",
     "add_custom_column",
     "remove_custom_column",
 )

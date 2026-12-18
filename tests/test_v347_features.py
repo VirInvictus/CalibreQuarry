@@ -7,6 +7,8 @@ import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
+from cquarry.db import CalibreDB
+
 from test_read_modes import _TempDBCase
 
 from cquarry_cli.cli import build_parser, main
@@ -131,6 +133,47 @@ class TagTreeRollupTests(_TempDBCase):
         self.assertIn("Fantasy (3)", body)  # 2 Grimdark + 1 direct
         self.assertIn("Grimdark (2)", body)
         self.assertIn("Standalone (1)", body)
+
+    def test_configured_separator_splits_the_tree(self):
+        # Issue #241: a library that sets " / " as its tag separator
+        # searches by that hierarchy, so the tree and its subtree totals
+        # split on it too instead of on the default ".".
+        import sqlite3
+
+        self._add_tagged_book(50, "Fiction / Fantasy / Grimdark")
+        self._add_tagged_book(51, "Fiction / Fantasy / Grimdark")
+        self._add_tagged_book(52, "Fiction / Fantasy")
+        self._add_tagged_book(53, "Fiction / Standalone")
+        con = sqlite3.connect(self.db_path)
+        con.executemany(
+            "INSERT INTO preferences (key, val) VALUES (?, ?)",
+            [
+                ("categories_using_hierarchy", '["tags"]'),
+                ("categories_hierarchy_separators", '{"tags": " / "}'),
+            ],
+        )
+        con.commit()
+        con.close()
+        out = io.StringIO()
+        with redirect_stdout(out), CalibreDB(self.db_path) as db:
+            show_tag_tree(db, quiet=True, fmt="json")
+        fiction = next(n for n in json.loads(out.getvalue()) if n["name"] == "Fiction")
+        self.assertEqual(fiction["path"], "Fiction")
+        self.assertEqual(fiction["subtree_count"], 4)
+        fantasy = next(n for n in fiction["children"] if n["name"] == "Fantasy")
+        self.assertEqual(fantasy["path"], "Fiction / Fantasy")
+        self.assertEqual(fantasy["subtree_count"], 3)
+        (grimdark,) = fantasy["children"]
+        self.assertEqual(grimdark["path"], "Fiction / Fantasy / Grimdark")
+        self.assertEqual(grimdark["direct_count"], 2)
+        out = io.StringIO()
+        with redirect_stdout(out), CalibreDB(self.db_path) as db:
+            show_tag_tree(db, quiet=True)
+        body = out.getvalue()
+        self.assertIn("Fiction (4)", body)
+        self.assertIn("Fantasy (3)", body)
+        self.assertIn("Grimdark (2)", body)
+        self.assertNotIn("Fiction / Fantasy / Grimdark (", body)
 
 
 class IdentifierlessCliFlagTests(unittest.TestCase):

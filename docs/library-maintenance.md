@@ -24,7 +24,14 @@ cquarry --db "$db" --ids 42,43 --batch-add-tag "Needs Review" --apply --backup-d
 
 Other selectors include `--from-search`, `--from-untagged`, and `--from-manifest`. Bulk changes normally use one transaction. With `--commit-per-book`, successful books can commit even if another book fails. The report distinguishes applied, already-correct, and failed changes; use `--format json` to save or process the report. Bulk rating clears are restricted to books imported by an approved, sealed manifest. The protected reading-status fields aren't editable through these commands.
 
-Custom-column, saved-search, and virtual-library changes also preview first. They require `--apply`, Calibre closed, and an external backup directory to write. Removing a custom column marks it for deletion; Calibre finishes the removal the next time it starts. Renaming a saved search or virtual library won't overwrite an existing name.
+Custom-column, saved-search, and virtual-library changes also preview first. They require `--apply`, Calibre closed, and an external backup directory to write. Removing a custom column marks it for deletion; Calibre finishes the removal the next time it starts. Renaming a saved search or virtual library won't overwrite an existing name. A column label ending in `_index` is refused up front; Calibre reserves that suffix.
+
+The same rails carry Calibre's hierarchical categories. `--hierarchy-add CATEGORY` and `--hierarchy-remove CATEGORY` list or drop a category such as `tags` or `#genre`, and `--hierarchy-separator CATEGORY SEP` sets its level separator from Calibre's own set (`.`, `/`, ` / `, `>`, ` > `, `|`, ` | `). The tag tree in `--analytics tags` follows the configured separator, and so does search.
+
+```bash
+cquarry --db "$db" --hierarchy-separator tags " / "
+cquarry --db "$db" --hierarchy-separator tags " / " --apply --backup-dir "$backup"
+```
 
 ## Work with book files and indexes
 

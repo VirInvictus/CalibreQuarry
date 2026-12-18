@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.9.1
+**Version:** 4.10.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 2.9.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 2.12.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,7 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 2.9.1`. A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 2.12.0`. A test pins the floor against `pyproject.toml`.
 The frontend uses `normalize_rating()` to convert catalogue ratings to stars.
 Search, facets, LibraryThing export with a search, and `--restrict` compile
 expressions before evaluating book rows. A restricted search evaluates over
@@ -137,14 +137,14 @@ display the command's own result, including failures and empty exports.
 | All saved searches | `--all-saved-searches` | Separate catalog per saved search (`--outdir`), each headed with the search's expression |
 | Statistics | `--stats` | Format breakdown, ratings, tags, publishers |
 | Book picker | `--pick` | Filter the title, author, series, formats, or ID in an interactive terminal. Tab marks books and Enter emits selected IDs in title order, one per line. Esc exits cleanly with no output. `--pick-field path` emits absolute paths, preferring an existing EPUB and then other formats alphabetically. If a selected book has no eligible format, path mode exits 1 before emitting any lines. `--restrict` scopes the picker and `--theme` sets its colors. Missing or unusable terminals exit 2. A closed output pipe exits cleanly. |
-| Health digest | `--health` | Audit counts plus twelve Calibre filesystem checks under `filesystem_checks` in JSON. Disk classification runs over the whole catalogue before filtering book-level findings to the active `--restrict` selection. Library-wide findings stay global. Repeat `--ignore-names GLOB` to omit matching paths from the filesystem checks. Exit 0 unless `--fail-on-findings` detects findings. `--suggest` adds dry-run follow-up commands. |
-| Audit | `--audit` | Untagged, unrated, coverless/low-res books, and covers the DB claims but the disk lacks; deprecated formats; duplicates; series gaps; manual conversion overrides (per-book `conversion_options`, surfaced by size and format, never unpickled); metadata-quality rows (invalid uuid, sentinel pubdate, bad language; advisory inventory from the cquarry 1.21 predicates, false-positive notes in the renderer); filesystem-vs-database tree rows (missing book dirs/format files, extra/unknown files, extra covers, orphan book/author dirs, malformed paths, root strays) |
+| Health digest | `--health` | Audit counts plus twelve Calibre filesystem checks under `filesystem_checks` in JSON. `catalogue_integrity` counts the books whose catalogued path the reader blanked or whose format rows it cannot resolve. Disk classification runs over the whole catalogue before filtering book-level findings to the active `--restrict` selection. Library-wide findings stay global. Repeat `--ignore-names GLOB` to omit matching paths from the filesystem checks. Exit 0 unless `--fail-on-findings` detects findings. `--suggest` adds dry-run follow-up commands. |
+| Audit | `--audit` | Untagged, unrated, coverless/low-res books, and covers the DB claims but the disk lacks; deprecated formats; duplicates; series gaps; manual conversion overrides (per-book `conversion_options`, surfaced by size and format, never unpickled); metadata-quality rows (invalid uuid, sentinel pubdate, bad language; advisory inventory from the cquarry 1.21 predicates, false-positive notes in the renderer); filesystem-vs-database tree rows (missing book dirs/format files, extra/unknown files, extra covers, orphan book/author dirs, malformed paths, root strays); catalogue-integrity rows (`catalogue_integrity`: an escaping or missing `books.path`, a format row the catalogue reader cannot resolve) |
 | Full-text search | `--fts QUERY` | Content search over the `full-text-search.db` sidecar's plain `books_text` table (read-only; no FTS5 machinery), with an index-staleness summary after the matches; `--fmt FORMAT` narrows to one format and `--snippets` attaches context excerpts; `--fts-status` reports the staleness classes and whole-library indexing preference and progress; both accept `--format json` and `--output` |
 | Recent | `--recent N` | N most recently added books (`--format json` and `--output`; `--show-id` prefixes the text listing) |
 | Series | `--series` | All series with completeness and gap detection (`--format json` and `--output`) |
-| Analytics | `--analytics {author,pace,tags,genres,overlap,reading}` | Per-author stats, reading-pace trend (`--pace-granularity {month,year}`), tag tree, genre share breakdown (`--genre-depth N` for deeper hierarchy levels), Wing overlap, reading analytics (`#reading_status` funnel in enum order, `#date_read` recent finishes, days-from-added-to-finished with the era split; read-only); all six accept `--format json` and `--output` |
+| Analytics | `--analytics {author,pace,tags,genres,overlap,reading}` | Per-author stats, reading-pace trend (`--pace-granularity {month,year}`), tag tree (split on the library's configured tag hierarchy separator), genre share breakdown (`--genre-depth N` for deeper hierarchy levels), Wing overlap, reading analytics (`#reading_status` funnel in enum order, `#date_read` recent finishes, days-from-added-to-finished with the era split; read-only); all six accept `--format json` and `--output` |
 | Export | `--export` | Full library to JSON, CSV, or AI-readable format |
-| Search | `--search QUERY` | Books matching a search expression; prints to stdout, or a file with `--output`; supports `--sort-by`/`--desc`/`--limit`/`--offset`, `--fields`, `--count`, and `--ids-only`. Sort keys include cquarry's built-in book fields and `#custom` columns, with series index as the series tie-breaker. |
+| Search | `--search QUERY` | Books matching a search expression; prints to stdout, or a file with `--output`; supports `--sort-by`/`--desc`/`--limit`/`--offset`, `--fields`, `--count`, and `--ids-only`. Sort keys include cquarry's built-in book fields and `#custom` columns, with series index as the series tie-breaker. `--fields` accepts `comments` as an opt-in entry: the stored HTML in JSON and CSV, one line of plain text in the default listing. |
 | Facets | `--facets [QUERY]` | Per-field facet counts over `QUERY` (or the whole library) via `facet_counts_for_ids()`; composes with `--restrict`, `--facet-fields`, `--format json\|csv`, and `--output` |
 | Categories | `--categories` | Tag-browser categories via `get_categories()`; composes with `--restrict`, `--category-sort {name,popularity,rating}`, `--format json\|csv`, and `--output` |
 | Annotations | `--export-annotations` | E-reader highlights/bookmarks/notes as JSON, Markdown (`--format md`), or plain text (`--format text`); filterable with `--id`, `--user`, `--kind`, `--style`, and `--sort-by-cfi` |
@@ -283,9 +283,17 @@ schema-CRUD parity verbs over cquarry's column DDL: creation mirrors
 upstream's `create_custom_column` DDL-for-DDL and sets Calibre's
 `update_all_last_mod_dates_on_start` (the next GUI start refreshes every
 book's last_modified), and deletion only FLAGS the column
-(`mark_for_delete`) for the purge Calibre runs at its next start.
+(`mark_for_delete`) for the purge Calibre runs at its next start. A label
+ending in `_index` is refused at the argument door: Calibre reserves that
+suffix for a series column's index.
 `--vl-add NAME EXPR`, `--vl-delete NAME`, and `--vl-rename OLD NEW`
-manage virtual-library expressions. Each library-wide invocation runs one
+manage virtual-library expressions. `--hierarchy-add CATEGORY`,
+`--hierarchy-remove CATEGORY`, and `--hierarchy-separator CATEGORY SEP`
+manage Calibre's hierarchical categories (the `categories_using_hierarchy`
+and `categories_hierarchy_separators` rows); the separator must come from
+Calibre's own vocabulary, setting it names a category that is not yet
+hierarchical too, and `.` removes a stored override because it is the
+default. Each library-wide invocation runs one
 schema or preference write. Combining it with a book verb or set-mode
 source is a usage error. The write rails apply (dry-run by default, `--apply` with the closed-Calibre
 guard and an out-of-tree timestamped backup, exit 0/1/2). The rename resolves

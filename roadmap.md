@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.9.1.
+What's done, what's next. Updated as of v4.10.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,12 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Adopt cquarry 2.12 with hierarchy settings, catalogue guards, and search comments (v4.10.0, 2026-12-18)**.
+  Split the tag tree on the library's configured separator, add the hierarchy
+  schema verbs, read audit format sizes in bulk with a catalogue-integrity lane,
+  refuse `_index` column labels at the door with a heal hint for clone and restore,
+  and accept `comments` in `--search --fields` (#241, #242, #145, #244, #240, #243, #235).
 
 - [x] **Read embedded comments correctly and require Bindery 1.9.8 (v4.9.1, 2026-12-18)**.
   End the reconcile comment read-back at the next ebook-meta field line, accept repeated
@@ -194,8 +200,6 @@ Standing rules, unchanged:
 ## Open work
 
 - [ ] **Category-note normalization for Quality Check** (#113) awaits a supported engine writer and a backed-up workflow for the notes sidecar.
-- [ ] **Bulk stored format sizes** (#145) awaits a public cquarry API for
-      audit and health checks ([cquarry #139](https://github.com/VirInvictus/cquarry/issues/139)).
 - [ ] **bindery as a calibre plugin and a CQ plugin** (Brandon's 2026-11-21
       note): the host API is the surface it would ride; sequenced after the
       POC trio proved the system.

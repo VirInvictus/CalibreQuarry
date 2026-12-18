@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from fnmatch import fnmatchcase
 
 from cquarry.db import CalibreDB
+from cquarry.helpers import is_safe_book_path
 from cquarry.integrity import (
     check_library_disk,
     find_authorless,
@@ -25,7 +26,7 @@ from cquarry.integrity import (
 )
 
 from cquarry_cli.modes.common import emit_json
-from cquarry_cli.modes.detail import opf_drift_for_book, verify_formats_for_book
+from cquarry_cli.modes.detail import opf_drift_for_book
 from cquarry_cli.modes.fts import fts_staleness
 from cquarry_cli.modes.treeaudit import print_tree_summary, tree_audit
 from cquarry_cli.output import open_output, validate_output_file
@@ -285,10 +286,47 @@ def collect_issues(
                 }
             )
 
+    # Catalogue integrity (issue #244, cquarry 2.10.1): the catalogue reader
+    # blanks a books.path that would escape the library and drops format
+    # rows it cannot resolve, so such a book reads as pathless or loses
+    # its formats in every view. Either only comes from a damaged or
+    # hostile metadata.db, so the book is named here rather than skipped.
+    lib_root = os.path.dirname(os.path.abspath(db.db_path))
+    stored_formats = db.get_formats_bulk()
+    catalogue_rows: list[dict[str, str]] = []
+    for b in books:
+        bid = b["id"]
+        findings: list[str] = []
+        if not is_safe_book_path(b.get("path")):
+            findings.append("unsafe_book_path")
+        resolvable = stored_formats.get(bid) or {}
+        skipped = sorted(
+            {
+                str(fmt)
+                for fmt in (b.get("formats") or [])
+                if str(fmt).upper() not in resolvable
+            }
+        )
+        if skipped:
+            shown = ", ".join(fmt or "''" for fmt in skipped)
+            findings.append(f"skipped_format_rows [{shown}]")
+        if findings:
+            title, author = book_names.get(bid, ("", ""))
+            catalogue_rows.append(
+                {
+                    "id": str(bid),
+                    "title": title,
+                    "author": author,
+                    "issue_type": "catalogue_integrity",
+                    "issues": "; ".join(findings),
+                }
+            )
+
     # OPF-vs-DB drift and stored-vs-disk format size verification (#104):
     # only inspects books whose on-disk book directory actually exists so
-    # synthetic metadata-only fixtures produce zero false positives.
-    lib_root = os.path.dirname(os.path.abspath(db.db_path))
+    # synthetic metadata-only fixtures produce zero false positives. The
+    # stored rows are the one bulk read above and the disk size a local
+    # stat, so no format query runs per book (issue #145).
     opf_drift_rows: list[dict[str, str]] = []
     format_size_drift_rows: list[dict[str, str]] = []
     for b in books:
@@ -312,26 +350,32 @@ def collect_issues(
                     "issues": f"opf_drift [{fields_str}]",
                 }
             )
-        fmts = db.get_formats(bid) or {}
-        if fmts:
-            verified = verify_formats_for_book(db, bid, fmts, include_hash=False)
-            for fmt_name, ver in verified.items():
-                if ver.get("exists") and ver.get("size_matches") is False:
-                    format_size_drift_rows.append(
-                        {
-                            "id": str(bid),
-                            "title": title,
-                            "author": author,
-                            "issue_type": "format_size_drift",
-                            "issues": (
-                                f"format_size_drift [{fmt_name}: "
-                                f"db={ver.get('stored_size')} "
-                                f"disk={ver.get('disk_size')}]"
-                            ),
-                        }
-                    )
+        for fmt_name, info in sorted((stored_formats.get(bid) or {}).items()):
+            path = info.get("path") or ""
+            if not os.path.isfile(path):
+                continue
+            stored_size = info.get("size_bytes")
+            try:
+                disk_size = os.path.getsize(path)
+            except OSError:
+                continue
+            if stored_size is None or disk_size == stored_size:
+                continue
+            format_size_drift_rows.append(
+                {
+                    "id": str(bid),
+                    "title": title,
+                    "author": author,
+                    "issue_type": "format_size_drift",
+                    "issues": (
+                        f"format_size_drift [{fmt_name}: "
+                        f"db={stored_size} disk={disk_size}]"
+                    ),
+                }
+            )
     issues.extend(opf_drift_rows)
     issues.extend(format_size_drift_rows)
+    issues.extend(catalogue_rows)
 
     return issues, {
         "books": books,
@@ -344,6 +388,7 @@ def collect_issues(
         "language_rows": language_rows,
         "opf_drift_rows": opf_drift_rows,
         "format_size_drift_rows": format_size_drift_rows,
+        "catalogue_rows": catalogue_rows,
     }
 
 
@@ -469,6 +514,7 @@ def run_audit(
         for key, label in (
             ("opf_drift_rows", "OPF drift"),
             ("format_size_drift_rows", "Format size drift"),
+            ("catalogue_rows", "Catalogue integrity"),
         ):
             rows = extras[key]
             if rows:
@@ -645,6 +691,7 @@ def show_health(
             "fts_sidecar_present": staleness["sidecar_present"],
             "opf_drift": len(extras.get("opf_drift_rows") or ()),
             "format_size_drift": len(extras.get("format_size_drift_rows") or ()),
+            "catalogue_integrity": len(extras.get("catalogue_rows") or ()),
             "pending_opf_sync": len(dirtied),
             "pending_annotations_sync": annotations_dirtied,
         }
@@ -675,6 +722,7 @@ def show_health(
     print(f"  conversion overrides : {by_type['conversion_override']}")
     print(f"  OPF drift            : {by_type['opf_drift']}")
     print(f"  Format size drift    : {by_type['format_size_drift']}")
+    print(f"  Catalogue integrity : {by_type['catalogue_integrity']}")
     print(
         f"  metadata quality     : {len(extras['uuid_rows'])}"
         f" invalid uuid(s), {len(extras['sentinel_rows'])} sentinel pubdate(s), "

@@ -8,6 +8,7 @@ reads through CalibreDB and must never open the write handle.
 
 import contextlib
 import io
+import json
 import os
 import sqlite3
 import tempfile
@@ -82,6 +83,10 @@ class TestSavedSearchWrites(_SchemaWriteCase):
                     "--column-is-multiple",
                 ],
                 "text and composite",
+            ),
+            (
+                ["--add-custom-column", "reading_index", "Reading Index", "int"],
+                "must not end with _index",
             ),
         ]:
             with self.subTest(args=args):
@@ -527,6 +532,120 @@ class TestSchemaWriteArms(_SchemaWriteCase):
             )
         self.assertEqual(code, 1)
         self.assertIn("write lock", err)
+
+
+class TestHierarchyWrites(_SchemaWriteCase):
+    """Issue #242: --hierarchy-add, --hierarchy-remove, and
+    --hierarchy-separator over the two categories preference rows
+    (cquarry 2.12.0's separator vocabulary)."""
+
+    def prefs(self):
+        con = sqlite3.connect(self.db_path)
+        try:
+            rows = dict(
+                con.execute(
+                    "SELECT key, val FROM preferences WHERE key IN "
+                    "('categories_using_hierarchy', 'categories_hierarchy_separators')"
+                )
+            )
+        finally:
+            con.close()
+        return (
+            json.loads(rows.get("categories_using_hierarchy") or "[]"),
+            json.loads(rows.get("categories_hierarchy_separators") or "{}"),
+        )
+
+    def apply(self, *argv):
+        return self.run_cli(
+            *argv, "--apply", "--backup-dir", self.backups(), "--db", self.db_path
+        )
+
+    def test_separator_dry_run_plans_and_sets_nothing(self):
+        code, out, err = self.run_cli(
+            "--hierarchy-separator", "tags", " / ", "--db", self.db_path
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn(
+            "schema-write plan: set the 'tags' hierarchy separator to ' / '", out
+        )
+        self.assertIn("Hierarchical categories now: (none).", out)
+        self.assertIn("Dry run", out)
+        self.assertEqual(self.prefs(), ([], {}))
+
+    def test_separator_apply_lists_the_category_and_sets_it(self):
+        code, out, err = self.apply("--hierarchy-separator", "tags", " / ")
+        self.assertEqual(code, 0, err)
+        self.assertIn("applied: set the 'tags' hierarchy separator to ' / '.", out)
+        self.assertEqual(self.prefs(), (["tags"], {"tags": " / "}))
+        # A dry run reports the repeat as already-so.
+        code, out, _ = self.run_cli(
+            "--hierarchy-separator", "tags", " / ", "--db", self.db_path
+        )
+        self.assertIn("Hierarchical categories now: tags (' / ').", out)
+        self.assertIn("'tags' already uses ' / '.", out)
+
+    def test_default_separator_is_the_unlisted_state(self):
+        self.apply("--hierarchy-separator", "tags", " > ")
+        self.assertEqual(self.prefs(), (["tags"], {"tags": " > "}))
+
+        def set_default():
+            code, out, err = self.apply("--hierarchy-separator", "tags", ".")
+            self.assertEqual(code, 0, err)
+            return out
+
+        # Calibre's reader drops a default-valued entry, so "." clears it.
+        set_default()
+        self.assertEqual(self.prefs(), (["tags"], {}))
+        self.assertIn("already-so", set_default())
+
+    def test_add_then_remove_round_trip(self):
+        code, out, err = self.apply("--hierarchy-add", "#genre")
+        self.assertEqual(code, 0, err)
+        self.assertIn("applied: treat '#genre' as a hierarchical category.", out)
+        self.assertEqual(self.prefs(), (["#genre"], {}))
+        code, out, _ = self.run_cli("--hierarchy-add", "#genre", "--db", self.db_path)
+        self.assertIn("Hierarchical categories now: #genre ('.').", out)
+        self.assertIn("'#genre' is already hierarchical.", out)
+        self.assertIn("already-so", self.apply("--hierarchy-add", "#genre")[1])
+        code, out, err = self.apply("--hierarchy-remove", "#genre")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.prefs(), ([], {}))
+
+    def test_remove_drops_the_separator_entry_too(self):
+        self.apply("--hierarchy-separator", "series", "|")
+        self.assertEqual(self.prefs(), (["series"], {"series": "|"}))
+        code, out, err = self.apply("--hierarchy-remove", "series")
+        self.assertEqual(code, 0, err)
+        self.assertIn(
+            "applied: stop treating 'series' as a hierarchical category.", out
+        )
+        self.assertEqual(self.prefs(), ([], {}))
+
+    def test_preflight_refusals(self):
+        for args, message in [
+            (["--hierarchy-separator", "tags", "::"], "is not a hierarchy separator"),
+            (["--hierarchy-separator", "tags", ":"], "' / '"),
+            (["--hierarchy-add", " "], "empty name"),
+            (["--hierarchy-remove", "tags"], "no hierarchical category named 'tags'"),
+            (
+                ["--hierarchy-add", "tags", "--hierarchy-remove", "tags"],
+                "one saved-search write per invocation",
+            ),
+            (["--hierarchy-add", "tags", "--set-title", "1", "X"], "refuse company"),
+        ]:
+            with self.subTest(args=args):
+                code, _, err = self.run_cli(*args, "--db", self.db_path)
+                self.assertEqual(code, 2)
+                self.assertIn(message, err)
+        self.assertEqual(self.prefs(), ([], {}))
+
+    def test_apply_demands_backup_dir(self):
+        code, _, err = self.run_cli(
+            "--hierarchy-add", "tags", "--apply", "--db", self.db_path
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--backup-dir", err)
+        self.assertEqual(self.prefs(), ([], {}))
 
 
 if __name__ == "__main__":

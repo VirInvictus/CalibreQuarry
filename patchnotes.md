@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 4.10.0 (2026-12-18): Adopt cquarry 2.12 with hierarchy settings, catalogue guards, and search comments
+
+- Raise the cquarry floor to 2.12.0. The tag tree splits on the library's configured tag separator instead of always a dot, so a separator-configured library's tree and subtree counts agree with its search behavior.
+- Add `--hierarchy-add`, `--hierarchy-remove`, and `--hierarchy-separator` for Calibre's hierarchical categories, behind the schema-write rails: a dry run by default, one preferences row, the closed-Calibre guard, and a backup on apply.
+- Read the audit's stored format sizes in one bulk query instead of two per book and two more per format. Add a catalogue-integrity lane to `--audit` and `--health` that names a book whose catalogued path was blanked or whose format rows the reader cannot resolve.
+- Refuse a custom column label ending in `_index` at the argument door instead of at apply, and tell a clone or restore refused by such a legacy column to rename or remove it in Calibre first.
+- Accept `comments` in `--search --fields`: the stored HTML in JSON and CSV, one line of plain text in the default listing, so drafting and verification consumers read the reference comments through the sanctioned surface.
+
 # 4.9.1 (2026-12-18): Read embedded comments correctly and require Bindery 1.9.8
 
 - Stop the reconcile comment read-back at the next ebook-meta field line. Calibre 9.21 prints a book's embedded custom columns after its Comments section, so every book with a custom value reported false comment drift after a correct embed.
