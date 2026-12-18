@@ -26,11 +26,25 @@ from cquarry.integrity import (
 )
 
 from cquarry_cli.modes.common import emit_json
-from cquarry_cli.modes.detail import opf_drift_for_book
+from cquarry_cli.modes.detail import opf_drift_compare
 from cquarry_cli.modes.fts import fts_staleness
 from cquarry_cli.modes.treeaudit import print_tree_summary, tree_audit
 from cquarry_cli.output import open_output, validate_output_file
 from cquarry_cli.style import C_ERR, C_HEADER, C_TITLE, C_WARN, color
+
+
+def _stream_opf_drift(path: str | None, book: dict) -> list[dict[str, object]]:
+    """Sidecar drift from the bulk path index: stream the bytes, never
+    touch the catalogue. An absent or unreadable sidecar reads as absent,
+    the answer ``read_backup`` itself delivers."""
+    if path is None:
+        return []
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return []
+    return opf_drift_compare(raw, book)
 
 
 def collect_issues(
@@ -325,8 +339,12 @@ def collect_issues(
     # OPF-vs-DB drift and stored-vs-disk format size verification (#104):
     # only inspects books whose on-disk book directory actually exists so
     # synthetic metadata-only fixtures produce zero false positives. The
-    # stored rows are the one bulk read above and the disk size a local
-    # stat, so no format query runs per book (issue #145).
+    # stored rows are the one bulk read above and the sidecar paths one
+    # more (cquarry 2.13's backup_path_index, issue #248), so the
+    # catalogue pays two queries for the lane instead of one per book
+    # (issue #145); the sidecar bytes themselves stream per surviving
+    # book.
+    backup_paths = db.backup_path_index()
     opf_drift_rows: list[dict[str, str]] = []
     format_size_drift_rows: list[dict[str, str]] = []
     for b in books:
@@ -338,7 +356,7 @@ def collect_issues(
             continue
         bid = b["id"]
         title, author = book_names.get(bid, ("", ""))
-        drift = opf_drift_for_book(db, b)
+        drift = _stream_opf_drift(backup_paths.get(bid), b)
         if drift:
             fields_str = ", ".join(str(d["field"]) for d in drift)
             opf_drift_rows.append(

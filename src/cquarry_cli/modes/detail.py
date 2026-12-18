@@ -38,13 +38,15 @@ _OPF_NS = {
 }
 
 
-def opf_drift_for_book(db: CalibreDB, book: dict) -> list[dict[str, object]]:
-    """Compare a book's stored sidecar ``metadata.opf`` against its DB row.
+def opf_drift_compare(raw: bytes | None, book: dict) -> list[dict[str, object]]:
+    """Compare sidecar OPF bytes against a book's DB row.
 
-    Uses ``db.read_backup(book_id)``. Returns ``[]`` when no sidecar OPF is
-    present on disk (zero false positives on libraries without OPF backups).
+    The bytes half of :func:`opf_drift_for_book`, shared with the audit
+    lane's bulk path (#248): the caller streams the sidecar bytes and the
+    compare never touches the catalogue. ``None`` (no sidecar OPF present)
+    compares to ``[]``, zero false positives on libraries without OPF
+    backups.
     """
-    raw = db.read_backup(book["id"])
     if raw is None:
         return []
     try:
@@ -106,6 +108,17 @@ def opf_drift_for_book(db: CalibreDB, book: dict) -> list[dict[str, object]]:
         drift.append({"field": "isbn", "db": db_isbn_val, "opf": opf_isbn_val})
 
     return drift
+
+
+def opf_drift_for_book(db: CalibreDB, book: dict) -> list[dict[str, object]]:
+    """Compare a book's stored sidecar ``metadata.opf`` against its DB row.
+
+    Single-book convenience over :func:`opf_drift_compare`: reads the
+    sidecar through ``db.read_backup(book_id)``. Whole-library lanes read
+    the engine's bulk ``backup_path_index()`` and stream into the compare
+    instead of paying one catalogue query per book (#248).
+    """
+    return opf_drift_compare(db.read_backup(book["id"]), book)
 
 
 def show_book_opf(db: CalibreDB, book_id: int, output: str | None) -> int:

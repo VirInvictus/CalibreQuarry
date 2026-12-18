@@ -27,6 +27,7 @@ from _fixtures import SCHEMA, seed_book
 from cquarry.db import CalibreDB
 
 from cquarry_cli.cli import main
+from cquarry_cli.modes.detail import opf_drift_compare
 from cquarry_cli.plugins.gates import _PLAN_GATE
 from cquarry_cli.restrict import RestrictedView
 
@@ -1887,6 +1888,52 @@ class TestDriftVerificationRemoveEntityAndOriginals(unittest.TestCase):
                 fmts = db.get_book(2)["formats"]
                 self.assertIn("AZW3", fmts)
                 self.assertIn("ORIGINAL_EPUB", fmts)
+
+
+class TestOpfDriftBulkPath(unittest.TestCase):
+    """The catalogue-integrity lane reads sidecar paths in bulk (#248):
+    one backup_path_index() query feeds the whole audit and no
+    read_backup call runs per book, with the drift rows unchanged."""
+
+    _STALE_OPF = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="2.0">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        "<dc:title>Old Dune</dc:title>"
+        "<dc:creator>Frank Herbert</dc:creator>"
+        "</metadata></package>"
+    )
+
+    def test_health_lane_never_calls_read_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = _make_library(root / "real", with_files=True)
+            b1_dir = db_path.parent / "Frank Herbert" / "Dune (1)"
+            (b1_dir / "metadata.opf").write_text(self._STALE_OPF, encoding="utf-8")
+
+            calls = {"read_backup": 0}
+            real_read_backup = CalibreDB.read_backup
+
+            def counting(db, book_id):
+                calls["read_backup"] += 1
+                return real_read_backup(db, book_id)
+
+            with mock.patch.object(CalibreDB, "read_backup", counting):
+                rc, out, err = _run_cli(
+                    ["--health", "--format", "json", "--db", str(db_path), "--quiet"]
+                )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(out)["opf_drift"], 1)
+            self.assertEqual(calls["read_backup"], 0)
+
+    def test_opf_drift_compare_takes_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            with CalibreDB(str(db_path)) as db:
+                book = db.get_book(1)
+            drift = opf_drift_compare(self._STALE_OPF.encode("utf-8"), book)
+            self.assertEqual({d["field"] for d in drift}, {"title", "publisher"})
+            self.assertEqual(opf_drift_compare(None, book), [])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.11.0.
+What's done, what's next. Updated as of v4.12.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -32,6 +32,11 @@ Standing rules, unchanged:
 
 ## Completed phases (ledger)
 
+- [x] **Bulk the catalogue-integrity OPF path reads (v4.12.0, 2026-12-18)**.
+  Read every sidecar OPF path through one cquarry 2.13 `backup_path_index()`
+  query and stream the bytes, replacing the per-book `read_backup` in the
+  audit and health lanes; the drift compare splits to take bytes directly
+  (#248).
 - [x] **Exclude non-book files from intake and name the no-change refusal (v4.11.0, 2026-12-18)**.
   Add `--exclude-dir` and `--exclude` to `run phase1`, read copyright-named
   spine documents under `stamp evidence --copyright-doc`, document the
