@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.13.0
+**Version:** 4.14.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.13.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -73,7 +73,8 @@ the IDs in that view.
 
 | Module | Responsibility |
 |--------|----------------|
-| `cli.py` | Argument parsing (including per-verb `run` subparsers), read-mode `--format`/`--output` validation, and dispatch. |
+| `cli_parser.py` | Argument parsing: `build_parser`, the per-verb `run` subparsers, and the plugin subparser (`cli` re-exports `build_parser`; issue #153). |
+| `cli.py` | Mode dispatch: the declarative `_READ_MODE_SPECS` registry drives active-mode detection, read-mode `--format`/`--output` validation, the modifier-owner checks, and dispatch (issue #153). |
 | `tui.py` | Curses-based interactive terminal UI with declarative menu dispatch. |
 | `guards.py` | Consolidated closed-Calibre probe (`pgrep ^calibre`), preflight write rails, and SQLite lock-error formatting. |
 | `headless.py` / `db_ops.py` / `opf_apply.py` | Split headless Calibre verbs, DB/trash lifecycle verbs, and shared OPF metadata applier. |
