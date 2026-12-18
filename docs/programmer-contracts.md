@@ -6,6 +6,9 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Embedded comments, repeated modifiers, and the Bindery 1.9.8 floor (4.9.1, #237, #239, #234, #222, #238).**
+  `parse_ebook_meta` ends the Comments capture at the next `ebook-meta` field line (`label.ljust(20) + ": "`), because Calibre 9.21 prints embedded custom columns after Comments; only reconcile requests comments. `--show-custom` is repeatable: `normalize_custom_columns` accepts the string or the list, `load_custom_maps` returns `{column: {book_id: value}}`, and one unknown column fails the whole read with exit 1. `show_recent` takes `show_id` for the text listing only; the JSON rows already carry `id`. `_BINDERY_MIN_VERSION` is `(1, 9, 8)`: an accepted repair that still leaves validation errors reads `problem` and is held for manual repair; an older PATH bindery is a hard error. The Calibre 9.21 search shapes (`identifiers:custom=true` matches nothing, `:=` is the literal match, quoted inline case groups keep their case, `~.` matches every titled book) are pinned in `tests/test_parity_104.py`.
+
 - **Expand library browsing and file recovery (4.9.0, #189).**
   Classify the whole library before scoping book-level disk findings. Trash and supplemental exports write outside the library and preserve existing destinations by default.
 

@@ -471,13 +471,15 @@ def _bindery_version(bindery: str) -> tuple[int, ...] | None:
 
 #: The oldest bindery whose phase-1 report this code trusts: every repair
 #: record must carry the structured fix breakdown (v0.45.0), the decision
-#: split and per-book ``applied`` field (v1.3.0), and measured-residual
+#: split and per-book ``applied`` field (v1.3.0), measured-residual
 #: ``nochange`` semantics (v1.3.2, bindery issue #62: a ``nochange`` book
 #: carrying residual epubcheck errors/fatals reclassifies its top-level
-#: status to ``problem`` instead of ``clean``). Against an older PATH
-#: binary, a residual-error ``nochange`` reads ``clean`` and slips past
-#: the flip gate, so too old is a hard error, not a downgrade.
-_BINDERY_MIN_VERSION = (1, 3, 2)
+#: status to ``problem`` instead of ``clean``), and the accepted-repair
+#: residual rollup (v1.9.8, bindery PR #152, issue #222: an ``accept``
+#: repair that still leaves validation errors is a ``problem`` book too).
+#: Against an older PATH binary either class reads ``clean`` and is
+#: auto-approved for import, so too old is a hard error, not a downgrade.
+_BINDERY_MIN_VERSION = (1, 9, 8)
 
 
 def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
@@ -500,7 +502,8 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
         raise RuntimeError(
             f"bindery on PATH is {found}, but the lossy-consent mirror needs "
             f"{_BINDERY_MIN_VERSION[0]}.{_BINDERY_MIN_VERSION[1]}."
-            f"{_BINDERY_MIN_VERSION[2]}+ (the structured fix records); "
+            f"{_BINDERY_MIN_VERSION[2]}+ (the structured fix records and the "
+            "accepted-repair residual reporting); "
             "upgrade it (uv tool upgrade bindery-cli)"
         )
     fd, report = tempfile.mkstemp(prefix="bindery-phase1-", suffix=".json")
@@ -627,7 +630,7 @@ def _vet_bindery_inventory(
 #: consent-free to APPLY (phase 2 drives it), consent-gated only when a
 #: marker fires. Judged against the record's structured ``fixes`` dict
 #: (bindery-cli >= 0.45.0), never against the rendered summary string,
-#: with _BINDERY_MIN_VERSION (now 1.3.2) enforcing the report shape, the
+#: with _BINDERY_MIN_VERSION (now 1.9.8) enforcing the report shape, the
 #: per-book applied field, and measured-residual nochange semantics.
 _LOSSY_REPAIR_MARKERS = (
     "stripped_pagination",

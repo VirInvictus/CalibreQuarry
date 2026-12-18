@@ -35,12 +35,13 @@ Normal text matching is case- and accent-insensitive. `=` means exact; `~` means
 
 ### Custom columns
 
-`--search` uses the lookup name shown in Calibre's **Add your own columns** settings, prefixed with `#`. `--show-custom` accepts a display name or lookup name. Use `cquarry --db "$db" --columns` to see what your library calls each column.
+`--search` uses the lookup name shown in Calibre's **Add your own columns** settings, prefixed with `#`. `--show-custom` accepts a display name or lookup name, and repeats: each flag adds a column, so one search can project several. Use `cquarry --db "$db" --columns` to see what your library calls each column.
 
 ```bash
 cquarry --db "$db" --search '#reading_status:=Read'
 cquarry --db "$db" --search '#reading_status:"=To Read"'
 cquarry --db "$db" --catalog --show-custom "Status"
+cquarry --db "$db" --search 'tags:SciFi' --format json --show-custom "#source" --show-custom "#audience"
 ```
 
 Without `=`, `#reading_status:Read` can also match `Reading` and `To Read`.
@@ -62,7 +63,7 @@ cquarry --db "$db" --analytics genres --genre-depth 2
 cquarry --db "$db" --analytics reading
 ```
 
-- Catalogs group titles by author. Add `--show-id` for Calibre book IDs, `--show-tags` to see tags instead of ratings, `--show-author-details` for author sort names and links, or `--plugin-data goodreads_id` for recorded plugin values. `--primary-only` lists each book under its first author.
+- Catalogs group titles by author. Add `--show-id` for Calibre book IDs (it prefixes `--recent` listings too), `--show-tags` to see tags instead of ratings, `--show-author-details` for author sort names and links, or `--plugin-data goodreads_id` for recorded plugin values. `--primary-only` lists each book under its first author.
 - Start with `--health` for counts. `--audit` writes the detailed CSV, including missing or low-resolution covers, unrated or untagged books, duplicate groups, series gaps, and discrepancies between the catalog and files on disk. `--health --fail-on-findings` is an opt-in exit status for scripted checks.
 - To choose duplicate rules, use `cquarry --db "$db" --audit --duplicate-key isbn --duplicate-key fuzzy_title_author --output audit.csv`. The other choices are `title_author` and `format_hash`. Each selected rule reports its own groups and a suggested canonical book ID. `format_hash` reads candidate format files, so it can take longer than metadata-only rules.
 - `--restrict` scopes supported reports. For example, scope a stats report to a virtual library or an audit to a dotted tag. It isn't a write selector, and the trash listing stays library-wide.

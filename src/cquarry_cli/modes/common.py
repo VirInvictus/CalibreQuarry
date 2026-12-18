@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Sequence
 from typing import Any
 
 from cquarry.db import CalibreDB
@@ -70,6 +71,57 @@ def load_custom_map(db: CalibreDB, show_custom: str | None) -> dict | None:
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return None
+
+
+def normalize_custom_columns(show_custom: str | Sequence[str] | None) -> list[str]:
+    """The ``--show-custom`` columns in flag order.
+
+    ``--show-custom`` is repeatable since issue #239 (the single-string
+    argparse default silently kept only the last flag); a plain string is
+    the one-column spelling older callers still pass.
+    """
+    if show_custom is None:
+        return []
+    items = [show_custom] if isinstance(show_custom, str) else list(show_custom)
+    columns: list[str] = []
+    for item in items:
+        name = str(item).strip()
+        if name and name not in columns:
+            columns.append(name)
+    return columns
+
+
+def load_custom_maps(db: CalibreDB, columns: Sequence[str]) -> dict[str, dict] | None:
+    """Load every requested custom column: ``{column: {book_id: value}}``.
+
+    Prints the first failure to ``sys.stderr`` and returns ``None``, the
+    single-column loader's contract.
+    """
+    maps: dict[str, dict] = {}
+    for column in columns:
+        try:
+            maps[column] = db.load_custom_column(column)
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return None
+    return maps
+
+
+def custom_segments(
+    custom_maps: dict[str, dict], columns: Sequence[str], book_id: int
+) -> str:
+    """One book's ``<column: value>`` segments, in column order (the
+    catalog, search, and AI listing shape)."""
+    parts: list[str] = []
+    for column in columns:
+        val = (custom_maps.get(column) or {}).get(book_id)
+        if isinstance(val, list):
+            # cquarry 1.16 native lists; listings use the historical
+            # comma form.
+            val = ", ".join(str(v) for v in val)
+        if val:
+            parts.append(f" <{column}: {val}>")
+    return "".join(parts)
 
 
 def load_plugin_map(db: CalibreDB, plugin_data: str | None) -> dict[int, str]:

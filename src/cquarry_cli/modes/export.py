@@ -1,13 +1,20 @@
 import csv
 import json
 import sys
+from collections.abc import Sequence
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import normalize_rating
 
 from cquarry_cli.restrict import evaluate_search
 from cquarry_cli.modes.catalog import write_catalog
-from cquarry_cli.modes.common import emit_json, load_custom_map, load_plugin_map
+from cquarry_cli.modes.common import (
+    custom_segments,
+    emit_json,
+    load_custom_maps,
+    load_plugin_map,
+    normalize_custom_columns,
+)
 from cquarry_cli.output import open_output
 from cquarry_cli.style import progress_bar
 
@@ -38,7 +45,7 @@ def _custom_display(value):
 
 
 def _book_to_dict(
-    b, custom_data, show_custom, author_details=False, plugin_data=None, plugin_map=None
+    b, custom_maps, show_custom, author_details=False, plugin_data=None, plugin_map=None
 ) -> dict:
     d = {
         "id": b["id"],
@@ -61,8 +68,8 @@ def _book_to_dict(
         d["author_links"] = list(b.get("author_links") or [])
     if plugin_data and plugin_map is not None and b["id"] in plugin_map:
         d[plugin_data] = plugin_map[b["id"]]
-    if show_custom:
-        d[show_custom] = custom_data.get(b["id"])
+    for column in normalize_custom_columns(show_custom):
+        d[column] = (custom_maps.get(column) or {}).get(b["id"])
     return d
 
 
@@ -70,7 +77,7 @@ def _serialize(
     books,
     stream,
     fmt,
-    custom_data,
+    custom_maps,
     show_custom,
     author_details=False,
     plugin_data=None,
@@ -84,7 +91,10 @@ def _serialize(
     JSON records stream one book dict at a time through JSONEncoder rather
     than materializing a duplicate full-library list in RAM (#100); the
     rendered bytes match ``json.dump([...], indent=2, ensure_ascii=False)``.
+    ``custom_maps`` is ``{column: {book_id: value}}`` for every requested
+    ``--show-custom`` column.
     """
+    columns = normalize_custom_columns(show_custom)
     if fmt == "json":
         encoder = json.JSONEncoder(indent=2, ensure_ascii=False)
         stream.write("[")
@@ -96,7 +106,7 @@ def _serialize(
                 first = False
                 rec = _book_to_dict(
                     b,
-                    custom_data,
+                    custom_maps,
                     show_custom,
                     author_details,
                     plugin_data,
@@ -117,8 +127,7 @@ def _serialize(
             fieldnames = list(_CSV_FIELDS)
             if author_details:
                 fieldnames += ["author_sorts", "author_links"]
-            if show_custom:
-                fieldnames.append(show_custom)
+            fieldnames += columns
             if plugin_data and plugin_map is not None:
                 fieldnames.append(plugin_data)
         w = csv.DictWriter(stream, fieldnames=fieldnames)
@@ -151,8 +160,10 @@ def _serialize(
                     row["author_links"] = "; ".join(
                         u for u in (b.get("author_links") or []) if u
                     )
-                if show_custom:
-                    row[show_custom] = _custom_display(custom_data.get(b["id"], ""))
+                for column in columns:
+                    row[column] = _custom_display(
+                        (custom_maps.get(column) or {}).get(b["id"], "")
+                    )
                 if plugin_data and plugin_map is not None:
                     row[plugin_data] = plugin_map.get(b["id"], "")
                 if fields is not None:
@@ -181,10 +192,10 @@ def _serialize(
                 stars = normalize_rating(b["rating"])
                 if stars is not None:
                     line.append(f"{stars}/5")
-                if show_custom:
-                    val = _custom_display(custom_data.get(b["id"]))
+                for column in columns:
+                    val = _custom_display((custom_maps.get(column) or {}).get(b["id"]))
                     if val:
-                        line.append(f"<{show_custom}: {val}>")
+                        line.append(f"<{column}: {val}>")
                 stream.write(" ".join(line) + "\n")
                 bar.update(1)
     else:
@@ -197,14 +208,14 @@ def run_export(
     output: str,
     fmt: str = "json",
     *,
-    show_custom: str | None = None,
+    show_custom: str | Sequence[str] | None = None,
     author_details: bool = False,
     quiet: bool = False,
 ) -> int:
     """Export full library to JSON, CSV, or AI-readable format."""
     books = db.get_all_books()
-    custom_data = load_custom_map(db, show_custom)
-    if custom_data is None:
+    custom_maps = load_custom_maps(db, normalize_custom_columns(show_custom))
+    if custom_maps is None:
         return 1
 
     if fmt not in ("json", "csv", "ai"):
@@ -216,7 +227,7 @@ def run_export(
             books,
             stream,
             fmt,
-            custom_data,
+            custom_maps,
             show_custom,
             author_details,
             quiet=quiet or out_path is None,
@@ -234,7 +245,7 @@ def run_export(
 def _parse_search_fields(
     raw: str | None,
     *,
-    show_custom: str | None = None,
+    show_custom: str | Sequence[str] | None = None,
     plugin_data: str | None = None,
     author_details: bool = False,
 ) -> list[str] | None:
@@ -246,8 +257,7 @@ def _parse_search_fields(
     allowed = set(_CSV_FIELDS)
     if author_details:
         allowed.update({"author_sorts", "author_links"})
-    if show_custom:
-        allowed.add(show_custom)
+    allowed.update(normalize_custom_columns(show_custom))
     if plugin_data:
         allowed.add(plugin_data)
     bad = [f for f in fields if f not in allowed]
@@ -265,7 +275,7 @@ def run_search_export(
     output: str | None = None,
     *,
     fmt: str | None = None,
-    show_custom: str | None = None,
+    show_custom: str | Sequence[str] | None = None,
     plugin_data: str | None = None,
     author_details: bool = False,
     sort_by: str | None = None,
@@ -406,8 +416,9 @@ def run_search_export(
             scope_note=f"search: {query}",
         )
 
-    custom_data = load_custom_map(db, show_custom)
-    if custom_data is None:
+    columns = normalize_custom_columns(show_custom)
+    custom_maps = load_custom_maps(db, columns)
+    if custom_maps is None:
         return 1
     plugin_map = load_plugin_map(db, plugin_data)
 
@@ -423,7 +434,7 @@ def run_search_export(
                 books,
                 stream,
                 fmt,
-                custom_data,
+                custom_maps,
                 show_custom,
                 author_details,
                 plugin_data,
@@ -438,7 +449,7 @@ def run_search_export(
                 if selected_fields is not None:
                     rec = _book_to_dict(
                         b,
-                        custom_data,
+                        custom_maps,
                         show_custom,
                         author_details,
                         plugin_data,
@@ -452,11 +463,7 @@ def run_search_export(
                     continue
                 author = b["author_sort"] or "Unknown"
                 title = b["title"] or "Untitled"
-                custom_str = ""
-                if show_custom:
-                    val = custom_data.get(b["id"])
-                    if val:
-                        custom_str = f" <{show_custom}: {val}>"
+                custom_str = custom_segments(custom_maps, columns, b["id"])
                 plugin_str = ""
                 if plugin_data and b["id"] in plugin_map:
                     plugin_str = f" <{plugin_data}: {plugin_map[b['id']]}>"

@@ -580,7 +580,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--show-id",
         dest="show_id",
         action="store_true",
-        help="Prefix each book with its Calibre ID for scripting",
+        help="Prefix each book with its Calibre ID in catalog and --recent "
+        "listings (JSON rows already carry id)",
     )
     disp.add_argument(
         "--genre-depth",
@@ -594,9 +595,11 @@ def build_parser() -> argparse.ArgumentParser:
     disp.add_argument(
         "--show-custom",
         dest="show_custom",
+        action="append",
         default=None,
         metavar="COL_NAME",
-        help="Load and display a specific custom column",
+        help="Load and display a custom column (repeatable: each flag adds "
+        "a column, in flag order)",
     )
     disp.add_argument(
         "--show-author-details",
@@ -2649,6 +2652,7 @@ def _main(argv: list[str] | None = None) -> int:
                     quiet=args.quiet,
                     fmt=args.format,
                     output=args.output,
+                    show_id=args.show_id,
                 )
                 return 0
 

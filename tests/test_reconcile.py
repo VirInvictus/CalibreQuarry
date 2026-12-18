@@ -153,6 +153,68 @@ class TestParsing(unittest.TestCase):
             rfm.djvused_unescape(r"\"Héllo\" Gr\303\266tschel"), '"Héllo" Grötschel'
         )
 
+    def test_comments_end_at_the_next_ebook_meta_label(self):
+        # Issue #237: Calibre 9.21 prints the embedded custom columns AFTER
+        # the Comments section, so "Comments is the last line" stopped
+        # holding and every book with a custom value read as comment drift.
+        # A field line is label.ljust(20) + ": "; a longer label is
+        # unpadded, and an empty value leaves the bare label.
+        text = (
+            "Title               : beta reader\n"
+            "Identifiers         : isbn:9780000000001\n"
+            "Comments            : <p>Every weekday &amp; after dusk.</p>\n"
+            "Second prose line of the blurb.\n"
+            "Audience            : Brandon\n"
+            "Reading Progress Notes Column: some value\n"
+            "First Read          :\n"
+        )
+        fields = rfm.parse_ebook_meta(text, include_comments=True)
+        self.assertEqual(
+            fields["comments"],
+            "<p>Every weekday &amp; after dusk.</p> Second prose line of the blurb.",
+        )
+        self.assertEqual(fields["title"], "beta reader")
+        self.assertEqual(fields["identifiers"], "isbn:9780000000001")
+        self.assertNotIn(
+            "comments",
+            rfm.diff_fields(
+                db_record(
+                    comments="<p>Every weekday &amp; after dusk.</p>"
+                    "<p>Second prose line of the blurb.</p>"
+                ),
+                file_meta(comments=fields["comments"]),
+                "EPUB",
+            ),
+        )
+
+    def test_comment_prose_colons_stay_prose(self):
+        # A blurb line with "word: text" inside the first 20 columns is
+        # prose, not a field line (a label's colon sits at column 20+).
+        text = (
+            "Comments            : <p>Praise: a masterpiece.</p>\n"
+            "Note: the colon here is well before column twenty.\n"
+        )
+        fields = rfm.parse_ebook_meta(text, include_comments=True)
+        self.assertEqual(
+            fields["comments"],
+            "<p>Praise: a masterpiece.</p> "
+            "Note: the colon here is well before column twenty.",
+        )
+
+    def test_comments_as_the_last_section_read_whole(self):
+        # The pre-9.21 shape (Comments last) is unchanged: every following
+        # line belongs to the comment.
+        text = (
+            "Title               : The Hobbit\n"
+            "Comments            : A hobbit's tale.\n"
+            "Continued on the next line.\n"
+        )
+        fields = rfm.parse_ebook_meta(text, include_comments=True)
+        self.assertEqual(
+            fields["comments"], "A hobbit's tale. Continued on the next line."
+        )
+        self.assertEqual(rfm.parse_ebook_meta(text), {"title": "The Hobbit"})
+
     def test_reconcile_tool_operands_are_files_even_with_leading_dash(self):
         path = Path("-library/book.file")
         with mock.patch.object(
@@ -2888,6 +2950,76 @@ class TestEpubIdentifierReadBackLive(unittest.TestCase):
                 "identifiers",
                 rfm.diff_fields(db_record(identifiers=cls.DB_IDS), fm, "EPUB"),
             )
+
+
+@unittest.skipUnless(shutil.which("ebook-meta"), "ebook-meta not on PATH")
+class TestCommentsReadBackLive(unittest.TestCase):
+    """Issue #237 judged by the real reader: an EPUB carrying an embedded
+    custom column (which Calibre 9.21 prints after the Comments section)
+    reads back with the comment alone, and the read-back diff agrees. CI
+    (no calibre) skips this; the parser tests above carry the text shape."""
+
+    # One text custom column in the shape Calibre's embed writer stores.
+    USER_METADATA = json.dumps(
+        {
+            "#audience": {
+                "#extra#": None,
+                "#value#": "Brandon",
+                "category_sort": "value",
+                "colnum": 1,
+                "column": "value",
+                "datatype": "text",
+                "display": {},
+                "is_category": True,
+                "is_csp": False,
+                "is_custom": True,
+                "is_editable": True,
+                "is_multiple": None,
+                "is_multiple2": {},
+                "kind": "field",
+                "label": "audience",
+                "link_column": "value",
+                "name": "Audience",
+                "rec_index": 24,
+                "search_terms": ["#audience"],
+                "table": "custom_column_1",
+            }
+        },
+        indent=1,
+    )
+
+    OPF = (
+        "<?xml version='1.0' encoding='utf-8'?>\n"
+        # The package prefix maps calibre:user_metadata; without it the
+        # reader ignores the embedded column and the probe proves nothing.
+        '<package version="3.0" xmlns="http://www.idpf.org/2007/opf" '
+        'xmlns:opf="http://www.idpf.org/2007/opf" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" unique-identifier="uid" '
+        'prefix="calibre: https://calibre-ebook.com">\n'
+        "  <metadata>\n"
+        '    <dc:identifier id="uid">urn:uuid:comments-probe</dc:identifier>\n'
+        "    <dc:title>The Hobbit</dc:title>\n"
+        "    <dc:creator>J.R.R. Tolkien</dc:creator>\n"
+        "    <dc:language>en</dc:language>\n"
+        "    <dc:description>&lt;p&gt;A hobbit's tale.&lt;/p&gt;</dc:description>\n"
+        '    <meta property="dcterms:modified">2020-10-01T23:59:59Z</meta>\n'
+        '    <opf:meta property="calibre:user_metadata">'
+        + USER_METADATA
+        + "</opf:meta>\n"
+        "  </metadata>\n"
+        '  <manifest><item id="c1" href="c1.xhtml" '
+        'media-type="application/xhtml+xml"/></manifest>\n'
+        '  <spine><itemref idref="c1"/></spine>\n'
+        "</package>\n"
+    )
+
+    def test_embedded_custom_columns_do_not_read_as_comment_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = TestEpub3DateRoundTripLive()._build_epub(tmp, self.OPF)
+            fm = rfm.read_ebook_meta(path)
+            self.assertIsNotNone(fm)
+            self.assertEqual(fm.get("comments"), "<p>A hobbit's tale.</p>")
+            self.assertNotIn("comments", rfm.diff_fields(db_record(), fm, "EPUB"))
 
 
 @unittest.skipUnless(shutil.which("epubcheck"), "epubcheck not on PATH")

@@ -927,5 +927,151 @@ class TestExportltRowShape(unittest.TestCase):
         )
 
 
+class TestRepeatableShowCustom(_TempDBCase):
+    """Issue #239: --show-custom is repeatable. The single-string argparse
+    default silently kept only the last flag, so a two-column read-back
+    needed two calls."""
+
+    def setUp(self):
+        super().setUp()
+        # A second direct-storage column and a second book whose two
+        # values differ from book 1's, so a swapped or merged column shows.
+        with closing(sqlite3.connect(self.db_path)) as con, con:
+            con.execute(
+                "INSERT INTO custom_columns (id,label,name,datatype,is_multiple) "
+                "VALUES (2,'signed','Signed','bool',0)"
+            )
+            con.execute(
+                "CREATE TABLE custom_column_2 "
+                "(id INTEGER PRIMARY KEY, book INT, value TEXT)"
+            )
+            con.execute("INSERT INTO custom_column_2 (book,value) VALUES (1,'1')")
+            con.execute(
+                "INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,"
+                "has_cover,last_modified,series_index,path,uuid) VALUES "
+                "(2,'Emma','Emma','Austen, Jane','2024-02-01','2024-02-01',0,"
+                "'2024-02-02 00:00:00',1.0,'austen/emma','uuid-2')"
+            )
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main([*argv, "--db", self.db_path, "--quiet"])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_search_json_carries_every_repeated_column(self):
+        rc, out, err = self._run(
+            "--search",
+            "id:>=1",
+            "--format",
+            "json",
+            "--show-custom",
+            "#read",
+            "--show-custom",
+            "#signed",
+        )
+        self.assertEqual(rc, 0, err)
+        rows = {row["id"]: row for row in json.loads(out)}
+        # Book 1 has both values; book 2 has neither: per column, per book.
+        self.assertEqual(rows[1]["#read"], rows[1]["#signed"])
+        self.assertTrue(rows[1]["#read"])
+        self.assertFalse(rows[2]["#read"])
+        self.assertFalse(rows[2]["#signed"])
+
+    def test_single_column_json_shape_is_unchanged(self):
+        # One flag is still one keyed column, the pre-repeatable shape.
+        rc, out, err = self._run(
+            "--search", "id:1", "--format", "json", "--show-custom", "#read"
+        )
+        self.assertEqual(rc, 0, err)
+        (row,) = json.loads(out)
+        self.assertIn("#read", row)
+        self.assertNotIn("#signed", row)
+
+    def test_csv_header_and_fields_follow_flag_order(self):
+        rc, out, err = self._run(
+            "--search",
+            "id:1",
+            "--format",
+            "csv",
+            "--fields",
+            "id,#signed,#read",
+            "--show-custom",
+            "#read",
+            "--show-custom",
+            "#signed",
+        )
+        self.assertEqual(rc, 0, err)
+        (header, _row) = list(csv.reader(io.StringIO(out)))
+        self.assertEqual(header, ["id", "#signed", "#read"])
+
+    def test_catalog_and_text_listing_show_each_segment(self):
+        with tempfile.TemporaryDirectory() as td:
+            catalog = os.path.join(td, "catalog.txt")
+            rc, _, err = self._run(
+                "--catalog",
+                "--show-custom",
+                "#signed",
+                "--show-custom",
+                "#read",
+                "--output",
+                catalog,
+            )
+            self.assertEqual(rc, 0, err)
+            with open(catalog, encoding="utf-8") as fh:
+                body = fh.read()
+        self.assertLess(body.index("<#signed:"), body.index("<#read:"))
+        rc, out, err = self._run(
+            "--search",
+            "id:1",
+            "--show-custom",
+            "#read",
+            "--show-custom",
+            "#signed",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertLess(out.index("<#read:"), out.index("<#signed:"))
+
+    def test_unknown_repeated_column_fails_the_whole_read(self):
+        # One bad column among the repeats is the single-column contract:
+        # named on stderr, exit 1, and no output file left standing.
+        with tempfile.TemporaryDirectory() as td:
+            out_path = os.path.join(td, "export.json")
+            rc, _, err = self._run(
+                "--export",
+                "--output",
+                out_path,
+                "--show-custom",
+                "#read",
+                "--show-custom",
+                "#nope",
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("#nope", err)
+            self.assertFalse(os.path.exists(out_path))
+
+
+class TestRecentShowId(_TempDBCase):
+    """Issue #234: --show-id is a listing modifier the --recent dispatch
+    dropped, so a top-id confirmation needed a --search fallback."""
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main([*argv, "--db", self.db_path])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_show_id_prefixes_the_recent_listing(self):
+        rc, out, err = self._run("--recent", "5", "--show-id")
+        self.assertEqual(rc, 0, err)
+        self.assertRegex(out, r"\[\d{4}-\d\d-\d\d\] \[1\] .*Dune")
+
+    def test_the_listing_without_the_flag_has_no_id_prefix(self):
+        rc, out, err = self._run("--recent", "5")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Dune", out)
+        self.assertNotIn("[1]", out)
+
+
 if __name__ == "__main__":
     unittest.main()

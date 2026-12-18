@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -13,7 +14,12 @@ from cquarry.helpers import (
 )
 
 from cquarry_cli.modes.common import series_index_value
-from cquarry_cli.modes.common import load_custom_map, load_plugin_map
+from cquarry_cli.modes.common import (
+    custom_segments,
+    load_custom_maps,
+    load_plugin_map,
+    normalize_custom_columns,
+)
 from cquarry_cli.output import ensure_output_dir, open_output
 from cquarry_cli.style import C_HEADER, C_TITLE, color
 
@@ -30,7 +36,7 @@ def write_catalog(
     primary_only: bool = False,
     show_tags: bool = False,
     show_id: bool = False,
-    show_custom: str | None = None,
+    show_custom: str | Sequence[str] | None = None,
     plugin_data: str | None = None,
     author_details: bool = False,
     quiet: bool = False,
@@ -45,7 +51,8 @@ def write_catalog(
     (a header provenance line) are the --all-saved-searches plumbing.
     ``fmt="md"`` renders the Markdown shape (headings per author,
     bulleted books, bold titles); every other value keeps the plain
-    text form.
+    text form. ``show_custom`` is one column name or the repeatable
+    ``--show-custom`` list; each column adds its own segment.
     """
     md = fmt == "md"
     # Copy: get_all_books() hands out the shared cache, and the sort below
@@ -80,8 +87,9 @@ def write_catalog(
             )
         )
 
-    custom_data = load_custom_map(db, show_custom)
-    if custom_data is None:
+    columns = normalize_custom_columns(show_custom)
+    custom_maps = load_custom_maps(db, columns)
+    if custom_maps is None:
         return 1
     plugin_map = load_plugin_map(db, plugin_data)
 
@@ -145,15 +153,7 @@ def write_catalog(
 
             id_str = f"[{book['id']}] " if show_id else ""
 
-            custom_str = ""
-            if show_custom:
-                val = custom_data.get(book["id"])
-                if isinstance(val, list):
-                    # cquarry 1.16 native lists; catalog text uses the
-                    # historical comma form.
-                    val = ", ".join(str(v) for v in val)
-                if val:
-                    custom_str = f" <{show_custom}: {val}>"
+            custom_str = custom_segments(custom_maps, columns, book["id"])
 
             plugin_str = ""
             if plugin_data and book["id"] in plugin_map:
@@ -219,7 +219,7 @@ def write_all_wings(
     primary_only: bool = False,
     show_tags: bool = False,
     show_id: bool = False,
-    show_custom: str | None = None,
+    show_custom: str | Sequence[str] | None = None,
     plugin_data: str | None = None,
     author_details: bool = False,
     quiet: bool = False,
@@ -301,7 +301,7 @@ def run_all_saved_searches(
     primary_only: bool = False,
     show_tags: bool = False,
     show_id: bool = False,
-    show_custom: str | None = None,
+    show_custom: str | Sequence[str] | None = None,
     plugin_data: str | None = None,
     author_details: bool = False,
     quiet: bool = False,

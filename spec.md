@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.9.0
+**Version:** 4.9.1
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.9.1), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -140,7 +140,7 @@ display the command's own result, including failures and empty exports.
 | Health digest | `--health` | Audit counts plus twelve Calibre filesystem checks under `filesystem_checks` in JSON. Disk classification runs over the whole catalogue before filtering book-level findings to the active `--restrict` selection. Library-wide findings stay global. Repeat `--ignore-names GLOB` to omit matching paths from the filesystem checks. Exit 0 unless `--fail-on-findings` detects findings. `--suggest` adds dry-run follow-up commands. |
 | Audit | `--audit` | Untagged, unrated, coverless/low-res books, and covers the DB claims but the disk lacks; deprecated formats; duplicates; series gaps; manual conversion overrides (per-book `conversion_options`, surfaced by size and format, never unpickled); metadata-quality rows (invalid uuid, sentinel pubdate, bad language; advisory inventory from the cquarry 1.21 predicates, false-positive notes in the renderer); filesystem-vs-database tree rows (missing book dirs/format files, extra/unknown files, extra covers, orphan book/author dirs, malformed paths, root strays) |
 | Full-text search | `--fts QUERY` | Content search over the `full-text-search.db` sidecar's plain `books_text` table (read-only; no FTS5 machinery), with an index-staleness summary after the matches; `--fmt FORMAT` narrows to one format and `--snippets` attaches context excerpts; `--fts-status` reports the staleness classes and whole-library indexing preference and progress; both accept `--format json` and `--output` |
-| Recent | `--recent N` | N most recently added books (`--format json` and `--output`) |
+| Recent | `--recent N` | N most recently added books (`--format json` and `--output`; `--show-id` prefixes the text listing) |
 | Series | `--series` | All series with completeness and gap detection (`--format json` and `--output`) |
 | Analytics | `--analytics {author,pace,tags,genres,overlap,reading}` | Per-author stats, reading-pace trend (`--pace-granularity {month,year}`), tag tree, genre share breakdown (`--genre-depth N` for deeper hierarchy levels), Wing overlap, reading analytics (`#reading_status` funnel in enum order, `#date_read` recent finishes, days-from-added-to-finished with the era split; read-only); all six accept `--format json` and `--output` |
 | Export | `--export` | Full library to JSON, CSV, or AI-readable format |
@@ -173,8 +173,8 @@ display the command's own result, including failures and empty exports.
 | Flag | Effect |
 |------|--------|
 | `--show-tags` | Show tags instead of ratings in catalogs |
-| `--show-id` | Prefix books with Calibre ID (for scripting) |
-| `--show-custom COL` | Load and display a Calibre custom column |
+| `--show-id` | Prefix books with Calibre ID in catalogs and `--recent` listings (for scripting) |
+| `--show-custom COL` | Load and display a Calibre custom column (repeatable: each flag adds a column, in flag order) |
 | `--primary-only` | Collapse multi-author entries to first author |
 | `--show-author-details` | Append author sort keys and link URLs in catalog, all-wing, export, and search output |
 | `--format {json,csv,ai,md,text}` | `--export` accepts `json`, `csv`, and `ai` (default `json`). `--search` supports those formats and `md` (default text listing). Markdown is also available for `--catalog`, `--all-wings`, `--all-saved-searches`, and standalone `--wing`. `--facets` and `--categories` take `json` or `csv`. Annotation exports support `json`, `md`, and `text`. Use `--output` where the mode accepts a file destination. |

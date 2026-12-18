@@ -18,11 +18,13 @@ def show_recent(
     quiet: bool = False,
     fmt: str | None = None,
     output: str | None = None,
+    show_id: bool = False,
 ) -> None:
     """Show most recently added books. ``fmt == "json"`` emits the same
     rows as the pretty listing, machine-shaped (issue #59): the slim
     per-book row a script wants from a list mode, not the --book
-    dossier."""
+    dossier. ``show_id`` prefixes the text listing with the Calibre ID
+    (issue #234); the JSON rows already carry ``id``."""
     books = db.get_all_books()
     by_date = sorted(books, key=lambda b: b["timestamp"] or "", reverse=True)
     rows = by_date[:count]
@@ -64,9 +66,11 @@ def show_recent(
                 series_str = f" [{b['series']} #{series_index_value(idx)}]"
             else:
                 series_str = f" [{b['series']}]"
+        id_str = f"[{b['id']}] " if show_id else ""
 
         print(
-            f"  [{date}] {author} \u2014 {b['title']}{series_str}{tag_str}{rating_str}"
+            f"  [{date}] {id_str}{author} \u2014 "
+            f"{b['title']}{series_str}{tag_str}{rating_str}"
         )
 
 

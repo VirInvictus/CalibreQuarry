@@ -638,7 +638,49 @@ class TestSearchListParity(unittest.TestCase):
                     self.assertEqual(rc, 0, err)
                     self.assertEqual(json.loads(out), expected)
 
-    def test_sort_desc_limit_offset_and_fields(self):
+    def test_calibre_9_21_search_shapes(self):
+        # Issue #238: three shapes a probe against a stale cquarry 1.29
+        # once reported as divergences from Calibre 9.21. Each is pinned
+        # to what calibredb 9.21 itself answers (verified live
+        # 2026-12-18 on a scratch calibredb library; the CLI and calibredb
+        # agreed on every probed shape): a bare ``=`` before a boolean-
+        # literal identifier value matches nothing (``:=`` is the literal
+        # match), an inline case group in a quoted regex sees the original
+        # case, and ``~.`` is the regex for "any character", so it matches
+        # every titled book rather than being a special case.
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp))
+            with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+                con.execute("UPDATE books SET title = 'beta reader' WHERE id = 1")
+                con.execute("UPDATE books SET title = 'Beta Reader' WHERE id = 2")
+                con.execute("UPDATE books SET title = 'Gamma' WHERE id = 3")
+                con.executemany(
+                    "INSERT INTO identifiers (book, type, val) VALUES (?, 'custom', ?)",
+                    [(1, "true"), (2, "false"), (3, "other")],
+                )
+            cases = {
+                "identifiers:custom:=true": [1],
+                "identifiers:custom=true": [],
+                'title:"~(?-i:beta)"': [1],
+                'title:"~(?-i:Beta)"': [2],
+                "title:~.": [1, 2, 3],
+            }
+            for query, expected in cases.items():
+                with self.subTest(query=query):
+                    rc, out, err = _run_cli(
+                        [
+                            "--search",
+                            query,
+                            "--ids-only",
+                            "--format",
+                            "json",
+                            "--db",
+                            str(db_path),
+                            "--quiet",
+                        ]
+                    )
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(json.loads(out), expected)
         with tempfile.TemporaryDirectory() as tmp:
             db_path = _make_library(Path(tmp))
             rc, out, err = _run_cli(
