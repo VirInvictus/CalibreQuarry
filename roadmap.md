@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.14.0.
+What's done, what's next. Updated as of v4.15.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,13 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Decompose run.py into acquisition-phase modules (v4.15.0, 2026-12-18)**.
+  The phase bodies move to `run_phases/` (`phase1`, `phase2`, `phase3`,
+  `sealing`); `run.py` stays the facade (`dispatch_run`, `_run`, a lazy
+  `__getattr__` over every historical name, and the `run.<name>` seam rule
+  keeping the acquisition test mocks intercepting), pinned by the
+  `tests/test_refactor_153.py` AST tripwire; byte-identical behavior (#153).
 
 - [x] **Split cli.py onto a declarative read-mode table (v4.14.0, 2026-12-18)**.
   Parser construction moves to `cli_parser.py` (`build_parser` re-exported),
