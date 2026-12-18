@@ -1567,6 +1567,8 @@ class TestRunPhase1(RunCase):
             ({"exclude_dirs": [" homework"]}, "' homework'"),
             ({"exclude_globs": ["**/sample*"]}, "no path separator"),
             ({"exclude_globs": ["sub/*.pdf"]}, "'sub/*.pdf'"),
+            ({"exclude_globs": ["."]}, "'.'"),
+            ({"exclude_globs": [".."]}, "'..'"),
             ({"exclude_globs": [""]}, "no padding whitespace"),
             ({"exclude_globs": ["*.pdf "]}, "'*.pdf '"),
         ]

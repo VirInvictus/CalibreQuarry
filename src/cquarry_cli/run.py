@@ -162,8 +162,9 @@ def _exclusion_refusal(
     ``--exclude`` against the bare file name, so a path, ``.`` or ``..``,
     an empty value, or one padded with whitespace would exclude nothing;
     the door refuses it instead of a run that lists zero exclusions."""
-    for name in exclude_dirs:
-        text = str(name)
+
+    def never_matches(value: object) -> str | None:
+        text = str(value)
         if (
             not text.strip()
             or text != text.strip()
@@ -171,22 +172,23 @@ def _exclusion_refusal(
             or (os.altsep and os.altsep in text)
             or text in (os.curdir, os.pardir)
         ):
+            return text
+        return None
+
+    for name in exclude_dirs:
+        bad = never_matches(name)
+        if bad is not None:
             return (
                 "--exclude-dir takes a directory name, not a path, and "
-                f"refuses an empty or whitespace-padded value (got {text!r})"
+                f"refuses an empty or whitespace-padded value (got {bad!r})"
             )
     for pattern in exclude_globs:
-        text = str(pattern)
-        if (
-            not text.strip()
-            or text != text.strip()
-            or os.sep in text
-            or (os.altsep and os.altsep in text)
-        ):
+        bad = never_matches(pattern)
+        if bad is not None:
             return (
                 "--exclude is matched against the file name alone, so it "
                 "takes a glob with no path separator and no padding "
-                f"whitespace (got {text!r})"
+                f"whitespace (got {bad!r})"
             )
     return None
 
