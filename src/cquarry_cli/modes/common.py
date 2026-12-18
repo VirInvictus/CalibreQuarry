@@ -85,8 +85,13 @@ def normalize_custom_columns(show_custom: str | Sequence[str] | None) -> list[st
     items = [show_custom] if isinstance(show_custom, str) else list(show_custom)
     columns: list[str] = []
     for item in items:
-        name = str(item).strip()
-        if name and name not in columns:
+        raw = str(item)
+        name = raw.strip() or raw
+        # "" is the omitted spelling (the TUI passes it for a cancelled
+        # prompt). A whitespace-only name is kept as given, so the loader
+        # refuses it with exit 1 as the single-flag loader did, never a
+        # silent read without the column.
+        if raw and name not in columns:
             columns.append(name)
     return columns
 

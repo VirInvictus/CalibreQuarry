@@ -3,7 +3,7 @@
 # 4.9.1 (2026-12-18): Read embedded comments correctly and require Bindery 1.9.8
 
 - Stop the reconcile comment read-back at the next ebook-meta field line. Calibre 9.21 prints a book's embedded custom columns after its Comments section, so every book with a custom value reported false comment drift after a correct embed.
-- Honor repeated `--show-custom` flags. Each flag adds its column to search, export, and catalog output, in flag order; one unknown column fails the whole read.
+- Honor repeated `--show-custom` flags. Each flag adds its column to search, export, and catalog output, in flag order; one unknown column fails the whole read. A multi-valued column now joins its values with a comma in the search text listing, the form the catalog listings already used.
 - Prefix `--recent` listings with book IDs under `--show-id`, matching the catalog modes.
 - Require Bindery 1.9.8 for EPUB vetting. An accepted repair that still leaves validation errors is held for manual repair instead of approved for import. Pin the Calibre 9.21 search shapes the CLI already matches.
 

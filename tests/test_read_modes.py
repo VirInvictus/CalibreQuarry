@@ -1050,6 +1050,51 @@ class TestRepeatableShowCustom(_TempDBCase):
             self.assertIn("#nope", err)
             self.assertFalse(os.path.exists(out_path))
 
+    def _add_genres_column(self):
+        # A multi-valued (normalized, is_multiple) column: the engine hands
+        # its values back as one native list per book.
+        with closing(sqlite3.connect(self.db_path)) as con, con:
+            con.execute(
+                "INSERT INTO custom_columns (id,label,name,datatype,is_multiple) "
+                "VALUES (3,'genres','Genres','text',1)"
+            )
+            con.execute(
+                "CREATE TABLE custom_column_3 (id INTEGER PRIMARY KEY, "
+                "value TEXT NOT NULL COLLATE NOCASE, UNIQUE(value))"
+            )
+            con.execute(
+                "CREATE TABLE books_custom_column_3_link "
+                "(id INTEGER PRIMARY KEY, book INTEGER NOT NULL, "
+                "value INTEGER NOT NULL, UNIQUE(book, value))"
+            )
+            con.executemany(
+                "INSERT INTO custom_column_3 (id, value) VALUES (?, ?)",
+                [(1, "Essays"), (2, "Letters")],
+            )
+            con.executemany(
+                "INSERT INTO books_custom_column_3_link (book, value) VALUES (1, ?)",
+                [(1,), (2,)],
+            )
+
+    def test_text_listing_joins_a_multi_valued_column(self):
+        # The default --search listing used to print the Python list repr of
+        # a multi-valued column; it now uses the catalog and AI comma form.
+        self._add_genres_column()
+        rc, out, err = self._run("--search", "id:1", "--show-custom", "#genres")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("<#genres: Essays, Letters>", out)
+        self.assertNotIn("['Essays'", out)
+
+    def test_whitespace_only_column_name_is_still_refused(self):
+        # "" is the omitted spelling (the TUI passes it for a cancelled
+        # prompt); a whitespace-only name failed loudly under the
+        # single-flag loader and still does.
+        rc, _, err = self._run("--search", "id:1", "--show-custom", " ")
+        self.assertEqual(rc, 1)
+        self.assertIn("ERROR", err)
+        rc, _, err = self._run("--search", "id:1", "--show-custom", "")
+        self.assertEqual(rc, 0, err)
+
 
 class TestRecentShowId(_TempDBCase):
     """Issue #234: --show-id is a listing modifier the --recent dispatch
