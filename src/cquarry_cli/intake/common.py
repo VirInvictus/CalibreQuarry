@@ -3,7 +3,8 @@
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from itertools import count
+from itertools import count, takewhile
+import re
 import shutil
 from pathlib import Path
 import sqlite3
@@ -65,8 +66,23 @@ def file_operand(path: str | Path) -> str:
     return str(Path(name).absolute()) if name.startswith("-") else name
 
 
+def _is_ebook_meta_label(line: str) -> bool:
+    """True for one of ``ebook-meta``'s field lines: the label left-justified
+    to 20 columns, then ``": "`` and the value (a longer label is followed
+    directly). Calibre 9.21 prints the embedded custom columns AFTER the
+    Comments section (issue #237), so this is where a comment's prose ends."""
+    if not line or line[0].isspace():
+        return False
+    for match in re.finditer(r":(?= |$)", line):
+        pos = match.start()
+        if pos == 20 or (pos > 20 and not line[pos - 1].isspace()):
+            return True
+    return False
+
+
 def parse_ebook_meta(text: str, *, include_comments: bool = False) -> dict[str, str]:
-    """Parse Calibre's labels and treat the final Comments section as prose."""
+    """Parse Calibre's labels and read the Comments section as prose, up to
+    the next field line (custom columns print after Comments on 9.21)."""
     fields: dict[str, str] = {}
     lines = iter(text.splitlines())
     for line in lines:
@@ -76,8 +92,18 @@ def parse_ebook_meta(text: str, *, include_comments: bool = False) -> dict[str, 
             continue
         if key == "comments":
             if include_comments:
+                # takewhile, not a filter: the first field line ENDS the
+                # comment; a filter would skip it and keep swallowing.
                 fields[key] = " ".join(
-                    [value.strip(), *(line.strip() for line in lines)]
+                    [
+                        value.strip(),
+                        *(
+                            line.strip()
+                            for line in takewhile(
+                                lambda line: not _is_ebook_meta_label(line), lines
+                            )
+                        ),
+                    ]
                 ).strip()
             break
         if value.strip():

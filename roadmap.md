@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.9.0.
+What's done, what's next. Updated as of v4.9.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,11 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Read embedded comments correctly and require Bindery 1.9.8 (v4.9.1, 2026-12-18)**.
+  End the reconcile comment read-back at the next ebook-meta field line, accept repeated
+  `--show-custom` flags, honor `--show-id` under `--recent`, hold accepted repairs with
+  residual errors, and pin the Calibre 9.21 search shapes (#237, #239, #234, #222, #238).
 
 - [x] **Expand library browsing and file recovery (v4.9.0, 2026-12-17)**.
   Expand scoped health and FTS reports, add copy-out paths for trash and supplemental files, and bring the new browse actions into the TUI (#189).
@@ -188,10 +193,7 @@ Standing rules, unchanged:
 
 ## Open work
 
-- [ ] **Require Bindery 1.9.8 for EPUB vetting** (#222) so files with validation
-      errors after a proposed repair stay out of the approved import set.
-- [ ] **Category-note normalization for Quality Check** (#113) awaits a
-      supported engine writer and a backed-up workflow for the notes sidecar.
+- [ ] **Category-note normalization for Quality Check** (#113) awaits a supported engine writer and a backed-up workflow for the notes sidecar.
 - [ ] **Bulk stored format sizes** (#145) awaits a public cquarry API for
       audit and health checks ([cquarry #139](https://github.com/VirInvictus/cquarry/issues/139)).
 - [ ] **bindery as a calibre plugin and a CQ plugin** (Brandon's 2026-11-21

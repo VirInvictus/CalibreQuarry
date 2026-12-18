@@ -1018,6 +1018,68 @@ class TestRunPhase1(RunCase):
         self.assertIn("bindery flagged", decision["detail"])
         self.assertIn("audit PARTIAL", decision["detail"])
 
+    def test_accepted_repair_with_residual_errors_is_held(self):
+        # Issue #222: bindery 1.9.8+ rolls an accepted repair that still
+        # leaves validation errors up as a ``problem`` book (bindery PR
+        # #152). The vetting gate keeps it out of approved_for_import with
+        # a manual_repair decision naming the repair it saw; an older
+        # bindery labelled this class ``clean`` and it imported, which is
+        # why _BINDERY_MIN_VERSION refuses those binaries outright. The
+        # clean and fully repairable paths approve as before.
+        healthy = self._make_file("healthy_edition.epub")
+        repaired = self._make_file("fully_repaired.edition.epub")
+        residual = self._make_file("residual_error.edition.epub")
+
+        def accept(errors_after):
+            return {
+                "status": "accept",
+                "summary": "add-img-alt:2",
+                "fixes": {"add-img-alt": 2},
+                "applied": False,
+                "before": {"fatals": 0, "errors": 3, "warnings": 0},
+                "after": {"fatals": 0, "errors": errors_after, "warnings": 0},
+            }
+
+        shape = {
+            "apply_lossy": False,
+            "books": [
+                {"path": healthy, "status": "clean", "audit": None, "repair": None},
+                {
+                    "path": repaired,
+                    "status": "clean",
+                    "audit": {"status": "PASS", "verdicts": {}},
+                    "repair": accept(0),
+                },
+                {
+                    "path": residual,
+                    "status": "problem",
+                    "audit": {"status": "ERROR", "verdicts": {}},
+                    "repair": accept(1),
+                },
+            ],
+        }
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+        ):
+            rc = run_phase1(self.downloads, self.db_path, quiet=True)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        approved = [
+            f["path"] for f in man["files"] if f["verdict"] == "approved_for_import"
+        ]
+        self.assertEqual(sorted(approved), sorted([healthy, repaired]))
+        decision = next(d for d in man["decisions_needed"] if d.get("file") == residual)
+        self.assertEqual(decision["kind"], "manual_repair")
+        self.assertIn("repair accept", decision["detail"])
+        self.assertFalse(
+            any(d.get("file") == repaired for d in man["decisions_needed"])
+        )
+
     def test_mixed_repair_flags_and_names_the_lossy_classes(self):
         # One file, both classes: the record carries each repair's class
         # and the decision detail names the lossy ones, so the reviewer
@@ -2153,7 +2215,7 @@ class TestPhase1Seams(RunCase):
     def _bindery_proc(returncode, payload=None, stderr=""):
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.3.2\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.9.8\n", stderr="")
             report = cmd[cmd.index("--json") + 1]
             if payload is not None:
                 with open(report, "w", encoding="utf-8") as f:
@@ -2191,7 +2253,7 @@ class TestPhase1Seams(RunCase):
 
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.3.2\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.9.8\n", stderr="")
             seen["report"] = cmd[cmd.index("--json") + 1]
             return real_side_effect(cmd, **kw)
 
@@ -2214,7 +2276,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.3.2"), proc],
+                side_effect=[self._version_proc("bindery 1.9.8"), proc],
             ),
         ):
             self.assertEqual(_bindery_phase1(empty, apply_lossy=False), {})
@@ -2230,7 +2292,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.3.2"), proc],
+                side_effect=[self._version_proc("bindery 1.9.8"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "epubcheck: not found"):
@@ -2244,7 +2306,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.3.2"), proc],
+                side_effect=[self._version_proc("bindery 1.9.8"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "no readable report"):
@@ -2256,28 +2318,32 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.3.2"), proc],
+                side_effect=[self._version_proc("bindery 1.9.8"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "bindery run phase1 failed"):
                 _bindery_phase1(self.downloads, apply_lossy=False)
 
     def test_bindery_phase1_refuses_a_bindery_below_the_floor(self):
-        # The structured fix records and measured-residual nochange
-        # semantics are a versioned contract, now at bindery-cli 1.3.2
-        # (issue #112 / bindery #62: pre-1.3.2 emitted top-level clean
-        # on a residual-error nochange book). Anything below 1.3.2 is a
-        # hard error naming the upgrade, never a silent downgrade.
-        with (
-            self._has_bindery(),
-            mock.patch(
-                "cquarry_cli.run._run",
-                return_value=self._version_proc("bindery 1.3.1\n"),
-            ),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "1.3.2") as ctx:
-                _bindery_phase1(self.downloads, apply_lossy=False)
-        self.assertIn("upgrade", str(ctx.exception))
+        # The structured fix records, the measured-residual nochange
+        # semantics, and the accepted-repair residual rollup are a
+        # versioned contract, now at bindery-cli 1.9.8 (issue #112 for
+        # the 1.3.2 semantics; issue #222 / bindery PR #152: pre-1.9.8
+        # emitted top-level clean on an accepted repair that still left
+        # validation errors). Anything below the floor is a hard error
+        # naming the upgrade, never a silent downgrade.
+        for stale in ("bindery 1.9.7", "bindery 1.3.2"):
+            with (
+                self.subTest(version=stale),
+                self._has_bindery(),
+                mock.patch(
+                    "cquarry_cli.run._run",
+                    return_value=self._version_proc(stale + "\n"),
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "1\\.9\\.8") as ctx:
+                    _bindery_phase1(self.downloads, apply_lossy=False)
+            self.assertIn("upgrade", str(ctx.exception))
 
     def test_bindery_phase1_refuses_an_unreadable_version(self):
         with (
