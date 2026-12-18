@@ -1,5 +1,10 @@
 # CalibreQuarry Patch Notes
 
+# 4.12.0 (2026-12-18): Bulk the catalogue-integrity OPF path reads
+
+- Raise the cquarry floor to 2.13.0. The audit and health lanes read every book's sidecar OPF path through one bulk backup_path_index() query instead of one catalogue query per book, then stream the sidecar bytes themselves, so a whole-library catalogue-integrity pass pays two catalogue queries instead of one per book.
+- Split the drift compare so sidecar bytes feed it directly. The per-book --book dossier keeps reading through the engine's single-book reader, and drift rows in the audit CSV, the health digest, and the dossier are unchanged.
+
 # 4.11.0 (2026-12-18): Exclude non-book files from intake and name the no-change refusal
 
 - Add repeatable `--exclude-dir NAME` and `--exclude GLOB` to `run phase1`. Every ebook under a directory of that name, at any depth, and every file whose name matches the glob, case-insensitively, stay out of the manifest, and the run lists what it left out. The reserved staging directories are still skipped without a line. An empty or path-shaped value is refused as a usage error.
