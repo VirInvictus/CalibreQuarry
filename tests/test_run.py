@@ -47,6 +47,7 @@ from cquarry_cli.run import (
     _screen_duplicates,
     _stamps_from_embedded,
     _stamps_from_filename,
+    _walk,
     approve_manifest,
     run_phase1,
     run_phase2,
@@ -365,7 +366,7 @@ class TestRunPhase1(RunCase):
         self.assertTrue(Path(path).exists())
 
     def test_report_target_is_checked_before_inventory_or_writes(self):
-        with mock.patch("cquarry_cli.run._inventory", return_value=[]) as inventory:
+        with mock.patch("cquarry_cli.run._walk", return_value=([], [])) as inventory:
             rc = main(
                 [
                     "--db",
@@ -382,7 +383,7 @@ class TestRunPhase1(RunCase):
 
     def test_bindery_report_directory_is_refused_before_inventory(self):
         with (
-            mock.patch("cquarry_cli.run._inventory") as inventory,
+            mock.patch("cquarry_cli.run._walk") as inventory,
             redirect_stderr(io.StringIO()) as err,
         ):
             rc = main(
@@ -1426,6 +1427,164 @@ class TestRunPhase1(RunCase):
             f.write(b"STAGED")
         self.assertEqual(_inventory(completed), [staged])
         self.assertEqual(_inventory(completed + os.sep), [staged])
+
+    def test_exclude_dir_drops_every_ebook_under_that_name(self):
+        # Issue #230: a homework folder inside the batch root is not a
+        # book. The name matches at any depth below the root, and the
+        # walk reports what it left out for the verb's summary.
+        os.makedirs(os.path.join(self.downloads, "homework", "week3"))
+        os.makedirs(os.path.join(self.downloads, "books"))
+        dropped = [
+            self._make_file("homework/syllabus.pdf"),
+            self._make_file("homework/week3/notes.epub"),
+        ]
+        kept = [
+            self._make_file("books/novel.epub"),
+            self._make_file("top.epub"),
+        ]
+        self.assertEqual(_inventory(self.downloads, exclude_dirs=["homework"]), kept)
+        self.assertEqual(
+            _walk(self.downloads, exclude_dirs=["homework"]), (kept, dropped)
+        )
+        # Without the exclusion the same tree inventories whole.
+        self.assertEqual(_inventory(self.downloads), sorted(kept + dropped))
+
+    def test_exclude_glob_drops_files_by_a_case_insensitive_pattern(self):
+        os.makedirs(os.path.join(self.downloads, "subs"))
+        dropped = [
+            self._make_file("sample-chapter.epub"),
+            self._make_file("subs/Sample Chapter.pdf"),
+        ]
+        (novel,) = [self._make_file("novel.epub")]
+        self._make_file("notes.txt")  # not an ebook: in neither list
+        self.assertEqual(
+            _walk(self.downloads, exclude_globs=["sample*"]), ([novel], sorted(dropped))
+        )
+        self.assertEqual(
+            _inventory(self.downloads, exclude_globs=["*.PDF", "*.epub"]), []
+        )
+
+    def test_exclusions_leave_the_reserved_prune_alone(self):
+        # A reserved directory is pruned outright, so it is never also
+        # counted as an exclusion (the summary lists real omissions only).
+        os.makedirs(os.path.join(self.downloads, "homework", "completed"))
+        self._make_file("homework/completed/staged.epub")
+        (novel,) = [self._make_file("novel.epub")]
+        self.assertEqual(
+            _walk(self.downloads, exclude_dirs=["homework"]),
+            ([novel], []),
+        )
+
+    def test_exclusions_do_not_apply_to_a_batch_rooted_in_that_directory(self):
+        # The reserved-directory precedent: the vetted root is never its
+        # own --exclude-dir, so a batch rooted in the excluded name still
+        # vets its files. A glob is about file names, so it still applies.
+        homework = os.path.join(self.downloads, "homework")
+        os.makedirs(homework)
+        book = self._make_file("homework/reader.epub")
+        self.assertEqual(_inventory(homework, exclude_dirs=["homework"]), [book])
+        self.assertEqual(_inventory(homework, exclude_globs=["reader*"]), [])
+
+    def test_phase1_keeps_excluded_files_out_of_the_manifest_and_lists_them(self):
+        # Issue #230: the excluded files never enter the vetting manifest
+        # (not as files, not as decisions), and the run names what it left
+        # out so a silent gap cannot be mistaken for a clean batch.
+        os.makedirs(os.path.join(self.downloads, "homework"))
+        kept = self._make_file("novel.epub")
+        left_out = [
+            self._make_file("homework/syllabus.pdf"),
+            self._make_file("sample-chapter.epub"),
+        ]
+
+        def vetted(**options):
+            with (
+                mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+                mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+                mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+                mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+                redirect_stderr(io.StringIO()) as err,
+            ):
+                rc = run_phase1(
+                    self.downloads,
+                    self.db_path,
+                    exclude_dirs=["homework"],
+                    exclude_globs=["sample*"],
+                    **options,
+                )
+            return rc, err.getvalue()
+
+        rc, err = vetted()
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "Excluded 2 file(s) by --exclude-dir/--exclude: "
+            + ", ".join(os.path.relpath(p, self.downloads) for p in sorted(left_out)),
+            err,
+        )
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        self.assertEqual([f["path"] for f in man["files"]], [kept])
+        self.assertEqual(man["decisions_needed"], [])
+        # --quiet still omits the excluded files; it only silences the line.
+        rc, quiet_err = vetted(quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Excluded", quiet_err)
+
+    def test_phase1_names_what_it_left_out_when_everything_is_excluded(self):
+        # The exclusions can empty the batch: the run still lists what it
+        # left out, then the no-ebooks message, and mints no manifest.
+        self._make_file("sample-chapter.epub")
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}) as bindery,
+            redirect_stderr(io.StringIO()) as err,
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = run_phase1(self.downloads, self.db_path, exclude_globs=["sample*"])
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "Excluded 1 file(s) by --exclude-dir/--exclude: sample-chapter.epub",
+            err.getvalue(),
+        )
+        self.assertIn("No ebook files under", out.getvalue())
+        bindery.assert_not_called()
+        self.assertFalse(
+            os.path.exists(os.path.join(self.library, ".claude", "manifests"))
+        )
+
+    def test_exclusion_values_that_can_never_match_are_refused(self):
+        # A path, "." or "..", an empty value, or one padded with
+        # whitespace would exclude nothing and the run would report zero
+        # exclusions; the door refuses the invocation instead.
+        self._make_file("novel.epub")
+        cases = [
+            ({"exclude_dirs": ["sub/homework"]}, "a directory name, not a path"),
+            ({"exclude_dirs": ["."]}, "a directory name, not a path"),
+            ({"exclude_dirs": [".."]}, "a directory name, not a path"),
+            ({"exclude_dirs": [""]}, "an empty or whitespace-padded value"),
+            ({"exclude_dirs": [" homework"]}, "' homework'"),
+            ({"exclude_globs": ["**/sample*"]}, "no path separator"),
+            ({"exclude_globs": ["sub/*.pdf"]}, "'sub/*.pdf'"),
+            ({"exclude_globs": [""]}, "no padding whitespace"),
+            ({"exclude_globs": ["*.pdf "]}, "'*.pdf '"),
+        ]
+        for options, message in cases:
+            with (
+                self.subTest(options=options),
+                mock.patch("cquarry_cli.run._walk") as walk,
+                redirect_stderr(io.StringIO()) as err,
+            ):
+                rc = run_phase1(self.downloads, self.db_path, **options)
+            self.assertEqual(rc, 2)
+            self.assertIn("ERROR: --exclude", err.getvalue())
+            self.assertIn(message, err.getvalue())
+            self.assertNotIn("Excluded", err.getvalue())
+            walk.assert_not_called()
+        self.assertFalse(
+            os.path.exists(os.path.join(self.library, ".claude", "manifests"))
+        )
 
     def test_manifest_after_staging_covers_top_level_only(self):
         completed = os.path.join(self.downloads, "completed")
@@ -3167,7 +3326,10 @@ class TestRunPhase2(RunCase):
                 }
             ],
         }
-        with mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape):
+        with (
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+            redirect_stderr(io.StringIO()) as err,
+        ):
             rc, _ = self._import(man_path)
         self.assertEqual(rc, 1)
         con = sqlite3.connect(self.db_path)
@@ -3180,9 +3342,85 @@ class TestRunPhase2(RunCase):
             for d in man["decisions_needed"]
             if d["kind"] == "manual_repair" and d.get("file") == path
         )
-        self.assertIn("bindery could not apply", decision["detail"])
+        # Issue #233: the refusal names this class itself instead of the
+        # three unapplied-repair causes, so it is diagnosable from the
+        # verb output alone.
+        self.assertIn(
+            "bindery's re-drive made no change and still reports the book as "
+            "problem (repair nochange): the consented strip leaves errors "
+            "bindery will not clear; fix the file by hand or exclude it "
+            "from the batch",
+            decision["detail"],
+        )
+        self.assertNotIn("could not apply the pending repair", decision["detail"])
+        self.assertIn(
+            "1 of those made no change and still measure errors "
+            "(repair nochange, book problem): residual_nochange.epub",
+            err.getvalue(),
+        )
         self.assertFalse(
             manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
+        )
+
+    def test_nochange_residuals_and_unapplied_repairs_are_named_apart(self):
+        # One batch, both classes: each failure carries its own manual
+        # repair decision, and the stderr line counts only the
+        # nochange-with-measured-errors files.
+        residual = self._make_file("residual_nochange.epub")
+        fatal = self._make_file("still_fatal.epub")
+        man_path = self._lossy_manifest(residual, fatal, resolved=True)
+        shape = {
+            "apply_lossy": True,
+            "books": [
+                {
+                    "path": residual,
+                    "status": "problem",
+                    "repair": {
+                        "status": "nochange",
+                        "summary": "",
+                        "applied": False,
+                        "before": {"fatals": 0, "errors": 2, "warnings": 0},
+                        "after": {"fatals": 0, "errors": 2, "warnings": 0},
+                    },
+                },
+                {
+                    "path": fatal,
+                    "status": "problem",
+                    "repair": {
+                        "status": "partial",
+                        "summary": "still fatal after repair",
+                        "applied": False,
+                    },
+                },
+            ],
+        }
+        with (
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+            redirect_stderr(io.StringIO()) as err,
+        ):
+            rc, _ = self._import(man_path)
+        self.assertEqual(rc, 1)
+        man = manifest.load(man_path)
+        details = {
+            d["file"]: d["detail"]
+            for d in man["decisions_needed"]
+            if d["kind"] == "manual_repair"
+        }
+        self.assertEqual(set(details), {residual, fatal})
+        self.assertIn(
+            "made no change and still reports the book as problem", details[residual]
+        )
+        self.assertIn("bindery could not apply the pending repair", details[fatal])
+        self.assertNotIn("repair nochange", details[fatal])
+        self.assertIn(
+            "could not apply the pending repairs to 2 file(s) "
+            "(residual_nochange.epub, still_fatal.epub)",
+            err.getvalue(),
+        )
+        self.assertIn(
+            "1 of those made no change and still measure errors "
+            "(repair nochange, book problem): residual_nochange.epub",
+            err.getvalue(),
         )
 
     def test_hand_fixed_file_reads_clean_and_satisfies_the_flip_pass(self):
@@ -4946,7 +5184,31 @@ class TestPhaseFlagWiring(RunCase):
             apply_lossy=False,
             quarantine=True,
             quiet=False,
+            exclude_dirs=(),
+            exclude_globs=(),
         )
+
+    def test_phase1_exclusion_flags_reach_run_phase1(self):
+        # Issue #230: both flags are repeatable and keep their order.
+        with mock.patch("cquarry_cli.run.run_phase1", return_value=0) as phase1:
+            code = self._run_main(
+                "run",
+                "phase1",
+                self.downloads,
+                "--exclude-dir",
+                "homework",
+                "--exclude-dir",
+                "misc",
+                "--exclude",
+                "sample*",
+                "--exclude",
+                "*.pdf",
+                "--db",
+                self.db_path,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(phase1.call_args.kwargs["exclude_dirs"], ["homework", "misc"])
+        self.assertEqual(phase1.call_args.kwargs["exclude_globs"], ["sample*", "*.pdf"])
 
     def test_phase1_flags_default_off(self):
         with mock.patch("cquarry_cli.run.run_phase1", return_value=0) as phase1:

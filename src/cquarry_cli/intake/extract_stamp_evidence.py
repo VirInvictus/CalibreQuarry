@@ -94,6 +94,11 @@ _EPUB_FRONT_CHARS = 4000
 _PDF_FRONT_CHARS = 3000
 _PDF_FRONT_LAST_PAGE = 4
 
+#: A spine document whose file name carries one of these is the copyright
+#: page on most builds; --copyright-doc reads it into the evidence
+#: (issue #231), because the four-document window often ends before it.
+_COPYRIGHT_NAME = re.compile(r"copy|crt")
+
 #: The seed labels this script lifts from ebook-meta's display output
 #: (lowercased). Deliberately the raw display fields: the research pass
 #: wants the ISBN/identifiers lines phase 1's stamp seeding refuses.
@@ -184,7 +189,11 @@ def _local_name(el: ET.Element) -> str:
 
 
 def _epub_front(
-    path: Path, *, tail_on_isbn_miss: bool = False
+    path: Path,
+    *,
+    tail_on_isbn_miss: bool = False,
+    copyright_doc: bool = False,
+    copyright_members: list[str] | None = None,
 ) -> tuple[str, list[str], str]:
     """(front sample, opf identifier values, full front text). The OPF
     manifest and spine are parsed with ElementTree: id and href are read
@@ -195,7 +204,12 @@ def _epub_front(
     SAME documents uncapped, the text the snip scans run over (issue
     #41: a copyright page's ISBN block can ride the tail its sample
     truncates). An ISBN miss can extend the evidence with the last two
-    spine documents while keeping the front display sample."""
+    spine documents while keeping the front display sample. With
+    ``copyright_doc`` every spine document whose file name says it is
+    the copyright page joins the evidence too (issue #231: on modern
+    builds the labeled ISBN block often sits in a mid-archive
+    copyright.xhtml the four-document window never reaches); the members
+    read are appended to ``copyright_members``."""
     with zipfile.ZipFile(path) as z:
         container = z.read("META-INF/container.xml").decode("utf-8", "replace")
         try:
@@ -256,6 +270,43 @@ def _epub_front(
                 evidence = f"{evidence} | {tail}" if evidence else tail
                 if not sample.strip(" |"):
                     sample = tail[:_EPUB_FRONT_CHARS]
+        if copyright_doc:
+            reported: set[str] = set()
+            for ref in spine:
+                href = manifest.get(ref)
+                if not href:
+                    continue
+                member = posixpath.normpath(
+                    posixpath.join(base, urllib.parse.unquote(href.partition("#")[0]))
+                )
+                if member in reported or not _COPYRIGHT_NAME.search(
+                    posixpath.basename(member).lower()
+                ):
+                    continue
+                if member not in seen:
+                    try:
+                        doc = z.read(member).decode("utf-8", "replace")
+                    except (
+                        OSError,
+                        RuntimeError,
+                        NotImplementedError,
+                        zipfile.BadZipFile,
+                        # A dangling spine href, the arm read_docs already
+                        # has: a missing member must not blank the row.
+                        KeyError,
+                    ):
+                        continue
+                    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", doc))
+                    if not text.strip():
+                        continue
+                    seen.add(member)
+                    evidence = f"{evidence} | {text}" if evidence else text
+                    if not sample.strip(" |"):
+                        sample = text[:_EPUB_FRONT_CHARS]
+                # Read here, or already inside the front window or the tail.
+                reported.add(member)
+                if copyright_members is not None:
+                    copyright_members.append(member)
     return sample, opf_ids[:8], evidence
 
 
@@ -373,7 +424,7 @@ def _copyright_snips(text: str) -> list[str]:
     return sorted(found)[:_SNIP_CAP]
 
 
-def _row(path: Path) -> dict:
+def _row(path: Path, *, copyright_doc: bool = False) -> dict:
     fmt = path.suffix[1:].lower()
     row: dict = {
         "file": path.name,
@@ -391,10 +442,14 @@ def _row(path: Path) -> dict:
     row["seed"] = seed
     row["error"] = error
     full_front = ""
+    copyright_members: list[str] = []
     try:
         if fmt == "epub":
             row["front"], row["opf_ids"], full_front = _epub_front(
-                path, tail_on_isbn_miss=True
+                path,
+                tail_on_isbn_miss=True,
+                copyright_doc=copyright_doc,
+                copyright_members=copyright_members,
             )
         elif fmt == "pdf":
             full_front = _pdf_front(path)
@@ -422,6 +477,10 @@ def _row(path: Path) -> dict:
                     full_front += " | " + tail
     except Exception as e:  # one unreadable file never kills the run
         row["error"] = (row["error"] + "; " if row["error"] else "") + f"front: {e}"
+    if copyright_doc:
+        # The evidence basis for the research pass: which copyright-named
+        # spine documents the scans below could read.
+        row["copyright_docs"] = copyright_members
     scan = full_front
     row["isbn_snips"] = _isbn_snips(scan)
     row["copyright_snips"] = _copyright_snips(scan)
@@ -504,6 +563,14 @@ def build_parser(*, add_help=True, prog="cquarry stamp evidence"):
         help="front shorter than this many characters is census-flagged "
         "(default: 200; exit 1)",
     )
+    parser.add_argument(
+        "--copyright-doc",
+        dest="copyright_doc",
+        action="store_true",
+        help="also read every EPUB spine document whose file name says "
+        "copyright (copy or crt) into the ISBN and copyright scans, and "
+        "list them in each row's copyright_docs",
+    )
     return parser
 
 
@@ -536,7 +603,7 @@ def execute(args) -> int:
     db_path = report_db_path(str(out), resolve_db_path(getattr(args, "db", None)))
     rows: list[dict] = []
     for index, f in enumerate(scanned, 1):
-        rows.append(_row(f))
+        rows.append(_row(f, copyright_doc=args.copyright_doc))
         print(f"{index}/{len(scanned)} {f.name[:60]}")
 
     with open_output(str(out), db_path) as (fh, _):

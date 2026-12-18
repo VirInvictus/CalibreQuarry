@@ -5695,6 +5695,135 @@ class TestExtractStampEvidence(unittest.TestCase):
         self.assertEqual(row["isbn_snips"], ["9780140445688"])
         self.assertEqual(row["copyright_snips"], [])
 
+    def test_copyright_doc_reads_the_mid_archive_copyright_page(self):
+        # Issue #231: on modern builds the labeled ISBN block sits in a
+        # mid-archive copyright.xhtml that neither the four-document front
+        # window nor the two-document tail reaches. --copyright-doc reads
+        # it into the evidence and names it in the row.
+        book = self.wave / "PRH Build.epub"
+        filler = "chapter prose. " * 12
+        self._make_epub(
+            book,
+            [
+                ("cover", filler),
+                ("titlepage", filler),
+                ("toc", filler),
+                ("ch1", filler),
+                ("ch2", "chapter two"),
+                ("copyright", "First Edition: June 2024. ISBN 978-0-7352-1234-5"),
+                ("notes", "notes"),
+                ("about", "about the author"),
+            ],
+        )
+        rc, out = self._run_main(inputs=[str(book)])
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertEqual(row["isbn_snips"], [])
+        self.assertNotIn("copyright_docs", row)
+        rc, out = self._run_main("--copyright-doc", inputs=[str(book)])
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertEqual(row["isbn_snips"], ["978-0-7352-1234-5"])
+        self.assertEqual(row["copyright_snips"], ["First Edition: June 2024"])
+        self.assertEqual(row["copyright_docs"], ["OEBPS/copyright.xhtml"])
+        # The display sample is still the front window.
+        self.assertIn("chapter prose", row["front"])
+        self.assertNotIn("First Edition", row["front"])
+
+    def test_copyright_doc_names_a_page_already_inside_the_window(self):
+        # A copyright-named doc inside the front window is read once, and
+        # still listed as the evidence basis.
+        self._make_epub(
+            self.wave / "Front Copyright.epub",
+            [
+                ("titlepage", "intro " * 40),
+                ("copyright", "ISBN 978-0-7352-1234-5"),
+                ("ch1", "chapter one"),
+                ("ch2", "chapter two"),
+            ],
+        )
+        rc, out = self._run_main("--copyright-doc")
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertEqual(row["isbn_snips"], ["978-0-7352-1234-5"])
+        self.assertEqual(row["copyright_docs"], ["OEBPS/copyright.xhtml"])
+        self.assertEqual(row["front"].count("978-0-7352-1234-5"), 1)
+
+    def _rewrite_zip(self, path, edit):
+        """Rebuild the EPUB with ``edit(member_name, data) -> bytes``; an
+        edit returning None drops that member and leaves the OPF alone."""
+        with zipfile.ZipFile(path) as src:
+            entries = [(info, src.read(info.filename)) for info in src.infolist()]
+        with zipfile.ZipFile(path, "w") as dst:
+            for info, data in entries:
+                rewritten = edit(info.filename, data)
+                if rewritten is not None:
+                    dst.writestr(info, rewritten)
+
+    def test_copyright_doc_skips_a_member_missing_from_the_archive(self):
+        # A spine item whose copyright-named member is absent from the
+        # archive (a dangling href) must cost only that document, not the
+        # row: an uncaught KeyError blanked front, opf_ids, and every snip.
+        book = self.wave / "Dangling Copyright.epub"
+        self._make_epub(
+            book,
+            [
+                ("titlepage", "intro " * 40),
+                ("ch1", "chapter one mentions ISBN 978-0-7352-1234-5"),
+                ("copyright", "never archived"),
+                ("ch2", "chapter two"),
+            ],
+        )
+        self._rewrite_zip(
+            book,
+            lambda name, data: None if name == "OEBPS/copyright.xhtml" else data,
+        )
+        rc, out = self._run_main("--copyright-doc", inputs=[str(book)])
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertIsNone(row["error"])
+        self.assertEqual(row["isbn_snips"], ["978-0-7352-1234-5"])
+        self.assertIn("intro", row["front"])
+        self.assertEqual(row["copyright_docs"], [])
+
+    def test_copyright_doc_reports_a_member_once(self):
+        # Two manifest items sharing one href and a repeated idref reach
+        # the same member three times; the evidence basis lists it once.
+        book = self.wave / "Twice Referenced.epub"
+        self._make_epub(
+            book,
+            [
+                ("titlepage", "intro " * 40),
+                ("toc", "contents"),
+                ("ch1", "chapter one"),
+                ("ch2", "chapter two"),
+                ("copyright", "First Edition: June 2024. ISBN 978-0-7352-1234-5"),
+            ],
+        )
+
+        def edit(name, data):
+            if name != "OEBPS/content.opf":
+                return data
+            text = data.decode()
+            assert text.count("</manifest>") == 1 and text.count("</spine>") == 1
+            text = text.replace(
+                "</manifest>",
+                '<item href="copyright.xhtml" id="again" '
+                'media-type="application/xhtml+xml"/></manifest>',
+            )
+            return text.replace(
+                "</spine>",
+                '<itemref idref="again"/><itemref idref="copyright"/></spine>',
+            )
+
+        self._rewrite_zip(book, edit)
+        rc, out = self._run_main("--copyright-doc", inputs=[str(book)])
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertIsNone(row["error"])
+        self.assertEqual(row["isbn_snips"], ["978-0-7352-1234-5"])
+        self.assertEqual(row["copyright_docs"], ["OEBPS/copyright.xhtml"])
+
     def test_pdf_colophon_reads_two_unseen_pages_without_replacing_front(self):
         p = self.wave / "Late Colophon.pdf"
         p.write_bytes(b"%PDF-1.4 stub")
