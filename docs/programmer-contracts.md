@@ -6,6 +6,26 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **The notes.db write seam (4.21.0, #113 seam 3).** `writeops.NotesWriteOp`
+  is NOT a metadata action: `WriteGate.apply()` refuses it, and
+  `WriteGate.apply_notes` runs the notes rails instead (engine
+  `cquarry.writenotes` >= 2.15.0, the `calibre-debug` dispatch behind a
+  whole-tree snapshot). Rails order: `backups.validate_backup_dir` first
+  (out-of-tree snapshot dir; exit 2), then the closed-Calibre guard (exit
+  1, probe failure fail-closed), then plan + apply; `preview_notes_write`
+  is the rail-free read. `WriteGate.dry_run_notes` rides the write gate
+  (an `--apply` pass); a plugin's own dry-run report previews rail-free
+  through the read seam (the engine's `NotesWriter` over `context.db`).
+  Recorded decisions (Brandon, 2026-12-19): the
+  door refuses explicit `set_notes`/`repoints` directives naming a
+  FORBIDDEN_COLUMNS label while the whole-sidecar maintenance passes (NFC,
+  colname renames, resource GC) stay exempt -- they never write a column
+  value; and the snapshot is REQUIRED out-of-tree (the engine's in-tree
+  `.calnotes-snapshots/` default is never used). A verification mismatch
+  exits 1 with the retained snapshot's restore path; an empty plan is an
+  honest no-op with no snapshot. A future CLI verb for notes belongs to
+  #188 and must ride this executor, not a second path.
+
 - **The run facade seam rule (4.15.0, #153).** The acquisition phase
   bodies live in `run_phases/` (`phase1`, `phase2`, `phase3`, `sealing`);
   `run.py` is the facade: `dispatch_run`, `_run`, `_BANNED_ANSWER_FIELDS`,

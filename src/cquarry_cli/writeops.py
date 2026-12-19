@@ -22,9 +22,10 @@ read modes never import this module (nor ``cquarry.write``).
 
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
-from cquarry_cli import guards
+from cquarry_cli import backups, guards
 from cquarry_cli.dests import SINGLE_BOOK_DESTS
 
 
@@ -160,6 +161,237 @@ def run_write_batch(
     except OSError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+
+
+# ---------------------------------------------------------------------------
+# Notes sidecar writes (issue #113 seam 3, cquarry >= 2.15.0). The
+# .calnotes/notes.db lifecycle is NOT a WritableCalibreDB action: the engine
+# tiers every write through Calibre's own interpreter (a shipped
+# ``calibre-debug -e`` runner, because the notes_fts triggers tokenize with
+# Calibre's compiled C tokenizer) behind a whole-tree snapshot. A
+# NotesWriteOp therefore can never ride run_write/run_write_batch; the
+# execution path is WriteGate.apply_notes, the notes sibling of apply().
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NotesWriteOp:
+    """A directive-built notes write op (the gate's plan face for the
+    notes sidecar). Carries the directive set; the engine's
+    ``NotesWriter.plan_notes`` turns it into the real plan at run time,
+    against the live sidecar, exactly like the metadata actions close
+    over the live WritableCalibreDB."""
+
+    normalize_colnames: bool = False
+    nfc_normalize_docs: bool = False
+    set_notes: tuple[dict, ...] = ()
+    repoints: tuple[dict, ...] = ()
+    gc_resources: bool = False
+
+
+def notes_write_op(
+    *,
+    normalize_colnames: bool = False,
+    nfc_normalize_docs: bool = False,
+    set_notes=None,
+    repoints=None,
+    gc_resources: bool = False,
+) -> NotesWriteOp:
+    """Build a NotesWriteOp behind the notes door.
+
+    The door refuses (ValueError, the single-book write shape): an op
+    with nothing in it, and an explicit ``set_notes``/``repoints``
+    directive naming one of FORBIDDEN_COLUMNS. The NON-NEGOTIABLES refuse
+    by label at every write door; a note under such a colname documents
+    what one of that column's values means, it does not set the value,
+    but the door stays closed anyway and the whole-sidecar maintenance
+    passes (NFC rewrites, colname renames, resource GC) never target a
+    column, so they pass.
+    """
+    raw_sets = tuple(set_notes or ())
+    raw_repoints = tuple(repoints or ())
+    # The door validates the RAW directives before the defensive copies:
+    # a non-dict from a plugin's JSON config refuses with the door's
+    # typed message, never dict()'s opaque one.
+    for directive in (*raw_sets, *raw_repoints):
+        if type(directive) is not dict:
+            raise ValueError(
+                "a notes directive must be a dict of 'colname'/'item'/"
+                f"'doc' (repoints: 'from_item'/'to_item') fields, got "
+                f"{type(directive).__name__}: {directive!r}"
+            )
+        if is_forbidden_column(directive.get("colname")):
+            _refuse_forbidden_column(directive.get("colname"))
+    if not (
+        normalize_colnames
+        or nfc_normalize_docs
+        or raw_sets
+        or raw_repoints
+        or gc_resources
+    ):
+        raise ValueError(
+            "an empty notes op refuses at the door: pass at least one "
+            "directive or maintenance pass"
+        )
+    set_notes = tuple(dict(d) for d in raw_sets)
+    repoints = tuple(dict(d) for d in raw_repoints)
+    return NotesWriteOp(
+        normalize_colnames=normalize_colnames,
+        nfc_normalize_docs=nfc_normalize_docs,
+        set_notes=set_notes,
+        repoints=repoints,
+        gc_resources=gc_resources,
+    )
+
+
+def preview_notes_write(db_path: str, op: NotesWriteOp) -> list[dict]:
+    """The notes dry run: the engine's per-op preview rows, nothing
+    written or dispatched, no rails (a read). Engine ``NotesPlanError``
+    (no sidecar, a non-canon colname, an orphaned repoint target)
+    propagates as the typed ValueError the caller renders."""
+    from cquarry.db import CalibreDB
+
+    try:
+        from cquarry.writenotes import NotesWriter
+    except ImportError as e:
+        raise ValueError(
+            "the notes write seam needs cquarry >= 2.15.0 (the opt-in "
+            "cquarry.writenotes tier); the installed engine is older"
+        ) from e
+
+    reader = CalibreDB(db_path)
+    try:
+        writer = NotesWriter(reader)
+        plan = writer.plan_notes(
+            normalize_colnames=op.normalize_colnames,
+            nfc_normalize_docs=op.nfc_normalize_docs,
+            set_notes=list(op.set_notes) or None,
+            repoints=list(op.repoints) or None,
+            gc_resources=op.gc_resources,
+        )
+        return writer.dry_run(plan)
+    finally:
+        reader.close()
+
+
+def run_notes_write(
+    db_path: str, op: NotesWriteOp, *, backup_dir, quiet: bool = False
+) -> int:
+    """Apply a NotesWriteOp behind the notes rails.
+
+    Rails in the standard order: the out-of-tree backup directory is
+    validated first (the engine's timestamped .calnotes snapshot, the
+    transaction boundary for this surface, lands there; inside the
+    library or unwritable is a usage problem, exit 2), then the
+    closed-Calibre guard (exit 1; a probe failure is exit 1 too,
+    fail-closed). The engine's typed errors map to exit 1 with their
+    cause; a verification mismatch reports the retained snapshot and its
+    restore path instead of pretending the pass failed cleanly (the
+    writes landed, so auto-restoring could destroy newer Calibre-side
+    data -- the engine's own rule).
+    """
+    import sqlite3 as _sqlite3
+
+    from cquarry.db import CalibreDB
+
+    try:
+        from cquarry.writenotes import (
+            CalibreUnavailable,
+            NotesDispatchError,
+            NotesPlanError,
+            NotesSnapshotError,
+            NotesVerifyError,
+            NotesWriter,
+        )
+    except ImportError:
+        print(
+            "ERROR: the notes write seam needs cquarry >= 2.15.0 "
+            "(the opt-in cquarry.writenotes tier); the installed engine "
+            "is older.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        backup = backups.validate_backup_dir(db_path, str(backup_dir))
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
+    status = guards.calibre_running()
+    if isinstance(status, guards.CalibreProbeFailure):
+        print(
+            "ERROR: could not check whether Calibre is closed before the "
+            f"notes apply pass ({status.detail}).",
+            file=sys.stderr,
+        )
+        return 1
+    if status:
+        print(
+            "ERROR: Calibre is running; close it before the notes apply pass.",
+            file=sys.stderr,
+        )
+        return 1
+
+    reader = None
+    try:
+        reader = CalibreDB(db_path)
+        writer = NotesWriter(reader, snapshot_dir=str(backup))
+        plan = writer.plan_notes(
+            normalize_colnames=op.normalize_colnames,
+            nfc_normalize_docs=op.nfc_normalize_docs,
+            set_notes=list(op.set_notes) or None,
+            repoints=list(op.repoints) or None,
+            gc_resources=op.gc_resources,
+        )
+        result = writer.apply(plan)
+    except NotesPlanError as e:
+        # Plan-time refusals raise HERE, not in apply(): a missing
+        # sidecar, a non-canon colname, an unknown entity item, an
+        # orphaned repoint source, a malformed directive.
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    except CalibreUnavailable as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    except NotesSnapshotError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    except NotesDispatchError as e:
+        # The engine auto-restored (or recorded that it could not);
+        # the message carries the retained-copy path either way.
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    except NotesVerifyError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    except _sqlite3.OperationalError as e:
+        print(guards.format_lock_error(e), file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    finally:
+        if reader is not None:
+            reader.close()
+
+    if not quiet:
+        if result.snapshot_dir is None:
+            # The engine's honest no-op: the plan found nothing to write
+            # (maintenance passes over a clean sidecar), so no snapshot
+            # was taken and nothing was dispatched.
+            print("Notes sidecar already in the wanted state: nothing to write.")
+        else:
+            for row in result.results:
+                print(
+                    f"  notes op {row.get('index')}: {row.get('kind')} "
+                    f"-> {row.get('status')}"
+                )
+            print(
+                "Notes sidecar written and verified; "
+                f"snapshot at {result.snapshot_dir}."
+            )
+    return 0
 
 
 # ---------------------------------------------------------------------------

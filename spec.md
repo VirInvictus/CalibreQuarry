@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.20.1
+**Version:** 4.21.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 2.13.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 2.15.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,7 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 2.13.0`. A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 2.15.0`. A test pins the floor against `pyproject.toml`.
 The frontend uses `normalize_rating()` to convert catalogue ratings to stars.
 Search, facets, LibraryThing export with a search, and `--restrict` compile
 expressions before evaluating book rows. A restricted search evaluates over
@@ -632,6 +632,28 @@ configuration.
   `PlanGate.plan_rename_entity`. A list limits the rename to those books
   and requires cquarry 2.0.0 or newer. An empty list selects no books.
   Omit the argument or pass `None` for a whole-library rename.
+- Host 4.21.0 adds the notes sidecar seam (issue #113 seam 3, cquarry
+  >= 2.15.0): `PlanGate.plan_notes(normalize_colnames, nfc_normalize_docs,
+  set_notes, repoints, gc_resources)` returns the `writeops.NotesWriteOp`,
+  NOT a (label, action) pair -- the notes lifecycle dispatches through
+  Calibre's own interpreter (a shipped `calibre-debug` runner; the
+  `notes_fts` triggers need Calibre's compiled tokenizer) outside
+  `WritableCalibreDB`, so `WriteGate.apply()` refuses the op and
+  `WriteGate.apply_notes(db_path, op, backup_dir=...)` executes it behind
+  the rails: the out-of-tree backup directory receives the engine's
+  timestamped `.calnotes` snapshot (the transaction boundary for this
+  surface), the closed-Calibre guard holds, exit 0/1/2, and a read-back
+  verification mismatch exits 1 with the retained snapshot's
+  `NotesWriter.restore()` path. `WriteGate.dry_run_notes(db_path, op)`
+  previews per-op rows with no rails (a read); it rides the write gate
+  (an `--apply` pass), so a plugin's own dry-run report previews through
+  its read seam instead (the engine's `NotesWriter` over `context.db`).
+  The door refuses explicit
+  `set_notes`/`repoints` directives naming the FORBIDDEN_COLUMNS labels
+  and an empty op; the whole-sidecar maintenance passes (NFC rewrites,
+  colname renames, resource GC) are exempt, since they never write a
+  column value. Additive methods, no api_version bump: a plugin
+  requiring the seam floors `requires.calibrequarry >= 4.21.0`.
 - Host 4.20.0 adds `restrict_to_book_ids` on `PlanGate.plan_remove_entity`
   (mirroring `plan_rename_entity`); a `#label` custom column is a valid
   entity kind at the gate, and the slice-E leftovers land as CLI verbs

@@ -18,6 +18,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 from cquarry_cli.cli import build_parser, main
@@ -119,6 +120,11 @@ class PluginHomeCase(unittest.TestCase):
 
 
 class TestPlanGateSignatures(unittest.TestCase):
+    # plan_notes (issue #113 seam 3) is the one exemption: its return is
+    # the NotesWriteOp data, not a printing action, so quiet belongs to
+    # WriteGate.apply_notes (and dry_run_notes prints nothing at all).
+    _QUIET_EXEMPT: ClassVar[set[str]] = {"plan_notes"}
+
     def test_every_planning_factory_accepts_quiet(self):
         import inspect
 
@@ -126,6 +132,8 @@ class TestPlanGateSignatures(unittest.TestCase):
 
         for name, method in inspect.getmembers(PlanGate, inspect.isfunction):
             if not name.startswith("plan_"):
+                continue
+            if name in self._QUIET_EXEMPT:
                 continue
             with self.subTest(method=name):
                 quiet = inspect.signature(method).parameters["quiet"]
