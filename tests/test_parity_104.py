@@ -1406,6 +1406,65 @@ class TestVirtualLibraryCrud(unittest.TestCase):
             )
             self.assertEqual(rc, 2)
 
+            # The migrated wrapper (issue #186 slice D): a bad expression
+            # fails the DRY RUN at the door (exit 1, the parser's cause,
+            # no traceback), the apply revalidates against the candidate
+            # table, and --vl-replace overwrites an existing name.
+            rc, _, err = _run_cli(
+                ["--vl-add", "Broken", "title:((((", "--db", str(db_path)]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("does not compile", err)
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+                rc, _, err = _run_cli(
+                    [
+                        "--vl-add",
+                        "Fantasy",
+                        "tags:drill",
+                        "--apply",
+                        "--backup-dir",
+                        str(backup_dir),
+                        "--db",
+                        str(db_path),
+                    ]
+                )
+            self.assertEqual(rc, 0, err)
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+                rc, _, err = _run_cli(
+                    [
+                        "--vl-add",
+                        "Fantasy",
+                        "title:x",
+                        "--apply",
+                        "--backup-dir",
+                        str(backup_dir),
+                        "--db",
+                        str(db_path),
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", err)
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+                rc, _, err = _run_cli(
+                    [
+                        "--vl-add",
+                        "Fantasy",
+                        "title:x",
+                        "--vl-replace",
+                        "--apply",
+                        "--backup-dir",
+                        str(backup_dir),
+                        "--db",
+                        str(db_path),
+                    ]
+                )
+            self.assertEqual(rc, 0, err)
+            with CalibreDB(str(db_path)) as db:
+                self.assertEqual(db.get_virtual_libraries()["Fantasy"], "title:x")
+            rc, _, err = _run_cli(["--vl-replace", "--db", str(db_path)])
+            self.assertEqual(rc, 2)
+            self.assertIn("modifier of --vl-add", err)
+
 
 class TestAnnotationsAndFtsDeepening(unittest.TestCase):
     def test_fts_snippet_preserves_offsets_after_compatibility_expansion(self):

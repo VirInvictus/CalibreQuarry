@@ -864,8 +864,17 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=2,
         metavar=("NAME", "EXPR"),
         default=None,
-        help="Add (or replace) a virtual library (dry run by default; --apply "
-        "with --backup-dir and Calibre closed)",
+        help="Add (or with --vl-replace, overwrite) a virtual library; the "
+        "expression is validated upfront and the startup/order/hidden UI "
+        "preferences sync (issue #186; dry run by default; --apply with "
+        "--backup-dir and Calibre closed)",
+    )
+    w.add_argument(
+        "--vl-replace",
+        dest="vl_replace",
+        action="store_true",
+        help="with --vl-add: overwrite an existing virtual library of the "
+        "same name instead of refusing it",
     )
     w.add_argument(
         "--vl-delete",
@@ -956,6 +965,78 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --add-custom-column: the column holds multiple values "
         "per book (text and composite only)",
+    )
+    w.add_argument(
+        "--set-column-meta",
+        dest="set_column_meta",
+        metavar="LABEL",
+        default=None,
+        help="Update a custom column's schema metadata (at least one of "
+        "--meta-name/--meta-editable/--meta-display; NON-NEGOTIABLES "
+        "labels refused; issue #186)",
+    )
+    w.add_argument(
+        "--meta-name",
+        dest="meta_name",
+        metavar="NAME",
+        default=None,
+        help="with --set-column-meta: the column's display name",
+    )
+    w.add_argument(
+        "--meta-editable",
+        dest="meta_editable",
+        metavar="YES/NO",
+        default=None,
+        help="with --set-column-meta: whether the GUI can edit the column",
+    )
+    w.add_argument(
+        "--meta-display",
+        dest="meta_display",
+        metavar="JSON",
+        default=None,
+        help="with --set-column-meta: the display dict as JSON, e.g. "
+        '\'{"enum_values": ["a", "b"]}\' (merged verbatim '
+        "into the column's display)",
+    )
+    w.add_argument(
+        "--user-category-add",
+        dest="user_category_add",
+        metavar="NAME",
+        default=None,
+        help="Add a GUI user category (needs at least one repeatable "
+        "--user-category-member 'SEARCH@LOCATION'; issue #186)",
+    )
+    w.add_argument(
+        "--user-category-member",
+        dest="user_category_member",
+        action="append",
+        metavar="SEARCH@LOCATION",
+        default=None,
+        help="with --user-category-add: one member, e.g. "
+        "'tags:Fic.Fantasy@tags' (stored as [search, category]; repeatable)",
+    )
+    w.add_argument(
+        "--user-category-remove",
+        dest="user_category_remove",
+        metavar="NAME",
+        default=None,
+        help="Remove a GUI user category (issue #186)",
+    )
+    w.add_argument(
+        "--grouped-term-add",
+        dest="grouped_term_add",
+        nargs=2,
+        metavar=("NAME", "LOC[,LOC...]"),
+        default=None,
+        help="Add a grouped search term over comma-separated locations "
+        "(e.g. 'genre,tags,#audience'; issue #186)",
+    )
+    w.add_argument(
+        "--grouped-term-remove",
+        dest="grouped_term_remove",
+        metavar="NAME",
+        default=None,
+        help="Remove a grouped search term (issue #186)",
     )
     w.add_argument(
         "--remove-custom-column",

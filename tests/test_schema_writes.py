@@ -534,6 +534,194 @@ class TestSchemaWriteArms(_SchemaWriteCase):
         self.assertIn("write lock", err)
 
 
+class TestSliceDSchemaVerbs(_SchemaWriteCase):
+    """The slice-D schema verbs (issue #186): --set-column-meta,
+    --user-category-add/remove, --grouped-term-add/remove, over the
+    engine's typed preference writer."""
+
+    def setUp(self):
+        super().setUp()
+        import tempfile as _tf
+
+        self._bak = _tf.mkdtemp(prefix="cquarry_schema_bak_")
+        self.addCleanup(lambda: __import__("shutil").rmtree(self._bak, True))
+
+    def _pref(self, key):
+        import json as _json
+
+        con = sqlite3.connect(self.db_path)
+        try:
+            row = con.execute(
+                "SELECT val FROM preferences WHERE key = ?", (key,)
+            ).fetchone()
+        finally:
+            con.close()
+        return _json.loads(row[0]) if row else None
+
+    def _make_column(self):
+        import tempfile as _tf
+
+        # A SIBLING dir: the harness's db lives inside self._tmp (the
+        # library), so the backup rail needs a target outside it.
+        bak = _tf.mkdtemp(prefix="cquarry_schema_bak_")
+        self.addCleanup(lambda: __import__("shutil").rmtree(bak, True))
+        code, _, err = self.run_cli(
+            "--add-custom-column",
+            "shelf",
+            "Shelf",
+            "text",
+            "--apply",
+            "--backup-dir",
+            bak,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0, err)
+
+    def test_set_column_meta_updates_name_and_editable(self):
+        self._make_column()
+        code, out, _err = self.run_cli(
+            "--set-column-meta",
+            "shelf",
+            "--meta-name",
+            "Shelf Name",
+            "--meta-editable",
+            "no",
+            "--apply",
+            "--backup-dir",
+            self._bak,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0, out)
+        con = sqlite3.connect(self.db_path)
+        try:
+            row = con.execute(
+                "SELECT name, editable FROM custom_columns WHERE label = 'shelf'"
+            ).fetchone()
+        finally:
+            con.close()
+        self.assertEqual(row, ("Shelf Name", 0))
+
+    def test_set_column_meta_doors(self):
+        self._make_column()
+        # Missing column: exit 2 at the dry run.
+        code, _, err = self.run_cli(
+            "--set-column-meta", "nosuch", "--meta-name", "X", "--db", self.db_path
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("nothing to update", err)
+        # No modifier: exit 2.
+        code, _, err = self.run_cli("--set-column-meta", "shelf", "--db", self.db_path)
+        self.assertEqual(code, 2)
+        self.assertIn("--meta-name", err)
+        # Bad JSON: exit 2.
+        code, _, err = self.run_cli(
+            "--set-column-meta",
+            "shelf",
+            "--meta-display",
+            "not json",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("not valid JSON", err)
+        # A NON-NEGOTIABLES label: exit 2 at the door.
+        code, _, err = self.run_cli(
+            "--set-column-meta",
+            "date_read",
+            "--meta-name",
+            "X",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("banned", err)
+
+    def test_user_category_add_remove(self):
+        code, out, _err = self.run_cli(
+            "--user-category-add",
+            "My Shelf",
+            "--user-category-member",
+            "tags:drill@tags",
+            "--apply",
+            "--backup-dir",
+            self._bak,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0, out)
+        cats = self._pref("user_categories")
+        self.assertEqual(cats["My Shelf"], [["tags:drill", "tags"]])
+        # A second add of the same name is already-so.
+        code, out, _err = self.run_cli(
+            "--user-category-add",
+            "My Shelf",
+            "--user-category-member",
+            "tags:other@tags",
+            "--apply",
+            "--backup-dir",
+            self._bak,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("already-so", out)
+        self.assertEqual(
+            self._pref("user_categories")["My Shelf"], [["tags:drill", "tags"]]
+        )
+        # Remove.
+        code, out, _err = self.run_cli(
+            "--user-category-remove",
+            "My Shelf",
+            "--apply",
+            "--backup-dir",
+            self._bak,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("My Shelf", self._pref("user_categories"))
+        # Unknown removal: exit 2 at the dry run.
+        code, _, err = self.run_cli(
+            "--user-category-remove", "My Shelf", "--db", self.db_path
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("nothing to remove", err)
+
+    def test_grouped_term_add_remove(self):
+        code, out, _err = self.run_cli(
+            "--grouped-term-add",
+            "genre",
+            "tags,#audience",
+            "--apply",
+            "--backup-dir",
+            self._bak,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(
+            self._pref("grouped_search_terms")["genre"], ["tags", "#audience"]
+        )
+        code, _, err = self.run_cli(
+            "--grouped-term-remove", "nosuch", "--db", self.db_path
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("nothing to remove", err)
+        code, out, _err = self.run_cli(
+            "--grouped-term-remove",
+            "genre",
+            "--apply",
+            "--backup-dir",
+            self._bak,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("genre", self._pref("grouped_search_terms"))
+
+
 class TestHierarchyWrites(_SchemaWriteCase):
     """Issue #242: --hierarchy-add, --hierarchy-remove, and
     --hierarchy-separator over the two categories preference rows

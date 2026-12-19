@@ -16,6 +16,7 @@ import sqlite3
 import sys
 
 from cquarry.helpers import DEFAULT_HIERARCHY_SEPARATOR, HIERARCHY_SEPARATORS
+from cquarry.search import ParseException
 
 from cquarry_cli import guards
 from cquarry_cli.dests import (
@@ -25,7 +26,7 @@ from cquarry_cli.dests import (
     SET_MODE_SOURCES,
     SINGLE_BOOK_DESTS,
 )
-from cquarry_cli.writeops import is_forbidden_column
+from cquarry_cli.writeops import is_forbidden_column, parse_cover_state
 
 #: The datatypes cquarry's create_custom_column accepts (upstream's set).
 _COLUMN_DATATYPES = (
@@ -299,14 +300,16 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             _reject_empty((name, expression), "--vl-add")
             vl_name = name.strip()
             vl_expr = expression.strip()
+            # The engine wrapper (issue #186 slice D, migrated off the raw
+            # read-modify-write set_preference dance): upfront expression
+            # validation, the *-prefix refusal, and the
+            # virtual_lib_on_startup / virt_libs_order / virt_libs_hidden
+            # sync all happen in one engine transaction. --vl-replace
+            # opts into overwriting an existing name.
+            replace = bool(getattr(args, "vl_replace", False))
 
             def action(wdb):
-                from cquarry.db import CalibreDB
-
-                with CalibreDB(db_path) as rdb:
-                    vls = dict(rdb.get_virtual_libraries())
-                vls[vl_name] = vl_expr
-                return wdb.set_preference("virtual_libraries", vls)
+                return wdb.virtual_library_add(vl_name, vl_expr, replace=replace)
 
             label_text = f"add virtual library {vl_name!r} -> {vl_expr!r}"
         elif verb == "vl_delete":
@@ -315,14 +318,10 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             vl_name = name.strip()
 
             def action(wdb):
-                from cquarry.db import CalibreDB
-
-                with CalibreDB(db_path) as rdb:
-                    vls = dict(rdb.get_virtual_libraries())
-                if vl_name not in vls:
-                    raise ValueError(f"no virtual library named {vl_name!r}")
-                del vls[vl_name]
-                return wdb.set_preference("virtual_libraries", vls)
+                # The wrapper returns False for an absent name; the dry
+                # run's exit-2 door above already refuses it, so a False
+                # here is the honest already-so of a race.
+                return wdb.virtual_library_delete(vl_name)
 
             label_text = f"delete virtual library {vl_name!r}"
         elif verb == "vl_rename":
@@ -332,22 +331,154 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             new_vl = new_name.strip()
 
             def action(wdb):
+                return wdb.virtual_library_rename(old_vl, new_vl)
+
+            label_text = f"rename virtual library {old_vl!r} -> {new_vl!r}"
+        elif verb == "set_column_meta":
+            label = args.set_column_meta.strip()
+            _reject_empty((label.lstrip("#"),), "--set-column-meta")
+            _check_column_label(label, "--set-column-meta")
+            name = getattr(args, "meta_name", None)
+            editable_raw = getattr(args, "meta_editable", None)
+            display_raw = getattr(args, "meta_display", None)
+            if name is None and editable_raw is None and display_raw is None:
+                raise _UsageError(
+                    "--set-column-meta needs at least one of --meta-name, "
+                    "--meta-editable, or --meta-display."
+                )
+            editable = None
+            if editable_raw is not None:
+                try:
+                    editable = parse_cover_state(editable_raw)
+                except ValueError as e:
+                    # A bad modifier VALUE is usage (exit 2), not the
+                    # engine-refusal class.
+                    raise _UsageError(str(e)) from e
+            display = None
+            if display_raw is not None:
+                import json as _json
+
+                try:
+                    display = _json.loads(display_raw)
+                except _json.JSONDecodeError as e:
+                    raise _UsageError(
+                        f"--meta-display: not valid JSON ({e}); a display "
+                        'dict such as \'{"enum_values": ["a", "b"]}\''
+                    ) from None
+                if not isinstance(display, dict):
+                    raise _UsageError("--meta-display must be a JSON object.")
+
+            def action(wdb):
+                return wdb.set_custom_column_metadata(
+                    label.lstrip("#"),
+                    name=name,
+                    editable=editable,
+                    display=display,
+                )
+
+            bits = []
+            if name is not None:
+                bits.append(f"name={name!r}")
+            if editable is not None:
+                bits.append(f"editable={editable}")
+            if display is not None:
+                bits.append("display updated")
+            label_text = (
+                f"update column #{label.lstrip('#')} metadata ({'; '.join(bits)})"
+            )
+        elif verb == "user_category_add":
+            raw_cat = args.user_category_add
+            _reject_empty((raw_cat,), "--user-category-add")
+            members_raw = getattr(args, "user_category_member", None) or []
+            if not members_raw:
+                raise _UsageError(
+                    "--user-category-add needs at least one "
+                    "--user-category-member 'SEARCH@LOCATION' (repeatable)."
+                )
+            cat_name = raw_cat.strip()
+            members = []
+            for raw in members_raw:
+                if "@" not in raw:
+                    raise _UsageError(
+                        f"--user-category-member: {raw!r} needs a "
+                        "'SEARCH@LOCATION' shape (the member stored as "
+                        "[search expression, category])."
+                    )
+                expr, loc = raw.split("@", 1)
+                if not expr.strip() or not loc.strip():
+                    raise _UsageError(f"--user-category-member: blank part in {raw!r}.")
+                members.append([expr.strip(), loc.strip()])
+
+            def action(wdb):
                 from cquarry.db import CalibreDB
 
                 with CalibreDB(db_path) as rdb:
-                    vls = dict(rdb.get_virtual_libraries())
-                if old_vl not in vls:
-                    raise ValueError(f"no virtual library named {old_vl!r}")
-                if new_vl in vls and new_vl != old_vl:
-                    raise ValueError(
-                        f"virtual library {new_vl!r} already exists; refusing to overwrite"
-                    )
-                if new_vl == old_vl:
+                    cats = dict(rdb.get_preference("user_categories") or {})
+                if cat_name in cats:
                     return False
-                vls[new_vl] = vls.pop(old_vl)
-                return wdb.set_preference("virtual_libraries", vls)
+                cats[cat_name] = members
+                # The engine's typed writer validates the whole map
+                # (name -> member lists) before anything lands.
+                return wdb.set_preference("user_categories", cats)
 
-            label_text = f"rename virtual library {old_vl!r} -> {new_vl!r}"
+            label_text = f"add user category {cat_name!r} ({len(members)} member(s))"
+        elif verb == "user_category_remove":
+            raw_cat = args.user_category_remove
+            _reject_empty((raw_cat,), "--user-category-remove")
+            cat_name = raw_cat.strip()
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    cats = dict(rdb.get_preference("user_categories") or {})
+                if cat_name not in cats:
+                    raise ValueError(
+                        f"no user category named {cat_name!r}; nothing to remove"
+                    )
+                del cats[cat_name]
+                return wdb.set_preference("user_categories", cats)
+
+            label_text = f"remove user category {cat_name!r}"
+        elif verb == "grouped_term_add":
+            term_name, locations_raw = args.grouped_term_add
+            _reject_empty((term_name, locations_raw), "--grouped-term-add")
+            term = term_name.strip()
+            locations = [v.strip() for v in locations_raw.split(",") if v.strip()]
+            if not locations:
+                raise _UsageError(
+                    "--grouped-term-add: a blank locations value is refused."
+                )
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    terms = dict(rdb.get_preference("grouped_search_terms") or {})
+                if term in terms:
+                    return False
+                terms[term] = locations
+                return wdb.set_preference("grouped_search_terms", terms)
+
+            label_text = f"add grouped search term {term!r} -> {', '.join(locations)}"
+        elif verb == "grouped_term_remove":
+            term_name = args.grouped_term_remove
+            _reject_empty((term_name,), "--grouped-term-remove")
+            term = term_name.strip()
+
+            def action(wdb):
+                from cquarry.db import CalibreDB
+
+                with CalibreDB(db_path) as rdb:
+                    terms = dict(rdb.get_preference("grouped_search_terms") or {})
+                if term not in terms:
+                    raise ValueError(
+                        f"no grouped search term named {term!r}; nothing to remove"
+                    )
+                del terms[term]
+                return wdb.set_preference("grouped_search_terms", terms)
+
+            label_text = f"remove grouped search term {term!r}"
         elif verb == "hierarchy_add":
             category = _hierarchy_category(args.hierarchy_add, flag="--hierarchy-add")
 
@@ -471,6 +602,18 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                         "Virtual libraries now: "
                         f"{', '.join(names) if names else '(none)'}."
                     )
+                    if verb == "vl_add":
+                        # Upfront expression validation (issue #186 slice
+                        # D): compile against the real library before the
+                        # dry run passes. A self-referencing vl: operand
+                        # is validated against the candidate table at
+                        # apply/preview (the engine's own check).
+                        try:
+                            db.compile_search(vl_expr)
+                        except ParseException as e:
+                            raise ValueError(
+                                f"--vl-add: the expression does not compile: {e}"
+                            ) from None
                     if verb == "vl_delete" and vl_name not in vls:
                         raise _UsageError(
                             f"no virtual library named {vl_name!r}; nothing to delete"
@@ -507,6 +650,32 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                         and separators.get(category, ".") == separator
                     ):
                         print(f"{category!r} already uses {separator!r}.")
+                elif verb == "user_category_add" or verb == "user_category_remove":
+                    cats = db.get_preference("user_categories") or {}
+                    names = sorted(cats)
+                    print(
+                        "User categories now: "
+                        f"{', '.join(names) if names else '(none)'}."
+                    )
+                    if verb == "user_category_add" and cat_name in cats:
+                        print(f"{cat_name!r} already exists.")
+                    if verb == "user_category_remove" and cat_name not in cats:
+                        raise _UsageError(
+                            f"no user category named {cat_name!r}; nothing to remove"
+                        )
+                elif verb == "grouped_term_add" or verb == "grouped_term_remove":
+                    terms = db.get_preference("grouped_search_terms") or {}
+                    names = sorted(terms)
+                    print(
+                        "Grouped search terms now: "
+                        f"{', '.join(names) if names else '(none)'}."
+                    )
+                    if verb == "grouped_term_add" and term in terms:
+                        print(f"{term!r} already exists.")
+                    if verb == "grouped_term_remove" and term not in terms:
+                        raise _UsageError(
+                            f"no grouped search term named {term!r}; nothing to remove"
+                        )
                 else:
                     # get_custom_columns is keyed by display NAME; the
                     # lookup here is by label, so scan the values.
@@ -529,6 +698,10 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                     elif verb == "remove_custom_column":
                         raise _UsageError(
                             f"no custom column named #{key}; nothing to delete"
+                        )
+                    elif verb == "set_column_meta":
+                        raise _UsageError(
+                            f"no custom column named #{key}; nothing to update"
                         )
             finally:
                 db.close()
@@ -575,6 +748,12 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
     except ValueError as e:
         # cquarry's writer refusals: a rename onto an existing name, an
         # unknown old name, an unparsable payload. Validation class, exit 1.
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    except ParseException as e:
+        # The engine's upfront expression validation (the migrated
+        # --vl-add; issue #186 slice D): a bad expression is the
+        # validation class, exit 1, with the parser's cause.
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     except sqlite3.OperationalError as e:
