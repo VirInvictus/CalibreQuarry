@@ -284,7 +284,7 @@ Standing rules, unchanged:
 
 ## Open work
 
-- [ ] **Category-note normalization for Quality Check** (#113) awaits a supported engine writer and a backed-up workflow for the notes sidecar.
+- [ ] **Category-note normalization for Quality Check** (the cquarry-plugins crosswalk row): the writer now exists (CalibreQuarry 4.21.0's notes seam over engine cquarry.writenotes >= 2.15.0; the closed-Calibre guard, the out-of-tree `.calnotes` snapshot as the backup); the remaining work is cquarry-plugins' `fix_normalize_notes` implementation and its `requires.calibrequarry >= 4.21.0` floor.
 - [ ] **bindery as a calibre plugin and a CQ plugin** (Brandon's 2026-11-21
       note): the host API is the surface it would ride; sequenced after the
       POC trio proved the system.
