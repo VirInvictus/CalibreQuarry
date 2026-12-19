@@ -39,6 +39,7 @@ from cquarry_cli.modes.analytics import (
     show_tag_tree,
     show_wing_overlap,
 )
+from cquarry_cli.modes.annotations import run_annotations_search
 from cquarry_cli.modes.audit import run_audit, show_health
 from cquarry_cli.modes.catalog import (
     run_all_saved_searches,
@@ -64,6 +65,7 @@ from cquarry_cli.modes.facets import show_categories, show_facets
 from cquarry_cli.modes.fts import run_fts_search, run_fts_status
 from cquarry_cli.modes.info import show_columns, show_info
 from cquarry_cli.modes.librarything import run_librarything_export
+from cquarry_cli.modes.notes import run_notes_list, run_notes_search, run_notes_show
 from cquarry_cli.modes.stats import show_format_stats, show_stats
 from cquarry_cli.modes.tags import show_tag_dump
 from cquarry_cli.modes.trash import show_trash
@@ -112,6 +114,19 @@ def _mode_format_stats(db, args) -> int:
 
 
 def _mode_export_annotations(db, args) -> int:
+    matching_ids = None
+    if args.search is not None:
+        try:
+            matching_ids = evaluate_search(db, args.search)
+        except Exception as e:
+            print(f"Error parsing search query: {e}", file=sys.stderr)
+            return 1
+        if not matching_ids:
+            print(
+                f"No books matched the query: '{args.search}'. Nothing written.",
+                file=sys.stderr,
+            )
+            return 0
     return run_annotations_export(
         db,
         args.book_id,
@@ -120,7 +135,107 @@ def _mode_export_annotations(db, args) -> int:
         kind=args.annot_kind,
         style=args.annot_style,
         sort_by_cfi=args.sort_by_cfi,
+        user_type=args.annot_user_type,
+        matching_ids=matching_ids,
+        collection=args.annot_collection,
+        discovery=_annotations_discovery(args),
         fmt=args.format,
+        quiet=args.quiet,
+    )
+
+
+def _annotations_discovery(args) -> str | None:
+    """Which --list-* discovery dump is active, if any (one per invocation;
+    the mutual-exclusion check below treats them as modifiers, so more
+    than one lands here only by direct construction)."""
+    if args.annot_list_users:
+        return "users"
+    if args.annot_list_types:
+        return "types"
+    if args.annot_list_styles:
+        return "styles"
+    return None
+
+
+def _mode_search_annotations(db, args) -> int:
+    from cquarry_cli.modes.export import _parse_annotation_user
+
+    user_type, user_name = _parse_annotation_user(args.annot_user)
+    if (
+        args.annot_user_type is not None
+        and user_type is not None
+        and args.annot_user_type != user_type
+    ):
+        print(
+            f"ERROR: --user-type {args.annot_user_type} disagrees with the "
+            f"type prefix in --user ({user_type}:{user_name}).",
+            file=sys.stderr,
+        )
+        return 2
+    matching_ids = None
+    if args.search is not None:
+        try:
+            matching_ids = evaluate_search(db, args.search)
+        except Exception as e:
+            print(f"Error parsing search query: {e}", file=sys.stderr)
+            return 1
+        if not matching_ids:
+            print(
+                f"No books matched the query: '{args.search}'. Nothing to search.",
+                file=sys.stderr,
+            )
+            return 0
+    return run_annotations_search(
+        db,
+        args.search_annotations,
+        args.output,
+        fmt=args.format,
+        book_id=args.book_id,
+        user_type=args.annot_user_type or user_type,
+        user=user_name,
+        annotation_type=args.annot_kind,
+        stemmed=not args.no_stemming,
+        snippets=args.snippets,
+        matching_ids=matching_ids,
+        quiet=args.quiet,
+    )
+
+
+def _mode_notes(db, args) -> int:
+    return run_notes_list(
+        db, args.notes or None, args.output, fmt=args.format, quiet=args.quiet
+    )
+
+
+def _mode_notes_show(db, args) -> int:
+    field, item = args.notes_show
+    try:
+        item_id = int(item)
+    except ValueError:
+        print(
+            f"ERROR: --notes-show ITEM_ID must be an integer, got {item!r}.",
+            file=sys.stderr,
+        )
+        return 2
+    return run_notes_show(
+        db,
+        field,
+        item_id,
+        args.output,
+        as_html=args.as_html,
+        fmt=args.format,
+        quiet=args.quiet,
+    )
+
+
+def _mode_notes_search(db, args) -> int:
+    return run_notes_search(
+        db,
+        args.notes_search,
+        args.output,
+        fmt=args.format,
+        colname=args.notes_field,
+        snippets=args.snippets,
         quiet=args.quiet,
     )
 
@@ -509,6 +624,15 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         handler=_mode_export_annotations,
     ),
     _ReadModeSpec(
+        key="search_annotations",
+        dest="search_annotations",
+        flag="--search-annotations",
+        value_mode=True,
+        formats=("json",),
+        output=True,
+        handler=_mode_search_annotations,
+    ),
+    _ReadModeSpec(
         key="exportlt",
         dest="exportlt",
         flag="--exportlt",
@@ -698,6 +822,33 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         handler=_mode_tags,
     ),
     _ReadModeSpec(
+        key="notes",
+        dest="notes",
+        flag="--notes",
+        value_mode=True,
+        formats=("json",),
+        output="json",
+        handler=_mode_notes,
+    ),
+    _ReadModeSpec(
+        key="notes_show",
+        dest="notes_show",
+        flag="--notes-show",
+        value_mode=True,
+        formats=(),
+        output=True,
+        handler=_mode_notes_show,
+    ),
+    _ReadModeSpec(
+        key="notes_search",
+        dest="notes_search",
+        flag="--notes-search",
+        value_mode=True,
+        formats=("json",),
+        output=True,
+        handler=_mode_notes_search,
+    ),
+    _ReadModeSpec(
         key="book",
         dest="book",
         flag="--book",
@@ -777,6 +928,44 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         "--add-custom-column",
         lambda a, m: a.add_custom_column,
     ),
+    (
+        "--user-type",
+        "annot_user_type",
+        "--export-annotations/--search-annotations",
+        lambda a, m: m in ("export_annotations", "search_annotations"),
+    ),
+    (
+        "--collection",
+        "annot_collection",
+        "--export-annotations",
+        lambda a, m: m == "export_annotations",
+    ),
+    (
+        "--list-users",
+        "annot_list_users",
+        "--export-annotations",
+        lambda a, m: m == "export_annotations",
+    ),
+    (
+        "--list-types",
+        "annot_list_types",
+        "--export-annotations",
+        lambda a, m: m == "export_annotations",
+    ),
+    (
+        "--list-styles",
+        "annot_list_styles",
+        "--export-annotations",
+        lambda a, m: m == "export_annotations",
+    ),
+    (
+        "--no-stemming",
+        "no_stemming",
+        "--search-annotations",
+        lambda a, m: m == "search_annotations",
+    ),
+    ("--as-html", "as_html", "--notes-show", lambda a, m: m == "notes_show"),
+    ("--field", "notes_field", "--notes-search", lambda a, m: m == "notes_search"),
 )
 
 
@@ -907,7 +1096,16 @@ def _main(argv: list[str] | None = None) -> int:
                 root_args = parser.parse_args(prefix)
         modes_group = next(g for g in parser._action_groups if g.title == MODES_TITLE)
         picked = [a for a in modes_group._group_actions if _supplied(root_args, a.dest)]
-        if len(picked) > 1 and {a.dest for a in picked} != {"exportlt", "search"}:
+        picked_dests = {a.dest for a in picked}
+        # The sanctioned pairings: --search scopes exactly one export/search
+        # surface (#104's --exportlt --search shape, extended by issue #188
+        # to the annotations surfaces).
+        allowed_pair = picked_dests in (
+            {"exportlt", "search"},
+            {"export_annotations", "search"},
+            {"search_annotations", "search"},
+        )
+        if len(picked) > 1 and not allowed_pair:
             print(
                 "ERROR: modes are mutually exclusive; pick one of: "
                 + ", ".join("/".join(a.option_strings) for a in picked),
@@ -1059,6 +1257,23 @@ def _main(argv: list[str] | None = None) -> int:
             print(
                 "ERROR: --format-trash and --format-permanent refuse each "
                 "other: one removal, one disposition.",
+                file=sys.stderr,
+            )
+            return 2
+        discovery_flags = [
+            name
+            for name, present in (
+                ("--list-users", getattr(root_args, "annot_list_users", False)),
+                ("--list-types", getattr(root_args, "annot_list_types", False)),
+                ("--list-styles", getattr(root_args, "annot_list_styles", False)),
+            )
+            if present
+        ]
+        if len(discovery_flags) > 1:
+            print(
+                "ERROR: "
+                + " and ".join(discovery_flags)
+                + " refuse each other: one discovery dump.",
                 file=sys.stderr,
             )
             return 2
