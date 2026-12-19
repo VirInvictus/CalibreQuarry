@@ -663,21 +663,51 @@ def action_set_cover(book_id, has_cover, *, quiet=False):
 
 
 #: The entity kinds a rename can address (cquarry's own scope: ratings
-#: have no name, languages are out of scope).
+#: have no name, languages are out of scope). Since issue #186 slice E a
+#: ``#label`` custom column is also a valid kind (the engine's
+#: custom-item editor); the NON-NEGOTIABLES labels are refused here.
 RENAME_ENTITY_KINDS = ("authors", "series", "publishers", "tags")
 
 
-def action_rename_entity(kind, old, new, *, restrict_to_book_ids=None, quiet=False):
+def _entity_kind_door(kind: str) -> str:
+    """Validate an entity KIND: a builtin or a ``#label`` custom column.
+    Returns the kind verbatim; raises _ArgError (exit 2) otherwise."""
+    if kind.startswith("#"):
+        _refuse_forbidden_column(kind)
+        if not str(kind).lstrip("#").strip():
+            raise _ArgError(
+                "--rename-entity/--remove-entity: an empty #label is refused."
+            )
+        return kind
     if kind not in RENAME_ENTITY_KINDS:
         raise _ArgError(
-            f"unknown rename kind {kind!r} (known: {', '.join(RENAME_ENTITY_KINDS)})"
+            f"unknown entity kind {kind!r} (known: "
+            f"{', '.join(RENAME_ENTITY_KINDS)}, or a #label custom column)"
         )
+    return kind
+
+
+def action_rename_entity(
+    kind,
+    old,
+    new,
+    *,
+    restrict_to_book_ids=None,
+    split_multi=False,
+    use_series_preference=False,
+    quiet=False,
+):
+    kind = _entity_kind_door(kind)
 
     rename_scope = (
         {}
         if restrict_to_book_ids is None
         else {"restrict_to_book_ids": list(restrict_to_book_ids)}
     )
+    if split_multi:
+        rename_scope["split_multi"] = True
+    if use_series_preference:
+        rename_scope["use_series_preference"] = True
 
     def _do(wdb):
         moved = wdb.rename_entity(kind, old, new, **rename_scope)
@@ -698,16 +728,18 @@ def action_rename_entity(kind, old, new, *, restrict_to_book_ids=None, quiet=Fal
     return _do
 
 
-def action_remove_entity(kind, name, *, quiet=False):
-    if kind not in RENAME_ENTITY_KINDS:
-        raise _ArgError(
-            f"unknown entity kind {kind!r} (known: {', '.join(RENAME_ENTITY_KINDS)})"
-        )
+def action_remove_entity(kind, name, *, restrict_to_book_ids=None, quiet=False):
+    kind = _entity_kind_door(kind)
+    remove_scope = (
+        {}
+        if restrict_to_book_ids is None
+        else {"restrict_to_book_ids": list(restrict_to_book_ids)}
+    )
     if not str(name or "").strip():
         raise _ArgError("--remove-entity requires a non-empty name.")
 
     def _do(wdb):
-        affected = wdb.remove_entity_everywhere(kind, name)
+        affected = wdb.remove_entity_everywhere(kind, name, **remove_scope)
         if not quiet:
             tail = (
                 f"{affected} book(s) affected"
@@ -760,6 +792,38 @@ def _remove_book_dry_run(db_path: str, book_id: int) -> int:
     )
     print("Re-run with --confirm-remove to delete.")
     return 0
+
+
+def action_set_author_sort_name(name, sort, *, update_books=True, quiet=False):
+    """The ENTITY-level sort writer (issue #186 slice E): the author
+    row's sort key, recomputing every linked book's ``author_sort`` when
+    ``update_books``. The affected count is the honest changed signal."""
+
+    def _do(wdb):
+        affected = wdb.set_author_sort_name(name, sort, update_books=update_books)
+        if not quiet:
+            state = "Set" if affected else "Already set:"
+            print(
+                f"{state} author sort of {name!r} to {sort!r} "
+                f"({affected} book(s) recomputed)."
+            )
+        return 0, "applied" if affected else "already-so"
+
+    return _do
+
+
+def action_set_link_map(kind, mapping, *, quiet=False):
+    """Write one entity-kind's link map (issue #186 slice E): the
+    ``mapping`` is ``{value: link-or-None}``; the affected count is the
+    number of links written."""
+
+    def _do(wdb):
+        affected = wdb.set_link_map(kind, mapping)
+        if not quiet:
+            print(f"Set {len(mapping)} link(s) for {kind}: {affected} written.")
+        return 0, "applied" if affected else "already-so"
+
+    return _do
 
 
 def action_remove_book(book_id, *, delete_files=None, quiet=False):
@@ -1368,26 +1432,120 @@ def _collect_remove_book(args, quiet):
     ]
 
 
+def resolve_entity_scope(args, db_path: str) -> None:
+    """Resolve the rename/remove-entity scope ONCE against the library
+    (read-only, before any writer opens): ``--entity-ids`` validates its
+    ids against the catalogue (unknown ids abort, the setwrite
+    precedent) and ``--entity-search`` compiles read-only (the
+    ``--from-search`` precedent). Stashes the id list on args for the
+    collectors; the cli.py door refuses the flags without their verb."""
+    raw_ids = getattr(args, "entity_ids", None)
+    search = getattr(args, "entity_search", None)
+    if not raw_ids and not search:
+        return
+    from cquarry.db import CalibreDB
+
+    if raw_ids:
+        ids = []
+        for token in raw_ids.replace(",", " ").split():
+            parsed = parse_book_id(token)
+            if parsed is None:
+                raise _ArgError("")  # parse_book_id printed the cause
+            ids.append(parsed)
+        with CalibreDB(db_path) as db:
+            known = set(db.all_ids())
+        unknown = [i for i in ids if i not in known]
+        if unknown:
+            raise _ArgError(
+                "--entity-ids: unknown book id(s): "
+                + ", ".join(str(i) for i in unknown)
+            )
+        args._entity_scope = ids
+        return
+    with CalibreDB(db_path) as db:
+        try:
+            args._entity_scope = sorted(db.compile_search(search).evaluate())
+        except Exception as e:
+            raise _ArgError(f"--entity-search: {e}") from None
+
+
+def _entity_scope(args) -> list[int] | None:
+    """The stashed scope (resolve_entity_scope ran in dispatch_write)."""
+    return getattr(args, "_entity_scope", None)
+
+
 def _collect_rename_entity(args, quiet):
     if not getattr(args, "rename_entity", None):
         return []
     kind, old, new = args.rename_entity
+    scope = _entity_scope(args)
     return [
         (
             f"rename {kind} {old!r} -> {new!r}",
-            action_rename_entity(kind, old, new, quiet=quiet),
+            action_rename_entity(
+                kind,
+                old,
+                new,
+                restrict_to_book_ids=scope,
+                split_multi=bool(getattr(args, "entity_split", False)),
+                use_series_preference=bool(
+                    getattr(args, "entity_series_preference", False)
+                ),
+                quiet=quiet,
+            ),
         )
     ]
 
 
 def _collect_remove_entity(args, quiet):
-    if not getattr(args, "remove_entity", None):
+    pairs = getattr(args, "remove_entity", None) or []
+    if not pairs:
         return []
-    kind, name = args.remove_entity
+    scope = _entity_scope(args)
+    collected = []
+    for kind, name in pairs:
+        collected.append(
+            (
+                f"remove {kind} {name!r} everywhere",
+                action_remove_entity(
+                    kind, name, restrict_to_book_ids=scope, quiet=quiet
+                ),
+            )
+        )
+    return collected
+
+
+def _collect_set_author_sort_name(args, quiet):
+    if not getattr(args, "set_author_sort_name", None):
+        return []
+    name, sort = args.set_author_sort_name
     return [
         (
-            f"remove {kind} {name!r} everywhere",
-            action_remove_entity(kind, name, quiet=quiet),
+            f"set author sort of {name!r}",
+            action_set_author_sort_name(name, sort, quiet=quiet),
+        )
+    ]
+
+
+def _collect_set_link_map(args, quiet):
+    if not getattr(args, "set_link_map", None):
+        return []
+    kind, pairs_raw = args.set_link_map
+    mapping = {}
+    for pair in pairs_raw.split(","):
+        if "=" not in pair:
+            raise _ArgError(
+                f"--set-link-map: {pair!r} needs a VALUE=LINK shape "
+                "(LINK empty clears, e.g. 'Website=' )."
+            )
+        value, link = pair.split("=", 1)
+        if not value.strip():
+            raise _ArgError(f"--set-link-map: blank VALUE in {pair!r}.")
+        mapping[value.strip()] = link.strip() or None
+    return [
+        (
+            f"set {kind} link map",
+            action_set_link_map(kind, mapping, quiet=quiet),
         )
     ]
 
@@ -1449,6 +1607,8 @@ _COLLECTORS: list[Callable] = [
     _collect_remove_entity,
     _collect_set_author_sort,
     _collect_set_title_sort,
+    _collect_set_author_sort_name,
+    _collect_set_link_map,
 ]
 
 
@@ -1459,6 +1619,11 @@ _COLLECTORS: list[Callable] = [
 
 def dispatch_write(args, db_path: str) -> int | None:
     try:
+        if getattr(args, "rename_entity", None) or getattr(args, "remove_entity", None):
+            # The scope resolves once, read-only, before any action is
+            # built (issue #186 slice E).
+            resolve_entity_scope(args, db_path)
+
         # The multi-verb decision must be known before actions are built (it
         # silences their per-verb prints in favour of a post-commit summary).
         # Repeated --add-tag/--remove-tag flags count individually: three tag

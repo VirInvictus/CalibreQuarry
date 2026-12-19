@@ -1919,6 +1919,20 @@ class TestContextLifecycle(unittest.TestCase):
         )
         self.assertEqual(action(writer)[0], 0)
         writer.remove_format.assert_called_once_with(1, "EPUB", delete_files="trash")
+        # The slice-E scoping forwards (issue #186): plan_remove_entity
+        # carries restrict_to_book_ids like plan_rename_entity, and a
+        # #label custom column is a valid entity kind at the gate.
+        _label, scoped = _PLAN_GATE.plan_remove_entity(
+            "tags", "Old", restrict_to_book_ids=[1, 2], quiet=True
+        )
+        self.assertEqual(scoped(writer)[0], 0)
+        writer.remove_entity_everywhere.assert_called_once_with(
+            "tags", "Old", restrict_to_book_ids=[1, 2]
+        )
+        _label, _renamed = _PLAN_GATE.plan_rename_entity(
+            "#shelfx", "Old", "New", quiet=True
+        )
+        self.assertIn("#shelfx", _label)
 
     def test_plan_add_format_file_installs_and_trash_removes(self) -> None:
         """The slice-B gate factories (issue #186): a plan installs the

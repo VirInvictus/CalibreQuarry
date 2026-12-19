@@ -1395,3 +1395,100 @@ def run_maintain(args) -> int:
                 f"  fts sidecar integrity: {'ok' if ok else outcome['fts_integrity_check']}"
             )
     return 0
+
+
+def run_refresh_sizes(args) -> int:
+    """``cquarry run refresh-sizes`` (issue #186 slice E): re-sync every
+    format's stored ``uncompressed_size`` to the file's on-disk truth
+    through the engine's ``refresh_format_sizes()`` (the stored-size
+    repair the polish/flush notes name verbatim; ``set_format``-class
+    FTS/pages follow-ups queue per changed row).
+
+    The dry run is read-only: it counts and lists the rows whose stored
+    size disagrees with the disk. ``--apply`` takes the full rails
+    (closed Calibre, out-of-tree ``--backup-dir``) and commits as ONE
+    pass through the writer."""
+    import sqlite3 as _sqlite3
+
+    from cquarry_cli import guards
+    from cquarry_cli.cli import find_db
+
+    db_path = find_db(getattr(args, "db", None))
+    lib_root = Path(db_path).parent
+
+    mismatches = []
+    con = _sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        rows = con.execute(
+            "SELECT b.path, d.format, d.name, d.uncompressed_size FROM data d "
+            "JOIN books b ON b.id = d.book"
+        ).fetchall()
+    finally:
+        con.close()
+    for rel, fmt, name, stored in rows:
+        fpath = lib_root / rel / f"{name}.{fmt.lower()}"
+        try:
+            actual = fpath.stat().st_size
+        except OSError:
+            continue  # a missing file is the catalogue-integrity lane's row
+        if actual != stored:
+            mismatches.append((rel, fmt, name, stored, actual))
+
+    if not getattr(args, "apply", False):
+        plan = {"mismatched": len(mismatches), "rows": len(rows)}
+        if getattr(args, "format", None) == "json":
+            print(
+                json.dumps(
+                    {
+                        "plan": plan,
+                        "mismatches": [
+                            {
+                                "path": rel,
+                                "format": fmt,
+                                "stored": stored,
+                                "actual": actual,
+                            }
+                            for rel, fmt, name, stored, actual in mismatches
+                        ],
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        elif not getattr(args, "quiet", False):
+            print(
+                f"run refresh-sizes plan: {len(mismatches)} of {len(rows)} "
+                "format row(s) disagree with the disk."
+            )
+            for rel, fmt, name, stored, actual in mismatches[:20]:
+                print(f"  {rel}/{name}.{fmt.lower()}: stored {stored}, disk {actual}")
+            if len(mismatches) > 20:
+                print(f"  ... and {len(mismatches) - 20} more")
+            print(
+                "Dry run: nothing executed. --apply with --backup-dir "
+                "(outside the library, Calibre closed) runs it."
+            )
+        return 0
+
+    rc, _backup = guards.preflight_write_rails(
+        db_path,
+        backup_dir=getattr(args, "backup_dir", None),
+        require_backup=True,
+        context_label="--apply",
+    )
+    if rc:
+        return rc
+
+    from cquarry.write import WritableCalibreDB
+
+    try:
+        with WritableCalibreDB(db_path) as wdb:
+            refreshed = wdb.refresh_format_sizes()
+    except _sqlite3.OperationalError as e:
+        print(guards.format_lock_error(e), file=sys.stderr)
+        return 1
+    if not getattr(args, "quiet", False):
+        print(f"Refreshed {refreshed} format size(s).")
+    if getattr(args, "format", None) == "json":
+        print(json.dumps({"refreshed": refreshed}, indent=2))
+    return 0

@@ -56,6 +56,8 @@ SINGLE_BOOK_DESTS: list[str] = [
     "remove_entity",
     "set_author_sort",
     "set_title_sort",
+    "set_author_sort_name",
+    "set_link_map",
 ]
 
 # Set mode's target sources: exactly one per invocation.

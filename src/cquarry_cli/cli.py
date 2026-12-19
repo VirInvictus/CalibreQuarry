@@ -1014,6 +1014,39 @@ def _main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        entity_flags = [
+            name
+            for name, present in (
+                ("entity-ids", getattr(root_args, "entity_ids", None)),
+                ("entity-search", getattr(root_args, "entity_search", None)),
+                ("entity-split", getattr(root_args, "entity_split", False)),
+                (
+                    "entity-series-preference",
+                    getattr(root_args, "entity_series_preference", False),
+                ),
+            )
+            if present
+        ]
+        if entity_flags and not (
+            getattr(root_args, "rename_entity", None)
+            or getattr(root_args, "remove_entity", None)
+        ):
+            print(
+                "ERROR: --"
+                + "/--".join(entity_flags)
+                + " modify --rename-entity/--remove-entity.",
+                file=sys.stderr,
+            )
+            return 2
+        if getattr(root_args, "entity_ids", None) and getattr(
+            root_args, "entity_search", None
+        ):
+            print(
+                "ERROR: --entity-ids and --entity-search refuse each other: "
+                "one scope, stated one way.",
+                file=sys.stderr,
+            )
+            return 2
         if getattr(root_args, "vl_replace", False) and root_args.vl_add is None:
             print(
                 "ERROR: --vl-replace is a modifier of --vl-add.",

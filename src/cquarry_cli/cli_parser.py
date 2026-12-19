@@ -852,11 +852,64 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument(
         "--remove-entity",
         dest="remove_entity",
+        action="append",
         nargs=2,
         metavar=("KIND", "NAME"),
         default=None,
-        help="Delete a series, publishers, or tags entity everywhere (unlinks "
-        "every book carrying it and drops the entity row)",
+        help="Delete an entity everywhere (unlinks every book carrying it "
+        "and drops the row; repeatable for several entities in one pass; "
+        "KIND may be a #label custom column; scoping via --entity-ids/"
+        "--entity-search)",
+    )
+    w.add_argument(
+        "--entity-ids",
+        dest="entity_ids",
+        metavar="ID[,ID...]",
+        default=None,
+        help="with --rename-entity/--remove-entity: scope the affected "
+        "books to these ids (unknown ids abort)",
+    )
+    w.add_argument(
+        "--entity-search",
+        dest="entity_search",
+        metavar="EXPR",
+        default=None,
+        help="with --rename-entity/--remove-entity: scope the affected "
+        "books to a search expression (resolved read-only)",
+    )
+    w.add_argument(
+        "--entity-split",
+        dest="entity_split",
+        action="store_true",
+        help="with --rename-entity: split a multi-value old name on the "
+        "engine's delimiters (the custom-item split_multi switch)",
+    )
+    w.add_argument(
+        "--entity-series-preference",
+        dest="entity_series_preference",
+        action="store_true",
+        help="with --rename-entity: use the series preference when the "
+        "rename splits or merges series indexes (the engine's "
+        "use_series_preference switch)",
+    )
+    w.add_argument(
+        "--set-author-sort-name",
+        dest="set_author_sort_name",
+        nargs=2,
+        metavar=("NAME", "SORT"),
+        default=None,
+        help="Set the AUTHOR ROW's sort key and recompute every linked "
+        "book's author_sort (the entity-level writer behind the "
+        "per-book --set-author-sort; issue #186)",
+    )
+    w.add_argument(
+        "--set-link-map",
+        dest="set_link_map",
+        nargs=2,
+        metavar=("KIND", "VALUE=LINK[,VALUE=LINK...]"),
+        default=None,
+        help="Set entity links (e.g. 'authors,A. Author=https://example.com'; "
+        "an empty LINK clears; issue #186)",
     )
     w.add_argument(
         "--vl-add",
@@ -1925,6 +1978,13 @@ def _build_run_subparser(sub) -> None:
         dest="no_fts",
         action="store_true",
         help="leave full-text-search.db alone",
+    )
+
+    rsub.add_parser(
+        "refresh-sizes",
+        parents=[common_p, apply_p, backup_p],
+        allow_abbrev=False,
+        help="re-sync every format's stored size to the on-disk truth",
     )
 
     # -- headless calibre verbs (Phase 20 parity) --------------------------

@@ -374,10 +374,22 @@ class PlanGate:
         return label, action
 
     def plan_remove_entity(
-        self, kind: str, name: str, *, quiet: bool = False
+        self,
+        kind: str,
+        name: str,
+        *,
+        restrict_to_book_ids: list[int] | None = None,
+        quiet: bool = False,
     ) -> tuple[str, object]:
-        action = writeops.action_remove_entity(kind, name, quiet=quiet)
-        return f"remove {kind} {name!r} everywhere", action
+        """Remove an entity (optionally within a book scope, issue #186
+        slice E; a #label custom column is a valid kind)."""
+        action = writeops.action_remove_entity(
+            kind, name, restrict_to_book_ids=restrict_to_book_ids, quiet=quiet
+        )
+        label = f"remove {kind} {name!r} everywhere"
+        if restrict_to_book_ids is not None:
+            label += " on selected books"
+        return label, action
 
     def plan_set_authors(
         self, book_id: int, names: list[str], *, quiet: bool = False
