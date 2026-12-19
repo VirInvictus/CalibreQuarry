@@ -369,8 +369,8 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
             (
                 "set-custom-series-index",
                 f"set #{label.lstrip('#')} index {index:g}",
-                lambda bid, l=label, i=index: writeops.action_set_custom_series_index(
-                    bid, l, i, quiet=True
+                lambda bid, lbl=label, i=index: writeops.action_set_custom_series_index(
+                    bid, lbl, i, quiet=True
                 ),
             )
         )
