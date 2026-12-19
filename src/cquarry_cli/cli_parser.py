@@ -743,12 +743,45 @@ def build_parser() -> argparse.ArgumentParser:
         "sit in the book's folder as NAME.format)",
     )
     w.add_argument(
+        "--add-format-file",
+        dest="add_format_file",
+        nargs=3,
+        metavar=("BOOK_ID", "FORMAT", "FILE"),
+        default=None,
+        help="Install a real format file into the book's folder "
+        "(atomically; --replace-format overwrites an existing format; "
+        "the source is copied, never moved)",
+    )
+    w.add_argument(
+        "--replace-format",
+        dest="replace_format",
+        action="store_true",
+        help="with --add-format-file: replace an existing format instead "
+        "of refusing it",
+    )
+    w.add_argument(
         "--remove-format",
         dest="remove_format",
         nargs=2,
         metavar=("BOOK_ID", "FORMAT"),
         default=None,
-        help="Drop a format row (leaves the file on disk untouched)",
+        help="Drop a format row (--format-trash moves the file to "
+        ".caltrash, --format-permanent deletes it; default leaves the "
+        "file on disk untouched)",
+    )
+    w.add_argument(
+        "--format-trash",
+        dest="format_trash",
+        action="store_true",
+        help="with --remove-format: move the format file to .caltrash "
+        "(restorable through run trash --restore)",
+    )
+    w.add_argument(
+        "--format-permanent",
+        dest="format_permanent",
+        action="store_true",
+        help="with --remove-format: permanently delete the format file "
+        "(no trash, no recovery; plugins never get this at the gate)",
     )
     w.add_argument(
         "--set-cover",

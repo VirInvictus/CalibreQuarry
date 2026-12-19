@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.16.0
+**Version:** 4.17.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.13.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -231,11 +231,20 @@ to a true clear since 3.29.0), `--set-pubdate`/`--clear-pubdate`,
 `--set-identifier`/`--clear-identifier`, `--set-series`
 (+`--series-index`)/`--clear-series`, `--set-publisher`/`--clear-publisher`,
 `--set-languages`/`--clear-languages`, `--add-format`/`--remove-format`,
+`--add-format-file BOOK_ID FORMAT FILE` (installs the real file atomically
+through the engine; an existing format is refused unless `--replace-format`
+replaces it in place; the source is copied, never moved; issue #186),
 `--set-cover`, guarded `--remove-book` (dry-run until
 `--confirm-remove`), the curation verbs `--rename-entity KIND OLD NEW`
 (everywhere, merging into an existing row) and `--set-author-sort` /
 `--set-title-sort BOOK SORT` (verbatim passthroughs a later
-`--set-authors`/`--set-title` recomputes over). Several verbs in one invocation share one `batch()`
+`--set-authors`/`--set-title` recomputes over). `--remove-format` takes a
+disposition: `--format-trash` moves the file into `.caltrash` (restorable
+through `run trash --restore`), `--format-permanent` deletes it outright
+(the CLI operator's own consent; the plugin gate refuses permanent
+deletion exactly like `plan_remove_book`), and the default stays the
+historical row-drop with the file untouched. The disposition flags refuse
+to travel alone or together (the `--confirm-remove` door, exit 2). Several verbs in one invocation share one `batch()`
 transaction. Single-book CLI and TUI mutations exit 1 if Calibre is
 running. The unconfirmed remove-book preview remains read-only.
 
@@ -587,6 +596,13 @@ configuration.
   `PlanGate.plan_rename_entity`. A list limits the rename to those books
   and requires cquarry 2.0.0 or newer. An empty list selects no books.
   Omit the argument or pass `None` for a whole-library rename.
+- Host 4.16.0 adds `PlanGate.plan_add_format_file(book_id, fmt, source,
+  replace=True)` (the real-file install the engine copies atomically) and
+  `delete_files="trash"` on `PlanGate.plan_remove_format`, the same
+  recovery-only disposition `plan_remove_book` carries (permanent
+  deletion is refused at the gate; the CLI flag is the operator's own
+  consent). Additive methods, no api_version bump: a plugin requiring
+  them floors `requires.calibrequarry >= 4.16.0`.
 - Exit contract: 0 clean; 1 a refused gate (an unapproved or re-gated write
   plugin, a floor block, a failed verify or probe, a dead source); 2 usage.
   The proof-of-concept ports live in the GPL-3 `cquarry-plugins`

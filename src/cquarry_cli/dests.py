@@ -44,6 +44,7 @@ SINGLE_BOOK_DESTS: list[str] = [
     "set_languages",
     "clear_languages",
     "add_format",
+    "add_format_file",
     "remove_format",
     "set_cover",
     "remove_book",

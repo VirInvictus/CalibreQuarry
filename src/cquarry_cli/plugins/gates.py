@@ -313,11 +313,46 @@ class PlanGate:
         )
         return f"set page count of book {book_id} to {pages}", action
 
-    def plan_remove_format(
-        self, book_id: int, fmt: str, *, quiet: bool = False
+    def plan_add_format_file(
+        self,
+        book_id: int,
+        fmt: str,
+        source: str | Path,
+        *,
+        replace: bool = True,
+        quiet: bool = False,
     ) -> tuple[str, object]:
-        action = writeops.action_remove_format(book_id, fmt, quiet=quiet)
-        return f"remove format {fmt} from book {book_id}", action
+        """Install (or with ``replace=True`` replace) a real format file
+        from the plugin's own read-gated source path; the engine copies
+        atomically and queues the pages/FTS follow-ups. The plugin supplies
+        the source inside the library root or its own workspace."""
+        action = writeops.action_add_format_file(
+            book_id, fmt, source, replace=replace, quiet=quiet
+        )
+        return f"install {fmt.upper()} file on book {book_id}", action
+
+    def plan_remove_format(
+        self,
+        book_id: int,
+        fmt: str,
+        *,
+        delete_files: str | None = None,
+        quiet: bool = False,
+    ) -> tuple[str, object]:
+        """Remove a format row (optionally moving the file to ``.caltrash``
+        with ``delete_files="trash"``). Permanent deletion is refused at
+        the plugin gate, exactly like ``plan_remove_book``: removed files
+        stay recoverable."""
+        if delete_files not in (None, "trash"):
+            raise ValueError(
+                "plan_remove_format delete_files must be None or 'trash', "
+                f"got {delete_files!r}"
+            )
+        action = writeops.action_remove_format(
+            book_id, fmt, delete_files=delete_files, quiet=quiet
+        )
+        tail = " (file -> trash)" if delete_files == "trash" else ""
+        return f"remove format {fmt} from book {book_id}{tail}", action
 
     def plan_rename_entity(
         self,

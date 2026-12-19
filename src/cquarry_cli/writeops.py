@@ -22,6 +22,7 @@ read modes never import this module (nor ``cquarry.write``).
 
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
 from cquarry_cli import guards
 from cquarry_cli.dests import SINGLE_BOOK_DESTS
@@ -491,13 +492,37 @@ def action_add_format(book_id, fmt, name, size, *, quiet=False):
     return _do
 
 
-def action_remove_format(book_id, fmt, *, quiet=False):
+def action_remove_format(book_id, fmt, *, delete_files=None, quiet=False):
     def _do(wdb):
-        changed = wdb.remove_format(book_id, fmt)
+        # delete_files rides the engine's post-commit queue: None drops the
+        # row only (the file stays, the historical shape), "trash" moves
+        # the file into .caltrash, "permanent" unlinks it with no
+        # recovery. The plugin gate refuses "permanent"; the CLI flag is
+        # the operator's own consent.
+        changed = wdb.remove_format(book_id, fmt, delete_files=delete_files)
         if not quiet:
+            tail = {
+                "trash": " (file moved to .caltrash)",
+                "permanent": " (file permanently deleted)",
+            }.get(delete_files, "")
             state = "Removed" if changed else "Format"
             verb = "removed from" if changed else "not present on"
-            print(f"{state} {fmt.upper()} {verb} book {book_id}.")
+            print(f"{state} {fmt.upper()} {verb} book {book_id}{tail}.")
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
+def action_add_format_file(book_id, fmt, source, *, replace=True, quiet=False):
+    def _do(wdb):
+        # add_format_file installs the real file atomically (copy into the
+        # book's folder, truthful data row, pages/FTS queued); with
+        # replace=True an existing format is replaced in place. The
+        # engine raises ValueError on a refused case (missing book,
+        # replace=False over an existing format).
+        changed = wdb.add_format_file(book_id, fmt, source, replace=replace)
+        if not quiet:
+            print(f"Installed {fmt.upper()} on book {book_id} from {source}.")
         return 0, "applied" if changed else "already-so"
 
     return _do
@@ -1127,15 +1152,39 @@ def _collect_add_format(args, quiet):
     ]
 
 
+def _collect_add_format_file(args, quiet):
+    if not getattr(args, "add_format_file", None):
+        return []
+    book_id = _require_id(args.add_format_file[0])
+    fmt, source = args.add_format_file[1], args.add_format_file[2]
+    if not Path(source).is_file():
+        raise _ArgError(f"--add-format-file: {source!r} is not a readable file.")
+    replace = bool(getattr(args, "replace_format", False))
+    return [
+        (
+            f"install {fmt.upper()} file on book {book_id}",
+            action_add_format_file(book_id, fmt, source, replace=replace, quiet=quiet),
+        )
+    ]
+
+
 def _collect_remove_format(args, quiet):
     if not getattr(args, "remove_format", None):
         return []
     book_id = _require_id(args.remove_format[0])
     fmt = args.remove_format[1]
+    # The disposition modifiers (issue #186 slice B): the default stays
+    # the historical row-drop, the file untouched.
+    if getattr(args, "format_permanent", False):
+        delete_files = "permanent"
+    elif getattr(args, "format_trash", False):
+        delete_files = "trash"
+    else:
+        delete_files = None
     return [
         (
             f"remove {fmt.upper()} from book {book_id}",
-            action_remove_format(book_id, fmt, quiet=quiet),
+            action_remove_format(book_id, fmt, delete_files=delete_files, quiet=quiet),
         )
     ]
 
@@ -1239,6 +1288,7 @@ _COLLECTORS: list[Callable] = [
     _collect_set_languages,
     _collect_clear_languages,
     _collect_add_format,
+    _collect_add_format_file,
     _collect_remove_format,
     _collect_set_cover,
     _collect_remove_book,
