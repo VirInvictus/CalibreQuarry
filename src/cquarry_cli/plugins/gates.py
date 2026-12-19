@@ -255,7 +255,10 @@ class PlanGate:
     construction; apply lives only on the WriteGate.
 
     Each factory maps to the CLI's own action factory, so a plugin plan is
-    byte-for-byte the same seam a human verb writes through."""
+    byte-for-byte the same seam a human verb writes through. The one
+    exception is plan_notes (issue #113 seam 3): the notes sidecar's
+    lifecycle cannot ride the metadata.db batch, so that factory returns
+    the writeops.NotesWriteOp for WriteGate.apply_notes instead."""
 
     def plan_identifier(
         self, book_id: int, id_type: str, value: str, *, quiet: bool = False
@@ -653,18 +656,58 @@ class PlanGate:
         tail = " (files -> trash)" if delete_files == "trash" else ""
         return f"remove book {book_id}{tail}", action
 
+    def plan_notes(
+        self,
+        *,
+        normalize_colnames: bool = False,
+        nfc_normalize_docs: bool = False,
+        set_notes=None,
+        repoints=None,
+        gc_resources: bool = False,
+    ) -> writeops.NotesWriteOp:
+        """The notes-sidecar plan face (issue #113 seam 3): colname
+        normalization, NFC doc rewrites, ``set_notes`` directives
+        (``{"colname", "item", "doc"}``; an empty doc deletes),
+        ``repoints`` directives (``{"colname", "from_item", "to_item"}``),
+        and the resource GC. Returns the writeops.NotesWriteOp, NOT a
+        (label, action) pair: the notes lifecycle dispatches through
+        Calibre's own interpreter outside WritableCalibreDB, so the op is
+        legal ONLY in WriteGate.apply_notes / dry_run_notes -- apply()
+        refuses it. The door (FORBIDDEN_COLUMNS by label on explicit
+        directives, the empty-op refusal) lives in
+        writeops.notes_write_op; the engine's plan mechanics need the
+        cquarry >= 2.15.0 writenotes tier at run time."""
+        return writeops.notes_write_op(
+            normalize_colnames=normalize_colnames,
+            nfc_normalize_docs=nfc_normalize_docs,
+            set_notes=set_notes,
+            repoints=repoints,
+            gc_resources=gc_resources,
+        )
+
 
 class WriteGate(PlanGate):
-    """The plan face plus the one execution path: apply() runs the pass
-    behind the standing rails -- the closed-Calibre guard, the mandatory
-    out-of-tree backup, one batch per pass via run_write_batch (issue #81:
-    the rails were documented in this file and never enforced)."""
+    """The plan face plus the one execution path: apply() runs the
+    metadata.db pass behind the standing rails -- the closed-Calibre
+    guard, the mandatory out-of-tree backup, one batch per pass via
+    run_write_batch (issue #81: the rails were documented in this file
+    and never enforced). The notes sibling is apply_notes (issue #113
+    seam 3): the same rails over the engine's .calnotes snapshot and
+    calibre-debug dispatch, with dry_run_notes as the preview."""
 
     def apply(
         self, db_path: str, actions: list, *, backup_dir, quiet: bool = False
     ) -> int:
         from cquarry_cli.backups import make_backup
 
+        if any(isinstance(a, writeops.NotesWriteOp) for _label, a in actions):
+            # Loud over cryptic: calling the op as an action would raise
+            # a bare TypeError deep in run_write_batch.
+            raise ValueError(
+                "a NotesWriteOp cannot ride the metadata.db batch (the "
+                "notes lifecycle snapshots and dispatches outside "
+                "WritableCalibreDB): use WriteGate.apply_notes"
+            )
         if not backup_dir:
             # Argument validation before the probe, the setwrite order.
             raise PermissionError(
@@ -683,6 +726,29 @@ class WriteGate(PlanGate):
         return writeops.run_write_batch(
             db_path, actions, quiet=quiet, check_calibre=False
         )
+
+    def dry_run_notes(self, db_path: str, op) -> list[dict]:
+        """The notes dry run (issue #113 seam 3): the engine's per-op
+        preview rows for a plan_notes op; nothing written or dispatched,
+        no rails (a read, like every read mode)."""
+        return writeops.preview_notes_write(db_path, op)
+
+    def apply_notes(self, db_path: str, op, *, backup_dir, quiet: bool = False) -> int:
+        """The notes sibling of apply() (issue #113 seam 3): the same
+        rails -- backup-dir argument validation before anything, the
+        closed-Calibre guard, the out-of-tree snapshot as the backup --
+        over the notes lifecycle instead of run_write_batch. The engine's
+        timestamped .calnotes snapshot lands in ``backup_dir``; a
+        verification mismatch exits 1 with that snapshot's restore path,
+        never a pretend-clean failure."""
+        if not backup_dir:
+            # Argument validation before the probe, the setwrite order.
+            raise PermissionError(
+                "a notes apply pass requires a backup directory: the mandatory "
+                "out-of-tree snapshot rail (pass --backup-dir; the context "
+                "carries it)"
+            )
+        return writeops.run_notes_write(db_path, op, backup_dir=backup_dir, quiet=quiet)
 
 
 _PLAN_GATE = PlanGate()

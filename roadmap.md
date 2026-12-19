@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.20.1.
+What's done, what's next. Updated as of v4.21.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,15 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Notes.db write seam (v4.21.0, 2026-12-19)**.
+  `PlanGate.plan_notes` + `WriteGate.dry_run_notes`/`apply_notes` expose
+  cquarry 2.15.0's `cquarry.writenotes` tier behind the rails (issue #113
+  seam 3): the out-of-tree `.calnotes` snapshot as the backup, the
+  closed-Calibre guard, FORBIDDEN_COLUMNS by label on explicit
+  directives, the honest no-op, exit 0/1/2. Floor bump to
+  `cquarry>=2.15.0`. #188's user-facing notes/annotations surfaces ride
+  this seam when they land.
 
 - [x] **Staging-move preemption notes (v4.20.1, 2026-12-18)**.
   The `#19` preemption-note mirror matches moved files by unambiguous
