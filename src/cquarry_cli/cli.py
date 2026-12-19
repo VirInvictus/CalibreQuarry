@@ -992,6 +992,37 @@ def _main(argv: list[str] | None = None) -> int:
         if root_args.confirm_remove and root_args.remove_book is None:
             print("ERROR: --confirm-remove requires --remove-book.", file=sys.stderr)
             return 2
+        if (
+            getattr(root_args, "replace_format", False)
+            and root_args.add_format_file is None
+        ):
+            # The modifier-owner doors live here with --confirm-remove's:
+            # a disposition flag alone is a usage error, never a silent
+            # no-op (issue #186 slice B).
+            print(
+                "ERROR: --replace-format is a modifier of --add-format-file.",
+                file=sys.stderr,
+            )
+            return 2
+        if (
+            getattr(root_args, "format_trash", False)
+            or getattr(root_args, "format_permanent", False)
+        ) and root_args.remove_format is None:
+            print(
+                "ERROR: --format-trash/--format-permanent are modifiers of "
+                "--remove-format.",
+                file=sys.stderr,
+            )
+            return 2
+        if getattr(root_args, "format_trash", False) and getattr(
+            root_args, "format_permanent", False
+        ):
+            print(
+                "ERROR: --format-trash and --format-permanent refuse each "
+                "other: one removal, one disposition.",
+                file=sys.stderr,
+            )
+            return 2
         if getattr(args, "intake_handler", None):
             from cquarry_cli.intake.common import invoke
 

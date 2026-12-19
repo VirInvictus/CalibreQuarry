@@ -1912,6 +1912,67 @@ class TestContextLifecycle(unittest.TestCase):
         _label, trash = _PLAN_GATE.plan_remove_book(1, delete_files="trash", quiet=True)
         self.assertEqual(trash(writer)[0], 0)
         writer.remove_book.assert_called_once_with(1, delete_files="trash")
+        with self.assertRaisesRegex(ValueError, "trash"):
+            _PLAN_GATE.plan_remove_format(1, "EPUB", delete_files="permanent")
+        _label, action = _PLAN_GATE.plan_remove_format(
+            1, "EPUB", delete_files="trash", quiet=True
+        )
+        self.assertEqual(action(writer)[0], 0)
+        writer.remove_format.assert_called_once_with(1, "EPUB", delete_files="trash")
+
+    def test_plan_add_format_file_installs_and_trash_removes(self) -> None:
+        """The slice-B gate factories (issue #186): a plan installs the
+        real file through the WriteGate's rails, and the trash disposition
+        lands the file in .caltrash; permanent is refused above."""
+        self.enterContext(
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
+        from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
+        from cquarry_cli.plugins.scratch import build_scratch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = build_scratch(Path(tmp) / "lib")
+            source = Path(tmp) / "src.epub"
+            source.write_bytes(b"EPUB-PAYLOAD")
+            ctx = PluginContext(
+                plugin_name="p",
+                capabilities=("read", "write"),
+                db_path=str(scratch),
+                dry_run=False,
+            )
+            install = ctx.write.plan_add_format_file(1, "EPUB", str(source))
+            self.assertEqual(
+                _WRITE_GATE.apply(
+                    str(scratch), [install], backup_dir=str(Path(tmp) / "bak")
+                ),
+                0,
+            )
+            import sqlite3
+
+            conn = sqlite3.connect(scratch)
+            try:
+                rows = conn.execute("SELECT format FROM data WHERE book = 1").fetchall()
+            finally:
+                conn.close()
+            self.assertEqual([r[0] for r in rows], ["EPUB"])
+            landed = list((Path(tmp) / "lib" / "Scratch One (1)").glob("*.epub"))
+            self.assertEqual(len(landed), 1)
+
+            remove = ctx.write.plan_remove_format(1, "EPUB", delete_files="trash")
+            self.assertEqual(
+                _WRITE_GATE.apply(
+                    str(scratch), [remove], backup_dir=str(Path(tmp) / "bak2")
+                ),
+                0,
+            )
+            conn = sqlite3.connect(scratch)
+            try:
+                rows = conn.execute("SELECT format FROM data WHERE book = 1").fetchall()
+            finally:
+                conn.close()
+            self.assertEqual(rows, [])
+            trashed = list((Path(tmp) / "lib" / ".caltrash").rglob("*"))
+            self.assertTrue(any(p.is_file() for p in trashed), trashed)
 
     def test_sort_setter_factories_run_through_the_gate(self) -> None:
         self.enterContext(

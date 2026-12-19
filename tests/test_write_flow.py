@@ -10,6 +10,7 @@ database built with stdlib only.
 
 import io
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -1232,6 +1233,182 @@ class TestRefreshFormatSizeAction(_TempDBCase):
         self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
         self.assertEqual(self._stored_size(), 4096)
         self.assertIn("applied: refresh stored size", out.getvalue())
+
+
+class TestFormatFileVerbs(_TempDBCase):
+    """``--add-format-file``/``--replace-format`` and ``--remove-format``'s
+    disposition modifiers (issue #186 slice B): the engine installs or
+    removes the REAL file; the default row-drop shape is byte-identical
+    to its pre-slice behavior."""
+
+    def setUp(self):
+        # The harness's mkstemp db sits in the SHARED /tmp, where the
+        # fixture's relative book path "p1" would be one global directory
+        # every format-file test and every prior run pollutes (the engine
+        # rightly refuses an untracked file at the destination); this
+        # class roots its library in a private temp dir instead.
+        self.enterContext(
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
+        self.temp_dir = tempfile.mkdtemp(prefix="cquarry_fmt_")
+        self.db_path = os.path.join(self.temp_dir, "metadata.db")
+        con = sqlite3.connect(self.db_path)
+        con.executescript(_SCHEMA)
+        con.execute(
+            "INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,"
+            "has_cover,last_modified,series_index,path,uuid) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                1,
+                "Old Title",
+                "Old Title",
+                "Author A",
+                "2020-01-01",
+                "2020-01-01",
+                1,
+                "2020-01-01 00:00:00",
+                1.0,
+                "p1",
+                "u1",
+            ),
+        )
+        con.execute(
+            "INSERT INTO authors (id, name, sort) VALUES (1, 'Author A', 'A, Author')"
+        )
+        con.execute("INSERT INTO books_authors_link (book, author) VALUES (1, 1)")
+        con.commit()
+        con.close()
+        os.makedirs(os.path.join(self.temp_dir, "p1"))
+        self.source = os.path.join(self.temp_dir, "src.epub")
+        with open(self.source, "wb") as f:
+            f.write(b"EPUB-PAYLOAD")
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--db", self.db_path, *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def _formats(self):
+        con = sqlite3.connect(self.db_path)
+        try:
+            return con.execute("SELECT format, name FROM data WHERE book=1").fetchall()
+        finally:
+            con.close()
+
+    def _book_dir(self):
+        return os.path.join(self.temp_dir, "p1")
+
+    def _install(self, *extra):
+        return self._run("--add-format-file", "1", "EPUB", self.source, *extra)
+
+    def test_add_format_file_installs_the_real_file(self):
+        code, _out, _err = self._install()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self._formats()), 1)
+        landed = [
+            name
+            for name in os.listdir(self._book_dir())
+            if name.lower().endswith(".epub")
+        ]
+        self.assertEqual(len(landed), 1, landed)
+        with open(os.path.join(self._book_dir(), landed[0]), "rb") as f:
+            self.assertEqual(f.read(), b"EPUB-PAYLOAD")
+        # Sources are copy-only.
+        with open(self.source, "rb") as f:
+            self.assertEqual(f.read(), b"EPUB-PAYLOAD")
+
+    def test_existing_format_refused_without_replace(self):
+        code, _out, _err = self._install()
+        self.assertEqual(code, 0)
+        code, _out, err = self._install()
+        self.assertEqual(code, 1)
+        self.assertIn("already has a EPUB format", err)
+
+    def test_replace_format_swaps_the_bytes_in_place(self):
+        code, _out, _err = self._install()
+        self.assertEqual(code, 0)
+        with open(self.source, "wb") as f:
+            f.write(b"REPLACED-PAYLOAD")
+        code, _out, _err = self._install("--replace-format")
+        self.assertEqual(code, 0)
+        formats = self._formats()
+        self.assertEqual(len(formats), 1)
+        landed = [
+            name
+            for name in os.listdir(self._book_dir())
+            if name.lower().endswith(".epub")
+        ]
+        self.assertEqual(len(landed), 1)
+        with open(os.path.join(self._book_dir(), landed[0]), "rb") as f:
+            self.assertEqual(f.read(), b"REPLACED-PAYLOAD")
+
+    def test_remove_format_trash_moves_the_file(self):
+        code, _out, _err = self._install()
+        self.assertEqual(code, 0)
+        code, out, _err = self._run("--remove-format", "1", "EPUB", "--format-trash")
+        self.assertEqual(code, 0)
+        self.assertIn("file moved to .caltrash", out)
+        self.assertEqual(self._formats(), [])
+        library = os.path.dirname(self.db_path)
+        # The trashed entry is named by FORMAT (.caltrash/f/<id>/epub), not
+        # by the original filename.
+        trashed = [
+            os.path.join(root, name)
+            for root, _dirs, files in os.walk(os.path.join(library, ".caltrash"))
+            for name in files
+        ]
+        self.assertEqual(len(trashed), 1, trashed)
+        with open(trashed[0], "rb") as f:
+            self.assertEqual(f.read(), b"EPUB-PAYLOAD")
+
+    def test_remove_format_permanent_deletes_the_file(self):
+        code, _out, _err = self._install()
+        self.assertEqual(code, 0)
+        code, out, _err = self._run(
+            "--remove-format", "1", "EPUB", "--format-permanent"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("file permanently deleted", out)
+        self.assertEqual(self._formats(), [])
+        landed = [
+            name
+            for name in os.listdir(self._book_dir())
+            if name.lower().endswith(".epub")
+        ]
+        self.assertEqual(landed, [])
+
+    def test_remove_format_default_leaves_the_file(self):
+        code, _out, _err = self._install()
+        self.assertEqual(code, 0)
+        code, out, _err = self._run("--remove-format", "1", "EPUB")
+        self.assertEqual(code, 0)
+        self.assertNotIn(".caltrash", out)
+        self.assertEqual(self._formats(), [])
+        landed = [
+            name
+            for name in os.listdir(self._book_dir())
+            if name.lower().endswith(".epub")
+        ]
+        self.assertEqual(len(landed), 1)
+
+    def test_modifier_owner_doors(self):
+        code, _out, err = self._run("--replace-format")
+        self.assertEqual(code, 2)
+        self.assertIn("modifier of --add-format-file", err)
+        code, _out, err = self._run("--format-trash")
+        self.assertEqual(code, 2)
+        self.assertIn("modifiers of --remove-format", err)
+        code, _out, err = self._run("--format-permanent")
+        self.assertEqual(code, 2)
+        self.assertIn("modifiers of --remove-format", err)
+        code, _out, err = self._run(
+            "--remove-format", "1", "EPUB", "--format-trash", "--format-permanent"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("refuse each other", err)
 
 
 if __name__ == "__main__":

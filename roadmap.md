@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.16.0.
+What's done, what's next. Updated as of v4.17.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,13 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Format-file verbs on the write door (v4.17.0, 2026-12-18)**.
+  `--add-format-file BOOK_ID FORMAT FILE` (real-file install, `--replace-format`
+  escape) and `--remove-format --format-trash|--format-permanent`
+  (default row-drop byte-identical), plus the PlanGate factories
+  `plan_add_format_file` and `delete_files=` on `plan_remove_format`
+  (permanent refused at the gate, no api_version bump). Issue #186 slice B.
 
 - [x] **Native run add and run maintain (v4.16.0, 2026-12-18)**. The
   calibredb-add parity door (issue #186 slice A): `run add` imports book
