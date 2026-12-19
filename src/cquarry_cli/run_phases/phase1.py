@@ -667,8 +667,9 @@ def _vet_bindery_inventory(
 
 
 #: The fix keys that mark a bindery repair as LOSSY (a content strip),
-#: exactly bindery's own _LOSSY_FIX_MARKERS set (cli.py, the decision
-#: split of bindery 1.3.0): stripped_pagination, stripped_broken_tags,
+#: exactly bindery's own LOSSY_FIX_MARKERS frozenset (_repair_options.py
+#: since bindery #69 moved it out of cli.py; born of the decision split
+#: of bindery 1.3.0): stripped_pagination, stripped_broken_tags,
 #: stripped_watermarks, dropped_marker, stub_docs_dropped,
 #: dead_font_faces_stripped (the v1.2.0 strip the mirror predates;
 #: issue #80). The mirror-exact ruling is recorded (Brandon, 2026-12-01,
@@ -815,7 +816,13 @@ def _note_preempted_lossy(
     clean read now is expected and claiming the sweep did it would be a
     false WHY. Informational by design: the strips already happened, so
     a blocking decision would gate the import on a consent that is
-    moot. Returns the number of notes written."""
+    moot. The match keys on the recorded abspath first; the pipeline's
+    staging move (the vetting tree vs the completed tree) changes a
+    file's abspath between same-day mints, so a moved file matches on
+    its basename instead, and only when the basename is unambiguous on
+    both sides and no consented record claims it -- a guess would write
+    a false WHY into the durable record (issue #260). Returns the number
+    of notes written."""
     if not bindery_shape:
         return 0
     today = run._now_stamp()
@@ -863,6 +870,18 @@ def _note_preempted_lossy(
     if not pending:
         return 0
     fresh = {os.path.abspath(f["path"]): f for f in man["files"]}
+    # The staging move (vetting tree -> completed/, the pipeline's own
+    # step 5b) changes a file's abspath between same-day mints, so the
+    # direct match misses exactly the common deep-stamp shape (issue
+    # #260). Basename carries identity across the move, but only when it
+    # is unambiguous on both sides and no consented record claims it.
+    pending_bases: dict[str, list[str]] = {}
+    for abspath in pending:
+        pending_bases.setdefault(os.path.basename(abspath), []).append(abspath)
+    fresh_bases: dict[str, list[str]] = {}
+    for abspath in fresh:
+        fresh_bases.setdefault(os.path.basename(abspath), []).append(abspath)
+    consented_bases = {os.path.basename(c) for c in consented}
     noted = 0
     for path in sorted(pending):
         # The consent path already covered this file today: its own
@@ -870,18 +889,34 @@ def _note_preempted_lossy(
         if path in consented:
             continue
         entry = fresh.get(path)
+        if entry is None:
+            base = os.path.basename(path)
+            if (
+                len(pending_bases[base]) == 1
+                and len(fresh_bases.get(base, [])) == 1
+                and base not in consented_bases
+            ):
+                entry = fresh[fresh_bases[base][0]]
         # Not in this batch, or this mint still reads it lossy-flagged
         # (the pending state stands; the fresh decision covers it).
         if entry is None or entry["lossy"]["flagged"]:
             continue
         name, bits = pending[path]
-        entry["repairs"].append(
+        note = (
             f"lossy repairs recorded pending in {name} ({bits}) read clean "
             "in this mint: a repair sweep's --all applies the lossy strips "
             "with the structural set, so they were applied outside the "
             "consent gate and this mint's lossy_consent decision did not "
             "fire"
         )
+        fresh_abspath = os.path.abspath(entry["path"])
+        if fresh_abspath != path:
+            note += (
+                f" (the file moved from the earlier mint's {path} to this "
+                f"mint's {fresh_abspath} between mints; this note matched "
+                "by basename)"
+            )
+        entry["repairs"].append(note)
         noted += 1
     return noted
 

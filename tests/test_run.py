@@ -2020,6 +2020,204 @@ class TestRunPhase1(RunCase):
         self.assertFalse(entry["lossy"]["flagged"])
         self.assertEqual(entry["repairs"], [])
 
+    def test_preempted_note_survives_the_staging_move(self):
+        # Issue #260, the live batch-38 shape: the deep-stamp wave moves
+        # the file between same-day mints (the vetting mint over the
+        # downloads tree, the completed mint over completed/), so the
+        # mirror's abspath keying missed and the note never fired. The
+        # fallback matches the basename across the move, and the note
+        # names both paths and its own match basis.
+        flagged = self._make_file("Black Mans Burden.epub")
+        pending_shape = {
+            "apply_lossy": False,
+            "books": [
+                {
+                    "path": flagged,
+                    "repair": {
+                        "status": "accept",
+                        "summary": "page_map_stripped, stripped_pagination x22",
+                        "fixes": {"stripped_pagination": 22},
+                        "ncx_uid_synced": False,
+                        "watermark_refusals": 0,
+                    },
+                }
+            ],
+        }
+        completed_dir = os.path.join(self.downloads, "completed")
+        os.makedirs(completed_dir)
+        staged = os.path.join(completed_dir, "Black Mans Burden.epub")
+        clean_shape = {
+            "apply_lossy": False,
+            "books": [{"path": staged, "repair": None}],
+        }
+
+        def vet(root, shape):
+            with (
+                mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+                mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+                mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+                mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+            ):
+                return run_phase1(root, self.db_path, quiet=True)
+
+        self.assertEqual(vet(self.downloads, pending_shape), 0)
+        # The pipeline's own step 5b moves the file before the completed
+        # mint; the fresh battery reads it clean at the new path.
+        os.rename(flagged, staged)
+        self.assertEqual(vet(completed_dir, clean_shape), 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        names = os.listdir(manifests)
+        # Lexical order lies here ("-batch-2.json" < "-batch.json"); the
+        # unsuffixed name is the first run.
+        first = next(n for n in names if n.endswith("-batch.json"))
+        second = next(n for n in names if n != first)
+        fresh = manifest.load(os.path.join(manifests, second))
+        fresh_entry = manifest.file_by_path(fresh, staged)
+        self.assertFalse(fresh_entry["lossy"]["flagged"])
+        (note,) = fresh_entry["repairs"]
+        self.assertIn(f"recorded pending in {first}", note)
+        self.assertIn("stripped_pagination x22", note)
+        self.assertIn("applied outside the consent gate", note)
+        self.assertIn(flagged, note)
+        self.assertIn(staged, note)
+        self.assertIn("matched by basename", note)
+
+    def test_preempted_note_fallback_refuses_an_ambiguous_basename(self):
+        # Two same-day pending candidates sharing the basename make the
+        # staging fallback a guess: which pending record belongs to the
+        # moved file? No note claims either.
+        os.makedirs(os.path.join(self.downloads, "a"))
+        os.makedirs(os.path.join(self.downloads, "b"))
+        one = os.path.join(self.downloads, "a", "Book.epub")
+        two = os.path.join(self.downloads, "b", "Book.epub")
+        for path in (one, two):
+            with open(path, "wb") as f:
+                f.write(b"EPUBDATA")
+        pending_shape = {
+            "apply_lossy": False,
+            "books": [
+                {
+                    "path": one,
+                    "repair": {
+                        "status": "accept",
+                        "summary": "stripped_watermarks:1",
+                        "fixes": {"stripped_watermarks": 1},
+                        "ncx_uid_synced": False,
+                        "watermark_refusals": 0,
+                    },
+                },
+                {
+                    "path": two,
+                    "repair": {
+                        "status": "accept",
+                        "summary": "stripped_pagination:2",
+                        "fixes": {"stripped_pagination": 2},
+                        "ncx_uid_synced": False,
+                        "watermark_refusals": 0,
+                    },
+                },
+            ],
+        }
+        completed_dir = os.path.join(self.downloads, "completed")
+        os.makedirs(completed_dir)
+        staged = os.path.join(completed_dir, "Book.epub")
+        clean_shape = {
+            "apply_lossy": False,
+            "books": [{"path": staged, "repair": None}],
+        }
+
+        def vet(root, shape):
+            with (
+                mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+                mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+                mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+                mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+            ):
+                return run_phase1(root, self.db_path, quiet=True)
+
+        self.assertEqual(vet(self.downloads, pending_shape), 0)
+        os.rename(one, staged)
+        self.assertEqual(vet(completed_dir, clean_shape), 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        names = os.listdir(manifests)
+        second = next(n for n in names if not n.endswith("-batch.json"))
+        fresh = manifest.load(os.path.join(manifests, second))
+        fresh_entry = manifest.file_by_path(fresh, staged)
+        self.assertEqual(fresh_entry["repairs"], [])
+
+    def test_preempted_note_fallback_yields_to_a_consented_basename_twin(self):
+        # A consented record sharing the basename suppresses the staging
+        # fallback too: the clean moved file could be the pending twin or
+        # the consented one, and the mirror never guesses.
+        os.makedirs(os.path.join(self.downloads, "pending"))
+        os.makedirs(os.path.join(self.downloads, "done"))
+        pending_one = os.path.join(self.downloads, "pending", "Book.epub")
+        consented_one = os.path.join(self.downloads, "done", "Book.epub")
+        for path in (pending_one, consented_one):
+            with open(path, "wb") as f:
+                f.write(b"EPUBDATA")
+        pending_shape = {
+            "apply_lossy": False,
+            "books": [
+                {
+                    "path": pending_one,
+                    "repair": {
+                        "status": "accept",
+                        "summary": "stripped_watermarks:1",
+                        "fixes": {"stripped_watermarks": 1},
+                        "ncx_uid_synced": False,
+                        "watermark_refusals": 0,
+                    },
+                }
+            ],
+        }
+        consented_shape = {
+            "apply_lossy": True,
+            "books": [
+                {
+                    "path": consented_one,
+                    "repair": {
+                        "status": "accept",
+                        "summary": "stripped_pagination:3",
+                        "fixes": {"stripped_pagination": 3},
+                        "ncx_uid_synced": False,
+                        "watermark_refusals": 0,
+                    },
+                }
+            ],
+        }
+        completed_dir = os.path.join(self.downloads, "completed")
+        os.makedirs(completed_dir)
+        staged = os.path.join(completed_dir, "Book.epub")
+        clean_shape = {
+            "apply_lossy": False,
+            "books": [{"path": staged, "repair": None}],
+        }
+
+        def vet(root, shape, *, apply_lossy=False):
+            with (
+                mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+                mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+                mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+                mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+            ):
+                return run_phase1(
+                    root, self.db_path, apply_lossy=apply_lossy, quiet=True
+                )
+
+        self.assertEqual(vet(self.downloads, pending_shape), 0)
+        self.assertEqual(vet(self.downloads, consented_shape, apply_lossy=True), 0)
+        os.rename(pending_one, staged)
+        self.assertEqual(vet(completed_dir, clean_shape), 0)
+        manifests = os.path.join(self.library, ".claude", "manifests")
+        names = os.listdir(manifests)
+        # This test minted three manifests; the completed pass is the
+        # third ("-batch-3.json"), the one whose entry the fallback judged.
+        completed_name = next(n for n in names if n.endswith("-batch-3.json"))
+        completed = manifest.load(os.path.join(manifests, completed_name))
+        fresh_entry = manifest.file_by_path(completed, staged)
+        self.assertEqual(fresh_entry["repairs"], [])
+
 
 class TestPhase1Seams(RunCase):
     """The two phase-1 subprocess seams, against their instruments' real

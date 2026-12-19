@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.20.0.
+What's done, what's next. Updated as of v4.20.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,12 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Staging-move preemption notes (v4.20.1, 2026-12-18)**.
+  The `#19` preemption-note mirror matches moved files by unambiguous
+  basename across the vetting/completed staging move (issue #260), and
+  the bindery marker-mirror comment names `_repair_options.py`
+  (issue #250).
 
 - [x] **Entity scoping + slice-E leftovers (v4.20.0, 2026-12-18)**.
   `#label` entity kinds, `--entity-ids`/`--entity-search` scoping on
