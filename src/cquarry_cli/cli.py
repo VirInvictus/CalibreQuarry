@@ -1014,6 +1014,12 @@ def _main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if getattr(root_args, "vl_replace", False) and root_args.vl_add is None:
+            print(
+                "ERROR: --vl-replace is a modifier of --vl-add.",
+                file=sys.stderr,
+            )
+            return 2
         if getattr(root_args, "format_trash", False) and getattr(
             root_args, "format_permanent", False
         ):

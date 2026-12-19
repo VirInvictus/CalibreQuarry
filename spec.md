@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.18.0
+**Version:** 4.19.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.13.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -326,7 +326,16 @@ book's last_modified), and deletion only FLAGS the column
 ending in `_index` is refused at the argument door: Calibre reserves that
 suffix for a series column's index.
 `--vl-add NAME EXPR`, `--vl-delete NAME`, and `--vl-rename OLD NEW`
-manage virtual-library expressions. `--hierarchy-add CATEGORY`,
+manage virtual-library expressions through the engine's typed
+`virtual_library_*` wrappers (issue #186 slice D, migrated off the raw
+read-modify-write `set_preference` dance): the expression is validated
+upfront -- the dry run compiles it against the real library and the
+engine revalidates against the candidate table at apply/preview -- the
+`*`-prefix reserved for temporary GUI virtual libraries is refused, and
+`virtual_lib_on_startup`, `virt_libs_order`, and `virt_libs_hidden` sync
+inside the engine's transaction on add-over-rename, rename, and delete.
+`--vl-replace` opts into overwriting an existing name (the door refuses
+the modifier alone). `--hierarchy-add CATEGORY`,
 `--hierarchy-remove CATEGORY`, and `--hierarchy-separator CATEGORY SEP`
 manage Calibre's hierarchical categories (the `categories_using_hierarchy`
 and `categories_hierarchy_separators` rows); the separator must come from
@@ -338,6 +347,15 @@ coerced, and removing a category that is not hierarchical refuses at
 `--apply` as it does at the dry run. Each library-wide invocation runs
 one schema or preference write (both hierarchy rows for
 `--hierarchy-remove` and `--hierarchy-separator`, in one batch).
+`--set-column-meta LABEL` updates a custom column's schema metadata
+(at least one of `--meta-name`, `--meta-editable YES/NO`,
+`--meta-display JSON`; the NON-NEGOTIABLES labels are refused at the
+door; issue #186 slice D). `--user-category-add NAME` with repeatable
+`--user-category-member 'SEARCH@LOCATION'` and `--user-category-remove
+NAME` manage Calibre's user categories, and `--grouped-term-add NAME
+LOC[,LOC...]` / `--grouped-term-remove NAME` manage grouped search
+terms; all four ride the engine's typed `set_preference` validation
+(a malformed row is refused, never coerced) and the same rails.
 Combining it with a book verb or set-mode
 source is a usage error. The write rails apply (dry-run by default, `--apply` with the closed-Calibre
 guard and an out-of-tree timestamped backup, exit 0/1/2). `--preview`

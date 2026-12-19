@@ -103,7 +103,8 @@ BATCH_BOOL_DESTS: tuple[str, ...] = (
 )
 
 # Library-schema write dests (schemawrite.py): one preferences row, no
-# book targets, so they refuse the company of any book verb.
+# book targets, so they refuse the company of any book verb. vl_replace
+# is --vl-add's modifier, not a dest.
 SCHEMA_WRITE_DESTS: tuple[str, ...] = (
     "saved_search_add",
     "saved_search_delete",
@@ -116,6 +117,11 @@ SCHEMA_WRITE_DESTS: tuple[str, ...] = (
     "hierarchy_separator",
     "add_custom_column",
     "remove_custom_column",
+    "set_column_meta",
+    "user_category_add",
+    "user_category_remove",
+    "grouped_term_add",
+    "grouped_term_remove",
 )
 
 # --restrict is a read-surface scoping modifier: write targets are chosen

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.18.0.
+What's done, what's next. Updated as of v4.19.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,12 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **VL CRUD on the engine wrappers + schema completion (v4.19.0, 2026-12-18)**.
+  `--vl-*` migrated to the typed `virtual_library_*` wrappers (upfront
+  validation, UI-pref sync, `--vl-replace`), plus `--set-column-meta`,
+  `--user-category-add/remove`, `--grouped-term-add/remove`. Issue #186
+  slice D.
 
 - [x] **Metadata setters on the write and set doors (v4.18.0, 2026-12-18)**.
   `--set-tags`/`--set-timestamp`/`--set-series-index`/
