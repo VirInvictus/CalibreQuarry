@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 4.20.1 (2026-12-18): Same-day preemption notes survive the staging move
+
+- The `#19` preemption-note mirror (`_note_preempted_lossy`) matches across the staging move (issue #260): the deep-stamp wave's step 5b promotes a file from the vetting tree into `completed/`, its abspath changes between the same-day mints, and the abspath-keyed lookup silently missed, so the note never fired on the common vetting-then-re-mint shape (batch 38's live case). The abspath match stays primary; a moved file falls back to its basename, and only when the basename is unambiguous on both sides (exactly one same-day pending candidate, exactly one clean fresh read) and no consented record claims the name: an ambiguous basename never guesses, a possibly-false note is worse than a missing one. A note earned through the fallback names both paths and says it matched by basename, so the durable record stays honest about the identity claim.
+- The `_LOSSY_REPAIR_MARKERS` comment names bindery's real home (issue #250): the derived `LOSSY_FIX_MARKERS` frozenset has lived in bindery's `_repair_options.py` since bindery #69, not `cli.py`. The issue's optional identity test against bindery's set was declined: bindery is not importable in any environment this suite runs on (the gate interpreter's user site carries the engine only), so the test would skip everywhere and assert nothing; the members were verified member-for-member against bindery's checkout instead.
+- No cquarry floor change, no write-path change: the mirror is record-only. 3 new tests (the staging move, the ambiguous-basename refusal, the consented-twin suppression; the staging-move test fails on the unfixed source), full suite green (1,778 tests).
+
 # 4.20.0 (2026-12-18): Entity scoping, custom-column entity kinds, and the slice-E leftovers (issue #186 slice E)
 
 - `--rename-entity`/`--remove-entity` accept `#label` custom-column kinds (the engine's normalized custom-item editor; text, series, and enumeration columns; the `#reading_status`/`status`/`date_read` NON-NEGOTIABLES labels refuse at the door like every column write).
