@@ -324,7 +324,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--snippets",
         dest="snippets",
         action="store_true",
-        help="With --fts: attach context snippets around the first match per format",
+        help="With --fts: attach context snippets around the first match "
+        "per format. With --search-annotations/--notes-search: attach "
+        "the match context under each hit",
     )
     group.add_argument(
         "--fts-status",
@@ -345,6 +347,38 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument(
         "--tags", action="store_true", help="Dump every tag with its book count"
     )
+
+    group.add_argument(
+        "--notes",
+        dest="notes",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="FIELD",
+        help="List entity notes from .calnotes/notes.db (colname, item, "
+        "display name, timestamps); give a FIELD to list only that "
+        "field's notes; orphaned notes show with no name. Library-shape: "
+        "--restrict refuses it",
+    )
+    group.add_argument(
+        "--notes-show",
+        dest="notes_show",
+        nargs=2,
+        default=None,
+        metavar=("FIELD", "ITEM_ID"),
+        help="Print one note's document (plain text export); --as-html "
+        "emits the stored HTML verbatim",
+    )
+    group.add_argument(
+        "--notes-search",
+        dest="notes_search",
+        default=None,
+        metavar="QUERY",
+        help="Case- and accent-folded scan over the notes' searchable "
+        "text (--field scopes to one field, --snippets attaches "
+        "context). Library-shape: --restrict refuses it",
+    )
+
     group.add_argument(
         "--identifierless",
         dest="identifierless",
@@ -431,6 +465,18 @@ def build_parser() -> argparse.ArgumentParser:
         "(filterable with --id, --user, --kind, --style, --sort-by-cfi)",
     )
 
+    group.add_argument(
+        "--search-annotations",
+        dest="search_annotations",
+        default=None,
+        metavar="QUERY",
+        help="Ranked FTS5 search over the library's annotation index "
+        "(raw FTS5 MATCH syntax; best first). Filter with --id, --user, "
+        "--kind, --user-type; --snippets attaches context; --no-stemming "
+        "searches exact word forms; composes with --restrict and "
+        "--search",
+    )
+
     mods.add_argument(
         "--id",
         dest="book_id",
@@ -465,6 +511,63 @@ def build_parser() -> argparse.ArgumentParser:
         dest="sort_by_cfi",
         action="store_true",
         help="With --export-annotations: sort annotations in EPUB CFI reading order",
+    )
+    mods.add_argument(
+        "--user-type",
+        dest="annot_user_type",
+        choices=["local", "web"],
+        default=None,
+        help="With --export-annotations/--search-annotations: filter by "
+        "user type (local or web); composes with --user",
+    )
+    mods.add_argument(
+        "--collection",
+        dest="annot_collection",
+        action="store_true",
+        help="With --export-annotations: emit Calibre's "
+        "calibre_annotation_collection v1 JSON schema (needs --id: the "
+        "collection describes one source book)",
+    )
+    mods.add_argument(
+        "--list-users",
+        dest="annot_list_users",
+        action="store_true",
+        help="With --export-annotations: dump the annotation users "
+        "(user_type, user) instead of annotations; library-shape",
+    )
+    mods.add_argument(
+        "--list-types",
+        dest="annot_list_types",
+        action="store_true",
+        help="With --export-annotations: dump the annotation types; library-shape",
+    )
+    mods.add_argument(
+        "--list-styles",
+        dest="annot_list_styles",
+        action="store_true",
+        help="With --export-annotations: dump the highlight styles; library-shape",
+    )
+    mods.add_argument(
+        "--no-stemming",
+        dest="no_stemming",
+        action="store_true",
+        help="With --search-annotations: search the unstemmed index "
+        "(exact word forms only)",
+    )
+    mods.add_argument(
+        "--as-html",
+        dest="as_html",
+        action="store_true",
+        help="With --notes-show: emit the note's stored HTML verbatim "
+        "instead of the plain-text export",
+    )
+    mods.add_argument(
+        "--field",
+        dest="notes_field",
+        default=None,
+        metavar="FIELD",
+        help="With --notes-search: scope the scan to one field (authors, "
+        "publisher, #tag, ...)",
     )
 
     disp.add_argument(
@@ -511,7 +614,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output format. Read modes accept json (with --output); --export "
         "defaults to json (json/csv/ai); --search accepts json/csv/ai/md; "
         "--facets and --categories accept json/csv; --export-annotations "
-        "accepts json/md/text; --catalog sweeps accept md",
+        "accepts json/md/text; --search-annotations/--notes/--notes-search "
+        "accept json; --catalog sweeps accept md",
     )
     disp.add_argument(
         "--primary-only",
@@ -1985,6 +2089,89 @@ def _build_run_subparser(sub) -> None:
         parents=[common_p, apply_p, backup_p],
         allow_abbrev=False,
         help="re-sync every format's stored size to the on-disk truth",
+    )
+
+    # -- annotations and notes writes (issue #188, calibredb parity) -------
+    ann = rsub.add_parser(
+        "annotations",
+        parents=[common_p, apply_p, backup_p],
+        allow_abbrev=False,
+        help="import, remove, or reindex e-reader annotations",
+    )
+    ann_actions = ann.add_mutually_exclusive_group()
+    ann_actions.add_argument(
+        "--import-book",
+        dest="import_book",
+        type=int,
+        default=None,
+        metavar="BOOK_ID",
+        help="import annotations into this book (with --import-format and "
+        "--import-file)",
+    )
+    ann.add_argument(
+        "--import-format",
+        dest="import_format",
+        default=None,
+        metavar="FORMAT",
+        help="the destination format of the import (e.g. EPUB)",
+    )
+    ann.add_argument(
+        "--import-file",
+        dest="import_file",
+        default=None,
+        metavar="FILE",
+        help="the payload: '-' reads stdin; a JSON object is a "
+        "calibre_annotation_collection v1 collection (book_id/format/"
+        "user inside), a JSON array is raw annotations (--import-book's "
+        "user applies)",
+    )
+    ann_actions.add_argument(
+        "--remove-ids",
+        dest="remove_ids",
+        default=None,
+        metavar="ID[,ID...]",
+        help="delete these annotation row ids (the [id] --search-annotations "
+        "and JSON exports carry)",
+    )
+    ann_actions.add_argument(
+        "--reindex",
+        dest="reindex",
+        action="store_true",
+        help="rebuild the annotations_fts rows (optionally scoped with --ids)",
+    )
+    ann.add_argument(
+        "--ids",
+        dest="annot_book_ids",
+        default=None,
+        metavar="BOOK_ID[,ID...]",
+        help="with --reindex: limit the reported count to these books "
+        "(the engine's rebuild itself is library-wide)",
+    )
+
+    notes_p = rsub.add_parser(
+        "notes",
+        parents=[common_p, apply_p, backup_p],
+        allow_abbrev=False,
+        help="set or remove entity notes through the native notes seam",
+    )
+    notes_actions = notes_p.add_mutually_exclusive_group()
+    notes_actions.add_argument(
+        "--set-note",
+        dest="set_note",
+        nargs=3,
+        default=None,
+        metavar=("FIELD", "ITEM_ID", "FILE"),
+        help="set one entity note's document; '-' reads the doc from stdin "
+        "(HTML or plain text, stored verbatim)",
+    )
+    notes_actions.add_argument(
+        "--remove-note",
+        dest="remove_note",
+        nargs=2,
+        default=None,
+        metavar=("FIELD", "ITEM_ID"),
+        help="remove one entity note (the engine's empty-doc delete; the "
+        "note's resources are garbage-collected)",
     )
 
     # -- headless calibre verbs (Phase 20 parity) --------------------------

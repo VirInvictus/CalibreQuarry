@@ -44,6 +44,15 @@ def restrict_refusal(args: argparse.Namespace) -> str | None:
         )
     if getattr(args, "book_id", None) is not None:
         return "does not scope --id: it names one explicit book"
+    if (
+        getattr(args, "notes", None) is not None
+        or getattr(args, "notes_show", None) is not None
+        or getattr(args, "notes_search", None) is not None
+    ):
+        return (
+            "does not scope --notes/--notes-show/--notes-search: entity "
+            "notes hang off fields, not books"
+        )
     return None
 
 
@@ -185,13 +194,19 @@ class RestrictedView(CalibreDB):
         return rows
 
     def get_annotations(
-        self, book_id: int | None = None, *, sort_by_cfi: bool = False
+        self,
+        book_id: int | None = None,
+        *,
+        sort_by_cfi: bool = False,
+        book_ids=None,
     ) -> list[dict]:
         if book_id is not None and book_id not in self._ids:
             return []
         return [
             row
-            for row in CalibreDB.get_annotations(self, book_id, sort_by_cfi=sort_by_cfi)
+            for row in CalibreDB.get_annotations(
+                self, book_id, sort_by_cfi=sort_by_cfi, book_ids=book_ids
+            )
             if row["book"] in self._ids
         ]
 
@@ -205,6 +220,7 @@ class RestrictedView(CalibreDB):
         style: dict[str, str] | None = None,
         include_removed: bool = False,
         limit: int | None = None,
+        book_ids=None,
     ) -> list[dict]:
         if book_id is not None and book_id not in self._ids:
             return []
@@ -219,10 +235,52 @@ class RestrictedView(CalibreDB):
                 style=style,
                 include_removed=include_removed,
                 limit=None,
+                book_ids=book_ids,
             )
             if row["book"] in self._ids
         ]
         return rows[:limit] if limit is not None else rows
+
+    def search_annotations(
+        self,
+        query: str,
+        *,
+        book_id: int | None = None,
+        stemmed: bool = True,
+        limit: int | None = None,
+        book_ids=None,
+        user_type: str | None = None,
+        user: str | None = None,
+        annotation_type: str | None = None,
+        ignore_removed: bool = True,
+        include_snippets: bool = False,
+        highlight_start: str = "",
+        highlight_end: str = "",
+        snippet_size: int = 32,
+    ) -> list[dict]:
+        if book_id is not None and book_id not in self._ids:
+            return []
+        scoped = self._ids if book_ids is None else self._ids.intersection(book_ids)
+        return [
+            row
+            for row in CalibreDB.search_annotations(
+                self,
+                query,
+                book_id=book_id,
+                stemmed=stemmed,
+                limit=limit,
+                book_ids=list(scoped),
+                user_type=user_type,
+                user=user,
+                annotation_type=annotation_type,
+                ignore_removed=ignore_removed,
+                include_snippets=include_snippets,
+                highlight_start=highlight_start,
+                highlight_end=highlight_end,
+                snippet_size=snippet_size,
+            )
+            if row["book"] in self._ids
+        ]
 
     def get_text_extractions(self, book_id: int | None = None) -> list[dict]:
         if book_id is not None and book_id not in self._ids:

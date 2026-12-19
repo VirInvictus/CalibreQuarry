@@ -152,6 +152,14 @@ def dispatch_run(args) -> int:
         from cquarry_cli.db_ops import run_refresh_sizes
 
         return run_refresh_sizes(args)
+    if args.phase == "annotations":
+        from cquarry_cli.db_ops import run_annotations_verbs
+
+        return run_annotations_verbs(args)
+    if args.phase == "notes":
+        from cquarry_cli.db_ops import run_notes_verbs
+
+        return run_notes_verbs(args)
     db_path = find_db(getattr(args, "db", None))
     if args.phase == "phase1":
         return _THIS_MODULE.run_phase1(

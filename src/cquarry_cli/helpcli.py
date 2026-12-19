@@ -229,6 +229,14 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
                 "refresh-sizes",
                 "re-sync every format's stored size to the on-disk truth",
             ),
+            (
+                "annotations",
+                "import, remove, or reindex e-reader annotations",
+            ),
+            (
+                "notes",
+                "set or remove entity notes through the native notes seam",
+            ),
         ),
     ),
     (
@@ -285,6 +293,8 @@ APPLY_VERBS = frozenset(
         "news",
         "maintain",
         "refresh-sizes",
+        "annotations",
+        "notes",
     }
 )
 
@@ -484,6 +494,31 @@ VERB_PROSE: dict[str, str] = {
         "size repair). The dry run is read-only: it counts and lists the\n"
         "rows that disagree with the disk. --apply needs Calibre closed\n"
         "and --backup-dir."
+    ),
+    "annotations": (
+        "Import, remove, or reindex e-reader annotations (calibredb\n"
+        "annotations parity). Exactly one action: --import-book with\n"
+        "--import-format and --import-file (the payload is a\n"
+        "calibre_annotation_collection v1 collection, validated with the\n"
+        "engine's own import validator, or a raw annotation array; '-'\n"
+        "reads stdin), --remove-ids ID[,ID...] (annotation row ids, the\n"
+        "values --search-annotations and the JSON exports carry), or\n"
+        "--reindex (optionally scoped with --ids). The dry run validates\n"
+        "the payload and renders the plan read-only. --apply needs\n"
+        "Calibre closed and --backup-dir and runs ONE engine call."
+    ),
+    "notes": (
+        "Set or remove one entity note through the native notes seam\n"
+        "(the writeops.NotesWriteOp path: the engine dispatches through\n"
+        "Calibre's own interpreter behind a whole-tree .calnotes/\n"
+        "snapshot, because the notes_fts triggers tokenize with\n"
+        "Calibre's compiled C tokenizer). Exactly one action:\n"
+        "--set-note FIELD ITEM_ID FILE ('-' reads the document from\n"
+        "stdin; HTML or plain text, stored verbatim) or --remove-note\n"
+        "FIELD ITEM_ID (the engine's empty-doc delete). The dry run is\n"
+        "the engine's own preview, read-only. --apply needs --backup-dir\n"
+        "(outside the library): the mandatory snapshot lands there, and\n"
+        "the closed-Calibre guard holds."
     ),
     "restore-database": (
         "Rebuild a metadata.db from the library's stored OPFs into --target\n"

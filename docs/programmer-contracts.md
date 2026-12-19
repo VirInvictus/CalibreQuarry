@@ -6,6 +6,38 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **The annotations/notes surfaces (4.22.0, #188).** The read modes
+  (`--search-annotations`, the `--export-annotations` deepening,
+  `--notes`/`--notes-show`/`--notes-search`) live in
+  `modes/annotations.py` and `modes/notes.py`, read-only modules that
+  never import `cquarry.write` or `writeops`; `--restrict` composes
+  through `RestrictedView.search_annotations` (book-id intersection)
+  and refuses the notes modes as library-shape (entity notes hang off
+  fields, not books, like `--trash`). Recorded decisions (Brandon,
+  2026-12-19): the annotations FTS surface is the top-level read mode
+  `--search-annotations`, not a `run` verb (the run namespace stays
+  verbs-with-rails); the collection-v1 export skips rows whose
+  `user_type` is outside the schema's local/web vocabulary exactly the
+  way the engine's import validator would refuse them, never
+  re-types them; and `run notes` rides `run_notes_write` (the 4.21.0
+  executor), with the missing-`--backup-dir` door owned by the verb
+  (the seam validates whatever directory it is GIVEN, so passing a
+  falsy one would snapshot into the literal path "None").
+  `run annotations` keeps the engine-call-per-verb apply shape
+  (`merge_annotations`/`delete_annotations`/`reindex_annotations`, one
+  call behind the standard rails), and the dry run validates the
+  payload with the engine's own `validate_annotation_collection`
+  before anything opens. The collection export rides the engine's
+  `export_annotations_collection` (entries from the stored
+  `annot_data`, tombstones never enter) plus the host-side local/web
+  user-vocabulary skip; `--style` refuses beside it. `--reindex
+  --ids` states the engine's real contract everywhere (help, plan,
+  report): the rebuild is library-wide, the ids scope only the
+  reported count -- the reindex-scoping promotion itself is an engine
+  candidate, not a host re-derivation. The CSV id doors, the
+  tableless-schema tolerance, and the corrupt-note export wrap all
+  surface engine/sidecar trouble as typed exits, never tracebacks.
+
 - **The notes.db write seam (4.21.0, #113 seam 3).** `writeops.NotesWriteOp`
   is NOT a metadata action: `WriteGate.apply()` refuses it, and
   `WriteGate.apply_notes` runs the notes rails instead (engine

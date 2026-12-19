@@ -70,6 +70,8 @@ from cquarry_cli.modes.facets import show_categories, show_facets
 from cquarry_cli.modes.fts import run_fts_search, run_fts_status
 from cquarry_cli.modes.info import show_columns, show_info
 from cquarry_cli.modes.librarything import run_librarything_export
+from cquarry_cli.modes.annotations import run_annotations_search
+from cquarry_cli.modes.notes import run_notes_list, run_notes_search, run_notes_show
 from cquarry_cli.modes.stats import show_format_stats, show_stats
 from cquarry_cli.modes.tags import show_tag_dump
 from cquarry_cli.modes.trash import show_trash
@@ -762,6 +764,44 @@ def _action_annotations(db: CalibreDB, _db_path: str) -> None:
     )
 
 
+def _action_annotation_search(db: CalibreDB, _db_path: str) -> None:
+    query = ask("Annotation FTS5 query", "").strip()
+    if not query:
+        return
+    snippets = ask("Attach snippets? [y/N]", "").strip().lower().startswith("y")
+    reset_terminal()
+    _capture_report(
+        "Annotation Search",
+        lambda: run_annotations_search(db, query, snippets=snippets),
+    )
+
+
+def _action_notes(db: CalibreDB, _db_path: str) -> None:
+    mode = ask("Notes: (l)ist, (s)how, (f)ind [list]", "l").strip().lower()
+    if mode.startswith("s"):
+        field = ask("Field (e.g. tags, authors, publisher)", "").strip()
+        item = prompt_int("Item id", 1)
+        as_html = ask("Emit stored HTML? [y/N]", "").strip().lower().startswith("y")
+        reset_terminal()
+        _capture_report(
+            "Entity Note",
+            lambda: run_notes_show(db, field, item, as_html=as_html),
+        )
+    elif mode.startswith("f"):
+        query = ask("Search text", "").strip()
+        if not query:
+            return
+        field = ask("Field (blank for all)", "").strip() or None
+        reset_terminal()
+        _capture_report(
+            "Notes Search", lambda: run_notes_search(db, query, colname=field)
+        )
+    else:
+        field = ask("Field (blank for all)", "").strip() or None
+        reset_terminal()
+        _capture_report("Entity Notes", lambda: run_notes_list(db, field))
+
+
 def _action_librarything(db: CalibreDB, _db_path: str) -> None:
     outdir = prompt_out("Output directory", "librarything")
     reset_terminal()
@@ -829,6 +869,7 @@ _MAIN_MENU_SPECS: list[tuple[str, list[tuple[str, _MenuHandler | None]]]] = [
             ("Library Info", _action_info),
             ("Entity Browser", _action_entities),
             ("Identifierless Books", _action_identifierless),
+            ("Entity Notes", _action_notes),
             ("Facets", _action_facets),
             ("Categories", _action_categories),
             ("Data Files", _action_data_files),
@@ -839,6 +880,7 @@ _MAIN_MENU_SPECS: list[tuple[str, list[tuple[str, _MenuHandler | None]]]] = [
         [
             ("Export Database (JSON/CSV/AI)", _action_export_db),
             ("Annotations (JSON)", _action_annotations),
+            ("Annotation Search", _action_annotation_search),
             ("LibraryThing (CSV)", _action_librarything),
         ],
     ),

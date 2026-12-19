@@ -58,6 +58,16 @@ modes (pick exactly one):
                             and extraction errors
   --wings                   List all virtual library wings
   --tags                    Dump every tag with its book count
+  --notes [FIELD]           List entity notes from .calnotes/notes.db (colname, item,
+                            display name, timestamps); give a FIELD to list only that
+                            field's notes; orphaned notes show with no name. Library-
+                            shape: --restrict refuses it
+  --notes-show FIELD ITEM_ID
+      Print one note's document (plain text export); --as-html emits the stored HTML
+      verbatim
+  --notes-search QUERY      Case- and accent-folded scan over the notes' searchable text
+                            (--field scopes to one field, --snippets attaches context).
+                            Library-shape: --restrict refuses it
   --identifierless          List books with no identifiers (id and title; the curation
                             queue for Calibre-Companion style lookups)
   --trash                   List the library's .caltrash entries (what run merge moved
@@ -81,6 +91,11 @@ modes (pick exactly one):
   --export-annotations      Dump e-reader highlights/bookmarks/notes as JSON, Markdown,
                             or plain text (filterable with --id, --user, --kind,
                             --style, --sort-by-cfi)
+  --search-annotations QUERY
+      Ranked FTS5 search over the library's annotation index (raw FTS5 MATCH syntax;
+      best first). Filter with --id, --user, --kind, --user-type; --snippets attaches
+      context; --no-stemming searches exact word forms; composes with --restrict and
+      --search
   --format-stats            Show per-format book counts and total bytes
 
 scoping:

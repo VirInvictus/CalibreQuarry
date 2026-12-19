@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.21.0.
+What's done, what's next. Updated as of v4.22.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,16 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Native annotations and notes surfaces (v4.22.0, 2026-12-19)**.
+  The issue #188 wave: `--search-annotations` (FTS5, restrict- and
+  search-scoped), the `--export-annotations` deepening (discovery
+  dumps, collection-v1 export, `--user-type`, `--search` scoping),
+  the notes reads (`--notes`, `--notes-show`, `--notes-search`;
+  library-shape), and the guarded `run annotations`
+  (import/remove/reindex) and `run notes` (set/remove) verbs riding
+  the shipped engine tiers, plus the TUI entries. CLOSES #188. The
+  4.21.0 notes seam entry below stays as the engine-tier record.
 
 - [x] **Notes.db write seam (v4.21.0, 2026-12-19)**.
   `PlanGate.plan_notes` + `WriteGate.dry_run_notes`/`apply_notes` expose

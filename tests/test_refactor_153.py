@@ -118,6 +118,7 @@ class TestReadModeTableCoversTheParser(unittest.TestCase):
             [
                 "format_stats",
                 "export_annotations",
+                "search_annotations",
                 "exportlt",
                 "catalog",
                 "all_wings",
@@ -139,6 +140,9 @@ class TestReadModeTableCoversTheParser(unittest.TestCase):
                 "trash",
                 "wings",
                 "tags",
+                "notes",
+                "notes_show",
+                "notes_search",
                 "book",
                 "entities",
                 "reading_progress",
@@ -211,6 +215,14 @@ class TestModifierRulesParity(unittest.TestCase):
                 "--pick-field",
                 "--as-opf",
                 "--column-is-multiple",
+                "--user-type",
+                "--collection",
+                "--list-users",
+                "--list-types",
+                "--list-styles",
+                "--no-stemming",
+                "--as-html",
+                "--field",
             ],
         )
 

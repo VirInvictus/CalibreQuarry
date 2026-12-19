@@ -594,6 +594,10 @@ def run_annotations_export(
     kind: str | None = None,
     style: str | None = None,
     sort_by_cfi: bool = False,
+    user_type: str | None = None,
+    matching_ids: set[int] | None = None,
+    collection: bool = False,
+    discovery: str | None = None,
     fmt: str | None = None,
     quiet: bool = False,
 ) -> int:
@@ -601,8 +605,17 @@ def run_annotations_export(
 
     Composes ``get_annotations_filtered()``, ``get_annotations(sort_by_cfi=...)``,
     and ``export_annotations_markdown()`` (#104). Default ``fmt`` remains JSON
-    so existing callers stay byte-identical.
+    so existing callers stay byte-identical. Issue #188 adds the discovery
+    dumps (``--list-users``/``-types``/``-styles``, library-shape), the
+    collection-v1 JSON export (``--collection``, one explicit book: the
+    schema describes a single source book), the explicit ``--user-type``
+    filter, and ``--search`` book scoping through ``matching_ids``.
     """
+    if discovery is not None:
+        from cquarry_cli.modes.annotations import run_annotations_discovery
+
+        return run_annotations_discovery(db, discovery, output, fmt=fmt, quiet=quiet)
+
     out_fmt = fmt or "json"
     if out_fmt not in ("json", "md", "text"):
         print(
@@ -610,26 +623,101 @@ def run_annotations_export(
             file=sys.stderr,
         )
         return 2
+    if collection and out_fmt != "json":
+        print(
+            "ERROR: --collection exports the calibre_annotation_collection v1 "
+            "JSON schema; drop --format or use --format json.",
+            file=sys.stderr,
+        )
+        return 2
+    if collection and book_id is None:
+        print(
+            "ERROR: --collection describes ONE source book: give --id BOOK_ID.",
+            file=sys.stderr,
+        )
+        return 2
 
-    user_type, user_name = _parse_annotation_user(user)
+    parsed_user_type, user_name = _parse_annotation_user(user)
+    if (
+        user_type is not None
+        and parsed_user_type is not None
+        and user_type != parsed_user_type
+    ):
+        print(
+            f"ERROR: --user-type {user_type} disagrees with the type prefix "
+            f"in --user ({parsed_user_type}:{user_name}).",
+            file=sys.stderr,
+        )
+        return 2
+    effective_user_type = user_type or parsed_user_type
     try:
         style_dict = _parse_annotation_style(style)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
 
-    filtered = any(x is not None for x in (user_type, user_name, kind, style_dict))
+    scope_ids = sorted(matching_ids) if matching_ids is not None else None
+    if collection and style_dict is not None:
+        # The engine's collection exporter has no style dimension; a
+        # silently-dropped --style would export more rows than asked.
+        print(
+            "ERROR: --collection does not compose with --style (the "
+            "collection exporter has no style dimension).",
+            file=sys.stderr,
+        )
+        return 2
+    if collection:
+        # The engine's exporter owns the fidelity: entries build from the
+        # stored annot_data (the ISO timestamp the schema requires, never
+        # the epoch column), tombstones never enter, and only live
+        # bookmark/highlight rows do. The host adds the one policy the
+        # exporter does not enforce: the schema's user vocabulary is
+        # local/web (or absent), so other device user types skip exactly
+        # the way the import validator would refuse them.
+        payload = db.export_annotations_collection(
+            book_ids=[book_id],
+            user_type=effective_user_type,
+            user=user_name,
+            annotation_type=kind,
+        )
+        payload["annotations"] = [
+            entry
+            for entry in payload["annotations"]
+            if entry.get("user_type") is None
+            or entry.get("user_type") in ("local", "web")
+        ]
+        out_path = emit_json(
+            payload,
+            output,
+            db.db_path,
+            quiet=True,
+            indent=2,
+            ensure_ascii=True,
+            default=str,
+        )
+        if not quiet:
+            count = len(payload["annotations"])
+            if out_path:
+                print(f"Collection exported ({count} annotations) to: {out_path}")
+            else:
+                print(f"{count} annotations in the collection.", file=sys.stderr)
+        return 0
+
+    filtered = any(
+        x is not None for x in (effective_user_type, user_name, kind, style_dict)
+    )
     if filtered:
         annotations = db.get_annotations_filtered(
             book_id=book_id,
-            user_type=user_type,
+            user_type=effective_user_type,
             user=user_name,
             kind=kind,
             style=style_dict,
+            book_ids=scope_ids,
         )
         if sort_by_cfi:
             # Align filtered rows with CFI reading order from get_annotations().
-            cfi_rows = db.get_annotations(book_id, sort_by_cfi=True)
+            cfi_rows = db.get_annotations(book_id, sort_by_cfi=True, book_ids=scope_ids)
             order = {
                 (r.get("book"), r.get("annot_id")): idx
                 for idx, r in enumerate(cfi_rows)
@@ -638,7 +726,9 @@ def run_annotations_export(
                 key=lambda r: order.get((r.get("book"), r.get("annot_id")), len(order))
             )
     else:
-        annotations = db.get_annotations(book_id, sort_by_cfi=sort_by_cfi)
+        annotations = db.get_annotations(
+            book_id, sort_by_cfi=sort_by_cfi, book_ids=scope_ids
+        )
 
     if not annotations:
         scope = f"book {book_id}" if book_id is not None else "the library"
