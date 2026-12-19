@@ -1411,5 +1411,100 @@ class TestFormatFileVerbs(_TempDBCase):
         self.assertIn("refuse each other", err)
 
 
+class TestMetadataSetterVerbs(_TempDBCase):
+    """The slice-C single-book setters (issue #186): --set-tags (full
+    replace), --set-timestamp, --set-series-index, and
+    --set-custom-series-index with its NON-NEGOTIABLES door."""
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--db", self.db_path, *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def _book_tags(self, book_id):
+        con = sqlite3.connect(self.db_path)
+        try:
+            return [
+                r[0]
+                for r in con.execute(
+                    "SELECT t.name FROM books_tags_link l JOIN tags t "
+                    "ON t.id = l.tag WHERE l.book = ? ORDER BY t.name",
+                    (book_id,),
+                ).fetchall()
+            ]
+        finally:
+            con.close()
+
+    def _seed(self, sql):
+        con = sqlite3.connect(self.db_path)
+        try:
+            con.execute(sql)
+            con.commit()
+        finally:
+            con.close()
+
+    def test_set_tags_full_replace(self):
+        self._seed("INSERT INTO tags (id, name) VALUES (1, 'stale')")
+        self._seed("INSERT INTO books_tags_link (book, tag) VALUES (1, 1)")
+        code, _out, _err = self._run("--set-tags", "1", "fresh, second")
+        self.assertEqual(code, 0)
+        self.assertEqual(self._book_tags(1), ["fresh", "second"])
+
+    def test_set_timestamp(self):
+        code, _out, _err = self._run("--set-timestamp", "1", "2022-07-08")
+        self.assertEqual(code, 0)
+        con = sqlite3.connect(self.db_path)
+        try:
+            stamp = con.execute("SELECT timestamp FROM books WHERE id = 1").fetchone()[
+                0
+            ]
+        finally:
+            con.close()
+        self.assertTrue(str(stamp).startswith("2022-07-08"))
+
+    def test_set_series_index_needs_a_series(self):
+        code, _out, err = self._run("--set-series-index", "1", "2.5")
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR", err)
+
+    def test_set_series_index_applies(self):
+        code, _out, _err = self._run("--set-series", "1", "A Series")
+        self.assertEqual(code, 0)
+        code, _out, _err = self._run("--set-series-index", "1", "4.5")
+        self.assertEqual(code, 0)
+        con = sqlite3.connect(self.db_path)
+        try:
+            index = con.execute(
+                "SELECT series_index FROM books WHERE id = 1"
+            ).fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(index, 4.5)
+
+    def test_set_custom_series_index_forbidden_label(self):
+        code, _out, err = self._run(
+            "--set-custom-series-index", "1", "reading_status", "2"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("banned", err)
+
+    def test_set_custom_series_index_refuses_non_series_column(self):
+        # A text column: the engine refuses it as not-a-series (exit 1).
+        self._seed(
+            "INSERT INTO custom_columns (id, label, name, datatype,"
+            " is_multiple, editable, display) VALUES"
+            " (5, 'label5', 'Col Five', 'text', 0, 1, '{}')"
+        )
+        self._seed("CREATE TABLE custom_column_5 (id INTEGER PRIMARY KEY, value TEXT)")
+        self._seed(
+            "CREATE TABLE books_custom_column_5_link (id INTEGER PRIMARY KEY,"
+            " book INT, value INT, UNIQUE (book, value))"
+        )
+        code, _out, err = self._run("--set-custom-series-index", "1", "label5", "2")
+        self.assertEqual(code, 1)
+        self.assertIn("not a series column", err)
+
+
 if __name__ == "__main__":
     unittest.main()

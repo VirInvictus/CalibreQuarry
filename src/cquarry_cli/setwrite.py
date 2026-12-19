@@ -338,6 +338,61 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
                 lambda bid: writeops.action_clear_series(bid, quiet=True),
             )
         )
+    if args.batch_set_series_index:
+        try:
+            index = float(args.batch_set_series_index)
+        except ValueError:
+            raise writeops._ArgError(
+                f"--batch-set-series-index: index must be a number, got "
+                f"{args.batch_set_series_index!r}"
+            ) from None
+        specs.append(
+            (
+                "set-series-index",
+                f"set series index {index:g}",
+                lambda bid, i=index: writeops.action_set_series_index(
+                    bid, i, quiet=True
+                ),
+            )
+        )
+    if args.batch_set_custom_series_index:
+        label, raw_index = args.batch_set_custom_series_index
+        _check_forbidden_label(label, "--batch-set-custom-series-index")
+        try:
+            index = float(raw_index)
+        except ValueError:
+            raise writeops._ArgError(
+                f"--batch-set-custom-series-index: index must be a number, "
+                f"got {raw_index!r}"
+            ) from None
+        specs.append(
+            (
+                "set-custom-series-index",
+                f"set #{label.lstrip('#')} index {index:g}",
+                lambda bid, lbl=label, i=index: writeops.action_set_custom_series_index(
+                    bid, lbl, i, quiet=True
+                ),
+            )
+        )
+    if args.batch_set_tags:
+        tags = writeops._split_flag_list(args.batch_set_tags, "--batch-set-tags")
+        specs.append(
+            (
+                "set-tags",
+                f"set tags to {', '.join(tags)}",
+                lambda bid, t=tags: writeops.action_set_tags(bid, t, quiet=True),
+            )
+        )
+    if args.batch_set_timestamp:
+        specs.append(
+            (
+                "set-timestamp",
+                f"set timestamp {args.batch_set_timestamp!r}",
+                lambda bid, v=args.batch_set_timestamp: writeops.action_set_timestamp(
+                    bid, v, quiet=True
+                ),
+            )
+        )
     for id_type, value in args.batch_set_identifier or ():
         specs.append(
             (

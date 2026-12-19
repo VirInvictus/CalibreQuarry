@@ -506,6 +506,44 @@ class PlanGate:
         idx = f" #{index:g}" if index is not None else ""
         return f"set series on book {book_id} to {name!r}{idx}", action
 
+    def plan_set_series_index(
+        self, book_id: int, index: float, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        """The bare index setter (issue #186 slice C): the book must
+        already belong to a series; the engine raises otherwise."""
+        action = writeops.action_set_series_index(book_id, index, quiet=quiet)
+        return f"set series index of book {book_id} to {index:g}", action
+
+    def plan_set_tags(
+        self, book_id: int, tags: list[str], *, quiet: bool = False
+    ) -> tuple[str, object]:
+        """Full-replace (issue #186 slice C): the tag list as given; an
+        empty list clears."""
+        action = writeops.action_set_tags(book_id, tags, quiet=quiet)
+        return f"set tags on book {book_id} to {tags}", action
+
+    def plan_set_timestamp(
+        self, book_id: int, value: str, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_set_timestamp(book_id, value, quiet=quiet)
+        return f"set timestamp on book {book_id} to {value!r}", action
+
+    def plan_set_cover_image(
+        self, book_id: int, source: str | Path, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        """The real-image writer (issue #186 slice C): the file's bytes
+        become ``cover.jpg`` (the engine's naming law) and ``has_cover``
+        follows. The plugin supplies a source path inside the library
+        root or its own workspace through its read gate."""
+        action = writeops.action_set_cover_image(book_id, source, quiet=quiet)
+        return f"set cover image of book {book_id} from {source}", action
+
+    def plan_remove_cover(
+        self, book_id: int, *, quiet: bool = False
+    ) -> tuple[str, object]:
+        action = writeops.action_remove_cover(book_id, quiet=quiet)
+        return f"remove cover of book {book_id}", action
+
     def plan_set_custom_series(
         self, book_id: int, label: str, name: str, index: float, *, quiet: bool = False
     ) -> tuple[str, object]:

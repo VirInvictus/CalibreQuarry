@@ -1166,5 +1166,182 @@ class TestSingleBookRatingZeroRemap(_TempDBCase):
         self.assertEqual(total, 1)  # book 1's seeded rating untouched
 
 
+class TestSliceCVerbs(_TempDBCase):
+    """The slice-C batch verbs (issue #186): --batch-set-tags (full
+    replace), --batch-set-timestamp, --batch-set-series-index, and
+    --batch-set-custom-series-index, with the #214 preview rendering
+    their diffs free (the engine whitelist covers all four)."""
+
+    def setUp(self):
+        super().setUp()
+        # A SIBLING dir: the harness's db lives inside the library dir,
+        # so the backup rail needs a target outside it.
+        self._bak = tempfile.mkdtemp(prefix="cquarry_bak_")
+
+    def tearDown(self):
+        shutil.rmtree(self._bak, ignore_errors=True)
+        super().tearDown()
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--db", self.db_path, *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def _book_tags(self, book_id):
+        con = sqlite3.connect(self.db_path)
+        try:
+            return [
+                r[0]
+                for r in con.execute(
+                    "SELECT t.name FROM books_tags_link l JOIN tags t "
+                    "ON t.id = l.tag WHERE l.book = ? ORDER BY t.name",
+                    (book_id,),
+                ).fetchall()
+            ]
+        finally:
+            con.close()
+
+    def _seed(self, sql):
+        con = sqlite3.connect(self.db_path)
+        try:
+            con.execute(sql)
+            con.commit()
+        finally:
+            con.close()
+
+    def test_batch_set_tags_dry_run_then_apply(self):
+        code, out, _err = self._run(
+            "--ids", "1,2", "--batch-set-tags", "curated, queue"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("set tags to curated, queue", out)
+        self.assertIn("DRY RUN", out)
+        self.assertEqual(self._book_tags(1), ["Curated"])
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, out, _err = self._run(
+                "--ids",
+                "1,2",
+                "--batch-set-tags",
+                "curated, queue",
+                "--apply",
+                "--backup-dir",
+                self._bak,
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("2 applied", out)
+        self.assertEqual(self._book_tags(1), ["curated", "queue"])
+        self.assertEqual(self._book_tags(2), ["curated", "queue"])
+
+    def test_batch_set_tags_replaces_not_appends(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, _out, _err = self._run(
+                "--ids",
+                "1",
+                "--batch-set-tags",
+                "fresh",
+                "--apply",
+                "--backup-dir",
+                self._bak,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(self._book_tags(1), ["fresh"])
+
+    def test_batch_set_timestamp_applies(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, out, _err = self._run(
+                "--ids",
+                "1,2",
+                "--batch-set-timestamp",
+                "2021-03-04",
+                "--apply",
+                "--backup-dir",
+                self._bak,
+            )
+        self.assertEqual(code, 0)
+        con = sqlite3.connect(self.db_path)
+        try:
+            stamps = [
+                r[0][:10]
+                for r in con.execute(
+                    "SELECT timestamp FROM books ORDER BY id"
+                ).fetchall()
+            ]
+        finally:
+            con.close()
+        self.assertEqual(stamps, ["2021-03-04", "2021-03-04"])
+        self.assertIn("2 applied", out)
+
+    def test_batch_set_series_index_requires_a_series(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, _out, err = self._run(
+                "--ids",
+                "1",
+                "--batch-set-series-index",
+                "2.5",
+                "--apply",
+                "--backup-dir",
+                self._bak,
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("no series", err)
+
+    def test_batch_set_series_index_after_set_series(self):
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, _out, _err = self._run(
+                "--ids",
+                "1,2",
+                "--batch-set-series",
+                "Bulk Series",
+                "--apply",
+                "--backup-dir",
+                self._bak,
+            )
+            self.assertEqual(code, 0)
+            code, out, _err = self._run(
+                "--ids",
+                "1,2",
+                "--batch-set-series-index",
+                "7",
+                "--apply",
+                "--backup-dir",
+                self._bak,
+            )
+        self.assertEqual(code, 0)
+        con = sqlite3.connect(self.db_path)
+        try:
+            indexes = [
+                r[0]
+                for r in con.execute(
+                    "SELECT series_index FROM books ORDER BY id"
+                ).fetchall()
+            ]
+        finally:
+            con.close()
+        self.assertEqual(indexes, [7.0, 7.0])
+        self.assertIn("2 applied", out)
+
+    def test_batch_set_custom_series_index_forbidden_label(self):
+        code, _out, err = self._run(
+            "--ids", "1", "--batch-set-custom-series-index", "date_read", "2"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("banned", err)
+
+    def test_batch_set_tags_preview_renders_the_diff(self):
+        self._seed("INSERT INTO tags (id, name) VALUES (10, 'gone')")
+        self._seed("INSERT INTO books_tags_link (book, tag) VALUES (1, 10)")
+        code, out, _err = self._run(
+            "--ids", "1", "--batch-set-tags", "kept", "--preview"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Preview:", out)
+        self.assertIn("- 'gone'", out)
+        self.assertIn("+ 'kept'", out)
+        # The preview writes nothing.
+        self.assertIn("gone", self._book_tags(1))
+        self.assertNotIn("kept", self._book_tags(1))
+
+
 if __name__ == "__main__":
     unittest.main()

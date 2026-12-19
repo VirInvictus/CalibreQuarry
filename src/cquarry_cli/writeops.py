@@ -368,6 +368,80 @@ def action_set_custom_series(book_id, label, name, index, *, quiet=False):
     return _do
 
 
+def action_set_tags(book_id, tags, *, quiet=False):
+    def _do(wdb):
+        # Full-replace (issue #186 slice C): the complement of the
+        # append/remove pair, exactly what the caller lists. Empty list
+        # clears, so the caller's explicit emptiness is honored.
+        changed = wdb.set_tags(book_id, tags)
+        if not quiet:
+            print(
+                f"Set tags of book {book_id} to: {', '.join(tags) if tags else '(none)'}"
+            )
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
+def action_set_timestamp(book_id, value, *, quiet=False):
+    def _do(wdb):
+        changed = wdb.set_timestamp(book_id, value)
+        if not quiet:
+            state = "Set" if changed else "Already set:"
+            print(f"{state} timestamp of book {book_id} to {value!r}.")
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
+def action_set_series_index(book_id, index, *, quiet=False):
+    def _do(wdb):
+        changed = wdb.set_series_index(book_id, index)
+        if not quiet:
+            state = "Set" if changed else "Already set:"
+            print(f"{state} series index of book {book_id} to {index:g}.")
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
+def action_set_custom_series_index(book_id, label, index, *, quiet=False):
+    _refuse_forbidden_column(label)
+
+    def _do(wdb):
+        changed = wdb.set_custom_series_index(book_id, label, index)
+        if not quiet:
+            state = "Set" if changed else "Already set:"
+            shown = f"{index:g}" if index is not None else "1.0 (clear)"
+            print(f"{state} #{label.lstrip('#')} index of book {book_id} to {shown}.")
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
+def action_set_cover_image(book_id, source, *, quiet=False):
+    def _do(wdb):
+        # The real-image writer (issue #186 slice C): the file's bytes
+        # become cover.jpg per the engine's naming law; has_cover follows.
+        changed = wdb.set_cover(book_id, source)
+        if not quiet:
+            print(f"Installed cover of book {book_id} from {source}.")
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
+def action_remove_cover(book_id, *, quiet=False):
+    def _do(wdb):
+        changed = wdb.remove_cover(book_id)
+        if not quiet:
+            state = "Removed" if changed else "Already clear:"
+            print(f"{state} cover of book {book_id}.")
+        return 0, "applied" if changed else "already-so"
+
+    return _do
+
+
 def action_create_series_book(
     title, authors, series, index, *, label=None, pubdate=None, quiet=False
 ):
@@ -895,6 +969,16 @@ def parse_author_names(raw: str, flag: str) -> list[str]:
     return names
 
 
+def _split_flag_list(raw: str, flag: str) -> list[str]:
+    """A comma-separated list value; blanks (including an empty string)
+    are refused arguments (the set-mode rule: clearing has its own
+    explicit door)."""
+    values = [v.strip() for v in raw.split(",")]
+    if not values or any(not v for v in values):
+        raise _ArgError(f"{flag}: blank entries are refused (got {raw!r}).")
+    return values
+
+
 def parse_cover_state(raw) -> bool:
     """Coerce a yes/no cover flag, or raise _ArgError."""
     text = raw.strip().lower()
@@ -1069,6 +1153,71 @@ def _collect_set_series(args, quiet):
         (
             f"set series of book {book_id}",
             action_set_series(book_id, args.set_series[1], index, quiet=quiet),
+        )
+    ]
+
+
+def _collect_set_tags(args, quiet):
+    if not getattr(args, "set_tags", None):
+        return []
+    book_id = _require_id(args.set_tags[0])
+    tags = _split_flag_list(args.set_tags[1], "--set-tags")
+    return [
+        (
+            f"set tags of book {book_id}",
+            action_set_tags(book_id, tags, quiet=quiet),
+        )
+    ]
+
+
+def _collect_set_timestamp(args, quiet):
+    if not getattr(args, "set_timestamp", None):
+        return []
+    book_id = _require_id(args.set_timestamp[0])
+    return [
+        (
+            f"set timestamp of book {book_id}",
+            action_set_timestamp(book_id, args.set_timestamp[1], quiet=quiet),
+        )
+    ]
+
+
+def _collect_set_series_index(args, quiet):
+    if not getattr(args, "set_series_index", None):
+        return []
+    book_id = _require_id(args.set_series_index[0])
+    try:
+        index = float(args.set_series_index[1])
+    except ValueError:
+        raise _ArgError(
+            f"--set-series-index: index must be a number, got "
+            f"{args.set_series_index[1]!r}"
+        ) from None
+    return [
+        (
+            f"set series index of book {book_id}",
+            action_set_series_index(book_id, index, quiet=quiet),
+        )
+    ]
+
+
+def _collect_set_custom_series_index(args, quiet):
+    if not getattr(args, "set_custom_series_index", None):
+        return []
+    book_id = _require_id(args.set_custom_series_index[0])
+    label = args.set_custom_series_index[1]
+    _refuse_forbidden_column(label)
+    try:
+        index = float(args.set_custom_series_index[2])
+    except ValueError:
+        raise _ArgError(
+            f"--set-custom-series-index: index must be a number, got "
+            f"{args.set_custom_series_index[2]!r}"
+        ) from None
+    return [
+        (
+            f"set #{label.lstrip('#')} index of book {book_id}",
+            action_set_custom_series_index(book_id, label, index, quiet=quiet),
         )
     ]
 
@@ -1282,6 +1431,10 @@ _COLLECTORS: list[Callable] = [
     _collect_set_identifier,
     _collect_clear_identifier,
     _collect_set_series,
+    _collect_set_tags,
+    _collect_set_timestamp,
+    _collect_set_series_index,
+    _collect_set_custom_series_index,
     _collect_clear_series,
     _collect_set_publisher,
     _collect_clear_publisher,
