@@ -605,7 +605,7 @@ class TestRenameEntityAndSortSetters(_TempDBCase):
         with redirect_stdout(out), redirect_stderr(err):
             rc = main(["--rename-entity", "ratings", "4", "5", "--db", self.db_path])
         self.assertEqual(rc, 2)
-        self.assertIn("unknown rename kind", err.getvalue())
+        self.assertIn("unknown entity kind", err.getvalue())
 
     def test_no_match_rename_is_a_clean_exit_one(self):
         self._seed_tags()
@@ -1504,6 +1504,188 @@ class TestMetadataSetterVerbs(_TempDBCase):
         code, _out, err = self._run("--set-custom-series-index", "1", "label5", "2")
         self.assertEqual(code, 1)
         self.assertIn("not a series column", err)
+
+
+class TestEntityScopingVerbs(_TempDBCase):
+    """Slice E (issue #186): scoped renames/removals, #label kinds, the
+    split switches' doors, multi-entity removal, and the two leftover
+    setters (--set-author-sort-name, --set-link-map)."""
+
+    def setUp(self):
+        super().setUp()
+        self._seed_tag("old-name", book=1)
+        self._seed_tag("old-name", book=2)
+
+    def _seed_tag(self, name, *, book):
+        con = sqlite3.connect(self.db_path)
+        try:
+            row = con.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()
+            if row:
+                tag_id = row[0]
+            else:
+                cur = con.execute("INSERT INTO tags (name) VALUES (?)", (name,))
+                tag_id = cur.lastrowid
+            con.execute(
+                "INSERT INTO books_tags_link (book, tag) VALUES (?, ?)",
+                (book, tag_id),
+            )
+            con.commit()
+        finally:
+            con.close()
+
+    def _tag_books(self, name):
+        con = sqlite3.connect(self.db_path)
+        try:
+            return [
+                r[0]
+                for r in con.execute(
+                    "SELECT l.book FROM books_tags_link l JOIN tags t "
+                    "ON t.id = l.tag WHERE t.name = ? ORDER BY l.book",
+                    (name,),
+                ).fetchall()
+            ]
+        finally:
+            con.close()
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--db", self.db_path, *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_scoped_rename_moves_only_the_scope(self):
+        code, out, _err = self._run(
+            "--rename-entity", "tags", "old-name", "renamed", "--entity-ids", "1"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("1 book(s) affected", out)
+        self.assertEqual(self._tag_books("renamed"), [1])
+        self.assertEqual(self._tag_books("old-name"), [2])
+
+    def test_search_scope_resolves_read_only(self):
+        code, out, _err = self._run(
+            "--rename-entity",
+            "tags",
+            "old-name",
+            "renamed",
+            "--entity-search",
+            "tags:old-name",
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("2 book(s) affected", out)
+        self.assertEqual(self._tag_books("renamed"), [1, 2])
+
+    def test_unknown_scope_id_aborts(self):
+        code, _out, err = self._run(
+            "--rename-entity", "tags", "a", "b", "--entity-ids", "99"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("unknown book id(s): 99", err)
+
+    def test_entity_modifier_doors(self):
+        code, _out, err = self._run("--entity-ids", "1")
+        self.assertEqual(code, 2)
+        self.assertIn("modify --rename-entity/--remove-entity", err)
+        code, _out, err = self._run(
+            "--rename-entity",
+            "tags",
+            "a",
+            "b",
+            "--entity-ids",
+            "1",
+            "--entity-search",
+            "tags:x",
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("refuse each other", err)
+
+    def test_label_kind_renames_a_custom_column(self):
+        # Seeded directly: the CLI's add-custom-column needs an --apply
+        # backup and this harness's db lives in the shared /tmp, where no
+        # backup may sit. The column schema mirrors a real library's.
+        con = sqlite3.connect(self.db_path)
+        try:
+            con.executescript(
+                """
+                INSERT INTO custom_columns (id, label, name, datatype,
+                    is_multiple, editable, display) VALUES
+                    (9, 'shelfx', 'Shelf X', 'text', 0, 1, '{}');
+                CREATE TABLE custom_column_9 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
+                CREATE TABLE books_custom_column_9_link (id INTEGER PRIMARY KEY,
+                    book INT, value INT, UNIQUE (book, value));
+                INSERT INTO custom_column_9 (id, value) VALUES (1, 'Old Item');
+                INSERT INTO books_custom_column_9_link (book, value) VALUES (1, 1);
+                """
+            )
+            con.commit()
+        finally:
+            con.close()
+        code, out, _err = self._run(
+            "--rename-entity", "#shelfx", "Old Item", "New Item"
+        )
+        self.assertEqual(code, 0, out + _err)
+        con = sqlite3.connect(self.db_path)
+        try:
+            value = con.execute(
+                "SELECT value FROM custom_column_9 WHERE id = 1"
+            ).fetchone()
+        finally:
+            con.close()
+        self.assertEqual(value, ("New Item",))
+
+    def test_forbidden_label_kind_refused(self):
+        code, _out, err = self._run("--rename-entity", "#date_read", "a", "b")
+        self.assertEqual(code, 2)
+        self.assertIn("banned", err)
+
+    def test_multi_removal_in_one_pass(self):
+        self._seed_tag("gone-a", book=1)
+        self._seed_tag("gone-b", book=2)
+        code, out, _err = self._run(
+            "--remove-entity", "tags", "gone-a", "--remove-entity", "tags", "gone-b"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Committed as one transaction: 2 applied", out)
+        self.assertEqual(self._tag_books("gone-a"), [])
+        self.assertEqual(self._tag_books("gone-b"), [])
+
+    def test_scoped_removal_keeps_other_books_linked(self):
+        code, out, _err = self._run(
+            "--remove-entity", "tags", "old-name", "--entity-ids", "1"
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(self._tag_books("old-name"), [2])
+
+    def test_set_author_sort_name(self):
+        code, out, _err = self._run(
+            "--set-author-sort-name", "Author A", "Sorted, Author"
+        )
+        self.assertEqual(code, 0)
+        con = sqlite3.connect(self.db_path)
+        try:
+            sort = con.execute(
+                "SELECT sort FROM authors WHERE name = 'Author A'"
+            ).fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(sort, "Sorted, Author")
+
+    def test_set_link_map_and_doors(self):
+        code, out, _err = self._run(
+            "--set-link-map", "authors", "Author A=https://example.com/a"
+        )
+        self.assertEqual(code, 0)
+        con = sqlite3.connect(self.db_path)
+        try:
+            link = con.execute(
+                "SELECT link FROM authors WHERE name = 'Author A'"
+            ).fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(link, "https://example.com/a")
+        code, _out, err = self._run("--set-link-map", "authors", "Broken")
+        self.assertEqual(code, 2)
+        self.assertIn("VALUE=LINK", err)
 
 
 if __name__ == "__main__":

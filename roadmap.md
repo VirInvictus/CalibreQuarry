@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.19.0.
+What's done, what's next. Updated as of v4.20.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,14 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Entity scoping + slice-E leftovers (v4.20.0, 2026-12-18)**.
+  `#label` entity kinds, `--entity-ids`/`--entity-search` scoping on
+  rename/remove, `--entity-split`/`--entity-series-preference`,
+  repeatable `--remove-entity`, `--set-author-sort-name`,
+  `--set-link-map`, `run refresh-sizes`, and the
+  `plan_remove_entity` scope. CLOSES #186 (all five direction items
+  shipped across v4.16.0-v4.20.0).
 
 - [x] **VL CRUD on the engine wrappers + schema completion (v4.19.0, 2026-12-18)**.
   `--vl-*` migrated to the typed `virtual_library_*` wrappers (upfront

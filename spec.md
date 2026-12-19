@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.19.0
+**Version:** 4.20.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.13.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -241,9 +241,20 @@ through the engine; an existing format is refused unless `--replace-format`
 replaces it in place; the source is copied, never moved; issue #186),
 `--set-cover`, guarded `--remove-book` (dry-run until
 `--confirm-remove`), the curation verbs `--rename-entity KIND OLD NEW`
-(everywhere, merging into an existing row) and `--set-author-sort` /
+(everywhere, merging into an existing row; `--remove-entity KIND NAME`
+is repeatable for several entities in one pass) and `--set-author-sort` /
 `--set-title-sort BOOK SORT` (verbatim passthroughs a later
-`--set-authors`/`--set-title` recomputes over). `--remove-format` takes a
+`--set-authors`/`--set-title` recomputes over). Since issue #186 slice E
+KIND also accepts a `#label` custom column (the NON-NEGOTIABLES labels
+refused at the door), both entity verbs scope through `--entity-ids
+ID[,ID...]` (validated against the catalogue; unknown ids abort) or
+`--entity-search EXPR` (resolved read-only; exactly one scope, the flags
+refuse to travel alone), and `--rename-entity` takes `--entity-split`
+(the engine's custom-item/tag split) and `--entity-series-preference`
+(index assignment on series splits and merges). `--set-author-sort-name
+NAME SORT` writes the AUTHOR ROW's sort key (recomputing every linked
+book's `author_sort`) and `--set-link-map KIND VALUE=LINK[,VALUE=LINK...]`
+writes entity links (an empty LINK clears; unknown values raise). `--remove-format` takes a
 disposition: `--format-trash` moves the file into `.caltrash` (restorable
 through `run trash --restore`), `--format-permanent` deletes it outright
 (the CLI operator's own consent; the plugin gate refuses permanent
@@ -621,6 +632,12 @@ configuration.
   `PlanGate.plan_rename_entity`. A list limits the rename to those books
   and requires cquarry 2.0.0 or newer. An empty list selects no books.
   Omit the argument or pass `None` for a whole-library rename.
+- Host 4.20.0 adds `restrict_to_book_ids` on `PlanGate.plan_remove_entity`
+  (mirroring `plan_rename_entity`); a `#label` custom column is a valid
+  entity kind at the gate, and the slice-E leftovers land as CLI verbs
+  (`--set-author-sort-name`, `--set-link-map`) plus `run refresh-sizes`
+  (the stored-size resync, dry run counting the rows that disagree with
+  the disk). Additive, no api_version bump.
 - Host 4.18.0 adds `PlanGate.plan_set_tags` (full replace),
   `plan_set_timestamp`, `plan_set_series_index`, `plan_set_cover_image`
   (the real-image writer the boolean `plan_set_cover` flag complements),

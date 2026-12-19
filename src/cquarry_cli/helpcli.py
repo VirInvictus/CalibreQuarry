@@ -225,6 +225,10 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("trash", "list, restore, delete, empty, or expire .caltrash"),
             ("data-files", "list, export, or manage extra files on a book"),
             ("maintain", "vacuum/analyze/integrity-check the database and FTS sidecar"),
+            (
+                "refresh-sizes",
+                "re-sync every format's stored size to the on-disk truth",
+            ),
         ),
     ),
     (
@@ -280,6 +284,7 @@ APPLY_VERBS = frozenset(
         "device",
         "news",
         "maintain",
+        "refresh-sizes",
     }
 )
 
@@ -472,6 +477,13 @@ VERB_PROSE: dict[str, str] = {
         "verb's own transaction boundary. --no-vacuum/--no-analyze/\n"
         "--no-fts narrow it; --integrity-check adds the PRAGMA check at\n"
         "--apply (the dry run always reports it)."
+    ),
+    "refresh-sizes": (
+        "Re-sync every format row's stored size to the file's on-disk\n"
+        "truth through the engine's refresh_format_sizes() (the stored-\n"
+        "size repair). The dry run is read-only: it counts and lists the\n"
+        "rows that disagree with the disk. --apply needs Calibre closed\n"
+        "and --backup-dir."
     ),
     "restore-database": (
         "Rebuild a metadata.db from the library's stored OPFs into --target\n"

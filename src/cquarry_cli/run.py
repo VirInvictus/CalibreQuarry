@@ -148,6 +148,10 @@ def dispatch_run(args) -> int:
         from cquarry_cli.db_ops import run_maintain
 
         return run_maintain(args)
+    if args.phase == "refresh-sizes":
+        from cquarry_cli.db_ops import run_refresh_sizes
+
+        return run_refresh_sizes(args)
     db_path = find_db(getattr(args, "db", None))
     if args.phase == "phase1":
         return _THIS_MODULE.run_phase1(
