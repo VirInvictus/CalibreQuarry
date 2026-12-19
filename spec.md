@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.17.0
+**Version:** 4.18.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.13.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -230,7 +230,12 @@ to a true clear since 3.29.0), `--set-pubdate`/`--clear-pubdate`,
 `--set-column`/`--clear-column`, `--add-tag`/`--remove-tag`,
 `--set-identifier`/`--clear-identifier`, `--set-series`
 (+`--series-index`)/`--clear-series`, `--set-publisher`/`--clear-publisher`,
-`--set-languages`/`--clear-languages`, `--add-format`/`--remove-format`,
+`--set-tags` (full replace, comma-separated, the complement of
+`--add-tag`/`--remove-tag`), `--set-timestamp` (the addition date),
+`--set-series-index` (the bare index setter; the book must already belong
+to a series), `--set-custom-series-index BOOK_ID LABEL NUM` (a custom
+series column's index; NON-NEGOTIABLES labels refused at the door,
+issue #186), `--set-languages`/`--clear-languages`, `--add-format`/`--remove-format`,
 `--add-format-file BOOK_ID FORMAT FILE` (installs the real file atomically
 through the engine; an existing format is refused unless `--replace-format`
 replaces it in place; the source is copied, never moved; issue #186),
@@ -252,9 +257,11 @@ Set mode: exactly one target source per invocation (`--ids`,
 `--from-search` resolved read-only, `--from-untagged`, `--from-manifest`;
 hand-supplied ids are validated against the library and unknown ids abort
 before anything opens writable) feeds any number of id-less `--batch-*`
-verbs (`add`/`remove`/`clear` tags, `clear` rating, set/clear column,
-add-column-value, set/clear pubdate, set title/authors/publisher/languages/
-series, set/clear identifier, set cover, remove format). Deletion has no
+verbs (`add`/`remove`/`clear`/`set` tags (set = full replace),
+`clear` rating, set/clear column, add-column-value, set/clear pubdate,
+set title/authors/publisher/languages/series, set series index verbatim,
+set a custom series column's index, set timestamp, set/clear identifier,
+set cover, remove format; issue #186). Deletion has no
 set form. Dry-run by default; `--apply` requires a closed Calibre and a
 `--backup-dir` outside the library directory, then runs as ONE
 `batch()` transaction. `--commit-per-book` is the non-default escape
@@ -596,6 +603,11 @@ configuration.
   `PlanGate.plan_rename_entity`. A list limits the rename to those books
   and requires cquarry 2.0.0 or newer. An empty list selects no books.
   Omit the argument or pass `None` for a whole-library rename.
+- Host 4.18.0 adds `PlanGate.plan_set_tags` (full replace),
+  `plan_set_timestamp`, `plan_set_series_index`, `plan_set_cover_image`
+  (the real-image writer the boolean `plan_set_cover` flag complements),
+  and `plan_remove_cover` (issue #186 slice C). Additive methods, no
+  api_version bump.
 - Host 4.16.0 adds `PlanGate.plan_add_format_file(book_id, fmt, source,
   replace=True)` (the real-file install the engine copies atomically) and
   `delete_files="trash"` on `PlanGate.plan_remove_format`, the same

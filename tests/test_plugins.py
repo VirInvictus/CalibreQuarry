@@ -1974,6 +1974,94 @@ class TestContextLifecycle(unittest.TestCase):
             trashed = list((Path(tmp) / "lib" / ".caltrash").rglob("*"))
             self.assertTrue(any(p.is_file() for p in trashed), trashed)
 
+    def test_plan_setter_and_cover_factories_run_through_the_gate(self) -> None:
+        """The slice-C gate factories (issue #186): tags/timestamp/
+        series-index/cover-image/remove-cover all plan and apply through
+        the WriteGate's rails."""
+        self.enterContext(
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
+        from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
+        from cquarry_cli.plugins.scratch import build_scratch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = build_scratch(Path(tmp) / "lib")
+            cover = Path(tmp) / "cover.jpg"
+            cover.write_bytes(b"\xff\xd8\xff\xe0" + b"x" * 64)
+            ctx = PluginContext(
+                plugin_name="p",
+                capabilities=("read", "write"),
+                db_path=str(scratch),
+                dry_run=False,
+            )
+            pairs = [
+                ctx.write.plan_set_tags(1, ["fresh", "second"]),
+                ctx.write.plan_set_timestamp(1, "2022-01-02"),
+                ctx.write.plan_remove_cover(1),
+            ]
+            for label, _action in pairs:
+                self.assertIsInstance(label, str)
+            self.assertEqual(
+                _WRITE_GATE.apply(
+                    str(scratch), pairs, backup_dir=str(Path(tmp) / "bak")
+                ),
+                0,
+            )
+            import sqlite3
+
+            conn = sqlite3.connect(scratch)
+            try:
+                tags = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT t.name FROM books_tags_link l JOIN tags t "
+                        "ON t.id = l.tag WHERE l.book = 1 ORDER BY t.name"
+                    ).fetchall()
+                ]
+                stamp = conn.execute(
+                    "SELECT timestamp FROM books WHERE id = 1"
+                ).fetchone()[0]
+            finally:
+                conn.close()
+            self.assertEqual(tags, ["fresh", "second"])
+            self.assertTrue(str(stamp).startswith("2022-01-02"))
+
+            # The cover-image factory rides the same rails: the file's
+            # bytes land as cover.jpg per the engine's naming law.
+            pair = ctx.write.plan_set_cover_image(1, str(cover))
+            self.assertEqual(
+                _WRITE_GATE.apply(
+                    str(scratch), [pair], backup_dir=str(Path(tmp) / "bak2")
+                ),
+                0,
+            )
+            landed = list((Path(tmp) / "lib" / "Scratch One (1)").glob("cover.*"))
+            self.assertEqual(len(landed), 1)
+            with open(landed[0], "rb") as f:
+                self.assertTrue(f.read(4) == b"\xff\xd8\xff\xe0")
+
+            # The bare index setter rides the same rails after a series
+            # exists (one pass: assign the series, then index it).
+            self.assertEqual(
+                _WRITE_GATE.apply(
+                    str(scratch),
+                    [
+                        ctx.write.plan_set_series(1, "Scratch Series"),
+                        ctx.write.plan_set_series_index(1, 3),
+                    ],
+                    backup_dir=str(Path(tmp) / "bak3"),
+                ),
+                0,
+            )
+            conn = sqlite3.connect(scratch)
+            try:
+                index = conn.execute(
+                    "SELECT series_index FROM books WHERE id = 1"
+                ).fetchone()[0]
+            finally:
+                conn.close()
+            self.assertEqual(index, 3.0)
+
     def test_sort_setter_factories_run_through_the_gate(self) -> None:
         self.enterContext(
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False)

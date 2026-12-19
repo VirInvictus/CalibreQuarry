@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.17.0.
+What's done, what's next. Updated as of v4.18.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,13 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Metadata setters on the write and set doors (v4.18.0, 2026-12-18)**.
+  `--set-tags`/`--set-timestamp`/`--set-series-index`/
+  `--set-custom-series-index` single-book and `--batch-set-*` set-mode
+  counterparts (#214 previews free), plus gate factories `plan_set_tags`,
+  `plan_set_timestamp`, `plan_set_series_index`, `plan_set_cover_image`,
+  `plan_remove_cover`. Issue #186 slice C.
 
 - [x] **Format-file verbs on the write door (v4.17.0, 2026-12-18)**.
   `--add-format-file BOOK_ID FORMAT FILE` (real-file install, `--replace-format`

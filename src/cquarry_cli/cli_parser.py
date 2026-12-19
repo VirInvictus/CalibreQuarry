@@ -704,6 +704,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Remove the book from its series",
     )
     w.add_argument(
+        "--set-series-index",
+        dest="set_series_index",
+        nargs=2,
+        metavar=("BOOK_ID", "NUM"),
+        default=None,
+        help="Set the book's series index verbatim (the book must already "
+        "belong to a series; issue #186)",
+    )
+    w.add_argument(
+        "--set-custom-series-index",
+        dest="set_custom_series_index",
+        nargs=3,
+        metavar=("BOOK_ID", "LABEL", "NUM"),
+        default=None,
+        help="Set a custom series column's index for the book (the book "
+        "must already belong to that column's series; the NON-NEGOTIABLES "
+        "labels are refused)",
+    )
+    w.add_argument(
+        "--set-tags",
+        dest="set_tags",
+        nargs=2,
+        metavar=("BOOK_ID", "T[,T...]"),
+        default=None,
+        help="Replace the book's tags (comma-separated, the full-replace "
+        "complement of --add-tag/--remove-tag)",
+    )
+    w.add_argument(
+        "--set-timestamp",
+        dest="set_timestamp",
+        nargs=2,
+        metavar=("BOOK_ID", "DATE"),
+        default=None,
+        help="Set the book's timestamp (its addition date; ISO date or datetime)",
+    )
+    w.add_argument(
         "--set-publisher",
         dest="set_publisher",
         nargs=2,
@@ -1109,6 +1145,39 @@ def build_parser() -> argparse.ArgumentParser:
         dest="batch_clear_series",
         action="store_true",
         help="Remove every targeted book from its series",
+    )
+    s.add_argument(
+        "--batch-set-series-index",
+        dest="batch_set_series_index",
+        metavar="NUM",
+        default=None,
+        help="Set every targeted book's series index verbatim (each book "
+        "must already belong to a series; issue #186)",
+    )
+    s.add_argument(
+        "--batch-set-custom-series-index",
+        dest="batch_set_custom_series_index",
+        nargs=2,
+        metavar=("LABEL", "NUM"),
+        default=None,
+        help="Set a custom series column's index for every targeted book "
+        "(each book must already belong to that column's series; "
+        "NON-NEGOTIABLES labels refused)",
+    )
+    s.add_argument(
+        "--batch-set-tags",
+        dest="batch_set_tags",
+        metavar="T[,T...]",
+        default=None,
+        help="Replace every targeted book's tags (comma-separated, the "
+        "full-replace complement of --batch-add-tag/--batch-remove-tag)",
+    )
+    s.add_argument(
+        "--batch-set-timestamp",
+        dest="batch_set_timestamp",
+        metavar="DATE",
+        default=None,
+        help="Set every targeted book's timestamp (its addition date)",
     )
     s.add_argument(
         "--batch-set-identifier",
