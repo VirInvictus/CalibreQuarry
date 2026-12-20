@@ -17,6 +17,11 @@ _LATEX_ESCAPES = str.maketrans(
         "_": r"\_",
         "~": r"\textasciitilde{}",
         "^": r"\textasciicircum{}",
+        # strip_html keeps literal angle brackets since cquarry 2.17.2
+        # (issue #195); OT1 fonts render a bare < or > as an inverted
+        # exclamation/question mark, so both ride math mode.
+        "<": r"$<$",
+        ">": r"$>$",
     }
 )
 

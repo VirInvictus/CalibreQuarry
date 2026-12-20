@@ -415,5 +415,103 @@ class TestRestrictModes(_TempDBCase):
         self.assertIn("0 books", out)
 
 
+def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
+    import cquarry
+
+    raw = getattr(cquarry, "__version__", None)
+    if not raw:
+        return False
+    try:
+        parts = tuple(int(p) for p in str(raw).split(".")[:3])
+    except Exception:
+        return False
+    return parts >= (major, minor, patch)
+
+
+@unittest.skipUnless(
+    _cquarry_at_least(2, 18, 0),
+    "needs cquarry >= 2.18.0 (the annotation_search_count scope keywords)",
+)
+class TestRestrictAnnotationsCount(_TempDBCase):
+    """The restricted view's scoped COUNT (#283): the engine's
+    annotation_search_count gained the row search's scope keywords in
+    2.18, and the view override intersects the scope with the universe
+    exactly like its row-search sibling."""
+
+    def _seed_annotations(self):
+        con = sqlite3.connect(self.db_path)
+        con.executescript(
+            """
+            CREATE VIRTUAL TABLE annotations_fts USING fts5(
+                annotations_id UNINDEXED, text, tokenize='unicode61');
+            CREATE VIRTUAL TABLE annotations_fts_stemmed USING fts5(
+                annotations_id UNINDEXED, text, tokenize='porter unicode61');
+            """
+        )
+        rows = [
+            (
+                1,
+                "EPUB",
+                "local",
+                "viewer",
+                "2025-01-01T00:00:00+00:00",
+                "a1",
+                "highlight",
+                '{"type":"highlight","uuid":"a1","highlighted_text":"alpha one"}',
+            ),
+            (
+                2,
+                "EPUB",
+                "local",
+                "viewer",
+                "2025-01-02T00:00:00+00:00",
+                "a2",
+                "highlight",
+                '{"type":"highlight","uuid":"a2","highlighted_text":"alpha two"}',
+            ),
+            (
+                3,
+                "EPUB",
+                "local",
+                "viewer",
+                "2025-01-03T00:00:00+00:00",
+                "a3",
+                "highlight",
+                '{"type":"highlight","uuid":"a3","highlighted_text":"alpha three"}',
+            ),
+        ]
+        con.executemany(
+            "INSERT INTO annotations (book, format, user_type, user, timestamp, "
+            "annot_id, annot_type, annot_data) VALUES (?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        for r in rows:
+            for table in ("annotations_fts", "annotations_fts_stemmed"):
+                con.execute(
+                    f"INSERT INTO {table}(annotations_id, text) VALUES (?,?)",
+                    (r[5], r[7]),
+                )
+        con.commit()
+        con.close()
+
+    def test_count_agrees_with_the_row_search_and_the_universe(self):
+        self._seed_annotations()
+        # The view's universe is {1, 2}; book 3's row stays out.
+        view = self.open_view("tags:Fic.SciFi")
+        plain = view.search_annotations("alpha")
+        self.assertEqual(len(plain), 2)
+        self.assertEqual(view.search_annotations_count("alpha"), 2)
+        # A book_ids scope disjoint from the view counts nothing.
+        self.assertEqual(view.search_annotations_count("alpha", book_ids=[3]), 0)
+        # The user filter rides the count like the row search.
+        self.assertEqual(view.search_annotations_count("alpha", user="nobody"), 0)
+        # Unscoped, the engine count answers 3.
+        db = CalibreDB(self.db_path)
+        try:
+            self.assertEqual(db.annotation_search_count("alpha"), 3)
+        finally:
+            db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

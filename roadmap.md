@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.22.1.
+What's done, what's next. Updated as of v4.23.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,14 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **cquarry 2.18 adoption (v4.23.0, 2026-12-20)**. Floor bump
+  `>=2.18.0` (issues #282/#283): the genre breakdown's separator-aware
+  depth and the honest untagged render, the gap-runs display (JSON
+  `missing_runs` + compact text), the restricted annotation count
+  override, the `--set-from-opf` stamped-id note, and the BibTeX
+  angle-bracket escapes; the ride-along engine changes recorded in
+  spec.md's floor history.
 
 - [x] **The audit fix wave (v4.22.1, 2026-12-20)**. The 2026-12-20
   tracker sweep: annotation read scoping (#265/#272), the URI-punctuated

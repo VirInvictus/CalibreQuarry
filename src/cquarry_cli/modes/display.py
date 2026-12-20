@@ -4,6 +4,7 @@ from cquarry.db import CalibreDB
 from cquarry.helpers import (
     normalize_rating,
     detect_series_gaps,
+    detect_series_gap_runs,
     format_stars,
     normalize_author_display,
 )
@@ -11,6 +12,7 @@ from cquarry.helpers import (
 from cquarry_cli.modes.common import (
     custom_segments,
     emit_json,
+    format_gap_runs,
     load_custom_maps,
     normalize_custom_columns,
     series_index_value,
@@ -119,7 +121,13 @@ def show_series(
     fmt: str | None = None,
     output: str | None = None,
 ) -> None:
-    """List all series with gap detection."""
+    """List all series with gap detection.
+
+    The missing-index output carries the engine's compact runs
+    (``detect_series_gap_runs``, cquarry 2.17.2, issue #184): ``2-9, 15``
+    instead of a list the engine silently caps at 1000 entries, so a
+    pathological series reports its true shape. The JSON rows keep
+    ``missing_indices`` for existing consumers and add ``missing_runs``."""
     all_series = db.get_all_series()
     sorted_series = sorted(all_series, key=lambda x: x["name"].lower())
 
@@ -127,6 +135,7 @@ def show_series(
         payload = []
         for s in sorted_series:
             gaps = detect_series_gaps(s["indices"], s["max_index"])
+            runs = detect_series_gap_runs(s["indices"], s["max_index"])
             raw_max = s["max_index"]
             max_idx = series_index_value(raw_max)
             status = (
@@ -139,6 +148,7 @@ def show_series(
                     "max_index": max_idx,
                     "status": status,
                     "missing_indices": list(gaps),
+                    "missing_runs": [list(run) for run in runs],
                 }
             )
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
@@ -148,8 +158,8 @@ def show_series(
         print(f"=== Series ({len(all_series)} total) ===\n")
 
     for s in sorted_series:
-        gaps = detect_series_gaps(s["indices"], s["max_index"])
-        gap_str = f"  \u26a0 missing: {', '.join(str(g) for g in gaps)}" if gaps else ""
+        runs = detect_series_gap_runs(s["indices"], s["max_index"])
+        gap_str = f"  \u26a0 missing: {format_gap_runs(runs)}" if runs else ""
         count = s["book_count"]
         raw_max = s["max_index"]
         max_idx = series_index_value(raw_max)
@@ -157,7 +167,7 @@ def show_series(
         # "complete" means no missing integer indices up to the top volume, not
         # count == max_index: a series with novellas (0.5) or duplicate editions
         # has more books than its top index yet can still be complete.
-        if gaps:
+        if runs:
             status = "incomplete"
         elif max_idx is not None:
             status = "complete"

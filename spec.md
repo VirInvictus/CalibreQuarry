@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.22.1
+**Version:** 4.23.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 2.15.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 2.18.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,7 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 2.15.0`. A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 2.18.0`. A test pins the floor against `pyproject.toml`.
 The frontend uses `normalize_rating()` to convert catalogue ratings to stars.
 Search, facets, LibraryThing export with a search, and `--restrict` compile
 expressions before evaluating book rows. A restricted search evaluates over
@@ -44,6 +44,8 @@ the IDs in that view.
   original-format preservation on filesystems without hard links. Pre-write
   backups use `CalibreDB.backup_to` after reserving a unique destination.
   The whole-library rename call also works on cquarry 2.0.0.
+- **2.15.0**: the opt-in notes sidecar writer (`cquarry.writenotes`, issue #113 seam 3; the 4.21.0 record). **2.16.0**: `WritableCalibreDB.book_dir_path`, shipped unconsumed here (the 4.21.0 record). The annotations surfaces the 4.22.0 wave renders predate this window (1.31.0's portable annotations FTS search and read-only entity notes).
+- **2.17.0-2.18.0** (issues #282/#283): `list_books()` text sort keys fold case/accent and sort blank builtin values last (ordering changes for mixed-case libraries; `picker.py`/`modes/export.py`/`restrict.py` ride it); `tag_rollup_ids()`/`tags_to_tree()` keep empty-level values as one opaque node; `genre_distribution()` returns `GenreDistribution` (`.untagged`/`.total`, the library's tags separator, no literal-`untagged` overwrite; 2.17.2 with the rest of cquarry's audit sweep) and this frontend renders all of it; `detect_series_gap_runs()` gives the compact missing-index runs this frontend now displays (2.17.2; the list form stays capped); `strip_html()` keeps literal `<` text (2.17.2; the BibTeX writer escapes the angle brackets); `restore_database()` scans at every depth and skips sidecars whose OPF Calibre id disagrees with the folder suffix; `backup_to()` gained `leash=` and raises under a held lock; the export planner resolves any `#` reference; `annotation_search_count()` takes the row search's scope keywords (2.18.0; the restricted view's count override); trash verbs refuse symlinked roots and restore skips unresolvable files.
 - **1.34.0**: transactional book-path repair through `WritableCalibreDB.update_path`.
 - **1.33.0**: gated replacement of verified files through `WritableCalibreDB.replace_format_file`.
 - **1.32.0**: issue #35 deepening completion and #36 mixin decomposition (CalibreQuarry #111). Composite custom columns wire into `custom_locations()` and evaluate lazily per book for `#label:query` and bare-term `all:` sweeps; `WritableCalibreDB.add_book(..., apply_defaults=True)` honors `preferences.new_book_tags` and editable non-composite custom-column `display.default_value` (phase 2's immediate `clear_tags` clears auto-applied tags while non-tag defaults land before `#source`/`#audience`); `_ascii_filename` applies NFKD diacritic decomposition before ASCII encoding (`Le Carré` becomes `Le Carre`); `helpers.title_sort()` uses Calibre's per-language article table and library preferences on read and write; author-like custom columns (`display.is_names`) split on `&` and compute author-sort keys; `get_annotations(..., sort_by_cfi=False)` and `export_annotations_markdown()` add reading-order CFI sorting and Markdown export; `get_categories()` gains `sort='name'|'popularity'|'rating'` and hierarchy-aware `.` -> `\t` sorting; and `db.py`/`write.py` decompose into private mixins with unchanged public imports. Pinned by `TestCquarry132Seam` (version-gated at 1.32.0).
