@@ -101,3 +101,14 @@ The [intake guide](companion-scripts.md) covers individual commands such as `scr
   progress. `--enable` and `--disable` change the preference. Use
   `--queue-reindex` and `--queue-clear` to edit the pending queue before
   Calibre extracts it. Queue edits back up the FTS sidecar and the catalogue.
+- `cquarry run notes --set-note FIELD ITEM FILE` previews one entity-note
+  write; `--apply` requires an out-of-library `--backup-dir` with Calibre
+  closed, because the pass snapshots `.calnotes/` there. Removal is the
+  separate `--remove-note FIELD ITEM` action; an empty set document is
+  refused. `run annotations` (import/remove/reindex) takes the same rails;
+  its import payload is a `calibre_annotation_collection` v1 file or a raw
+  annotation array, and `--reindex` rebuilds the annotation search indexes
+  (library-wide unless `--ids` scopes it; on cquarry releases before 2.17
+  the rebuild is always library-wide and `--ids` limits only the reported
+  count). The [search-and-reporting guide](search-and-reporting.md) covers
+  the read side.

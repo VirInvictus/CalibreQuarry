@@ -63,8 +63,8 @@ modes (pick exactly one):
                             field's notes; orphaned notes show with no name. Library-
                             shape: --restrict refuses it
   --notes-show FIELD ITEM_ID
-      Print one note's document (plain text export); --as-html emits the stored HTML
-      verbatim
+      Print one note's document (the engine's plain-text export); --as-html emits the
+      engine's HTML export, with calres:// attachments inlined as data URLs
   --notes-search QUERY      Case- and accent-folded scan over the notes' searchable text
                             (--field scopes to one field, --snippets attaches context).
                             Library-shape: --restrict refuses it

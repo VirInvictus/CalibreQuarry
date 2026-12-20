@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.22.0.
+What's done, what's next. Updated as of v4.22.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,15 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **The audit fix wave (v4.22.1, 2026-12-20)**. The 2026-12-20
+  tracker sweep: annotation read scoping (#265/#272), the URI-punctuated
+  native reads (#266), the honest reindex plan (#267), the set-note
+  empty-doc and decode doors (#269), the maintain `--no-fts` exclusion
+  plus the sidecar backup (#270), the import timestamp pre-check (#271),
+  the finite series-index doors (#275), the `--recent` content
+  modifiers (#278), `stamp evidence --db` (#279), the sign-door
+  lossy-consent gate (#281), and the #268/#274 docs.
 
 - [x] **Native annotations and notes surfaces (v4.22.0, 2026-12-19)**.
   The issue #188 wave: `--search-annotations` (FTS5, restrict- and

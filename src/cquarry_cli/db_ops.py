@@ -17,7 +17,22 @@ import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
+from datetime import datetime
 from pathlib import Path
+
+
+def _readonly_connect(path: str):
+    """A read-only SQLite connection over an encoded file URI (#266).
+
+    A raw ``f"file:{path}?mode=ro"`` treats ordinary filename punctuation
+    as URI syntax: ``#`` starts a fragment and ``%`` starts an escape, so
+    the maintenance dry runs silently opened a different (empty)
+    database for a library under ``Shelf #2``. ``Path.as_uri()`` is the
+    encoding the sidecar backup already uses (``backups._backup_sidecar``).
+    """
+    import sqlite3 as _sqlite3
+
+    return _sqlite3.connect(Path(path).absolute().as_uri() + "?mode=ro", uri=True)
 
 
 def plan_backup_metadata(db, args) -> list[dict]:
@@ -1276,7 +1291,7 @@ def run_maintain(args) -> int:
     quiet = bool(getattr(args, "quiet", False))
 
     def _readonly_report(path: str) -> dict:
-        con = _sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        con = _readonly_connect(path)
         try:
             report: dict = {
                 "integrity": [row[0] for row in con.execute("PRAGMA integrity_check")],
@@ -1291,7 +1306,12 @@ def run_maintain(args) -> int:
 
     main_report = _readonly_report(db_path)
     fts_path = Path(db_path).parent / "full-text-search.db"
-    fts_report = _readonly_report(str(fts_path)) if fts_path.is_file() else None
+    # The --no-fts promise covers the report too (#270): a catalogue-only
+    # pass never opens the sidecar, so an unreadable sidecar cannot block
+    # it and the exclusion is what the report says.
+    fts_report = (
+        _readonly_report(str(fts_path)) if want_fts and fts_path.is_file() else None
+    )
 
     if not getattr(args, "apply", False):
         plan = {
@@ -1316,7 +1336,9 @@ def run_maintain(args) -> int:
                 f"{main_report['freelist_pages']} free "
                 f"(~{main_report['reclaimable_bytes'] / 1048576:.1f} MB reclaimable)"
             )
-            if fts_report is not None:
+            if not want_fts:
+                print("  fts sidecar: excluded (--no-fts)")
+            elif fts_report is not None:
                 print(
                     f"  fts sidecar: integrity {'ok' if fts_report['integrity'] == ['ok'] else fts_report['integrity']}; "
                     f"{fts_report['page_count']} pages, "
@@ -1327,7 +1349,11 @@ def run_maintain(args) -> int:
                 print("  fts sidecar: not present (left alone)")
             actions = []
             if want_vacuum:
-                actions.append("vacuum (compacting rewrite, both files)")
+                actions.append(
+                    "vacuum (compacting rewrite, both files)"
+                    if want_fts
+                    else "vacuum (compacting rewrite, metadata.db)"
+                )
             if want_analyze:
                 actions.append("analyze (planner statistics refresh)")
             if want_integrity:
@@ -1351,6 +1377,20 @@ def run_maintain(args) -> int:
     )
     if rc:
         return rc
+
+    if want_fts and (want_vacuum or want_analyze) and fts_path.is_file():
+        # This pass can rewrite the sidecar: the VACUUM reaches it, and
+        # the default-on ANALYZE writes sqlite_stat1 into it through the
+        # engine's writable ATTACH (#270, review finding). It snapshots
+        # into the same backup directory as metadata.db; the FTS
+        # queue-edit path rides the same helper.
+        from cquarry_cli.backups import make_backup
+
+        try:
+            make_backup(str(fts_path), args.backup_dir, sidecar=True)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     from cquarry.write import WritableCalibreDB
 
@@ -1417,7 +1457,7 @@ def run_refresh_sizes(args) -> int:
     lib_root = Path(db_path).parent
 
     mismatches = []
-    con = _sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    con = _readonly_connect(db_path)
     try:
         rows = con.execute(
             "SELECT b.path, d.format, d.name, d.uncompressed_size FROM data d "
@@ -1508,8 +1548,6 @@ def run_annotations_verbs(args) -> int:
     (a malformed payload, an unknown book or row id, a half-specified
     import) exit 2 before anything opens; engine refusals at apply are
     exit 1 with the cause."""
-    import sqlite3 as _sqlite3
-
     from cquarry_cli.cli import find_db
 
     db_path = find_db(getattr(args, "db", None))
@@ -1545,7 +1583,7 @@ def run_annotations_verbs(args) -> int:
 
     # The read-only pre-checks and the dry-run plan read through one
     # mode=ro connection; nothing here writes.
-    con = _sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    con = _readonly_connect(db_path)
     try:
         if import_selected:
             return _annotations_import(con, db_path, args, as_json=as_json, quiet=quiet)
@@ -1567,9 +1605,13 @@ def _read_import_payload(raw_file: str) -> object:
 
 
 def _validate_annotation_entry(entry: object, position: int) -> str | None:
-    """The raw-list structural pre-check (the deep validation is the
-    engine's own, at apply, where it raises before writing). None means
-    the entry has the shape of a live bookmark/highlight."""
+    """The raw-list pre-check (#271): the structural shape, plus a
+    timestamp the engine can actually parse — ``datetime.fromisoformat``
+    is the engine's own rule (``_annotation_datetime``), applied here so
+    a dry run cannot plan an import the apply would refuse after the
+    backup. The deep validation stays the engine's own, at apply, where
+    it raises before writing. None means the entry has the shape of a
+    live bookmark/highlight."""
     if not isinstance(entry, dict):
         return f"entry {position}: expected an object, got {type(entry).__name__}"
     kind = entry.get("type")
@@ -1580,6 +1622,13 @@ def _validate_annotation_entry(entry: object, position: int) -> str | None:
         return f"entry {position}: missing the {kind} identity field ({identity})"
     if not isinstance(entry.get("timestamp"), str):
         return f"entry {position}: timestamp must be a string"
+    try:
+        datetime.fromisoformat(entry["timestamp"])
+    except ValueError:
+        return (
+            f"entry {position}: timestamp {entry['timestamp']!r} is not an "
+            "ISO instant the engine can parse"
+        )
     return None
 
 
@@ -1588,6 +1637,13 @@ def _annotations_import(con, db_path, args, *, as_json: bool, quiet: bool) -> in
 
     from cquarry.annotations import validate_annotation_collection
     from cquarry_cli import guards
+
+    if getattr(args, "annot_book_ids", None):
+        # The scope flag is the reindex door's; silence here would lie
+        # (#267): the payload names its own book, so --ids can only
+        # mislead. Refused before the payload is read.
+        print("ERROR: --ids is a modifier of --reindex.", file=sys.stderr)
+        return 2
 
     book_id = args.import_book
     fmt = str(args.import_format).strip().upper()
@@ -1787,6 +1843,22 @@ def _annotations_remove(con, db_path, args, *, as_json: bool, quiet: bool) -> in
     return 0
 
 
+def _engine_scopes_reindex() -> bool:
+    """True when the installed engine scopes ``reindex_annotations``
+    itself (cquarry 2.17.0, upstream #160): ``book_ids`` then limits the
+    rebuild, not just the returned count. Older floors rebuild
+    library-wide and ``book_ids`` only limits the count; the dry-run
+    plan says which one apply will run (#267). An unparseable version
+    describes the floor's semantics."""
+    import cquarry
+
+    try:
+        major, minor = (int(p) for p in str(cquarry.__version__).split(".")[:2])
+    except ValueError, AttributeError, IndexError:
+        return False
+    return (major, minor) >= (2, 17)
+
+
 def _annotations_reindex(con, db_path, args, *, as_json: bool, quiet: bool) -> int:
     import sqlite3 as _sqlite3
 
@@ -1812,28 +1884,54 @@ def _annotations_reindex(con, db_path, args, *, as_json: bool, quiet: bool) -> i
             return 2
 
     try:
-        total = con.execute("SELECT COUNT(*) FROM annotations").fetchone()[0]
+        if book_ids:
+            # The reported count honors the scope (#267). What the
+            # REBUILD itself covers depends on the engine: 2.17.0
+            # (upstream #160) made book_ids scope the rebuild, older
+            # floors rebuild library-wide and book_ids only limits the
+            # count. The plan says which one apply will run.
+            placeholders = ",".join("?" * len(book_ids))
+            total = con.execute(
+                f"SELECT COUNT(*) FROM annotations WHERE book IN ({placeholders})",
+                book_ids,
+            ).fetchone()[0]
+        else:
+            total = con.execute("SELECT COUNT(*) FROM annotations").fetchone()[0]
     except _sqlite3.OperationalError as e:
         if "no such table" in str(e).lower():
             total = 0
         else:
             raise
+    rebuild_scoped = book_ids is not None and _engine_scopes_reindex()
     if not getattr(args, "apply", False):
-        # The engine's reindex rebuilds BOTH FTS tables library-wide;
-        # --ids only scopes the reported count, and the plan says so.
-        plan = {"annotations": total, "count_scope": book_ids}
+        plan = {
+            "annotations": total,
+            "count_scope": book_ids,
+            "rebuild_scope": "books" if rebuild_scoped else "library-wide",
+        }
         if as_json:
             print(json.dumps({"plan": plan}, indent=2))
         elif not quiet:
-            scope = (
-                f"count limited to books {', '.join(map(str, book_ids))}"
-                if book_ids
-                else "the whole library"
-            )
-            print(
-                f"run annotations reindex plan: rebuild both FTS tables "
-                f"library-wide over {total} annotation(s) ({scope})."
-            )
+            if rebuild_scoped:
+                head = (
+                    f"run annotations reindex plan: rebuild the annotation "
+                    f"search indexes for books "
+                    f"{', '.join(map(str, book_ids))}; {total} annotation(s) "
+                    "in scope."
+                )
+            elif book_ids:
+                head = (
+                    f"run annotations reindex plan: rebuild both FTS tables "
+                    f"library-wide (this engine's rebuild is always "
+                    f"library-wide; --ids limits the reported count); "
+                    f"{total} annotation(s) in count scope."
+                )
+            else:
+                head = (
+                    f"run annotations reindex plan: rebuild both FTS tables "
+                    f"library-wide; {total} annotation(s) in the library."
+                )
+            print(head)
             print(
                 "Dry run: nothing written. --apply with --backup-dir "
                 "(outside the library, Calibre closed) reindexes."
@@ -1924,6 +2022,25 @@ def run_notes_verbs(args) -> int:
                     doc = fh.read()
         except OSError as e:
             print(f"ERROR: could not read the note document: {e}", file=sys.stderr)
+            return 2
+        except UnicodeDecodeError as e:
+            print(
+                f"ERROR: the note document is not valid UTF-8: {e}. "
+                "Save it as UTF-8 and retry.",
+                file=sys.stderr,
+            )
+            return 2
+        if doc == "":
+            # The engine's delete sentinel is exactly the empty string
+            # (#269): an empty redirect or an empty generated file would
+            # silently plan a delete-and-retire. Removal is the explicit
+            # --remove-note action's job.
+            print(
+                "ERROR: --set-note refuses an empty document: the engine "
+                "reads an empty doc as a deletion. To remove the note, "
+                "use --remove-note FIELD ITEM.",
+                file=sys.stderr,
+            )
             return 2
         directives = [{"colname": field, "item": item_id, "doc": doc}]
     else:

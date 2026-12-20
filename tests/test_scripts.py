@@ -5204,6 +5204,18 @@ class TestSeamDecoding(unittest.TestCase):
 
 
 class TestExtractStampEvidence(unittest.TestCase):
+    def test_parser_accepts_the_db_flag(self):
+        # #279: --db rides the sibling intake convention (SUPPRESS
+        # default, scoped through the output guard); execute() has read
+        # args.db since the guard landed.
+        argv = ["wave/", "--out", "evidence.json", "--db", "/some/library"]
+        args = extract_stamp_evidence.build_parser().parse_args(argv)
+        self.assertEqual(args.db, "/some/library")
+        args = extract_stamp_evidence.build_parser().parse_args(
+            ["wave/", "--out", "e.json"]
+        )
+        self.assertFalse(hasattr(args, "db"))
+
     def test_front_uses_declared_opf_and_resolves_spine_fragments(self):
         with tempfile.TemporaryDirectory() as tmp:
             book = Path(tmp) / "book.epub"

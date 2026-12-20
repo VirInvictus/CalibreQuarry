@@ -20,6 +20,7 @@ The write path is reached on purpose only from ``cli.py`` and ``tui.py``;
 read modes never import this module (nor ``cquarry.write``).
 """
 
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -1489,6 +1490,14 @@ def _collect_set_series_index(args, quiet):
             f"--set-series-index: index must be a number, got "
             f"{args.set_series_index[1]!r}"
         ) from None
+    if not math.isfinite(index):
+        # The engine's own guard refuses a non-finite index after write
+        # preflight (#275); the door refuses it here, where it is still
+        # a usage error.
+        raise _ArgError(
+            f"--set-series-index: index must be a finite number, got "
+            f"{args.set_series_index[1]!r}"
+        ) from None
     return [
         (
             f"set series index of book {book_id}",
@@ -1508,6 +1517,11 @@ def _collect_set_custom_series_index(args, quiet):
     except ValueError:
         raise _ArgError(
             f"--set-custom-series-index: index must be a number, got "
+            f"{args.set_custom_series_index[2]!r}"
+        ) from None
+    if not math.isfinite(index):
+        raise _ArgError(
+            f"--set-custom-series-index: index must be a finite number, got "
             f"{args.set_custom_series_index[2]!r}"
         ) from None
     return [

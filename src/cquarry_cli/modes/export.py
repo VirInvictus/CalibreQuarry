@@ -674,8 +674,14 @@ def run_annotations_export(
         # exporter does not enforce: the schema's user vocabulary is
         # local/web (or absent), so other device user types skip exactly
         # the way the import validator would refuse them.
+        #
+        # The --search book scope intersects the explicit --id (#272):
+        # an expression that excludes the named book selects nothing, so
+        # the envelope carries an empty annotation list instead of the
+        # excluded book's rows.
+        collection_ids = [book_id] if scope_ids is None or book_id in scope_ids else []
         payload = db.export_annotations_collection(
-            book_ids=[book_id],
+            book_ids=collection_ids,
             user_type=effective_user_type,
             user=user_name,
             annotation_type=kind,
@@ -764,7 +770,10 @@ def run_annotations_export(
                 rendered = db.export_annotations_markdown(
                     entry["book_id"],
                     as_markdown=as_markdown,
-                    user_type=user_type,
+                    # The effective type, not the raw option (#272): a
+                    # --user TYPE:NAME filter must reach the re-read, or
+                    # the renderer re-includes rows the JSON excluded.
+                    user_type=effective_user_type,
                     user=user_name,
                 )
                 if rendered.strip():

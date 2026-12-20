@@ -1199,5 +1199,49 @@ class TestRecentShowId(_TempDBCase):
         self.assertNotIn("[1]", out)
 
 
+class TestRecentContentModifiers(_TempDBCase):
+    """#278: --recent renders the content modifiers it already accepts.
+    --show-tags rides the catalog semantics (the whole tag block instead
+    of the rating stars), --show-custom rides the search listing's
+    suffix shape and carries the column onto the JSON rows."""
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main([*argv, "--db", self.db_path])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_show_tags_renders_the_whole_tag_block(self):
+        rc, out, err = self._run("--recent", "5", "--show-tags")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("[Fic.SciFi]", out)
+        # Tags instead of ratings: the tagged row carries no stars.
+        self.assertNotIn("\u2605", out)
+
+    def test_the_default_listing_keeps_first_tag_and_stars(self):
+        rc, out, err = self._run("--recent", "5")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("(Fic.SciFi)", out)
+        self.assertIn("\u2605", out)
+
+    def test_show_custom_renders_the_search_suffix(self):
+        rc, out, err = self._run("--recent", "5", "--show-custom", "#read")
+        self.assertEqual(rc, 0, err)
+        self.assertIn(" <#read: 1>", out)
+
+    def test_show_custom_json_rows_carry_the_column(self):
+        rc, out, err = self._run(
+            "--recent", "5", "--show-custom", "#read", "--format", "json"
+        )
+        self.assertEqual(rc, 0, err)
+        rows = json.loads(out)
+        self.assertIn("#read", rows[0])
+
+    def test_unknown_column_exits_one(self):
+        rc, out, err = self._run("--recent", "5", "--show-custom", "no_such_col")
+        self.assertEqual(rc, 1)
+        self.assertIn("ERROR", err)
+
+
 if __name__ == "__main__":
     unittest.main()

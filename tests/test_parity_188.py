@@ -27,6 +27,7 @@ from unittest import mock
 
 from _fixtures import build_library
 from cquarry.annotations import validate_annotation_collection
+from cquarry_cli.db_ops import _engine_scopes_reindex
 
 from cquarry_cli.cli import main
 
@@ -572,7 +573,13 @@ class TestRunAnnotationsVerbs(_ApplyHarness):
     def test_reindex_plan_and_scope_door(self):
         rc, out, err = self.run_cli("run", "annotations", "--reindex")
         self.assertEqual(rc, 0, err)
-        self.assertIn("rebuild both FTS tables library-wide over 3 annotation(s)", out)
+        self.assertIn("rebuild both FTS tables library-wide", out)
+        if _engine_scopes_reindex():
+            # 2.17+ scopes the rebuild itself; the plan does not claim
+            # a library-wide blast radius for a scoped pass.
+            self.assertNotIn("count scope", out)
+        else:
+            self.assertIn("3 annotation(s) in the library", out)
         rc, out, err = self.run_cli(
             "run", "annotations", "--reindex", "--ids", "2", "--format", "json"
         )
@@ -789,9 +796,12 @@ class TestRunNotesVerbs(_Parity188):
         )
         self.assertEqual(rc, 2)
         self.assertIn("could not read the note document", err)
-        rc, _, err = self.run_cli(
-            "run", "notes", "--set-note", "#reading_status", "1", "-"
-        )
+        # The banned-label door rides a nonempty doc (empty input has its
+        # own door now); the label, not the document, is what this pins.
+        with mock.patch("sys.stdin", io.StringIO("doc")):
+            rc, _, err = self.run_cli(
+                "run", "notes", "--set-note", "#reading_status", "1", "-"
+            )
         self.assertEqual(rc, 2)
         self.assertIn("banned", err)
 
@@ -849,6 +859,28 @@ class TestRunNotesVerbs(_Parity188):
                 "-",
             )
         self.assertEqual(rc, 1)
+
+    def test_set_refuses_an_empty_document(self):
+        # The engine's delete sentinel is exactly the empty string; the
+        # door refuses it ahead of the plan (#269, Option A) instead of
+        # silently planning a delete-and-retire.
+        empty = Path(self._tmp.name) / "empty.md"
+        empty.write_text("", encoding="utf-8")
+        rc, _, err = self.run_cli("run", "notes", "--set-note", "tags", "1", str(empty))
+        self.assertEqual(rc, 2)
+        self.assertIn("--remove-note", err)
+        with mock.patch("sys.stdin", io.StringIO("")):
+            rc, _, err = self.run_cli("run", "notes", "--set-note", "tags", "1", "-")
+        self.assertEqual(rc, 2)
+        self.assertIn("--remove-note", err)
+
+    def test_set_refuses_a_non_utf8_document_cleanly(self):
+        raw = Path(self._tmp.name) / "cp1252.md"
+        raw.write_bytes("Café né".encode("cp1252"))
+        rc, _, err = self.run_cli("run", "notes", "--set-note", "tags", "1", str(raw))
+        self.assertEqual(rc, 2)
+        self.assertIn("not valid UTF-8", err)
+        self.assertNotIn("Traceback", err)
 
 
 class TestReviewFixes188(_Parity188):
@@ -943,8 +975,14 @@ class TestReviewFixes188(_Parity188):
     def test_reindex_plan_states_the_library_wide_rebuild(self):
         rc, out, err = self.run_cli("run", "annotations", "--reindex", "--ids", "1")
         self.assertEqual(rc, 0, err)
-        self.assertIn("library-wide", out)
-        self.assertIn("count limited to books 1", out)
+        if _engine_scopes_reindex():
+            # 2.17+ scopes the rebuild; the text must not claim
+            # library-wide for a scoped pass (#267, review).
+            self.assertIn("rebuild the annotation search indexes for books 1", out)
+            self.assertNotIn("library-wide", out)
+        else:
+            self.assertIn("library-wide", out)
+            self.assertIn("--ids limits the reported count", out)
 
     def test_remove_on_a_tableless_schema_is_exit_1(self):
         # A schema predating Calibre 6 has no annotations table; the
@@ -979,6 +1017,256 @@ class TestReviewFixes188(_Parity188):
         rc, _, err = self.run_cli("--notes-show", "tags", "2", "--as-html")
         self.assertEqual(rc, 1)
         self.assertIn("could not export the note", err)
+
+
+class TestAnnotationReadFixes(_Parity188):
+    """The 2026-12-20 audit-wave regression pins (#265, #267, #271,
+    #272): a zero-book scope serializes its empty form instead of a bare
+    success, the reindex plan's count honors --ids, the raw-array
+    pre-check applies the engine's own timestamp parse, and the export
+    renderers can never widen the resolved user and book filters."""
+
+    def _seed_web_viewer(self):
+        """Book 1 gains a web:viewer highlight: the same user name as the
+        local row, a different type. That pairing is the #272
+        distinguishing shape; the JSON path always resolved it, the
+        md/text re-read did not."""
+        con = sqlite3.connect(self.db_path)
+        con.execute(
+            "INSERT INTO annotations (book, format, user_type, user, timestamp, "
+            "annot_id, annot_type, annot_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                1,
+                "EPUB",
+                "web",
+                "viewer",
+                "2025-05-01T12:00:00+00:00",
+                "a-web",
+                "highlight",
+                json.dumps(
+                    {
+                        "type": "highlight",
+                        "uuid": "a-web",
+                        "timestamp": "2025-05-01T12:00:00+00:00",
+                        "highlighted_text": "Web capture text.",
+                    }
+                ),
+            ),
+        )
+        con.commit()
+        con.close()
+
+    # -- #265: the zero-book scope serializes its empty form ----------
+
+    def test_zero_scope_search_serializes_empty_json(self):
+        rc, out, err = self.run_cli(
+            "--search-annotations",
+            "fear",
+            "--search",
+            "title:=NoSuchBook",
+            "--format",
+            "json",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), [])
+        self.assertIn("No books matched", err)
+        # A stale --output file is replaced with the empty array.
+        stale = Path(self._tmp.name) / "stale.json"
+        stale.write_text('[{"old": true}]', encoding="utf-8")
+        rc, _out, err = self.run_cli(
+            "--search-annotations",
+            "fear",
+            "--search",
+            "title:=NoSuchBook",
+            "--format",
+            "json",
+            "--output",
+            str(stale),
+            "--quiet",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(stale.read_text()), [])
+
+    def test_zero_scope_export_serializes_empty_json(self):
+        stale = Path(self._tmp.name) / "stale.json"
+        stale.write_text('[{"old": true}]', encoding="utf-8")
+        rc, _out, err = self.run_cli(
+            "--export-annotations",
+            "--search",
+            "title:=NoSuchBook",
+            "--format",
+            "json",
+            "--output",
+            str(stale),
+            "--quiet",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(stale.read_text()), [])
+
+    def test_zero_scope_still_validates_the_request(self):
+        rc, _, err = self.run_cli(
+            "--search-annotations", "   ", "--search", "title:=NoSuchBook"
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("non-empty", err)
+        rc, _, err = self.run_cli(
+            "--export-annotations", "--collection", "--search", "title:=NoSuchBook"
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("give --id BOOK_ID", err)
+
+    def test_matching_scope_still_returns_rows(self):
+        rc, out, err = self.run_cli(
+            "--search-annotations",
+            "fear",
+            "--search",
+            "tags:litany",
+            "--format",
+            "json",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(json.loads(out)), 1)
+
+    # -- #272: the renderers cannot widen the resolved filters --------
+
+    def test_md_and_text_honor_the_qualified_user(self):
+        self._seed_web_viewer()
+        for fmt in ("md", "text"):
+            rc, out, err = self.run_cli(
+                "--export-annotations",
+                "--id",
+                "1",
+                "--user",
+                "local:viewer",
+                "--format",
+                fmt,
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertIn("mind-killer", out)
+            self.assertNotIn("Web capture text.", out)
+
+    def test_collection_intersects_the_book_scope(self):
+        rc, out, err = self.run_cli(
+            "--export-annotations",
+            "--id",
+            "1",
+            "--collection",
+            "--search",
+            "title:=Nova",
+            "--format",
+            "json",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["annotations"], [])
+        rc, out, err = self.run_cli(
+            "--export-annotations",
+            "--id",
+            "1",
+            "--collection",
+            "--search",
+            "title:=Dune",
+            "--format",
+            "json",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(json.loads(out)["annotations"]), 1)
+
+    # -- #267: the reindex plan's count honors --ids ------------------
+
+    def test_reindex_plan_counts_the_scope(self):
+        rc, out, err = self.run_cli(
+            "run", "annotations", "--reindex", "--ids", "2", "--format", "json"
+        )
+        self.assertEqual(rc, 0, err)
+        plan = json.loads(out)["plan"]
+        self.assertEqual(plan["annotations"], 1)
+        self.assertEqual(plan["count_scope"], [2])
+        # The rebuild's own blast radius follows the engine: 2.17+
+        # scopes it, older floors stay library-wide (#267, review).
+        self.assertEqual(
+            plan["rebuild_scope"],
+            "books" if _engine_scopes_reindex() else "library-wide",
+        )
+
+    def test_reindex_plan_counts_the_library_without_ids(self):
+        rc, out, err = self.run_cli(
+            "run", "annotations", "--reindex", "--format", "json"
+        )
+        self.assertEqual(rc, 0, err)
+        plan = json.loads(out)["plan"]
+        self.assertEqual(plan["annotations"], 3)
+        self.assertIsNone(plan["count_scope"])
+        self.assertEqual(plan["rebuild_scope"], "library-wide")
+
+    def test_import_refuses_stray_scope_flag_before_the_payload(self):
+        rc, _, err = self.run_cli(
+            "run",
+            "annotations",
+            "--import-book",
+            "1",
+            "--import-format",
+            "EPUB",
+            "--import-file",
+            str(Path(self._tmp.name) / "never-read.json"),
+            "--ids",
+            "2",
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("modifier of --reindex", err)
+
+    # -- #271: the raw-array pre-check parses the timestamp ------------
+
+    def _raw_payload(self, timestamp: str) -> Path:
+        path = Path(self._tmp.name) / "raw.json"
+        path.write_text(
+            json.dumps(
+                [
+                    {
+                        "type": "bookmark",
+                        "title": "Fixture marker",
+                        "timestamp": timestamp,
+                        "pos_type": "epubcfi",
+                        "pos": "epubcfi(/2/4/2)",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_raw_import_dry_run_refuses_an_unparseable_timestamp(self):
+        path = self._raw_payload("not a date")
+        rc, _, err = self.run_cli(
+            "run",
+            "annotations",
+            "--import-book",
+            "1",
+            "--import-format",
+            "TXT",
+            "--import-file",
+            str(path),
+            "--format",
+            "json",
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("not an ISO instant", err)
+
+    def test_raw_import_dry_run_plans_a_parseable_timestamp(self):
+        path = self._raw_payload("2025-06-01T10:00:00+00:00")
+        rc, out, err = self.run_cli(
+            "run",
+            "annotations",
+            "--import-book",
+            "1",
+            "--import-format",
+            "TXT",
+            "--import-file",
+            str(path),
+            "--format",
+            "json",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["plan"]["annotations"], 1)
 
 
 class TestHelpSurfaces188(_Parity188):

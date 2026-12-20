@@ -7,7 +7,8 @@ or ``writeops``. Notes hang off entity rows (an author, a publisher, a
 custom-column item), not books, so the three modes are library-shape:
 ``--restrict`` refuses them the way it refuses ``--trash``. The plain
 render prefers the engine's HTML-to-text export; ``--as-html`` emits the
-stored HTML verbatim.
+engine's HTML export, with ``calres://`` attachments inlined as
+self-contained data URLs when their resources resolve (#274).
 """
 
 from __future__ import annotations
@@ -76,15 +77,16 @@ def run_notes_show(
     fmt: str | None = None,
     quiet: bool = False,
 ) -> int:
-    """``--notes-show FIELD ITEM_ID``: one note's stored document. The
-    default render is the engine's HTML-to-text export;
-    ``--as-html`` emits the stored HTML verbatim (the round-trip shape
-    phase-3 curation and plugins read). A missing note exits 1 with the
-    cause, never an empty success."""
+    """``--notes-show FIELD ITEM_ID``: one note's document. The default
+    render is the engine's HTML-to-text export; ``--as-html`` is the
+    engine's HTML export — the stored document with its ``calres://``
+    attachments inlined as data URLs when the resources resolve (#274),
+    the shareable shape phase-3 curation and plugins read. A missing
+    note exits 1 with the cause, never an empty success."""
     if fmt is not None:
         print(
             "ERROR: --notes-show does not support --format (plain text, "
-            "or --as-html for the stored HTML).",
+            "or --as-html for the HTML export).",
             file=sys.stderr,
         )
         return 2
@@ -118,7 +120,7 @@ def run_notes_show(
             print(
                 color(
                     f"[{colname}] #{item_id} "
-                    f"({'stored HTML' if as_html else 'plain text export'})",
+                    f"({'HTML export' if as_html else 'plain text export'})",
                     C_DIM,
                 ),
                 file=sys.stderr,
