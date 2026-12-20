@@ -571,6 +571,13 @@ def build_parser(*, add_help=True, prog="cquarry stamp evidence"):
         "copyright (copy or crt) into the ISBN and copyright scans, and "
         "list them in each row's copyright_docs",
     )
+    parser.add_argument(
+        "--db",
+        default=argparse.SUPPRESS,
+        help="library directory or metadata.db (scopes the report's "
+        "output guard like the sibling intake commands; the extraction "
+        "itself stays library-free)",
+    )
     return parser
 
 

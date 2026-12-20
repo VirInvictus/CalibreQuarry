@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
     normalize_rating,
@@ -6,8 +8,13 @@ from cquarry.helpers import (
     normalize_author_display,
 )
 
-from cquarry_cli.modes.common import series_index_value
-from cquarry_cli.modes.common import emit_json
+from cquarry_cli.modes.common import (
+    custom_segments,
+    emit_json,
+    load_custom_maps,
+    normalize_custom_columns,
+    series_index_value,
+)
 from cquarry_cli.style import C_DIM, C_TITLE, color
 
 
@@ -19,19 +26,34 @@ def show_recent(
     fmt: str | None = None,
     output: str | None = None,
     show_id: bool = False,
-) -> None:
+    show_tags: bool = False,
+    show_custom: str | Sequence[str] | None = None,
+) -> int:
     """Show most recently added books. ``fmt == "json"`` emits the same
     rows as the pretty listing, machine-shaped (issue #59): the slim
     per-book row a script wants from a list mode, not the --book
     dossier. ``show_id`` prefixes the text listing with the Calibre ID
-    (issue #234); the JSON rows already carry ``id``."""
+    (issue #234); the JSON rows already carry ``id``. ``--show-tags``
+    and ``--show-custom`` render like the sibling listings (#278): the
+    full tag block instead of the rating stars (the catalog semantics),
+    and the search listing's ``<column: value>`` suffixes, also carried
+    onto the JSON rows like ``--search`` does. Returns 0, or 1 when a
+    ``--show-custom`` column cannot be loaded (the loader prints the
+    refusal)."""
+    columns = normalize_custom_columns(show_custom)
+    custom_maps = None
+    if columns:
+        custom_maps = load_custom_maps(db, columns)
+        if custom_maps is None:
+            return 1
     books = db.get_all_books()
     by_date = sorted(books, key=lambda b: b["timestamp"] or "", reverse=True)
     rows = by_date[:count]
 
     if fmt == "json":
-        payload = [
-            {
+        payload = []
+        for b in rows:
+            row = {
                 "id": b["id"],
                 "title": b["title"],
                 "authors": b["authors"] or [],
@@ -41,24 +63,34 @@ def show_recent(
                 "series": b["series"] or None,
                 "series_index": b["series_index"],
             }
-            for b in rows
-        ]
+            if custom_maps is not None:
+                for column in columns:
+                    row[column] = (custom_maps.get(column) or {}).get(b["id"])
+            payload.append(row)
         # --output works on the JSON path (#102): without it the array
         # rides stdout byte-identical to the old print.
         emit_json(
             payload, output, db.db_path, quiet=quiet, indent=1, ensure_ascii=False
         )
-        return
+        return 0
 
     if not quiet:
         print(f"=== {count} Most Recently Added ===\n")
     for b in rows:
         date = (b["timestamp"] or "")[:10]
         author = normalize_author_display(b["authors"], primary_only=True)
-        rating = normalize_rating(b["rating"])
-        rating_str = format_stars(rating)
         tags = b["tags"] or []
-        tag_str = f" ({tags[0]})" if tags else ""
+        if show_tags:
+            # The catalog semantics (#278): the whole tag block instead
+            # of the rating stars (the default keeps the historical
+            # first-tag-plus-stars shape).
+            tag_list = [t.strip() for t in tags if t.strip()]
+            tag_str = f" [{', '.join(tag_list)}]" if tag_list else ""
+            rating_str = ""
+        else:
+            tag_str = f" ({tags[0]})" if tags else ""
+            rating = normalize_rating(b["rating"])
+            rating_str = format_stars(rating)
         series_str = ""
         if b["series"]:
             idx = b["series_index"]
@@ -67,11 +99,17 @@ def show_recent(
             else:
                 series_str = f" [{b['series']}]"
         id_str = f"[{b['id']}] " if show_id else ""
+        custom_str = (
+            custom_segments(custom_maps, columns, b["id"])
+            if custom_maps is not None
+            else ""
+        )
 
         print(
             f"  [{date}] {id_str}{author} \u2014 "
-            f"{b['title']}{series_str}{tag_str}{rating_str}"
+            f"{b['title']}{series_str}{tag_str}{rating_str}{custom_str}"
         )
+    return 0
 
 
 def show_series(

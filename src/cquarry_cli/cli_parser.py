@@ -11,6 +11,7 @@ pre-refactor tree.
 """
 
 import argparse
+import math
 
 from cquarry_cli import VERSION
 from cquarry_cli.helpcli import (
@@ -44,6 +45,26 @@ def _book_ids(value: str) -> list[int]:
         except ValueError:
             raise argparse.ArgumentTypeError(f"invalid book id {part!r}") from None
     return ids
+
+
+def _series_index_float(value: str) -> float:
+    """Parse a series-index argument: a finite float (#275).
+
+    ``float`` alone accepts ``nan``/``inf``, and a non-finite index used
+    to survive into ``run add``'s JSON plan as bare ``NaN``/``Infinity``
+    (invalid JSON for strict consumers) while the apply refused it after
+    write preflight. The engine's independent guard stays."""
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"index must be a number, got {value!r}"
+        ) from None
+    if not math.isfinite(number):
+        raise argparse.ArgumentTypeError(
+            f"index must be a finite number, got {value!r}"
+        )
+    return number
 
 
 class _OverviewHelp(argparse.Action):
@@ -366,8 +387,9 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=2,
         default=None,
         metavar=("FIELD", "ITEM_ID"),
-        help="Print one note's document (plain text export); --as-html "
-        "emits the stored HTML verbatim",
+        help="Print one note's document (the engine's plain-text "
+        "export); --as-html emits the engine's HTML export, with "
+        "calres:// attachments inlined as data URLs",
     )
     group.add_argument(
         "--notes-search",
@@ -558,8 +580,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--as-html",
         dest="as_html",
         action="store_true",
-        help="With --notes-show: emit the note's stored HTML verbatim "
-        "instead of the plain-text export",
+        help="With --notes-show: the engine's HTML export instead of the "
+        "plain-text export (calres:// attachments inlined as data URLs "
+        "when their resources resolve)",
     )
     mods.add_argument(
         "--field",
@@ -627,7 +650,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--show-tags",
         dest="show_tags",
         action="store_true",
-        help="Show tags instead of ratings in catalog output",
+        help="Show tags instead of ratings in catalog and --recent listings",
     )
     disp.add_argument(
         "--show-id",
@@ -795,7 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument(
         "--series-index",
         dest="series_index",
-        type=float,
+        type=_series_index_float,
         default=None,
         metavar="NUM",
         help="With --set-series: the book's number in the series",
@@ -2023,7 +2046,7 @@ def _build_run_subparser(sub) -> None:
     addp.add_argument(
         "--series-index",
         dest="series_index",
-        type=float,
+        type=_series_index_float,
         default=None,
         metavar="N",
         help="series index (requires --series)",

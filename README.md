@@ -63,6 +63,8 @@ cquarry --db "$db" --export --format csv --output library.csv
 | Search the text inside books | `--fts QUERY` over Calibre's index. Use `--fmt FORMAT` to narrow the formats or `--snippets` to include excerpts. |
 | Browse metadata values and counts | `--facets` or `--categories` |
 | Export highlights and notes | `--export-annotations --format md --output highlights.md` |
+| Search highlights by their text | `--search-annotations QUERY --snippets` |
+| Read the notes Calibre attaches to authors and tags | `--notes`, then `--notes-show FIELD ITEM_ID`; the [annotations and notes walkthrough](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/search-and-reporting.md#annotations-and-entity-notes) covers ids, exports, and edits |
 
 A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag and its dotted children; `tags:=Fic.Fantasy` matches only that tag. For a custom column, use its lookup name, for example `#reading_status:=Read`. That exact match excludes `Reading` and `To Read`. Calibre's template searches aren't evaluated here.
 

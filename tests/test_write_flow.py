@@ -1482,6 +1482,27 @@ class TestMetadataSetterVerbs(_TempDBCase):
             con.close()
         self.assertEqual(index, 4.5)
 
+    def test_series_index_doors_refuse_non_finite(self):
+        # #275: the engine refuses a non-finite index after write
+        # preflight; every CLI door refuses it as usage before anything
+        # opens, and no plan JSON carries bare NaN/Infinity. (A bare
+        # `-inf` is argparse-refused as an option before any door; the
+        # equals form reaches the type door.)
+        for raw in ("nan", "inf"):
+            code, _out, err = self._run("--set-series-index", "1", raw)
+            self.assertEqual(code, 2, raw)
+            self.assertIn("finite", err)
+            code, _out, err = self._run(
+                "--set-custom-series-index", "1", "audience", raw
+            )
+            self.assertEqual(code, 2, raw)
+            self.assertIn("finite", err)
+        # The argparse-level type door: --series-index never parses.
+        for raw in ("--series-index=nan", "--series-index=-inf"):
+            with self.assertRaises(SystemExit) as ctx:
+                self._run("--set-series", "1", "S", raw)
+            self.assertEqual(ctx.exception.code, 2, raw)
+
     def test_set_custom_series_index_forbidden_label(self):
         code, _out, err = self._run(
             "--set-custom-series-index", "1", "reading_status", "2"

@@ -4691,6 +4691,65 @@ class TestRunSign(RunCase):
     def test_missing_manifest_exits_two(self):
         self.assertEqual(sign_manifest(os.path.join(self.temp_dir, "nope.json")), 2)
 
+    # -- the lossy-consent coverage gate (#281) ------------------------
+
+    def _lossy_manifest(self, *, with_consent=False, repairs_applied=False):
+        """One approved file whose lossy record is flagged with a pending
+        (unapplied) repair, the shape phase 2 refuses without surviving
+        consent decisions."""
+        man = manifest.new_manifest(self.downloads)
+        path = self._make_file("Lossy Book.epub")
+        entry = manifest.new_file_entry(path)
+        entry["size"] = os.path.getsize(path)
+        entry["verdict"] = "approved_for_import"
+        entry["stamps"] = {"title": "Lossy Book", "authors": ["Ann Leckie"]}
+        entry["lossy"] = {
+            "flagged": True,
+            "repairs": [{"repair": "font-face-strip", "applied": repairs_applied}],
+        }
+        manifest.add_file(man, entry)
+        manifest.approve(man, [path])
+        if with_consent:
+            manifest.add_decision(man, "lossy_consent", file=path, resolution="apply")
+        man_path = os.path.join(self.temp_dir, "lossy.json")
+        manifest.save(man, man_path)
+        return man_path
+
+    def test_sign_refuses_pending_lossy_without_consent(self):
+        # The batch-40 shape: consents resolved then hand-deleted; the
+        # seal must refuse what phase 2 would refuse, BEFORE the
+        # signature act.
+        man_path = self._lossy_manifest()
+        code, err = self._capture_sign(man_path)
+        self.assertEqual(code, 2)
+        self.assertIn("lossy consent is all-or-nothing", err)
+        self.assertIn("still pending consent", err)
+        # Nothing sealed: the manifest stays unsigned.
+        man = json.load(open(man_path, encoding="utf-8"))
+        self.assertFalse(man.get("signed"))
+
+    def test_sign_accepts_pending_lossy_with_surviving_consent(self):
+        man_path = self._lossy_manifest(with_consent=True)
+        code, err = self._capture_sign(man_path)
+        self.assertEqual(code, 0, err)
+        man = manifest.load(man_path)
+        self.assertTrue(man["signed"])
+
+    def test_sign_accepts_an_already_applied_lossy_mint(self):
+        # The --apply-lossy mint carries applied repairs and deliberately
+        # NO consent decisions; the gate must not dead-end that
+        # documented path.
+        man_path = self._lossy_manifest(repairs_applied=True)
+        code, err = self._capture_sign(man_path)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(manifest.load(man_path)["signed"])
+
+    def _capture_sign(self, man_path):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = sign_manifest(man_path)
+        return code, err.getvalue()
+
 
 class TestRunApprove(RunCase):
     """`cquarry run approve`: the sanctioned propagation for a reviewer

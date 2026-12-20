@@ -128,6 +128,37 @@ class TestRunAddUsage(AddCase):
         self.assertEqual(code, 2)
         self.assertIn("--series-index needs --series", err)
 
+    def test_series_index_refuses_non_finite(self):
+        # #275: nan/inf are argparse refusals before any plan; bare NaN
+        # JSON never leaves the CLI and the apply-side engine refusal is
+        # never reached through this door. The equals form is what
+        # reaches the type door for a negative infinity.
+        with self.assertRaises(SystemExit) as ctx:
+            self._run(
+                "--empty",
+                "--title",
+                "T",
+                "--authors",
+                "A",
+                "--series",
+                "S",
+                "--series-index",
+                "nan",
+            )
+        self.assertEqual(ctx.exception.code, 2)
+        with self.assertRaises(SystemExit) as ctx:
+            self._run(
+                "--empty",
+                "--title",
+                "T",
+                "--authors",
+                "A",
+                "--series",
+                "S",
+                "--series-index=-inf",
+            )
+        self.assertEqual(ctx.exception.code, 2)
+
     def test_empty_refuses_automerge(self):
         code, _out, err = self._run(
             "--empty", "--title", "T", "--authors", "A", "--automerge", "ignore"
@@ -530,6 +561,118 @@ class TestRunMaintain(unittest.TestCase):
         data = json.loads(out)
         self.assertFalse(data["results"]["vacuumed"])
         self.assertFalse(data["results"]["analyzed"])
+
+    # -- #270: the FTS selection rules the report, the backup, the pass --
+
+    @staticmethod
+    def _write_sidecar(library, valid=True):
+        sidecar = os.path.join(library, "full-text-search.db")
+        if valid:
+            con = sqlite3.connect(sidecar)
+            con.execute("CREATE TABLE x (v)")
+            con.commit()
+            con.close()
+        else:
+            with open(sidecar, "w", encoding="utf-8") as fh:
+                fh.write("not a database")
+        return sidecar
+
+    def test_no_fts_dry_run_succeeds_with_an_unreadable_sidecar(self):
+        sidecar = self._write_sidecar(self.library, valid=False)
+        code, out, err = self._run("--no-fts")
+        self.assertEqual(code, 0, err)
+        self.assertIn("fts sidecar: excluded (--no-fts)", out)
+        with open(sidecar, "rb") as fh:
+            self.assertEqual(fh.read(), b"not a database")
+
+    def test_no_fts_json_report_carries_no_sidecar(self):
+        self._write_sidecar(self.library, valid=False)
+        code, out, err = self._run("--no-fts", "--format", "json")
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(json.loads(out)["fts"])
+
+    def test_default_dry_run_reports_a_present_sidecar(self):
+        self._write_sidecar(self.library)
+        code, out, _err = self._run("--format", "json")
+        self.assertEqual(code, 0)
+        self.assertIsNotNone(json.loads(out)["fts"])
+
+    def test_apply_snapshots_the_sidecar_before_the_vacuum(self):
+        self._write_sidecar(self.library)
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, out, err = self._run("--apply", "--backup-dir", self.backup)
+        self.assertEqual(code, 0, err)
+        names = os.listdir(self.backup)
+        self.assertEqual(len(names), 2)
+        # Both snapshots open as SQLite databases (the metadata snapshot
+        # and the sidecar snapshot rode the same pass).
+        for name in names:
+            con = sqlite3.connect(os.path.join(self.backup, name))
+            con.execute("PRAGMA integrity_check").fetchone()
+            con.close()
+
+    def test_apply_analyze_arm_snapshots_the_sidecar_too(self):
+        # The default-on ANALYZE writes sqlite_stat1 into the sidecar
+        # through the engine's writable ATTACH (review finding on
+        # #270): --no-vacuum alone still demands the sidecar snapshot.
+        self._write_sidecar(self.library)
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, _out, err = self._run(
+                "--apply", "--backup-dir", self.backup, "--no-vacuum"
+            )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(os.listdir(self.backup)), 2)
+
+    def test_apply_with_neither_rewriting_arm_takes_no_sidecar_snapshot(self):
+        self._write_sidecar(self.library)
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, _out, err = self._run(
+                "--apply",
+                "--backup-dir",
+                self.backup,
+                "--no-vacuum",
+                "--no-analyze",
+            )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(os.listdir(self.backup)), 1)
+
+
+class TestMaintainPunctuatedPaths(unittest.TestCase):
+    """#266: the native dry runs open the intended database when the
+    library path carries URI punctuation (a raw ``file:`` f-string reads
+    ``#`` and ``%`` as URI syntax and lands on an empty database)."""
+
+    def _build_in(self, dirname):
+        temp_dir = tempfile.mkdtemp(prefix="cquarry_uri_")
+        self.addCleanup(shutil.rmtree, temp_dir)
+        library = os.path.join(temp_dir, dirname)
+        os.makedirs(library)
+        db_path = os.path.join(library, "metadata.db")
+        _build_library(db_path)
+        return db_path
+
+    def _run_on(self, db_path, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--db", str(db_path), *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_maintain_reads_the_real_database_through_a_fragment(self):
+        db_path = self._build_in("Shelf #2")
+        code, out, err = self._run_on(db_path, "run", "maintain", "--format", "json")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertGreater(data["db"]["page_count"], 0)
+
+    def test_native_dry_runs_survive_a_percent_directory(self):
+        db_path = self._build_in("100% Shelf")
+        for argv in (
+            ("run", "maintain", "--format", "json"),
+            ("run", "annotations", "--reindex", "--format", "json"),
+            ("run", "refresh-sizes", "--format", "json"),
+        ):
+            code, out, err = self._run_on(db_path, *argv)
+            self.assertEqual(code, 0, f"{argv}: {err}")
 
 
 if __name__ == "__main__":

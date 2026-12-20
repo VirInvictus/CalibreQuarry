@@ -1342,6 +1342,25 @@ class TestSliceCVerbs(_TempDBCase):
         self.assertIn("gone", self._book_tags(1))
         self.assertNotIn("kept", self._book_tags(1))
 
+    def test_batch_series_index_doors_refuse_non_finite(self):
+        # #275: the engine refuses a non-finite index after write
+        # preflight; the batch doors refuse it as usage before any plan.
+        # (A bare `-inf` never reaches the door: argparse reads it as an
+        # option. The equals form reaches the argparse type door.)
+        for raw in ("nan", "inf"):
+            code, _out, err = self._run("--ids", "1", "--batch-set-series-index", raw)
+            self.assertEqual(code, 2, raw)
+            self.assertIn("finite", err)
+            code, _out, err = self._run(
+                "--ids", "1", "--batch-set-custom-series-index", "audience", raw
+            )
+            self.assertEqual(code, 2, raw)
+            self.assertIn("finite", err)
+        for raw in ("--batch-set-series-index=nan", "--batch-set-series-index=-inf"):
+            code, _out, err = self._run("--ids", "1", raw)
+            self.assertEqual(code, 2, raw)
+            self.assertIn("finite", err)
+
 
 if __name__ == "__main__":
     unittest.main()

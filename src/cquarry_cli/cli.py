@@ -122,11 +122,15 @@ def _mode_export_annotations(db, args) -> int:
             print(f"Error parsing search query: {e}", file=sys.stderr)
             return 1
         if not matching_ids:
+            # A zero-book scope is not an early exit (#265): the renderer
+            # still validates the request and serializes its empty form
+            # ([] on stdout, a replaced --output), so automation cannot
+            # read a previous run's file as current results.
             print(
-                f"No books matched the query: '{args.search}'. Nothing written.",
+                f"No books matched the query: '{args.search}'. "
+                "Emitting the empty result.",
                 file=sys.stderr,
             )
-            return 0
     return run_annotations_export(
         db,
         args.book_id,
@@ -180,11 +184,14 @@ def _mode_search_annotations(db, args) -> int:
             print(f"Error parsing search query: {e}", file=sys.stderr)
             return 1
         if not matching_ids:
+            # Same zero-book rule as the export door (#265): the empty
+            # scope flows into the search renderer, which validates the
+            # request and emits its empty form instead of a bare success.
             print(
-                f"No books matched the query: '{args.search}'. Nothing to search.",
+                f"No books matched the query: '{args.search}'. "
+                "Emitting the empty result.",
                 file=sys.stderr,
             )
-            return 0
     return run_annotations_search(
         db,
         args.search_annotations,
@@ -380,15 +387,16 @@ def _mode_recent(db, args) -> int:
             file=sys.stderr,
         )
         return 2
-    show_recent(
+    return show_recent(
         db,
         args.recent,
         quiet=args.quiet,
         fmt=args.format,
         output=args.output,
         show_id=args.show_id,
+        show_tags=args.show_tags,
+        show_custom=args.show_custom,
     )
-    return 0
 
 
 def _mode_series(db, args) -> int:
@@ -1600,15 +1608,16 @@ def _main(argv: list[str] | None = None) -> int:
                         file=sys.stderr,
                     )
                     return 2
-                show_recent(
+                return show_recent(
                     db,
                     args.recent,
                     quiet=args.quiet,
                     fmt=args.format,
                     output=args.output,
                     show_id=args.show_id,
+                    show_tags=args.show_tags,
+                    show_custom=args.show_custom,
                 )
-                return 0
 
             if args.series:
                 show_series(db, quiet=args.quiet, fmt=args.format, output=args.output)

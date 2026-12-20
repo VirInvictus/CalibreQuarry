@@ -21,7 +21,7 @@ A CLI and TUI toolkit for Calibre users who treat their libraries as curated col
 Implementation or review alone is not release authorization. Confirm the branch, version, and which pushes, tags, publications, and issue closures are in scope. Verify CI on the exact release commit before tagging and verify publication before closing issues as shipped.
 
 1. Synchronize the version carriers and add a titled `# N.N.N (YYYY-MM-DD): Title` patchnotes entry. Verify both required CI checks on the landed release commit.
-2. Extract the full entry to a file. At that commit create an annotated tag with `git tag -a vX.Y.Z --cleanup=verbatim -F NOTES SHA`. Compare `git cat-file tag vX.Y.Z` with the entry before pushing.
+2. Extract the full entry to a file. At that commit create an annotated tag with `git tag -a vX.Y.Z --cleanup=verbatim -F NOTES SHA`. Verify the tag message with a LITERAL comparison before pushing: `diff <(git cat-file tag vX.Y.Z | sed '1,/^$/d') NOTES` must be empty; the tag message must equal the extracted entry byte for byte, its single title line included. A shape-only or eyeball read-back is not enough: the v4.22.0 tag shipped a duplicated title block because the check judged shape and content separately instead of diffing (issue #268). A duplicated heading, a truncated entry, or a paraphrase all fail the diff; retag rather than push a mismatch.
 3. Push the verified tag. The publish workflow builds and publishes the wheel and source distribution and creates the GitHub Release. Check the published artifacts, release notes, and display title against the tag and patchnotes before closing issues.
 
 ## Standing contracts (the load-bearing digest)

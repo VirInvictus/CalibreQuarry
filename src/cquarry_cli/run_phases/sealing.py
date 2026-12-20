@@ -103,6 +103,44 @@ def sign_manifest(manifest_path: str) -> int:
             file=sys.stderr,
         )
         return 2
+    # The lossy-consent coverage gate (#281): phase 2 refuses an import
+    # whose pending lossy-flagged files lack surviving `resolution:
+    # "apply"` consent decisions, so the seal refuses the same shape
+    # here -- BEFORE the signature act, not after it. Same trigger and
+    # all-or-nothing rule as phase 2's own guard (including the
+    # --apply-lossy mint's already-applied shape, which carries the
+    # consent in the flag and deliberately no decisions).
+    flagged = {f["path"] for f in man["files"] if f["lossy"]["flagged"]}
+    lossy_consents = {
+        # .get: validate() checks the kind, not the payload keys, so a
+        # hand-edited entry without a file key must reach this door's
+        # clean exit 2, not a KeyError.
+        d.get("file")
+        for d in man["decisions_needed"]
+        if d["kind"] == "lossy_consent" and d.get("resolution") == "apply"
+    }
+    approved = set(man["approved_for_import"])
+    pending = {
+        f["path"]
+        for f in man["files"]
+        if f["lossy"]["repairs"]
+        and f["path"] in approved
+        and any(not r.get("applied") for r in f["lossy"]["repairs"])
+    }
+    pending_flagged = {p for p in pending if p in flagged}
+    if (
+        (pending or lossy_consents)
+        and pending_flagged
+        and not pending_flagged <= lossy_consents
+    ):
+        print(
+            "ERROR: lossy consent is all-or-nothing: "
+            f"{len(pending_flagged - lossy_consents)} lossy-flagged "
+            "file(s) still pending consent while repairs are ready to "
+            "apply; resolve every lossy_consent (or none), then re-sign.",
+            file=sys.stderr,
+        )
+        return 2
     again = bool(man.get("signed"))
     manifest.sign(man)
     try:

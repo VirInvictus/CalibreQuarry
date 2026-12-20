@@ -106,6 +106,46 @@ Use `--output search_results.md` to save a Markdown search report. Without
 `--output`, Markdown goes to stdout. Empty search, untagged, and annotation
 JSON exports write `[]` to the selected destination.
 
+### Annotations and entity notes
+
+Annotations are the highlights, bookmarks, and notes that e-reader devices
+sync into a book. Search them by their text, scope them, and export them:
+
+```bash
+cquarry --db "$db" --search-annotations "spice" --snippets
+cquarry --db "$db" --search-annotations "spice" --restrict 'tags:Fic.Fantasy'
+cquarry --db "$db" --export-annotations --id 42 --format md --output highlights.md
+cquarry --db "$db" --export-annotations --id 42 --collection --output book-42.json
+```
+
+`--search-annotations` ranks matches best-first over Calibre's annotation
+index, so a library Calibre has never indexed has nothing to search. The
+collection form writes the `calibre_annotation_collection` v1 envelope that
+`cquarry run annotations --import-book 42 --import-format EPUB --import-file
+book-42.json` takes back in: the write previews by default, and `--apply`
+requires an out-of-library `--backup-dir` with Calibre closed.
+
+Entity notes are a different thing: short documents Calibre attaches to an
+author, publisher, tag, or custom-column item, stored in the library's
+`.calnotes/notes.db`. List them, read one, and search them:
+
+```bash
+cquarry --db "$db" --notes
+cquarry --db "$db" --notes-show tags 3
+cquarry --db "$db" --notes-show tags 3 --as-html
+cquarry --db "$db" --notes-search "narrative" --snippets
+```
+
+`--as-html` writes the engine's HTML export: the stored document with its
+embedded image references (`calres://...`) inlined as self-contained data
+URLs, so the output opens standalone. To point `--notes-show` at the right
+item, read the entity's numeric id from the categories listing:
+`cquarry --db "$db" --categories --format json` carries an `id` and a `name`
+for every author, tag, publisher, and series. Set or remove a note with
+`cquarry run notes --set-note FIELD ITEM FILE` and `--remove-note FIELD
+ITEM`; both preview by default, and `--apply` demands the same
+`--backup-dir` rail as every write verb (Calibre closed).
+
 ## When a report doesn't work
 
 - **Wrong library:** give the exact path with `--db`. On a terminal you can also change the library from the interactive menu.

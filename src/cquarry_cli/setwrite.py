@@ -46,6 +46,7 @@ read modes never import it.
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -346,6 +347,13 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
                 f"--batch-set-series-index: index must be a number, got "
                 f"{args.batch_set_series_index!r}"
             ) from None
+        if not math.isfinite(index):
+            # The engine refuses a non-finite index after write preflight
+            # (#275); the door refuses it here, where it is still usage.
+            raise writeops._ArgError(
+                f"--batch-set-series-index: index must be a finite number, "
+                f"got {args.batch_set_series_index!r}"
+            ) from None
         specs.append(
             (
                 "set-series-index",
@@ -364,6 +372,11 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
             raise writeops._ArgError(
                 f"--batch-set-custom-series-index: index must be a number, "
                 f"got {raw_index!r}"
+            ) from None
+        if not math.isfinite(index):
+            raise writeops._ArgError(
+                f"--batch-set-custom-series-index: index must be a finite "
+                f"number, got {raw_index!r}"
             ) from None
         specs.append(
             (
