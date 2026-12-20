@@ -6,6 +6,36 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **The 2026-12-20 sweep's coherence batch (4.24.0, #273/#276/#277/#280 +
+  the bindery fold).** The annotation read doors resolve their request
+  through ONE side-effect-free resolver (`modes/annotations.py`
+  `resolve_annotation_request`: the `--user TYPE:` prefix parse, the
+  `--user-type` disagreement refusal, the `--search` scope with
+  absent-`None` versus empty-`set()` represented explicitly, and the
+  zero-scope notice returned for the caller to print); the consequence
+  is that the export door now refuses a qualifier disagreement BEFORE
+  its render-path refusals (discovery/format/collection), the same
+  order search mode always had — the coherence the refactor exists for.
+  Focused annotation reads resolve titles through the engine's indexed
+  `get_book` and never hydrate the catalogue; broad results retain the
+  batched read (the engine's `list_books` filters over that same
+  catalogue read, so it saves nothing here — the recorded reason the
+  projection pretense was rejected in review). `run add`'s
+  `add_missing` policy is frontend-only: it maps to the engine's
+  `automerge="ignore"` + `merge_into` against a caller-found match, and
+  the colliding-format skip reads the LIVE formats through
+  `catalogued_format_path(..., verify=False)` on the write handle,
+  whose connection sees uncommitted batch rows — that property is what
+  makes an earlier row's merge visible to a later row's check, and no
+  second connection may replace it. `opf_drift_compare` reads through
+  the engine's `parse_opf` (one sidecar grammar); the fold's recorded
+  narrowings: a metadata-less sidecar is now an `invalid OPF` drift row
+  (it silently compared nothing before), a sidecar with multiple
+  isbn-scheme identifiers compares the engine's dict answer (last wins)
+  where the hand-rolled scan compared the first, and a stamped
+  `calibre_book_id` from another book is a `calibre_id` drift finding
+  on the read side, the mirror of #283 item 4's write-path note.
+
 - **The annotations/notes surfaces (4.22.0, #188).** The read modes
   (`--search-annotations`, the `--export-annotations` deepening,
   `--notes`/`--notes-show`/`--notes-search`) live in

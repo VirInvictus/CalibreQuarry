@@ -1269,6 +1269,122 @@ class TestAnnotationReadFixes(_Parity188):
         self.assertEqual(json.loads(out)["plan"]["annotations"], 1)
 
 
+class TestAnnotationReadCoherence(_Parity188):
+    """#277 (the one request resolver behind both annotation read doors)
+    and #273 (focused reads resolve titles through an ids-scoped
+    projection instead of hydrating the whole catalogue)."""
+
+    def _seed_web_viewer(self):
+        """Book 1 gains a web:viewer highlight: the same user name as the
+        local row, a different type (the #272 distinguishing shape)."""
+        con = sqlite3.connect(self.db_path)
+        con.execute(
+            "INSERT INTO annotations (book, format, user_type, user, timestamp, "
+            "annot_id, annot_type, annot_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                1,
+                "EPUB",
+                "web",
+                "viewer",
+                "2025-05-01T12:00:00+00:00",
+                "a-web",
+                "highlight",
+                json.dumps(
+                    {
+                        "type": "highlight",
+                        "uuid": "a-web",
+                        "timestamp": "2025-05-01T12:00:00+00:00",
+                        "highlighted_text": "Web capture text.",
+                    }
+                ),
+            ),
+        )
+        con.commit()
+        con.close()
+
+    def test_user_type_disagreement_is_exit_2_on_both_doors(self):
+        for argv in (
+            (
+                "--search-annotations",
+                "fear",
+                "--user",
+                "local:viewer",
+                "--user-type",
+                "web",
+            ),
+            ("--export-annotations", "--user", "local:viewer", "--user-type", "web"),
+        ):
+            rc, _, err = self.run_cli(*argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("disagrees with the type prefix", err)
+
+    def test_search_honors_the_qualified_user(self):
+        self._seed_web_viewer()
+        rc, out, err = self.run_cli(
+            "--search-annotations",
+            "litany OR capture",
+            "--user",
+            "local:viewer",
+            "--format",
+            "json",
+        )
+        self.assertEqual(rc, 0, err)
+        rows = json.loads(out)
+        self.assertEqual([r["user_type"] for r in rows], ["local"])
+        self.assertEqual([r["annot_id"] for r in rows], ["a-fear"])
+
+    def test_zero_hits_run_no_title_lookup(self):
+        # #273, instrumented: an empty result never resolves titles (a
+        # plain no-hit query keeps the scope evaluator out of the way).
+        with (
+            mock.patch(
+                "cquarry.db.CalibreDB.get_all_books",
+                side_effect=AssertionError("hydration"),
+            ),
+            mock.patch(
+                "cquarry.db.CalibreDB.get_book",
+                side_effect=AssertionError("title lookup"),
+            ),
+        ):
+            rc, out, err = self.run_cli(
+                "--search-annotations", "zzznothing", "--format", "json"
+            )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), [])
+
+    def test_single_hit_resolves_through_the_indexed_get_book(self):
+        # #273's headline acceptance: a focused read's title comes from
+        # the engine's indexed get_book, and the whole-catalogue read
+        # never happens (the engine's list_books filters over it, so it
+        # would not have saved the hydration the issue measured).
+        with mock.patch(
+            "cquarry.db.CalibreDB.get_all_books",
+            side_effect=AssertionError("whole-library hydration"),
+        ):
+            rc, out, err = self.run_cli(
+                "--search-annotations", "fear", "--format", "json"
+            )
+        self.assertEqual(rc, 0, err)
+        rows = json.loads(out)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Dune")
+
+    def test_broad_result_retains_the_batched_catalogue_read(self):
+        # The issue's "retain the batched approach": a multi-book result
+        # uses the catalogue read; the projection pretense is gone.
+        with mock.patch(
+            "cquarry.db.CalibreDB.list_books",
+            side_effect=AssertionError("projection"),
+        ):
+            rc, out, err = self.run_cli(
+                "--search-annotations", "fear OR speak", "--format", "json"
+            )
+        self.assertEqual(rc, 0, err)
+        rows = json.loads(out)
+        self.assertEqual(sorted(r["book_id"] for r in rows), [1, 2])
+        self.assertEqual(rows[0]["title"], "Dune")
+
+
 class TestHelpSurfaces188(_Parity188):
     def test_run_verb_pages_render(self):
         for verb in ("annotations", "notes"):

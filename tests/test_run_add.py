@@ -675,5 +675,207 @@ class TestMaintainPunctuatedPaths(unittest.TestCase):
             self.assertEqual(code, 0, f"{argv}: {err}")
 
 
+class TestRunAddAddMissing(unittest.TestCase):
+    """The add_missing duplicate policy (#276, the approved Option A): a
+    matching book gains the incoming formats it lacks, a colliding format
+    skips with its bytes preserved, and the skip check reads the LIVE
+    formats so an earlier row's merge in the same pass is visible."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="cquarry_addmiss_")
+        self.addCleanup(shutil.rmtree, self.temp_dir)
+        self.library = os.path.join(self.temp_dir, "library")
+        self.backup = os.path.join(self.temp_dir, "backup")
+        os.makedirs(self.library)
+        os.makedirs(self.backup)
+        self.db_path = os.path.join(self.library, "metadata.db")
+        self.downloads = os.path.join(self.temp_dir, "downloads")
+        os.makedirs(self.downloads)
+        _build_library(self.db_path)
+
+    def _make_file(self, name, payload):
+        path = os.path.join(self.downloads, name)
+        with open(path, "wb") as f:
+            f.write(payload)
+        return path
+
+    def _apply(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            redirect_stdout(out),
+            redirect_stderr(err),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+        ):
+            code = main(
+                [
+                    "--db",
+                    self.db_path,
+                    "run",
+                    "add",
+                    *argv,
+                    "--apply",
+                    "--backup-dir",
+                    self.backup,
+                ]
+            )
+        return code, out.getvalue(), err.getvalue()
+
+    def _seed_book(self):
+        first = self._make_file("book.epub", b"ORIGINAL")
+        code, _out, err = self._apply(first, "--title", "T", "--authors", "A")
+        assert code == 0, err
+        con = sqlite3.connect(self.db_path)
+        try:
+            rel, name, fmt = con.execute(
+                "SELECT b.path, d.name, d.format FROM books b "
+                "JOIN data d ON d.book = b.id"
+            ).fetchone()
+        finally:
+            con.close()
+        return os.path.join(os.path.dirname(self.db_path), rel, f"{name}.{fmt.lower()}")
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--db", self.db_path, "run", "add", *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_add_missing_adds_the_missing_format(self):
+        installed = self._seed_book()
+        second = self._make_file("book.txt", b"TXTDATA")
+        code, out, _err = self._apply(
+            second,
+            "--title",
+            "T",
+            "--authors",
+            "A",
+            "--automerge",
+            "add_missing",
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("applied: book 1", out)
+        self.assertIn("skipped 0", out)
+        con = sqlite3.connect(self.db_path)
+        try:
+            fmts = sorted(r[0] for r in con.execute("SELECT format FROM data"))
+            books = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(fmts, ["EPUB", "TXT"])
+        self.assertEqual(books, 1)
+        # The registered EPUB bytes are untouched.
+        with open(installed, "rb") as f:
+            self.assertEqual(f.read(), b"ORIGINAL")
+
+    def test_add_missing_skips_a_colliding_format(self):
+        self._seed_book()
+        second = self._make_file("book.epub", b"REPLACEMENT")
+        code, out, _err = self._apply(
+            second,
+            "--title",
+            "T",
+            "--authors",
+            "A",
+            "--automerge",
+            "add_missing",
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("skipped:", out)
+        self.assertIn("EPUB already registered on book 1", out)
+        self.assertIn("skipped 1", out)
+        con = sqlite3.connect(self.db_path)
+        try:
+            rel, name, fmt = con.execute(
+                "SELECT b.path, d.name, d.format FROM books b "
+                "JOIN data d ON d.book = b.id"
+            ).fetchone()
+            count = con.execute("SELECT COUNT(*) FROM data").fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(count, 1)
+        installed = os.path.join(
+            os.path.dirname(self.db_path), rel, f"{name}.{fmt.lower()}"
+        )
+        with open(installed, "rb") as f:
+            self.assertEqual(f.read(), b"ORIGINAL")
+
+    def test_plan_projects_add_and_skip_per_row(self):
+        self._seed_book()
+        txt = self._make_file("book.txt", b"TXTDATA")
+        code, out, _err = self._run(
+            txt,
+            "--title",
+            "T",
+            "--authors",
+            "A",
+            "--automerge",
+            "add_missing",
+            "--format",
+            "json",
+        )
+        self.assertEqual(code, 0, out)
+        row = json.loads(out)["plan"][0]
+        self.assertEqual(row["duplicate_of"], 1)
+        self.assertEqual(row["merge"], "add_missing")
+        self.assertEqual(row["format_projection"], "add")
+        code, out, _err = self._run(
+            txt, "--title", "T", "--authors", "A", "--automerge", "add_missing"
+        )
+        self.assertIn("would add its TXT", out)
+        epub = self._make_file("book.epub", b"REPLACEMENT")
+        code, out, _err = self._run(
+            epub, "--title", "T", "--authors", "A", "--automerge", "add_missing"
+        )
+        self.assertIn("would be skipped: EPUB already registered", out)
+
+    def test_pass_skips_after_an_earlier_merge(self):
+        self._seed_book()
+        f1 = self._make_file("a.txt", b"ONE")
+        f2 = self._make_file("b.txt", b"TWO")
+        seed = subprocess.CompletedProcess(
+            ["ebook-meta"], 0, stdout="Title : T\nAuthor(s) : A\n", stderr=""
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            redirect_stdout(out),
+            redirect_stderr(err),
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+            mock.patch(
+                "cquarry_cli.run_add.shutil.which", return_value="/usr/bin/ebook-meta"
+            ),
+            mock.patch("cquarry_cli.run._run", return_value=seed),
+        ):
+            code = main(
+                [
+                    "--db",
+                    self.db_path,
+                    "run",
+                    "add",
+                    f1,
+                    f2,
+                    "--automerge",
+                    "add_missing",
+                    "--apply",
+                    "--backup-dir",
+                    self.backup,
+                ]
+            )
+        self.assertEqual(code, 0, err.getvalue())
+        text = out.getvalue()
+        self.assertIn("applied: book 1", text)
+        self.assertIn("skipped:", text)
+        self.assertIn("skipped 1", text)
+        con = sqlite3.connect(self.db_path)
+        try:
+            txt_rows = con.execute(
+                "SELECT COUNT(*) FROM data WHERE format = 'TXT'"
+            ).fetchone()[0]
+            books = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(txt_rows, 1)
+        self.assertEqual(books, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

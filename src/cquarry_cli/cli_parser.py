@@ -2062,10 +2062,13 @@ def _build_run_subparser(sub) -> None:
     addp.add_argument(
         "--automerge",
         dest="automerge",
-        choices=("disabled", "ignore", "overwrite", "new_record"),
+        choices=("disabled", "ignore", "overwrite", "new_record", "add_missing"),
         default="disabled",
         help="duplicate policy against identical books (calibredb's "
-        "vocabulary; default: disabled, every file imports)",
+        "vocabulary; default: disabled, every file imports). add_missing "
+        "is CalibreQuarry's own opt-in (#276): a matching book gains the "
+        "incoming formats it lacks, a colliding format is skipped with "
+        "its bytes preserved",
     )
     addp.add_argument(
         "--cover",

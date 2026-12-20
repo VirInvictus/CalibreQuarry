@@ -197,7 +197,14 @@ def _usage_doors(args) -> tuple[list[str], str | None, list[str]]:
 
 
 def _duplicate_scan(db_path: str, row: dict, automerge: str) -> None:
-    """Fill duplicate_of/merge on a seed row when a policy is enabled."""
+    """Fill duplicate_of/merge on a seed row when a policy is enabled.
+
+    ``add_missing`` (#276) also projects the format outcome: the matched
+    book's registered formats decide whether the incoming file would be
+    ADDED to the book or SKIPPED as a collision, so the dry run says
+    which before anything runs. The apply re-checks the live formats,
+    which makes the projection honest across a multi-file pass (an
+    earlier row's merge is visible to a later row's check)."""
     if automerge == "disabled":
         return
     from cquarry.db import CalibreDB
@@ -205,20 +212,49 @@ def _duplicate_scan(db_path: str, row: dict, automerge: str) -> None:
     db = CalibreDB(db_path)
     try:
         matches = db.find_identical_books(row["title"], row["authors"])
+        if not matches:
+            return
+        book = db.get_book(min(matches)) if automerge == "add_missing" else None
     finally:
         db.close()
-    if matches:
-        row["duplicate_of"] = min(matches)
-        row["merge"] = automerge
+    row["duplicate_of"] = min(matches)
+    row["merge"] = automerge
+    if book is not None:
+        registered = _format_names(book)
+        incoming = _incoming_format(row)
+        row["format_projection"] = (
+            "skip" if incoming is not None and incoming in registered else "add"
+        )
+
+
+def _format_names(book: dict | None) -> set[str]:
+    """The registered format names of one book row (upper-cased; the
+    hydrated shape carries a list, some engines a mapping)."""
+    formats = (book or {}).get("formats") or []
+    if isinstance(formats, dict):
+        formats = formats.keys()
+    return {str(f).strip().upper() for f in formats}
+
+
+def _incoming_format(row: dict) -> str | None:
+    """The incoming file's format stem, upper-cased (a row without a
+    file — the --empty record — has none)."""
+    path = row.get("file")
+    if not path:
+        return None
+    return Path(path).suffix.lstrip(".").upper() or None
 
 
 def _add_kwargs(row: dict, args, *, for_apply: bool) -> dict:
     """The add_book call for one planned row. Explicit CLI values win over
     the seeds; the engine's new-book defaults stay on (calibredb parity)."""
+    automerge = getattr(args, "automerge", "disabled")
     kwargs: dict = {
         "title": row["title"],
         "authors": row["authors"],
-        "automerge": getattr(args, "automerge", "disabled"),
+        # The engine's vocabulary only: add_missing rides the engine's
+        # reuse-only merge policy against a caller-found match (#276).
+        "automerge": "ignore" if automerge == "add_missing" else automerge,
     }
     tags = _split_list(getattr(args, "tags", None), "--tags")
     kwargs["tags"] = tags if tags else row.get("tags")
@@ -385,11 +421,17 @@ def dispatch_add(args) -> int:
                 print(_render_row(row))
                 if row.get("duplicate_of") is not None:
                     policy = row.get("merge")
-                    verdict = (
-                        "would be ignored"
-                        if policy == "ignore"
-                        else f"would merge with policy {policy!r}"
-                    )
+                    if policy == "add_missing":
+                        # The projected outcome, expressed per row (#276).
+                        incoming = _incoming_format(row)
+                        if row.get("format_projection") == "skip":
+                            verdict = f"would be skipped: {incoming} already registered"
+                        else:
+                            verdict = f"would add its {incoming or 'formats'}"
+                    elif policy == "ignore":
+                        verdict = "would be ignored"
+                    else:
+                        verdict = f"would merge with policy {policy!r}"
                     print(f"    duplicate of book {row['duplicate_of']}: {verdict}")
             print(
                 "Dry run: nothing executed. --apply with --backup-dir "
@@ -456,6 +498,38 @@ def _apply_pass(args, db_path: str, rows: list[dict], *, quiet: bool) -> int:
                 if row.get("duplicate_of") is not None and row.get("merge") == "ignore":
                     results.append({**row, "status": "ignored"})
                     continue
+                if (
+                    row.get("duplicate_of") is not None
+                    and row.get("merge") == "add_missing"
+                ):
+                    # The live re-check is the pass-level truth (#276): a
+                    # format an earlier row of this pass merged in is
+                    # already registered here, so the colliding file
+                    # skips with its bytes untouched. The engine's
+                    # catalogued_format_path reads through THIS handle's
+                    # connection, so uncommitted batch rows are visible.
+                    incoming = _incoming_format(row)
+                    already = False
+                    if incoming:
+                        try:
+                            wdb.catalogued_format_path(
+                                row["duplicate_of"], incoming, verify=False
+                            )
+                            already = True
+                        except ValueError, FileNotFoundError:
+                            already = False
+                    if already:
+                        results.append(
+                            {
+                                **row,
+                                "status": "skipped",
+                                "detail": (
+                                    f"{incoming} already registered on "
+                                    f"book {row['duplicate_of']}"
+                                ),
+                            }
+                        )
+                        continue
                 kwargs = _add_kwargs(row, args, for_apply=True)
                 book_id = wdb.add_book(**kwargs)
                 if getattr(args, "automerge", "disabled") != "disabled":
@@ -474,10 +548,16 @@ def _apply_pass(args, db_path: str, rows: list[dict], *, quiet: bool) -> int:
 
     applied = sum(1 for r in results if r["status"] == "applied")
     ignored = sum(1 for r in results if r["status"] == "ignored")
+    skipped = sum(1 for r in results if r["status"] == "skipped")
     if getattr(args, "format", None) == "json":
         print(
             json.dumps(
-                {"results": results, "applied": applied, "ignored": ignored},
+                {
+                    "results": results,
+                    "applied": applied,
+                    "ignored": ignored,
+                    "skipped": skipped,
+                },
                 indent=2,
                 ensure_ascii=False,
             )
@@ -489,7 +569,15 @@ def _apply_pass(args, db_path: str, rows: list[dict], *, quiet: bool) -> int:
                     f"applied: book {r['id']} '{r['title']}' "
                     f"({' & '.join(r['authors'])})"
                 )
+            elif r["status"] == "skipped":
+                print(
+                    f"skipped: {r.get('detail', 'colliding format')}"
+                    + (f" ({r['file']})" if r.get("file") else "")
+                )
             else:
                 print(f"ignored: duplicate of book {r['duplicate_of']}")
-        print(f"Applied {applied}, ignored {ignored}; committed as one transaction.")
+        print(
+            f"Applied {applied}, ignored {ignored}, skipped {skipped}; "
+            "committed as one transaction."
+        )
     return 0
