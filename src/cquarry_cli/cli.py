@@ -113,33 +113,50 @@ def _mode_format_stats(db, args) -> int:
     return 0
 
 
+def _resolve_annotation_args(db, args):
+    """The one request resolution for both annotation read doors (#277):
+    resolve the qualifier and book scope, print the zero-scope notice,
+    and surface refusals with the door's own exit codes. Returns
+    ``(resolved, exit_code)`` where resolved is
+    ``(user_type, user_name, matching_ids)`` or None after printing a
+    refusal."""
+    from cquarry_cli.modes.annotations import (
+        AnnotationRequestError,
+        resolve_annotation_request,
+    )
+
+    try:
+        user_type, user_name, matching_ids, notice = resolve_annotation_request(
+            db,
+            user=args.annot_user,
+            user_type=args.annot_user_type,
+            search=args.search,
+        )
+    except AnnotationRequestError as e:
+        if e.exit_code == 2:
+            print(f"ERROR: {e}", file=sys.stderr)
+        else:
+            print(e, file=sys.stderr)
+        return None, e.exit_code
+    if notice:
+        print(notice, file=sys.stderr)
+    return (user_type, user_name, matching_ids), 0
+
+
 def _mode_export_annotations(db, args) -> int:
-    matching_ids = None
-    if args.search is not None:
-        try:
-            matching_ids = evaluate_search(db, args.search)
-        except Exception as e:
-            print(f"Error parsing search query: {e}", file=sys.stderr)
-            return 1
-        if not matching_ids:
-            # A zero-book scope is not an early exit (#265): the renderer
-            # still validates the request and serializes its empty form
-            # ([] on stdout, a replaced --output), so automation cannot
-            # read a previous run's file as current results.
-            print(
-                f"No books matched the query: '{args.search}'. "
-                "Emitting the empty result.",
-                file=sys.stderr,
-            )
+    resolved, rc = _resolve_annotation_args(db, args)
+    if resolved is None:
+        return rc
+    user_type, user_name, matching_ids = resolved
     return run_annotations_export(
         db,
         args.book_id,
         args.output,
-        user=args.annot_user,
+        user=user_name,
         kind=args.annot_kind,
         style=args.annot_style,
         sort_by_cfi=args.sort_by_cfi,
-        user_type=args.annot_user_type,
+        user_type=user_type,
         matching_ids=matching_ids,
         collection=args.annot_collection,
         discovery=_annotations_discovery(args),
@@ -162,43 +179,17 @@ def _annotations_discovery(args) -> str | None:
 
 
 def _mode_search_annotations(db, args) -> int:
-    from cquarry_cli.modes.export import _parse_annotation_user
-
-    user_type, user_name = _parse_annotation_user(args.annot_user)
-    if (
-        args.annot_user_type is not None
-        and user_type is not None
-        and args.annot_user_type != user_type
-    ):
-        print(
-            f"ERROR: --user-type {args.annot_user_type} disagrees with the "
-            f"type prefix in --user ({user_type}:{user_name}).",
-            file=sys.stderr,
-        )
-        return 2
-    matching_ids = None
-    if args.search is not None:
-        try:
-            matching_ids = evaluate_search(db, args.search)
-        except Exception as e:
-            print(f"Error parsing search query: {e}", file=sys.stderr)
-            return 1
-        if not matching_ids:
-            # Same zero-book rule as the export door (#265): the empty
-            # scope flows into the search renderer, which validates the
-            # request and emits its empty form instead of a bare success.
-            print(
-                f"No books matched the query: '{args.search}'. "
-                "Emitting the empty result.",
-                file=sys.stderr,
-            )
+    resolved, rc = _resolve_annotation_args(db, args)
+    if resolved is None:
+        return rc
+    user_type, user_name, matching_ids = resolved
     return run_annotations_search(
         db,
         args.search_annotations,
         args.output,
         fmt=args.format,
         book_id=args.book_id,
-        user_type=args.annot_user_type or user_type,
+        user_type=user_type,
         user=user_name,
         annotation_type=args.annot_kind,
         stemmed=not args.no_stemming,

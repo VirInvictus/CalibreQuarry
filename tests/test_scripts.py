@@ -5216,6 +5216,81 @@ class TestExtractStampEvidence(unittest.TestCase):
         )
         self.assertFalse(hasattr(args, "db"))
 
+    def _zip_book(self, tmp, spine_docs):
+        book = Path(tmp) / "book.epub"
+        container = (
+            "<container><rootfiles>"
+            "<rootfile full-path='OEBPS/content.opf'/></rootfiles></container>"
+        )
+        opf = (
+            '<opf:package xmlns:opf="http://www.idpf.org/2007/opf">'
+            "<opf:manifest>"
+            + "".join(
+                f'<opf:item id="r{i}" href="{n}"/>'
+                for i, (n, _t) in enumerate(spine_docs)
+            )
+            + "</opf:manifest><opf:spine>"
+            + "".join(f'<opf:itemref idref="r{i}"/>' for i in range(len(spine_docs)))
+            + "</opf:spine></opf:package>"
+        )
+        with zipfile.ZipFile(book, "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+            z.writestr("META-INF/container.xml", container)
+            z.writestr("OEBPS/content.opf", opf)
+            for name, text in spine_docs:
+                z.writestr(f"OEBPS/{name}", f"<html><body><p>{text}</p></body></html>")
+        return book
+
+    def test_split_numbered_fragments_join_on_empty_evidence(self):
+        # #280: a dummy_split_NNN fragment carrying the copyright page's
+        # ISBN block joins the evidence when every named arm missed (the
+        # Rare Coin Score live miss: not copyright-named, outside the
+        # front-4 window AND the last-two tail).
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = [
+                ("p1.xhtml", "opening scene"),
+                ("p2.xhtml", "second page"),
+                ("p3.xhtml", "third page"),
+                ("p4.xhtml", "fourth page"),
+                ("p5.xhtml", "fifth page"),
+                ("dummy_split_003.xhtml", "Copyright 2009. ISBN 978-0-226-77292-9"),
+                ("p6.xhtml", "sixth page"),
+                ("p7.xhtml", "seventh page"),
+            ]
+            book = self._zip_book(tmp, docs)
+            split_members = []
+            _front, _ids, evidence = extract_stamp_evidence._epub_front(
+                book, split_on_empty=True, split_members=split_members
+            )
+            self.assertIn("978-0-226-77292-9", evidence)
+            self.assertTrue(
+                any(m.endswith("dummy_split_003.xhtml") for m in split_members)
+            )
+            self.assertTrue(extract_stamp_evidence._isbn_snips(evidence))
+
+    def test_split_arm_stays_shut_when_the_named_arms_hit(self):
+        # An ISBN inside the front window never triggers the widen: the
+        # split fragment sits outside the front-4 and last-two windows
+        # here, so only the widen arm could have read it.
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = [
+                ("p1.xhtml", "Copyright 2009. ISBN 978-0-226-77292-9"),
+                ("p2.xhtml", "second page"),
+                ("p3.xhtml", "third page"),
+                ("p4.xhtml", "fourth page"),
+                ("p5.xhtml", "fifth page"),
+                ("dummy_split_003.xhtml", "unrelated fragment"),
+                ("p6.xhtml", "sixth page"),
+                ("p7.xhtml", "seventh page"),
+            ]
+            book = self._zip_book(tmp, docs)
+            split_members = []
+            _front, _ids, evidence = extract_stamp_evidence._epub_front(
+                book, split_on_empty=True, split_members=split_members
+            )
+            self.assertNotIn("unrelated fragment", evidence)
+            self.assertEqual(split_members, [])
+
     def test_front_uses_declared_opf_and_resolves_spine_fragments(self):
         with tempfile.TemporaryDirectory() as tmp:
             book = Path(tmp) / "book.epub"
@@ -5485,6 +5560,7 @@ class TestExtractStampEvidence(unittest.TestCase):
                 "front",
                 "isbn_snips",
                 "copyright_snips",
+                "split_docs",
                 "provenance",
                 "error",
             },

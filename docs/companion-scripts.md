@@ -260,7 +260,11 @@ setup error.
 Add `--copyright-doc` to also read every EPUB spine document whose file
 name says copyright (`copy` or `crt`). The row then lists those documents
 in `copyright_docs`, which spares the manual probe rounds a mid-archive
-copyright page otherwise costs.
+copyright page otherwise costs. When the scans still come back empty, one
+widen arm reads EPUB spine documents whose file name carries a
+split-numbered fragment (a `dummy_split_NNN` conversion artifact that can
+carry the copyright page's ISBN block while sitting outside every named
+window) and lists them in the row's `split_docs`.
 
 ### `cquarry stamp epub` pre-stamp EPUB metadata for clean imports (writes with `--apply`)
 

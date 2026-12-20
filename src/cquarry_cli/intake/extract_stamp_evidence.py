@@ -99,6 +99,14 @@ _PDF_FRONT_LAST_PAGE = 4
 #: (issue #231), because the four-document window often ends before it.
 _COPYRIGHT_NAME = re.compile(r"copy|crt")
 
+#: A spine document whose file name matches this is a split-numbered
+#: fragment of a converted EPUB (the live shape: ``dummy_split_003``);
+#: the widen-on-empty arm (#280) reads these when every named arm missed,
+#: because a fragment like that can carry the copyright page's ISBN block
+#: while sitting outside the front window, the last-two tail, and the
+#: copyright-name filter.
+_SPLIT_DOC_NAME = re.compile(r"(?:^|[_-])split[_-]?\d")
+
 #: The seed labels this script lifts from ebook-meta's display output
 #: (lowercased). Deliberately the raw display fields: the research pass
 #: wants the ISBN/identifiers lines phase 1's stamp seeding refuses.
@@ -194,6 +202,8 @@ def _epub_front(
     tail_on_isbn_miss: bool = False,
     copyright_doc: bool = False,
     copyright_members: list[str] | None = None,
+    split_on_empty: bool = False,
+    split_members: list[str] | None = None,
 ) -> tuple[str, list[str], str]:
     """(front sample, opf identifier values, full front text). The OPF
     manifest and spine are parsed with ElementTree: id and href are read
@@ -307,6 +317,47 @@ def _epub_front(
                 reported.add(member)
                 if copyright_members is not None:
                     copyright_members.append(member)
+        if (
+            split_on_empty
+            and not _isbn_snips(evidence)
+            and not _copyright_snips(evidence)
+        ):
+            # The widen-on-empty arm for split-numbered spine documents
+            # (#280): the empty-evidence state is the signal, exactly
+            # like the PDF widen arm — a converted EPUB's copyright page
+            # can ride a dummy_split_NNN fragment that is neither
+            # copyright-named nor inside the front/last-two windows.
+            for ref in spine:
+                href = manifest.get(ref)
+                if not href:
+                    continue
+                member = posixpath.normpath(
+                    posixpath.join(base, urllib.parse.unquote(href.partition("#")[0]))
+                )
+                if member in seen or not _SPLIT_DOC_NAME.search(
+                    posixpath.basename(member).lower()
+                ):
+                    continue
+                try:
+                    doc = z.read(member).decode("utf-8", "replace")
+                except (
+                    OSError,
+                    RuntimeError,
+                    NotImplementedError,
+                    zipfile.BadZipFile,
+                    # A dangling spine href must not blank the row.
+                    KeyError,
+                ):
+                    continue
+                text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", doc))
+                if not text.strip():
+                    continue
+                seen.add(member)
+                evidence = f"{evidence} | {text}" if evidence else text
+                if not sample.strip(" |"):
+                    sample = text[:_EPUB_FRONT_CHARS]
+                if split_members is not None:
+                    split_members.append(member)
     return sample, opf_ids[:8], evidence
 
 
@@ -443,6 +494,7 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
     row["error"] = error
     full_front = ""
     copyright_members: list[str] = []
+    split_members: list[str] = []
     try:
         if fmt == "epub":
             row["front"], row["opf_ids"], full_front = _epub_front(
@@ -450,6 +502,8 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
                 tail_on_isbn_miss=True,
                 copyright_doc=copyright_doc,
                 copyright_members=copyright_members,
+                split_on_empty=True,
+                split_members=split_members,
             )
         elif fmt == "pdf":
             full_front = _pdf_front(path)
@@ -481,6 +535,9 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
         # The evidence basis for the research pass: which copyright-named
         # spine documents the scans below could read.
         row["copyright_docs"] = copyright_members
+    # The widen arm's provenance (#280): the split-numbered fragments the
+    # empty-evidence state pulled in (empty when the named arms hit).
+    row["split_docs"] = split_members
     scan = full_front
     row["isbn_snips"] = _isbn_snips(scan)
     row["copyright_snips"] = _copyright_snips(scan)

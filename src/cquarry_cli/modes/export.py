@@ -510,15 +510,11 @@ def run_search_export(
     return 0
 
 
-def _parse_annotation_user(raw: str | None) -> tuple[str | None, str | None]:
-    """Parse ``--user`` as ``user_type:user`` or bare ``user``."""
-    if not raw:
-        return None, None
-    text = raw.strip()
-    if ":" in text:
-        utype, _, uname = text.partition(":")
-        return utype.strip() or None, uname.strip() or None
-    return None, text or None
+# The one user parser (#277): the definition lives beside the annotation
+# request resolver; this alias keeps the historical import path working.
+from cquarry_cli.modes.annotations import (  # noqa: E402
+    parse_annotation_user as _parse_annotation_user,
+)
 
 
 def _parse_annotation_style(raw: str | None) -> dict[str, str] | None:
@@ -748,7 +744,9 @@ def run_annotations_export(
         return 0
 
     by_book: dict[int, dict] = {}
-    titles = {b["id"]: b for b in db.get_all_books()}
+    from cquarry_cli.modes.annotations import _titles_for_books
+
+    titles = _titles_for_books(db, {row["book"] for row in annotations})
     for row in annotations:
         entry = by_book.setdefault(
             row["book"],

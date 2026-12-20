@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.23.0.
+What's done, what's next. Updated as of v4.24.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,13 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Annotation read coherence and the add_missing policy
+  (v4.24.0, 2026-12-20)**. The one request resolver (#277), the
+  focused-read hydration shape (#273), `run add`'s add_missing policy
+  (#276), the stamp-evidence split-fragment widen arm (#280), and the
+  `parse_opf` drift fold with the read-side calibre_id finding (the
+  bindery sweep's fold into #283 item 4, closing #283).
 
 - [x] **cquarry 2.18 adoption (v4.23.0, 2026-12-20)**. Floor bump
   `>=2.18.0` (issues #282/#283): the genre breakdown's separator-aware

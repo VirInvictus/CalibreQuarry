@@ -225,12 +225,26 @@ class TestBookDetail(_TempDBCase):
     def test_opf_drift_ignores_translator_alongside_an_author(self):
         opf = (
             '<package xmlns:dc="http://purl.org/dc/elements/1.1/"'
-            ' xmlns:opf="http://www.idpf.org/2007/opf">'
+            ' xmlns:opf="http://www.idpf.org/2007/opf"><metadata>'
             '<dc:creator opf:role="aut">Herbert, Frank</dc:creator>'
-            '<dc:creator opf:role="trl">Translator</dc:creator><dc:publisher>Ace</dc:publisher></package>'
+            '<dc:creator opf:role="trl">Translator</dc:creator><dc:publisher>Ace</dc:publisher></metadata></package>'
         )
         with mock.patch.object(self.db, "read_backup", return_value=opf.encode()):
             self.assertEqual(opf_drift_for_book(self.db, self.db.get_book(1)), [])
+
+    def test_opf_drift_flags_a_copied_sidecar_stamp(self):
+        # #283 item 4's read-side mirror (the bindery sweep's fold): a
+        # sidecar whose Calibre book id names another book is drift,
+        # before any content comparison.
+        opf = (
+            '<package xmlns:dc="http://purl.org/dc/elements/1.1/"'
+            ' xmlns:opf="http://www.idpf.org/2007/opf"><metadata>'
+            '<dc:identifier opf:scheme="calibre">99</dc:identifier>'
+            "<dc:publisher>Ace</dc:publisher></metadata></package>"
+        )
+        with mock.patch.object(self.db, "read_backup", return_value=opf.encode()):
+            drift = opf_drift_for_book(self.db, self.db.get_book(1))
+        self.assertEqual(drift, [{"field": "calibre_id", "db": "1", "opf": "99"}])
 
     def test_report_formats_with_a_missing_catalogued_path(self):
         formats = {"EPUB": {"name": "Dune", "path": None}}

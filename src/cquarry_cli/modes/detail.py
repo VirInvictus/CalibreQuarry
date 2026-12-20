@@ -11,7 +11,6 @@ import json
 import os
 import sys
 import textwrap
-import xml.etree.ElementTree as ET
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
@@ -21,21 +20,14 @@ from cquarry.helpers import (
     to_isbn13,
     unpipe_author,
 )
+from cquarry.opf import parse_opf
 
 from cquarry_cli.modes.common import series_index_value
 from cquarry_cli.modes.common import emit_json
 from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
-from cquarry_cli.opf_apply import opf_author_names
-
 _ANNOT_PREVIEW = 8
 _TEXT_WIDTH = 78
-
-
-_OPF_NS = {
-    "o": "http://www.idpf.org/2007/opf",
-    "dc": "http://purl.org/dc/elements/1.1/",
-}
 
 
 def opf_drift_compare(raw: bytes | None, book: dict) -> list[dict[str, object]]:
@@ -45,63 +37,46 @@ def opf_drift_compare(raw: bytes | None, book: dict) -> list[dict[str, object]]:
     lane's bulk path (#248): the caller streams the sidecar bytes and the
     compare never touches the catalogue. ``None`` (no sidecar OPF present)
     compares to ``[]``, zero false positives on libraries without OPF
-    backups.
+    backups. The OPF half reads through the engine's own ``parse_opf``
+    (the bindery sweep's fold into #283 item 4): one sidecar grammar,
+    one maintenance point, and the stamped Calibre book id on the read
+    side — a sidecar whose stamp names another book is a copied-sidecar
+    drift finding, the read-side mirror of the recovery scan.
     """
     if raw is None:
         return []
     try:
-        root = ET.fromstring(raw)
-    except ET.ParseError:
-        return [{"field": "opf", "db": "valid", "opf": "unparseable XML"}]
-
-    meta = root.find("o:metadata", _OPF_NS)
-    scope = meta if meta is not None else root
-
-    def _local(el) -> str:
-        return el.tag.rsplit("}", 1)[-1]
-
-    def _first(tag: str) -> str:
-        for el in scope.iter():
-            if _local(el) == tag and (el.text or "").strip():
-                return (el.text or "").strip()
-        return ""
-
-    def _all(tag: str) -> list[str]:
-        return [
-            (el.text or "").strip()
-            for el in scope.iter()
-            if _local(el) == tag and (el.text or "").strip()
-        ]
+        meta = parse_opf(raw)
+    except ValueError:
+        # parse_opf wraps ET.ParseError and the structural refusals
+        # (no metadata element) in ValueError; either shape is an
+        # invalid sidecar, never a comparable one.
+        return [{"field": "opf", "db": "valid", "opf": "invalid OPF"}]
 
     drift: list[dict[str, object]] = []
-    opf_title = _first("title")
+    stamped = str(meta.get("calibre_book_id") or "").strip()
+    db_id = str(book.get("id") or "").strip()
+    if stamped and db_id and stamped != db_id:
+        drift.append({"field": "calibre_id", "db": db_id, "opf": stamped})
+
+    opf_title = (meta.get("title") or "").strip()
     db_title = (book.get("title") or "").strip()
     if opf_title and db_title and opf_title != db_title:
         drift.append({"field": "title", "db": db_title, "opf": opf_title})
 
-    opf_authors = opf_author_names(
-        el for el in scope.iter() if _local(el) == "creator"
-    ) or _all("creator")
+    opf_authors = [a.strip() for a in (meta.get("authors") or []) if a and a.strip()]
     db_authors = [unpipe_author(a).strip() for a in (book.get("authors") or []) if a]
     if opf_authors and db_authors and opf_authors != db_authors:
         drift.append({"field": "authors", "db": db_authors, "opf": opf_authors})
 
-    opf_pub = _first("publisher")
+    opf_pub = (meta.get("publisher") or "").strip()
     db_pub = (book.get("publisher") or "").strip()
     if (opf_pub or db_pub) and opf_pub != db_pub:
         drift.append({"field": "publisher", "db": db_pub, "opf": opf_pub})
 
-    opf_isbn_val = ""
-    for el in scope.iter():
-        if _local(el) != "identifier":
-            continue
-        scheme = (
-            el.get("{http://www.idpf.org/2007/opf}scheme") or el.get("scheme") or ""
-        ).strip()
-        val = (el.text or "").strip()
-        if scheme.lower() == "isbn" and val:
-            opf_isbn_val = to_isbn13(val) or val
-            break
+    opf_identifiers = meta.get("identifiers") or {}
+    opf_isbn_raw = (opf_identifiers.get("isbn") or "").strip()
+    opf_isbn_val = (to_isbn13(opf_isbn_raw) or opf_isbn_raw) if opf_isbn_raw else ""
     db_isbn_raw = ((book.get("identifiers") or {}).get("isbn") or "").strip()
     db_isbn_val = (to_isbn13(db_isbn_raw) or db_isbn_raw) if db_isbn_raw else ""
     if opf_isbn_val and db_isbn_val and opf_isbn_val != db_isbn_val:
