@@ -13,6 +13,7 @@ from cquarry.analytics import (
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
     SENTINEL_DATE_PREFIXES,
+    hierarchy_components,
     normalize_author_display,
     tag_rollup,
     tags_to_tree,
@@ -158,18 +159,45 @@ def show_genre_breakdown(
     fmt: str | None = None,
     output: str | None = None,
 ) -> None:
-    """Show the first `depth` levels of the tag hierarchy as library shares."""
-    dist = genre_distribution(db)
-    rows = [
-        (name, name.count(".") + 1, name.rpartition(".")[2], share)
-        for name, share in dist.items()
-        if name.count(".") + 1 <= depth
-    ]
+    """Show the first `depth` levels of the tag hierarchy as library shares.
+
+    The depth split follows the tags category's own separator (#282):
+    ``genre_distribution`` reads the library's hierarchy preference since
+    cquarry 2.17, so a separator-configured library's levels are counted
+    with that separator, the way ``show_tag_tree`` already does. The
+    engine's ``GenreDistribution.untagged``/``.total`` (2.17.2, issue
+    #214) render the synthetic no-tags bucket honestly: a literal
+    ``untagged`` tag's share stays a real node and the no-tag share
+    carries its own line instead of being overwritten."""
+    sep = db.get_hierarchy_separators().get("tags", ".")
+    dist = genre_distribution(db, sep=sep)
+    # The engine's migration window still writes the legacy "untagged"
+    # KEY (with the synthetic share) when no real NODE holds that path
+    # (#283, review finding): render the bucket from the attribute, and
+    # keep the key as a row only when a real tag roots there. Node
+    # membership, not leaf membership: a tag "untagged.Fantasy" makes
+    # "untagged" a real root the leaf list would miss. Level and label
+    # split through the engine's own components reader, so an unclean
+    # hierarchy ("A .B") stays the one opaque level-1 node the tree
+    # render shows, not a fabricated two-level path.
+    real_tags = set(db.get_all_tags())
+    untagged_is_real = any(
+        t == "untagged" or t.startswith("untagged" + sep) for t in real_tags
+    )
+    rows = []
+    for name, share in dist.items():
+        if name == "untagged" and not untagged_is_real:
+            continue
+        parts = hierarchy_components(name, sep)
+        if len(parts) > depth:
+            continue
+        rows.append((name, len(parts), parts[-1], share))
 
     if fmt == "json":
         payload = {
-            "total_books": db.count_books(),
+            "total_books": dist.total or db.count_books(),
             "depth": depth,
+            "untagged": dist.untagged,
             "genres": [
                 {"path": name, "level": level, "label": label, "share": share}
                 for name, level, label, share in rows
@@ -179,21 +207,29 @@ def show_genre_breakdown(
         return
 
     if not quiet:
-        print(f"=== Genre Breakdown ({db.count_books()} books) ===\n")
+        print(f"=== Genre Breakdown ({dist.total or db.count_books()} books) ===\n")
 
-    if not dist:
+    if not dist and dist.untagged is None:
         print("No books in this library.")
         return
 
-    if not rows:
+    if not rows and dist.untagged is None:
         print(f"Nothing to show at depth {depth}.")
         return
-    width = max(len(label) for _name, _level, label, _share in rows)
-    max_share = rows[0][3]  # tree order: biggest root first
-    for _name, level, label, share in rows:
-        bar_len = int(share * 40 / max_share) if max_share else 0
-        bar = "\u2588" * bar_len
-        print(f"{'  ' * level}{label:<{width}}  {share * 100:5.1f}%  {bar}")
+    if rows:
+        width = max(len(label) for _name, _level, label, _share in rows)
+        max_share = rows[0][3]  # tree order: biggest root first
+        for _name, level, label, share in rows:
+            bar_len = int(share * 40 / max_share) if max_share else 0
+            bar = "\u2588" * bar_len
+            print(f"{'  ' * level}{label:<{width}}  {share * 100:5.1f}%  {bar}")
+    if dist.untagged is not None:
+        # The engine's synthetic no-tags bucket (#283): its own line,
+        # never a node in the tree and never a real tag's overwrite.
+        label_width = max(
+            (len(label) for _n, _l, label, _s in rows), default=len("untagged")
+        )
+        print(f"  {'untagged':<{label_width}}  {dist.untagged * 100:5.1f}%")
     print()
     print("  Multi-genre books count once per genre, so shares can sum over 100%.")
 

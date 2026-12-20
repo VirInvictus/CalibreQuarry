@@ -1937,10 +1937,32 @@ def write_from_opf(args) -> int:
         if book_id not in db.all_ids():
             print(f"ERROR: unknown book ID {book_id}.", file=sys.stderr)
             return 2
+    # The identity cross-check (#283): parse_opf exposes the sidecar's
+    # Calibre book id, the signal the engine's recovery scan matches
+    # folders by. A stamped id from another book is surfaced in the plan
+    # and at apply, never refused: transplanting a reviewed OPF into a
+    # different book is supported flow (the uuid round-trip contract).
+    stamped = metadata.get("calibre_book_id")
+    stamped_id = None
+    if stamped is not None:
+        try:
+            stamped_id = int(str(stamped).strip())
+        except ValueError:
+            stamped_id = None
+    transplant_note = None
+    if stamped_id is not None and stamped_id != book_id:
+        transplant_note = (
+            f"NOTE: the OPF is stamped for book {stamped_id}, not the "
+            f"target book {book_id}; the target keeps its own identity."
+        )
     if not args.apply:
         print(
             f"OPF import plan: {path} -> book #{book_id}. Use --apply with --backup-dir."
         )
+        if transplant_note:
+            # The advisory channel, like apply's note: a stdout-only
+            # consumer then sees the disagreement at both phases.
+            print(transplant_note, file=sys.stderr)
         return 0
     rc, _ = guards.preflight_write_rails(
         db_path, backup_dir=args.backup_dir, require_backup=True
@@ -1954,6 +1976,8 @@ def write_from_opf(args) -> int:
         print(f"ERROR: OPF import failed: {exc}", file=sys.stderr)
         return 1
     if not args.quiet:
+        if transplant_note:
+            print(transplant_note, file=sys.stderr)
         print(
             f"{'Imported OPF into' if changed else 'No OPF changes for'} book #{book_id}."
         )

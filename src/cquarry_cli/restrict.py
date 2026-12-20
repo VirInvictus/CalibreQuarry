@@ -282,6 +282,39 @@ class RestrictedView(CalibreDB):
             if row["book"] in self._ids
         ]
 
+    def search_annotations_count(
+        self,
+        query: str,
+        *,
+        book_id: int | None = None,
+        stemmed: bool = True,
+        book_ids=None,
+        user_type: str | None = None,
+        user: str | None = None,
+        annotation_type: str | None = None,
+        ignore_removed: bool = True,
+    ) -> int:
+        """The scoped COUNT half of the row search above (#283): the
+        engine's ``annotation_search_count`` gained the scope keywords in
+        2.18 (upstream #212) and shares the row search's filter
+        construction, so this answers the same request without fetching
+        rows. An empty scope (a scoped ``book_ids`` missing the view)
+        counts nothing, like the row search."""
+        if book_id is not None and book_id not in self._ids:
+            return 0
+        scoped = self._ids if book_ids is None else self._ids.intersection(book_ids)
+        return CalibreDB.annotation_search_count(
+            self,
+            query,
+            book_id=book_id,
+            stemmed=stemmed,
+            book_ids=list(scoped),
+            user_type=user_type,
+            user=user,
+            annotation_type=annotation_type,
+            ignore_removed=ignore_removed,
+        )
+
     def get_text_extractions(self, book_id: int | None = None) -> list[dict]:
         if book_id is not None and book_id not in self._ids:
             return []

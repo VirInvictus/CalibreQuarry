@@ -19,6 +19,7 @@ import shlex
 import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from cquarry.db import CalibreDB
@@ -897,6 +898,69 @@ class TestJsonOutputPaths(unittest.TestCase):
         payload = json.loads(Path(self._target()).read_text(encoding="utf-8"))
         self.assertIn("author_sorts", payload[0])
         self.assertIn("author_links", payload[0])
+
+
+def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
+    import cquarry
+
+    raw = getattr(cquarry, "__version__", None)
+    if not raw:
+        return False
+    try:
+        parts = tuple(int(p) for p in str(raw).split(".")[:3])
+    except Exception:
+        return False
+    return parts >= (major, minor, patch)
+
+
+@unittest.skipUnless(
+    _cquarry_at_least(2, 18, 0),
+    "needs cquarry >= 2.18.0 (detect_series_gap_runs)",
+)
+class TestSeriesGapRuns(unittest.TestCase):
+    """The cquarry 2.18 gap-runs adoption (#283): the series report's
+    missing-index output carries compact runs with no 1000-entry cap.
+    The JSON rows keep ``missing_indices`` for existing consumers and
+    add ``missing_runs``."""
+
+    def setUp(self):
+        fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_runs_")
+        os.close(fd)
+        self.addCleanup(os.unlink, self.db_path)
+        con = sqlite3.connect(self.db_path)
+        con.executescript(_SCHEMA)
+        con.execute("INSERT INTO series (id,name) VALUES (1,'Long')")
+        for bid, idx in ((1, 1.0), (2, 3000.0)):
+            con.execute(
+                "INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,"
+                "has_cover,last_modified,series_index,path,uuid) VALUES "
+                f"({bid},'T{bid}','T{bid}','A','2024-01-01','2020-01-01',0,"
+                f"'2024-01-01',{idx},'p{bid}','u{bid}')"
+            )
+            con.execute(
+                "INSERT INTO books_series_link (book,series) VALUES (?,1)", (bid,)
+            )
+        con.commit()
+        con.close()
+
+    def test_json_carries_runs_beside_the_capped_list(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main(["--series", "--format", "json", "--db", self.db_path])
+        self.assertEqual(rc, 0, err.getvalue())
+        row = json.loads(out.getvalue())[0]
+        self.assertEqual(row["missing_runs"], [[2, 2999]])
+        # The capped list form keeps its historical shape (1000 entries).
+        self.assertEqual(row["missing_indices"], list(range(2, 2 + 1000)))
+
+    def test_text_renders_compact_runs(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main(["--series", "--db", self.db_path])
+        self.assertEqual(rc, 0, err.getvalue())
+        text = out.getvalue()
+        self.assertIn("missing: 2-2999", text)
+        self.assertNotIn("2, 3, 4", text)
 
 
 if __name__ == "__main__":

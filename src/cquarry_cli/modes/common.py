@@ -112,6 +112,13 @@ def load_custom_maps(db: CalibreDB, columns: Sequence[str]) -> dict[str, dict] |
     return maps
 
 
+def format_gap_runs(runs: list[tuple[int, int]]) -> str:
+    """The engine's missing-index runs as display text: ``2-9, 15``
+    (single indices stay bare; the compact form
+    ``detect_series_gap_runs`` carries, with no 1000-entry cap)."""
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
 def custom_segments(
     custom_maps: dict[str, dict], columns: Sequence[str], book_id: int
 ) -> str:

@@ -3507,6 +3507,27 @@ class TestNativeMaintenance(_IntegrateCase):
         self.assertEqual(self.db_path.read_bytes(), snapshot)
         self.assertEqual(len(list(self.backups.glob("metadata-*.db"))), 1)
 
+    def test_opf_transplant_surfaces_a_foreign_stamp(self):
+        # The calibre-id cross-check (#283): the exported OPF carries the
+        # source book's stamped id, so importing it into another book
+        # names the disagreement in the plan and at apply while the
+        # transplant itself proceeds (the uuid round-trip contract).
+        opf = self.backups / "transplant.opf"
+        export = ("--db", str(self.db_path), "--book", "1", "--as-opf")
+        code, _, err = self.run_cli(*export, "--output", str(opf))
+        self.assertEqual(code, 0, err)
+        args = ("--db", str(self.db_path), "--set-from-opf", "2", str(opf))
+        code, out, err = self.run_cli(*args)
+        self.assertEqual(code, 0)
+        self.assertIn("OPF import plan", out)
+        # Both phases carry the note on stderr (the advisory channel).
+        self.assertIn("stamped for book 1, not the target book 2", err)
+        code, _out, err = self.run_cli(
+            *args, "--apply", "--backup-dir", str(self.backups)
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("stamped for book 1, not the target book 2", err)
+
     def test_queue_actions_back_up_the_sidecar_and_keep_other_books(self):
         sidecar = self.tmpdir / "full-text-search.db"
         with contextlib.closing(sqlite3.connect(sidecar)) as conn, conn:

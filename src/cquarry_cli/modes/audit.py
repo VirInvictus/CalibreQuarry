@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from fnmatch import fnmatchcase
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import is_safe_book_path
+from cquarry.helpers import detect_series_gap_runs, is_safe_book_path
 from cquarry.integrity import (
     check_library_disk,
     find_authorless,
@@ -20,12 +20,11 @@ from cquarry.integrity import (
     find_sentinel_pubdates,
     find_duplicate_books,
     find_duplicate_groups,
-    find_series_gaps,
     find_untagged,
     find_unrated,
 )
 
-from cquarry_cli.modes.common import emit_json
+from cquarry_cli.modes.common import emit_json, format_gap_runs
 from cquarry_cli.modes.detail import opf_drift_compare
 from cquarry_cli.modes.fts import fts_staleness
 from cquarry_cli.modes.treeaudit import print_tree_summary, tree_audit
@@ -133,17 +132,23 @@ def collect_issues(
                 }
             )
 
-    series_gaps = find_series_gaps(db)
+    runs_by_series = {
+        s["name"]: detect_series_gap_runs(s["indices"], s["max_index"])
+        for s in all_series
+    }
     for s in all_series:
-        gaps = series_gaps.get(s["name"])
-        if gaps:
+        runs = runs_by_series.get(s["name"])
+        if runs:
+            # The compact runs render (#283): the capped list form can
+            # hide a pathological series' true shape behind "..."-less
+            # truncation, so the audit line carries the runs.
             issues.append(
                 {
                     "id": "",
                     "title": s["name"],
                     "author": "",
                     "issue_type": "series_gap",
-                    "issues": f"missing indices: {', '.join(str(g) for g in gaps)}",
+                    "issues": f"missing indices: {format_gap_runs(runs)}",
                 }
             )
 
