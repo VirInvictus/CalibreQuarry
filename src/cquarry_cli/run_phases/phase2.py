@@ -151,6 +151,7 @@ def run_phase2(
     *,
     backup_dir: str | None = None,
     audience: str = DEFAULT_AUDIENCE,
+    no_download: bool = False,
     quiet: bool = False,
 ) -> int:
     """Import the manifest's approved files. Guards first: signed,
@@ -544,7 +545,14 @@ def run_phase2(
     # defer the downloads to phase 3.
     from cquarry.db import CalibreDB
 
-    live_after_commit = guards.calibre_running()
+    deferrals = {
+        decision.get("file"): decision
+        for decision in man["decisions_needed"]
+        if decision["kind"] == "metadata_download"
+        and decision.get("detail") == "deferred_to_phase3"
+        and isinstance(decision.get("file"), str)
+    }
+    downloads_allowed = not no_download and not guards.calibre_running()
     for path in man["approved_for_import"]:
         entry = manifest.file_by_path(man, path)
         if entry is None or entry["import"]["download_outcome"] is not None:
@@ -554,7 +562,8 @@ def run_phase2(
             continue
         isbn = (entry["stamps"] or {}).get("isbn")
         outcome = "deferred_to_phase3"
-        if not live_after_commit and isbn:
+        deferral = deferrals.get(path)
+        if downloads_allowed and isbn and deferral is None:
             opf_dir = manifest.manifests_dir(os.path.dirname(db_path))
             os.makedirs(opf_dir, exist_ok=True)
             opf_path = os.path.join(opf_dir, f"_download_{book_id}.opf")
@@ -563,7 +572,9 @@ def run_phase2(
                 outcome = "failed"
             Path(opf_path).unlink(missing_ok=True)
         entry["import"]["download_outcome"] = outcome
-        if outcome != "ok":
+        if deferral is not None:
+            deferral["book_id"] = book_id
+        elif outcome != "ok":
             manifest.add_decision(
                 man,
                 "metadata_download",

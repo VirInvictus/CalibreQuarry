@@ -363,9 +363,11 @@ VERB_PROSE: dict[str, str] = {
         "consent first, then add_book per approved file with the #source and\n"
         "#audience stamps (--audience, default: the constant house default).\n"
         "Requires\n"
-        "--backup-dir (outside the library) and Calibre closed; metadata\n"
-        "downloads defer if Calibre opens mid-run. A failure rolls back the\n"
-        "whole import."
+        "--backup-dir (outside the library) and Calibre closed. Use --no-download\n"
+        "to defer all metadata downloads to phase 3 and preserve reviewed stamps.\n"
+        "A signed per-file deferral also skips that file's download. Otherwise,\n"
+        "books with a stamped ISBN can download metadata after commit if Calibre\n"
+        "is still closed. An import failure rolls back the batch."
     ),
     "phase3": (
         "Curate the freshly imported books (tags, comments, fixes) from\n"
@@ -897,7 +899,7 @@ def topic_examples() -> str:
             "# The acquisition pathway (phase1 prints its manifest path; sign THAT)",
             "  cquarry run phase1 ~/Downloads",
             "  cquarry run sign --manifest <library>/.claude/manifests/2026-10-06-batch.json",
-            "  cquarry run phase2 --manifest <same-path> --backup-dir ~/bak",
+            "  cquarry run phase2 --manifest <same-path> --backup-dir ~/bak --no-download",
             "  cquarry run phase3 --manifest <same-path> --answer-file a.json",
             "",
             "# Headless calibre verbs",

@@ -1650,6 +1650,11 @@ def _build_run_subparser(sub) -> None:
     )
     p2.add_argument("--manifest", metavar="FILE", help="the batch manifest")
     p2.add_argument(
+        "--no-download",
+        action="store_true",
+        help="preserve reviewed stamps and defer all metadata downloads to phase 3",
+    )
+    p2.add_argument(
         "--audience",
         default=None,
         help=f"the cc9 #audience value (default: {DEFAULT_AUDIENCE})",

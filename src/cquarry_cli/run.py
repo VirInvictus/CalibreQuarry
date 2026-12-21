@@ -181,6 +181,7 @@ def dispatch_run(args) -> int:
             # No flag means the documented default, never the literal
             # string 'None' the old argparse None produced.
             audience=args.audience or DEFAULT_AUDIENCE,
+            no_download=args.no_download,
             quiet=quiet,
         )
     return _THIS_MODULE.run_phase3(

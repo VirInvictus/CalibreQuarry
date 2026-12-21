@@ -275,6 +275,13 @@ See [the archive](contract-notes.md) for earlier release contracts.
   and exit contracts are listed by `--help intake` and `--help json`.
   Optional curation tools ship in cquarry-plugins. The migration map is in
   `docs/companion-scripts.md`.
+- **Phase 2 download deferral (4.25.0, #290).** `--no-download` gates the
+  post-commit fetch and OPF apply for every pending row. A signed
+  `metadata_download` decision with `detail: deferred_to_phase3` gates
+  the same work for its named file. Phase 2 links an existing decision to
+  the imported ID and saves the outcome with it. A retry skips rows that
+  already have an outcome.
+
 ## Decisions
 
 Moved verbatim from roadmap.md's "Records kept" on 2026-11-24 (the role
