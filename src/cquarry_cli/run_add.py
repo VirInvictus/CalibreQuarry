@@ -321,10 +321,15 @@ def _plan_empty(args, db_path: str, authors: list[str]) -> list[dict]:
     }
     kwargs = _add_kwargs(row, args, for_apply=False)
     kwargs.pop("automerge", None)
-    with WritableCalibreDB(db_path) as wdb:
-        plan = wdb.add_book(dry_run=True, **kwargs)
-    row["predicted_id"] = plan["predicted_id"]
-    row["path"] = plan["books_row"]["path"]
+    try:
+        with WritableCalibreDB(db_path) as wdb:
+            plan = wdb.add_book(dry_run=True, **kwargs)
+    except ValueError as exc:
+        row["status"] = "failed"
+        row["detail"] = str(exc) or "could not plan the empty record"
+    else:
+        row["predicted_id"] = plan["predicted_id"]
+        row["path"] = plan["books_row"]["path"]
     return [row]
 
 

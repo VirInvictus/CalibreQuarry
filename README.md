@@ -32,7 +32,7 @@ cquarry --db "$db" --stats
 cquarry --db "$db" --health
 ```
 
-`--stats` describes the collection. `--health` summarizes problems and Calibre's filesystem checks. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
+`--stats` includes a total book count. To find the highest book ID, use `--search '' --sort-by=-id --limit 1 --format json --fields id`. `--recent` sorts by the date added. `--health` summarizes problems and Calibre's filesystem checks. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
 
 Run `cquarry` with no arguments to open the interactive menu. It includes Identifierless Books and Rename Entity, and the Edit Book menu can set author and title sort keys. Use the CLI for `--facets` and `--categories`. If the CLI picks the wrong library, pass `--db` on the command you run.
 

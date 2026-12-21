@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 4.26.0 (2026-12-20): Clarify reports and handle occupied add paths
+
+- Recognize WeLib.gl and WeLib.org as `Z-Lib` provenance markers (#288).
+- Show a direct total in text `--stats`, including with `--quiet`. The read help explains addition order in `--recent` and gives the existing search command for finding the highest book ID (#289).
+- Report a clean failed plan row when the engine refuses an empty add because the book directory is occupied (#291).
+- Show conflicting entity links and their selected values in restore preview and apply when cquarry supplies the findings (#292).
+- Document why scripts should skip empty category search expressions. The category output formats keep their existing fields (#293).
+
 # 4.25.0 (2026-12-20): Protect reviewed metadata during phase 2 imports
 
 - Pass `run phase2 --no-download` to import with the reviewed metadata and defer all pending downloads to phase 3 (#290).

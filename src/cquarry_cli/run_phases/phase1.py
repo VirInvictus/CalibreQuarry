@@ -269,6 +269,7 @@ _PROVENANCE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"anna[’']s\s+archive", re.IGNORECASE), "Anna's Archive"),
     (re.compile(r"\b(?:z[\s_-]?lib(?:rary)?|1lib)\b", re.IGNORECASE), "Z-Lib"),
     (re.compile(r"\blibgen\b", re.IGNORECASE), "Library Genesis"),
+    (re.compile(r"\bwelib\.(?:gl|org)\b(?!\.\w)", re.IGNORECASE), "Z-Lib"),
 )
 
 _PROVENANCE_BARE_DEFAULT = "Z-Lib"

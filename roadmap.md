@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.25.0.
+What's done, what's next. Updated as of v4.26.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,11 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Clarify reports and handle occupied add paths (v4.26.0,
+  2026-12-20)**. Explicit WeLib provenance (#288), readable book totals
+  and ID lookup guidance (#289), clean empty-add refusals (#291), recovery
+  link findings (#292), and empty category expression guidance (#293).
 
 - [x] **Protect reviewed metadata during phase 2 imports (v4.25.0,
   2026-12-20)**. `run phase2 --no-download` and signed per-file deferrals

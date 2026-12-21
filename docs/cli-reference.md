@@ -32,8 +32,8 @@ modes (pick exactly one):
   --health                  One-shot health digest: the audit's finding counts in a
                             short form (composes with --restrict and --format json;
                             always exit 0 unless --fail-on-findings)
-  --recent [RECENT]         Show N most recently added books (default: 20; --format json
-                            emits the slim rows)
+  --recent [RECENT]         Show N most recent books by added timestamp (default: 20;
+                            --format json emits the slim rows)
   --series                  List all series with completeness and gap detection
   --export                  Export library to JSON, CSV, or AI format
   --search QUERY            Show/export books matching a Calibre search expression
@@ -47,7 +47,8 @@ modes (pick exactly one):
                             --format json|csv)
   --categories              List tag-browser categories with book counts and average
                             ratings (composes with --restrict, --category-sort, and
-                            --format json|csv)
+                            --format json|csv); skip empty search_expression values
+                            because an empty query matches the whole scope
   --fts QUERY               Full-text content search over Calibre's full-text-search.db
                             sidecar (what the books' text actually says, not metadata).
                             Case- and accent-folded; composes with --restrict, --fmt,

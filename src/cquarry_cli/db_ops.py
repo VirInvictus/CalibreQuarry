@@ -154,6 +154,21 @@ def run_create_library(args, *, apply: bool, before_apply=None) -> int:
     return 0
 
 
+def _show_restore_conflicts(report: dict) -> None:
+    for conflict in report.get("conflicts", ()):
+        choices = ", ".join(
+            f"{value!r} (book {book_id})"
+            for value, book_id in zip(
+                conflict["values"], conflict["book_ids"], strict=True
+            )
+        )
+        print(
+            f"Restore finding: {conflict['kind']} {conflict['name']!r} has conflicting "
+            f"links {choices}. Restore selected {conflict['selected']!r}.",
+            file=sys.stderr,
+        )
+
+
 def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
     """Plan or recover a catalogue from its stored OPFs."""
     from cquarry.write import restore_database
@@ -198,6 +213,7 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
         )
         return 2
     if not apply:
+        _show_restore_conflicts(plan)
         print(
             "Dry run: nothing executed. --apply rebuilds the database from the stored OPFs "
             "and available preferences with Calibre closed. Recovery cannot recover "
@@ -224,6 +240,7 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
     for error in outcome["errors"]:
         if error not in plan["errors"]:
             print(f"Restore finding: {error}", file=sys.stderr)
+    _show_restore_conflicts(outcome)
     print(f"Restored {outcome['restored']} book(s) under {target}.")
     if outcome["pre_restore_path"]:
         print(f"Previous database: {outcome['pre_restore_path']}")

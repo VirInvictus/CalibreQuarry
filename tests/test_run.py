@@ -190,6 +190,20 @@ class TestProvenanceSeeds(unittest.TestCase):
             "Z-Lib",
         )
 
+    def test_welib_mirrors_are_an_explicit_zlib_match(self):
+        with mock.patch(
+            "cquarry_cli.run_phases.phase1._PROVENANCE_BARE_DEFAULT", "Free"
+        ):
+            for marker in ("WeLib.org", "WELIB.GL"):
+                with self.subTest(marker=marker):
+                    self.assertEqual(
+                        _provenance_from_filename(f"Title -- ( {marker} ).epub"),
+                        "Z-Lib",
+                    )
+            self.assertEqual(
+                _provenance_from_filename("Title (welib.org.uk).epub"), "Free"
+            )
+
     def test_libgen_names_seed_library_genesis(self):
         self.assertEqual(
             _provenance_from_filename(
