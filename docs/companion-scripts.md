@@ -240,6 +240,14 @@ Write a JSON list with one row per ebook. Each row records embedded
 metadata, publication and ISBN snippets, a provenance hint, and any
 read error. ISBN snippets accept typographic dashes and spaces and use ASCII separators
 in the report. The surrounding excerpt keeps the original text.
+
+`labeled_isbns` keeps each printed label next to its ISBN spelling in
+`{label, raw}` entries in scan order. It recognizes labels such as
+`ISBN`, `eISBN`, `E-book ISBN`, and `EPub Edition`, including edition
+lines with a copyright date before the ISBN. The same value can appear
+under different labels. An empty list means the scanned text had no
+matching labeled ISBN. Review the candidates before stamping.
+
 The evidence comes from the first four EPUB spine documents
 or PDF pages. The PDF search widens to pages 1 through 12 when the first
 pass finds neither an ISBN nor copyright evidence. If the search still

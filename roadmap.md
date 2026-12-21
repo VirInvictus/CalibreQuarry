@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.27.0.
+What's done, what's next. Updated as of v4.28.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Preserve labeled ISBN evidence (v4.28.0, 2026-12-21)**.
+  `stamp evidence` keeps printed labels and ISBN spellings together for
+  the stamp review (#298).
 
 - [x] **Add embedded-metadata intake stamping (v4.27.0,
   2026-12-21)**. `stamp intake` previews and applies stamps with the shared

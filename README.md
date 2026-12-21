@@ -83,7 +83,9 @@ incoming EPUBs and PDFs, plus a single valid ISBN edition from each EPUB's
 package metadata. Use `--apply --backup-dir DIR` to stamp the previewed files.
 
 Use `cquarry stamp evidence FILE --out REPORT.json` to collect metadata and
-ISBN evidence before stamping. It checks the end of an EPUB or PDF when
+ISBN evidence before stamping. The report pairs printed ISBN labels with
+their values so you can distinguish ebook and print evidence. It checks
+the end of an EPUB or PDF when
 the front yields no ISBN. The [intake guide](docs/companion-scripts.md)
 covers the full set of checks and stamp commands.
 

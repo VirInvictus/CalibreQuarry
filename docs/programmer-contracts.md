@@ -299,6 +299,13 @@ See [the archive](contract-notes.md) for earlier release contracts.
   for stampable intake rows. Apply uses the existing backup and read-back
   paths.
 
+- **Printed ISBN labels (4.28.0, #298).** `stamp evidence` extracts
+  `labeled_isbns` from the same text as `isbn_snips`, including the
+  copyright documents read at `--copyright-doc`. The new field preserves
+  the source label and number spelling in scan order. Identical pairs
+  collapse and distinct labels remain separate. The scan windows and
+  `isbn_snips` contract stay the same.
+
 ## Decisions
 
 Moved verbatim from roadmap.md's "Records kept" on 2026-11-24 (the role

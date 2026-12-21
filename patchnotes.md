@@ -1,5 +1,10 @@
 # CalibreQuarry Patch Notes
 
+# 4.28.0 (2026-12-21): Preserve labeled ISBN evidence
+
+- Each `stamp evidence` row now pairs the printed label and ISBN spelling in `labeled_isbns` (#298). It covers forms such as eISBN, E-book ISBN, and EPUB edition lines that include a copyright date. The field uses the existing scan windows, including EPUB copyright documents read by `--copyright-doc`.
+- The pairs retain scan order and keep distinct labels for the same ISBN. They support review of ebook and print editions. The existing `isbn_snips` field is unchanged.
+
 # 4.27.0 (2026-12-21): Add embedded-metadata intake stamping
 
 - `stamp intake DIR` turns embedded titles and authors from incoming EPUBs and PDFs into a stamp plan without a separate map (#287). Preview is the default. Apply requires an out-of-tree backup and uses the existing EPUB and PDF stampers to verify each write.

@@ -5559,6 +5559,7 @@ class TestExtractStampEvidence(unittest.TestCase):
                 "opf_ids",
                 "front",
                 "isbn_snips",
+                "labeled_isbns",
                 "copyright_snips",
                 "split_docs",
                 "provenance",
@@ -5818,6 +5819,78 @@ class TestExtractStampEvidence(unittest.TestCase):
         self.assertIn("chapter prose", row["front"])
         self.assertNotIn("First Edition", row["front"])
 
+    def test_labeled_isbns_keep_printed_label_and_spelling_in_scan_order(self):
+        self._make_epub(
+            self.wave / "Edition Labels.epub",
+            [
+                ("front", "Read the copyright page. " * 20),
+                (
+                    "copyright",
+                    "ISBN: 978-0-345-80743-4. "
+                    "eISBN: 978-0-345-80745-8 1 "
+                    "E‑book ISBN: 978 0 345 80745 8. "
+                    "ISBN-10: 0-306-40615-2. "
+                    "eISBN: 978-0-345-80745-8. "
+                    "ISBN 0-000-00000-0. Unlabeled 9780140445688.",
+                ),
+            ],
+        )
+        rc, out = self._run_main()
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertEqual(
+            row["labeled_isbns"],
+            [
+                {"label": "ISBN", "raw": "978-0-345-80743-4"},
+                {"label": "eISBN", "raw": "978-0-345-80745-8"},
+                {"label": "E‑book ISBN", "raw": "978 0 345 80745 8"},
+                {"label": "ISBN-10", "raw": "0-306-40615-2"},
+            ],
+        )
+        self.assertIn("9780140445688", row["isbn_snips"])
+
+    def test_copyright_doc_pairs_epub_edition_date_with_its_isbn(self):
+        filler = "chapter prose " * 30
+        book = self.wave / "Dated EPUB Edition.epub"
+        self._make_epub(
+            book,
+            [
+                ("cover", filler),
+                ("titlepage", filler),
+                ("toc", filler),
+                ("ch1", filler),
+                ("copyright", "EPub Edition &copy; MARCH 2004 ISBN: 9780061806698"),
+                ("notes", "notes"),
+                ("about", "about the author"),
+            ],
+        )
+        rc, out = self._run_main(inputs=[str(book)])
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertEqual(row["labeled_isbns"], [])
+        rc, out = self._run_main("--copyright-doc", inputs=[str(book)])
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertNotIn("EPub Edition", row["front"])
+        self.assertEqual(
+            row["labeled_isbns"], [{"label": "EPub Edition", "raw": "9780061806698"}]
+        )
+        self.assertEqual(row["isbn_snips"], ["9780061806698"])
+
+    def test_labeled_isbns_do_not_pair_a_label_with_another_document(self):
+        self._make_epub(
+            self.wave / "Separate Documents.epub",
+            [
+                ("front", "Introduction. " * 25 + "The heading ISBN"),
+                ("next", "9780140445688"),
+            ],
+        )
+        rc, out = self._run_main()
+        self.assertEqual(rc, 0, out)
+        (row,) = self._rows()
+        self.assertEqual(row["labeled_isbns"], [])
+        self.assertEqual(row["isbn_snips"], ["9780140445688"])
+
     def test_copyright_doc_names_a_page_already_inside_the_window(self):
         # A copyright-named doc inside the front window is read once, and
         # still listed as the evidence basis.
@@ -5944,6 +6017,9 @@ class TestExtractStampEvidence(unittest.TestCase):
         (row,) = self._rows()
         self.assertEqual(row["front"], front.stdout)
         self.assertEqual(row["isbn_snips"], ["0-306-40615-2"])
+        self.assertEqual(
+            row["labeled_isbns"], [{"label": "ISBN", "raw": "0-306-40615-2"}]
+        )
         self.assertEqual(row["copyright_snips"], ["First Edition: June 2024"])
 
     def test_pdf_snips_scan_past_the_page_sample_cap(self):

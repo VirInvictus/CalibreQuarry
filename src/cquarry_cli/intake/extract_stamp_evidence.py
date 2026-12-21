@@ -2,7 +2,8 @@
 
 One JSON row per wave file (field set fixed 2026-10-14, issue #24, after
 four waves hand-rolled the same extractor and the copies diverged;
-isbn_snips widened and copyright_snips added 3.76.0, issue #41):
+isbn_snips widened and copyright_snips added 3.76.0, issue #41;
+labeled_isbns added 4.28.0, issue #298):
 
   file, path, fmt        -- what was scanned
   seed                   -- the embedded-metadata seed via `ebook-meta`
@@ -20,6 +21,8 @@ isbn_snips widened and copyright_snips added 3.76.0, issue #41):
   isbn_snips             -- ISBN-shaped snippets, labeled and bare,
                             from the full sampled text (<= 6), excluding
                             known placeholder ISBN-10s
+  labeled_isbns          -- pairs of printed labels and ISBN spellings
+                            from the same scanned text, in scan order
   copyright_snips        -- the copyright page's edition lines and LCCN
                             from the same full text (<= 6). Both snippet
                             fields include the last two unread pages or
@@ -60,6 +63,7 @@ import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+from html import unescape
 from pathlib import Path
 
 from cquarry.helpers import isbn_check_digit_is_valid
@@ -142,6 +146,19 @@ _ISBN_BARE_10_RE = re.compile(
 _ISBN_SEPARATORS = str.maketrans(
     dict.fromkeys("\u00ad\u2010\u2011\u2012\u2013\u2212", "-")
     | dict.fromkeys("\u00a0\u2009\u200a\u200b\u202f", " ")
+)
+
+#: Preserve format-specific labels, including an EPUB edition line with
+#: an optional copyright date before its ISBN (issue #298).
+_LABELED_ISBN_RE = re.compile(
+    r"\b(?:"
+    r"(?P<edition>epub[ -]+edition)\b"
+    r"(?:\s+(?:©\s*)?(?:[a-z]{3,9}\s+)?[12][0-9]{3}\b)?"
+    r"(?:[ :;,=-]*isbn(?:[ -]?(?:10|13))?\b)?"
+    r"|(?P<label>(?:e[ -]?book[ -]+isbn|e[ -]?isbn|isbn)(?:[ -]?(?:10|13))?)\b"
+    r")[ :;,=()-]*"
+    rf"(?P<raw>{_ISBN_BARE_RE.pattern}|{_ISBN_BARE_10_RE.pattern})(?![0-9Xx]|-[0-9Xx])",
+    re.IGNORECASE,
 )
 
 #: The copyright page's edition line ("First Edition: June 2024") with
@@ -473,6 +490,19 @@ def _isbn_snips(text: str) -> list[str]:
     return sorted(min(values) for values in per_key.values())[:_SNIP_CAP]
 
 
+def _labeled_isbns(text: str) -> list[dict[str, str]]:
+    """Capture printed ISBN labels without selecting an edition."""
+    source = unescape(text)
+    pairs: dict[tuple[str, str], None] = {}
+    for match in _LABELED_ISBN_RE.finditer(source.translate(_ISBN_SEPARATORS)):
+        label_start, label_end = match.span("edition" if match["edition"] else "label")
+        raw_start, raw_end = match.span("raw")
+        raw = source[raw_start:raw_end]
+        if not is_placeholder_isbn10(raw.translate(_ISBN_SEPARATORS)):
+            pairs[source[label_start:label_end], raw] = None
+    return [{"label": label, "raw": raw} for label, raw in pairs]
+
+
 def _copyright_snips(text: str) -> list[str]:
     """The copyright page's edition lines and LCCNs from the full front
     text (issue #41). Snippets, not verdicts, like the ISBN shapes."""
@@ -546,6 +576,7 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
     row["split_docs"] = split_members
     scan = full_front
     row["isbn_snips"] = _isbn_snips(scan)
+    row["labeled_isbns"] = _labeled_isbns(scan)
     row["copyright_snips"] = _copyright_snips(scan)
     return row
 
@@ -605,7 +636,8 @@ def build_parser(*, add_help=True, prog="cquarry stamp evidence"):
         prog=prog,
         allow_abbrev=False,
         description="Extract one JSON evidence row per file for the "
-        "stamp-research pass (reads only; the thin-front census is the "
+        "stamp-research pass, including labeled_isbns with each printed "
+        "label and ISBN spelling (reads only; the thin-front census is the "
         "extraction's quality gate).",
     )
     parser.add_argument(
