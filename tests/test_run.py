@@ -4063,6 +4063,96 @@ class TestRunPhase2(RunCase):
         man = manifest.load(man_path)
         self.assertEqual(man["files"][0]["import"]["download_outcome"], "ok")
 
+    def test_no_download_flag_preserves_stamps_and_defers_only_once(self):
+        path = self._make_file("Reviewed Metadata.epub")
+        man_path = self._manifest(path)
+        argv = [
+            "--db",
+            self.db_path,
+            "run",
+            "phase2",
+            "--manifest",
+            man_path,
+            "--backup-dir",
+            os.path.join(self.temp_dir, "backups"),
+            "--no-download",
+        ]
+
+        with (
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.run._fetch_metadata") as fetch,
+            mock.patch("cquarry_cli.run._apply_opf") as apply_opf,
+        ):
+            self.assertEqual(main(argv), 0)
+            self.assertEqual(main(argv), 0)
+        fetch.assert_not_called()
+        apply_opf.assert_not_called()
+        with closing(sqlite3.connect(self.db_path)) as con:
+            self.assertEqual(
+                con.execute("SELECT title FROM books").fetchall(),
+                [("Reviewed Metadata",)],
+            )
+        man = manifest.load(man_path)
+        imported = man["files"][0]["import"]
+        self.assertEqual(imported["download_outcome"], "deferred_to_phase3")
+        self.assertEqual(
+            man["decisions_needed"],
+            [
+                {
+                    "kind": "metadata_download",
+                    "file": path,
+                    "book_id": imported["imported_id"],
+                    "detail": "deferred_to_phase3",
+                }
+            ],
+        )
+
+    def test_signed_per_file_deferral_applies_only_to_the_named_file(self):
+        deferred = self._make_file("Reviewed Metadata.epub")
+        eligible = self._make_file("Unreviewed Metadata.epub", payload=b"distinct")
+        man_path = self._manifest(deferred, eligible)
+        man = manifest.load(man_path)
+        manifest.add_decision(
+            man,
+            "metadata_download",
+            file=deferred,
+            detail="deferred_to_phase3",
+        )
+        manifest.save(man, man_path)
+
+        with (
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.run._fetch_metadata", return_value="ok") as fetch,
+            mock.patch("cquarry_cli.run._apply_opf", return_value=True) as apply_opf,
+        ):
+            self.assertEqual(
+                run_phase2(
+                    man_path,
+                    self.db_path,
+                    backup_dir=os.path.join(self.temp_dir, "backups"),
+                ),
+                0,
+            )
+        fetch.assert_called_once()
+        apply_opf.assert_called_once()
+        man = manifest.load(man_path)
+        deferred_import = manifest.file_by_path(man, deferred)["import"]
+        eligible_import = manifest.file_by_path(man, eligible)["import"]
+        self.assertEqual(apply_opf.call_args.args[0], eligible_import["imported_id"])
+        self.assertEqual(eligible_import["download_outcome"], "ok")
+        self.assertEqual(deferred_import["download_outcome"], "deferred_to_phase3")
+        self.assertEqual(
+            man["decisions_needed"],
+            [
+                {
+                    "kind": "metadata_download",
+                    "file": deferred,
+                    "book_id": deferred_import["imported_id"],
+                    "detail": "deferred_to_phase3",
+                }
+            ],
+        )
+
     def test_downloads_defer_when_calibre_opens_after_the_commit(self):
         # The guard window closed at commit: a Calibre that opens before
         # the download segment is never raced with calibredb.

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.24.0.
+What's done, what's next. Updated as of v4.25.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,11 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Protect reviewed metadata during phase 2 imports (v4.25.0,
+  2026-12-20)**. `run phase2 --no-download` and signed per-file deferrals
+  preserve reviewed metadata through import and record the phase 3 handoff
+  (#290).
 
 - [x] **Annotation read coherence and the add_missing policy
   (v4.24.0, 2026-12-20)**. The one request resolver (#277), the

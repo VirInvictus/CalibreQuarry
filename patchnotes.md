@@ -1,5 +1,10 @@
 # CalibreQuarry Patch Notes
 
+# 4.25.0 (2026-12-20): Protect reviewed metadata during phase 2 imports
+
+- Pass `run phase2 --no-download` to import with the reviewed metadata and defer all pending downloads to phase 3 (#290).
+- A signed per-file download deferral now skips that file. Phase 2 records the outcome and links the existing decision to the imported book, so retrying does not queue it again. Eligible ISBN downloads still run after commit for callers who use neither form of deferral.
+
 # 4.24.0 (2026-12-20): Annotation read coherence and the add_missing policy
 
 - The annotation read doors resolve their request through one side-effect-free resolver (#277): `modes/annotations.py`'s `resolve_annotation_request` parses the `--user` `TYPE:` prefix, refuses a `--user-type` disagreement, evaluates the `--search` book scope, and represents an absent selection versus an empty one explicitly, with the zero-scope notice returned for the caller to print. Both read doors and the parser table now share that one path, and the export door consequently refuses a qualifier disagreement before its render-path refusals (discovery/format/collection), the same order search mode always had: `--export-annotations --list-users --user local:viewer --user-type web` now exits 2 where it exited 0 (the refusal texts are byte-identical; only the order moved).
