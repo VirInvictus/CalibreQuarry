@@ -356,7 +356,9 @@ _ARBITER_PROBES: dict[str, tuple[str, ...]] = {
 _ARBITER_TAGS = sorted({t for probes in _ARBITER_PROBES.values() for t in probes})
 
 
-def _exiftool_arbitration_readback(path: Path) -> dict[str, list[str]]:
+def _exiftool_arbitration_readback(
+    path: Path, *, tags: tuple[str, ...] = tuple(_ARBITER_TAGS)
+) -> dict[str, list[str]]:
     """One exiftool JSON read of every arbiter tag, flattened to
     lowercase tag name -> [values]. A read that dies (rc != 0, unparseable
     output) returns {} so every disputed field stays failed (fail-closed:
@@ -367,7 +369,7 @@ def _exiftool_arbitration_readback(path: Path) -> dict[str, list[str]]:
             "-j",
             "-a",
             "-G1",
-            *(f"-{t}" for t in _ARBITER_TAGS),
+            *(f"-{t}" for t in tags),
             file_operand(path),
         ]
     )

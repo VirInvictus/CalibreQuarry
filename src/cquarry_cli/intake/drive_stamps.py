@@ -49,9 +49,10 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from cquarry_cli.intake import stamp_epub, stamp_pdf
-from cquarry_cli.intake.common import capture, file_operand
+from cquarry_cli.intake.common import capture, file_operand, report_db_path
 from cquarry_cli.output import OutputRefusedError, open_output
 
 
@@ -68,6 +69,26 @@ _EBOOK_EXTS = (".epub", ".pdf", ".mobi", ".azw3", ".djvu")
 #: notes ride for the record. An unknown field is a warning, never a
 #: silent drop.
 _KNOWN_FIELDS = frozenset({"title", "authors", "publisher", "isbn", "cut", "notes"})
+
+
+class StampRow(NamedTuple):
+    fields: dict
+    skip_reason: str = ""
+    error: str = ""
+    finding: str = ""
+    input_stat: os.stat_result | None = None
+
+
+def _file_changed(path: Path, original: os.stat_result) -> bool:
+    try:
+        current = path.stat(follow_symlinks=False)
+    except OSError:
+        return True
+    return not os.path.samestat(original, current) or (
+        original.st_size,
+        original.st_mtime_ns,
+        original.st_ctime_ns,
+    ) != (current.st_size, current.st_mtime_ns, current.st_ctime_ns)
 
 
 def _absent(value: object) -> bool:
@@ -252,8 +273,23 @@ def execute(args) -> int:
     discards = set(args.discard)
     for name in sorted(discards - set(stamps)):
         print(f"WARNING: --discard {name!r} is not in the stamps map", file=sys.stderr)
-    planned = {k: v for k, v in stamps.items() if k not in discards}
+    planned = {
+        name: StampRow(row) for name, row in stamps.items() if name not in discards
+    }
+    return drive_plan(
+        args, target, planned, stamps_path=stamps_path, discarded=len(discards)
+    )
 
+
+def drive_plan(
+    args,
+    target: Path,
+    planned: dict[str, StampRow],
+    *,
+    stamps_path: Path | None = None,
+    discarded: int = 0,
+) -> int:
+    """Check coverage, run the file stampers, and save the shared result ledger."""
     on_disk = _on_disk(target)
     missing = set(planned) - on_disk
     extra = on_disk - set(planned)
@@ -274,9 +310,10 @@ def execute(args) -> int:
             for f in sorted(extra):
                 print(f"    {f}", file=sys.stderr)
         return 2
-    discard_note = f", {len(discards)} discarded" if discards else ""
+    discard_note = f", {discarded} discarded" if discarded else ""
+    label = "stamps" if stamps_path is not None else "intake rows"
     print(
-        f"coverage assert OK: {len(planned)} stamps{discard_note} "
+        f"coverage assert OK: {len(planned)} {label}{discard_note} "
         f"== {len(on_disk)} files on disk",
         flush=True,
     )
@@ -304,11 +341,12 @@ def execute(args) -> int:
         # run would carry, not a literal "None".
         backup_dir = Path(args.backup_dir).expanduser()
 
-    results_path = (
-        Path(args.results).expanduser()
-        if args.results
-        else stamps_path.resolve().parent / "stamp_results.json"
-    )
+    if args.results:
+        results_path = Path(args.results).expanduser()
+    elif stamps_path is not None:
+        results_path = stamps_path.resolve().parent / "stamp_results.json"
+    else:
+        results_path = target.parent / f"{target.name}-stamp-results.json"
     if not _outside(results_path, target):
         print(
             "ERROR: the results file must not land inside the target directory "
@@ -316,7 +354,7 @@ def execute(args) -> int:
             file=sys.stderr,
         )
         return 2
-    if results_path.resolve() == stamps_path.resolve():
+    if stamps_path is not None and results_path.resolve() == stamps_path.resolve():
         print(
             "ERROR: the results file must not be the stamps file itself.",
             file=sys.stderr,
@@ -326,20 +364,38 @@ def execute(args) -> int:
         print(f"ERROR: --results needs a file path: {results_path}", file=sys.stderr)
         return 2
     try:
-        results_path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        print(f"ERROR: could not prepare the results directory: {e}", file=sys.stderr)
+        report_db_path(str(results_path), None)
+    except OutputRefusedError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
         return 2
 
     done: list[str] = []
     failed: list[dict] = []
     skipped: list[dict] = []
+    findings: list[dict] = []
     total = len(planned)
     for index, fname in enumerate(sorted(planned), 1):
         row = planned[fname]
         ext = os.path.splitext(fname)[1].lower()
         tool = _STAMP_TOOLS.get(ext)
-        path = str(target / fname)
+        path = target / fname
+        if row.finding:
+            findings.append({"file": fname, "detail": row.finding})
+            print(f"  {fname}: {row.finding}", flush=True)
+        error = row.error
+        if row.input_stat is not None and _file_changed(path, row.input_stat):
+            error = "file changed after reading embedded metadata"
+        if error:
+            failed.append({"file": fname, "detail": error})
+            print(f"[{index}/{total}] FAIL {fname[:56]} :: {error}", flush=True)
+            continue
+        reason = row.skip_reason
+        if stamps_path is None and path.is_symlink():
+            reason = "symbolic link"
+        if reason:
+            skipped.append({"file": fname, "reason": reason})
+            print(f"[{index}/{total}] SKIP ({reason}) {fname[:56]}", flush=True)
+            continue
         if tool is None:
             skipped.append(
                 {
@@ -360,7 +416,7 @@ def execute(args) -> int:
                 flush=True,
             )
             continue
-        flags = _stamp_args(row)
+        flags = _stamp_args(row.fields)
         argv = [file_operand(path), *flags]
         if backup_dir is not None:
             argv += ["--backup-dir", file_operand(backup_dir)]
@@ -393,7 +449,7 @@ def execute(args) -> int:
             )
 
     report = {
-        "stamps_file": str(stamps_path),
+        "stamps_file": str(stamps_path) if stamps_path is not None else None,
         "target_dir": str(target),
         "backup_dir": str(backup_dir) if backup_dir else None,
         "apply": bool(args.apply),
@@ -403,6 +459,8 @@ def execute(args) -> int:
         "failed": failed,
         "skipped": skipped,
     }
+    if stamps_path is None:
+        report["findings"] = findings
     results_written = False
     try:
         with open_output(str(results_path), None) as (stream, _):

@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.27.0 (2026-12-21): Add embedded-metadata intake stamping
+
+- `stamp intake DIR` turns embedded titles and authors from incoming EPUBs and PDFs into a stamp plan without a separate map (#287). Preview is the default. Apply requires an out-of-tree backup and uses the existing EPUB and PDF stampers to verify each write.
+- EPUB ISBNs need valid check digits, and ISBN-13s must begin with 978 or 979. Equivalent ISBN-10 and ISBN-13 forms count as one edition. Distinct valid editions leave the ISBN untouched and appear in the results ledger.
+- Recheck coverage before dispatch. Report files without usable seed fields, unsupported formats and symbolic links as skips, and refuse a file that changed while its plan was being prepared.
+- The README links to the Calibre tool chooser (#296).
+
 # 4.26.0 (2026-12-20): Clarify reports and handle occupied add paths
 
 - Recognize WeLib.gl and WeLib.org as `Z-Lib` provenance markers (#288).

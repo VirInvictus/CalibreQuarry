@@ -289,6 +289,16 @@ See [the archive](contract-notes.md) for earlier release contracts.
   expressions verbatim. An empty expression tells callers to skip query
   evaluation and use the node's book IDs when needed.
 
+- **Embedded intake stamps (4.27.0, #287).** `stamp intake` composes the
+  evidence reader and the shared stamp driver. It corroborates the title
+  seed with the embedded package or PDF tags because `ebook-meta` may
+  infer a filename title on a clean exit. ISBN stamps come from the EPUB
+  package and use cquarry for checksum validation and edition comparison.
+  All recognized top-level ebook inputs get a result row. The shared
+  driver checks coverage again before dispatch and checks the input stat
+  for stampable intake rows. Apply uses the existing backup and read-back
+  paths.
+
 ## Decisions
 
 Moved verbatim from roadmap.md's "Records kept" on 2026-11-24 (the role

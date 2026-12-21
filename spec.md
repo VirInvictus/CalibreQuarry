@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.26.0
+**Version:** 4.27.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.18.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -531,8 +531,8 @@ and stamp values pass through to the file and metadata tools. EPUB
 normalization accepts prefixed package, manifest-item, and spine elements,
 and accepts either quote style for the Dublin Core namespace binding.
 Stamp evidence reads the package declared by the EPUB container.
-`stamp drive --results` requires an out-of-tree file path and creates
-its parent directories. An unusable destination discovered before
+`stamp drive --results` and `stamp intake --results` require an out-of-tree
+file path and create its parent directories. An unusable destination discovered before
 stamping exits 2. A failed report write after stamping exits 1.
 `validate` requires a JSON object when it loads a taxonomy.
 
@@ -562,6 +562,7 @@ lists the same flags and exit contracts under `intake`.
 | `stamp evidence` | Extract read-only metadata and evidence. If the front yields no ISBN, scan the last two unread EPUB spine documents or PDF pages. PDF tail discovery uses `pdfinfo` when installed. Known placeholder ISBN-10s are omitted from snippets. ISBN snippets normalize typographic dashes and spaces while preserving the original excerpt. `--copyright-doc` also reads every EPUB spine document whose file name says copyright (`copy` or `crt`) and lists them in the row's `copyright_docs`; a named document missing from the archive is skipped, and a document is listed once. When the scans still come back empty, one widen arm reads EPUB spine documents whose file name carries a split-numbered fragment (a `dummy_split_NNN` conversion artifact that can carry the copyright page's ISBN block while sitting outside every named window, issue #280) and lists them in the row's `split_docs`. |
 | `stamp epub` and `stamp pdf` | Preview or apply metadata stamps and verify the result. Apply requires an out-of-tree backup directory. |
 | `stamp drive` | Validate coverage of a stamps map, run each format's stamp command and write a result ledger outside the target directory. The ledger is one envelope: `stamps_file`, `target_dir`, `backup_dir`, `apply`, `format_filter`, `loaded`, and the `done` (file names), `failed` (`{file, detail}`), and `skipped` (`{file, reason}`) lists. |
+| `stamp intake DIR` | Preview embedded title and author stamps for top-level EPUBs and PDFs. The files' metadata must corroborate the seeds from `ebook-meta`. EPUB ISBNs come only from the package identifiers. Check digits and the ISBN-13 978/979 prefix are required. Equivalent ISBN-10 and ISBN-13 spellings count as one edition and prefer the embedded ISBN-13. Distinct editions leave the ISBN field alone and appear in `findings`. Apply requires an out-of-tree `--backup-dir`; a file changed since its seed read fails its row. The out-of-tree ledger uses the drive fields with `stamps_file: null` and adds `findings` (`{file, detail}`). Exit 0 for completion, 1 for read or stamp failure, 2 for setup errors. |
 
 The [migration guide](docs/companion-scripts.md) maps the retired paths to
 these commands and to cquarry-plugins.

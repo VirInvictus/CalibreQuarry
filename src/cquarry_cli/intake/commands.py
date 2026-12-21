@@ -8,6 +8,7 @@ from cquarry_cli.intake import (
     reconcile_file_metadata,
     screen_duplicate,
     stamp_epub,
+    stamp_intake,
     stamp_pdf,
     validate_metadata,
 )
@@ -38,6 +39,11 @@ COMMANDS = (
     ("stamp epub", stamp_epub, "0 complete, 1 stamp failure, 2 setup error"),
     ("stamp pdf", stamp_pdf, "0 complete, 1 stamp failure, 2 setup error"),
     ("stamp drive", drive_stamps, "0 complete, 1 stamp failure, 2 setup error"),
+    (
+        "stamp intake",
+        stamp_intake,
+        "0 complete, 1 read or stamp failure, 2 setup error",
+    ),
 )
 
 

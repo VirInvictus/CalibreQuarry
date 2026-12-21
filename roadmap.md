@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.26.0.
+What's done, what's next. Updated as of v4.27.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,10 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Add embedded-metadata intake stamping (v4.27.0,
+  2026-12-21)**. `stamp intake` previews and applies stamps with the shared
+  driver, verifies coverage, and leaves ambiguous ISBNs for review (#287).
 
 - [x] **Clarify reports and handle occupied add paths (v4.26.0,
   2026-12-20)**. Explicit WeLib provenance (#288), readable book totals
