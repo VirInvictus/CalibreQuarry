@@ -1,0 +1,169 @@
+"""Build a stamp plan from the file's own metadata and run the shared driver."""
+
+import argparse
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+from cquarry.helpers import isbn_check_digit_is_valid, to_isbn13
+from cquarry_cli.intake import drive_stamps, extract_stamp_evidence, stamp_pdf
+from cquarry_cli.intake.common import is_placeholder_isbn10
+
+_TITLE_SENTINELS = {"", "none", "unknown", "unknown title", "untitled"}
+_AUTHOR_SENTINELS = {"", "none", "unknown", "unknown author"}
+_ISBN_SHAPE = re.compile(r"(?:[0-9]{9}[0-9X]|97[89][0-9]{10})")
+_ISBN_SCHEMES = {"isbn", "isbn10", "isbn13", "isbn-10", "isbn-13"}
+_PDF_TAGS = ("PDF:Title", "XMP-dc:Title", "PDF:Author", "XMP-dc:Creator")
+_DC = "{http://purl.org/dc/elements/1.1/}"
+
+
+def _usable(value: str, sentinels: set[str]) -> bool:
+    return value.strip().strip("'\"").strip().casefold() not in sentinels
+
+
+def _embedded_opf_fields(path: Path) -> tuple[dict[str, list[str]], list[str]]:
+    with zipfile.ZipFile(path) as archive:
+        _, package = extract_stamp_evidence._read_epub_opf(archive)
+    fields: dict[str, list[str]] = {"title": [], "author": []}
+    identifiers: list[str] = []
+    for metadata in package:
+        if extract_stamp_evidence._local_name(metadata) != "metadata":
+            continue
+        for node in metadata:
+            value = "".join(node.itertext()).strip()
+            if node.tag == _DC + "title":
+                fields["title"].append(value)
+            elif node.tag == _DC + "creator":
+                fields["author"].append(value)
+            elif node.tag == _DC + "identifier":
+                scheme = next(
+                    (v for k, v in node.attrib.items() if k.split("}")[-1] == "scheme"),
+                    "",
+                )
+                if not scheme or scheme.strip().casefold() in _ISBN_SCHEMES:
+                    identifiers.append(value)
+    return fields, identifiers
+
+
+def _isbn_stamp(identifiers: list[str]) -> tuple[str | None, str]:
+    editions: dict[str, str] = {}
+    for raw in identifiers:
+        if raw.lower().startswith("urn:isbn:"):
+            raw = raw[len("urn:isbn:") :]
+        digits = re.sub(r"[-\s]", "", raw).upper()
+        if (
+            not _ISBN_SHAPE.fullmatch(digits)
+            or is_placeholder_isbn10(digits)
+            or not isbn_check_digit_is_valid(digits)
+        ):
+            continue
+        canonical = to_isbn13(digits)
+        if canonical is not None and (canonical not in editions or len(digits) == 13):
+            editions[canonical] = digits
+    if len(editions) > 1:
+        return None, "ISBN omitted (distinct embedded editions): " + ", ".join(
+            sorted(editions.values())
+        )
+    return next(iter(editions.values()), None), ""
+
+
+def _plan_row(path: Path) -> drive_stamps.StampRow:
+    if path.is_symlink():
+        return drive_stamps.StampRow({}, skip_reason="symbolic link")
+    if path.suffix.lower() not in drive_stamps._STAMP_TOOLS:
+        # The driver records formats it does not stamp as skips.
+        return drive_stamps.StampRow({})
+    try:
+        input_stat = path.stat(follow_symlinks=False)
+    except OSError as exc:
+        return drive_stamps.StampRow({}, error=f"input file: {exc}")
+    seed, error = extract_stamp_evidence._seed(path)
+    if seed is None:
+        return drive_stamps.StampRow({}, error=error or "no metadata read")
+
+    authors = [
+        author
+        for part in seed.get("author(s)", "").partition(" [")[0].split(" & ")
+        if _usable(author := part.strip(), _AUTHOR_SENTINELS)
+    ]
+    title = seed.get("title", "").strip()
+    identifiers: list[str] = []
+    try:
+        if path.suffix.lower() == ".epub":
+            embedded, identifiers = _embedded_opf_fields(path)
+        else:
+            embedded = stamp_pdf._exiftool_arbitration_readback(path, tags=_PDF_TAGS)
+    except (
+        OSError,
+        KeyError,
+        RuntimeError,
+        NotImplementedError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        ET.ParseError,
+        zipfile.BadZipFile,
+    ) as exc:
+        return drive_stamps.StampRow({}, error=f"embedded metadata: {exc}")
+
+    fields = {}
+    # ebook-meta can supply the filename as a title even on a clean read.
+    # Confirm the field actually exists in the file before using the seed.
+    if _usable(title, _TITLE_SENTINELS) and any(
+        value.split() == title.split() for value in embedded.get("title", ())
+    ):
+        fields["title"] = title
+    if authors and any(
+        _usable(value, _AUTHOR_SENTINELS)
+        for key in ("author", "creator")
+        for value in embedded.get(key, ())
+    ):
+        fields["authors"] = authors
+    isbn, finding = _isbn_stamp(identifiers)
+    if isbn:
+        fields["isbn"] = isbn
+    return drive_stamps.StampRow(
+        fields,
+        skip_reason="" if fields else "no usable embedded stamp fields",
+        finding=finding,
+        input_stat=input_stat if fields else None,
+    )
+
+
+def build_parser(*, add_help=True, prog="cquarry stamp intake"):
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        add_help=add_help,
+        allow_abbrev=False,
+        description="Preview stamps from embedded EPUB and PDF metadata. "
+        "Requires ebook-meta and, for PDFs, ExifTool.",
+    )
+    parser.add_argument("target", metavar="DIR", help="directory of incoming ebooks")
+    parser.add_argument(
+        "--apply", action="store_true", help="write the previewed stamps"
+    )
+    parser.add_argument(
+        "--backup-dir",
+        default="",
+        help="required with --apply, outside the input directory",
+    )
+    parser.add_argument(
+        "--results",
+        default="",
+        help="out-of-tree result ledger (default: DIR-stamp-results.json beside DIR)",
+    )
+    parser.set_defaults(format="")
+    return parser
+
+
+def execute(args) -> int:
+    target = Path(args.target).expanduser().resolve()
+    if not target.is_dir():
+        print(f"ERROR: target directory not found: {target}", file=sys.stderr)
+        return 2
+    planned = {
+        name: _plan_row(target / name) for name in sorted(drive_stamps._on_disk(target))
+    }
+    return drive_stamps.drive_plan(args, target, planned)

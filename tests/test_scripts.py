@@ -6152,6 +6152,262 @@ class TestLivePdfWiden(unittest.TestCase):
 drive_stamps = _load("drive_stamps")
 
 
+class TestStampIntake(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.target = self.root / "incoming"
+        self.target.mkdir()
+        self.results = self.root / "results.json"
+        self.backup = self.root / "backup"
+        self.capture = self.enterContext(
+            mock.patch.object(
+                drive_stamps, "capture", return_value=ToolResult(0, "", "")
+            )
+        )
+        self.read_seed = self.enterContext(
+            mock.patch.object(
+                extract_stamp_evidence,
+                "_seed",
+                return_value=(
+                    {
+                        "title": "Embedded Title",
+                        "author(s)": "Ada Lovelace & Unknown & Mary Somerville [Sort]",
+                        "publisher": "Press",
+                        "published": "2020",
+                        "isbn": "9780141439518",
+                    },
+                    None,
+                ),
+            )
+        )
+
+    def _run(self, *args, use_default_results=False):
+        argv = ["stamp", "intake", str(self.target)]
+        if not use_default_results:
+            argv += ["--results", str(self.results)]
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            code = main([*argv, *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def _epub(self, name, *identifiers, title="Embedded Title", author="Ada Lovelace"):
+        path = self.target / name
+        _make_epub(
+            path,
+            title=title,
+            author=author,
+            identifiers=identifiers,
+        )
+        return path
+
+    def test_default_preview_uses_embedded_fields_and_collapses_isbn_pair(self):
+        source = self._epub(
+            "Misleading Name.epub",
+            "<dc:identifier>0-19-501919-9</dc:identifier>",
+            "<dc:identifier>urn:isbn:9780195019193</dc:identifier>",
+            "<dc:identifier>4006381333931</dc:identifier>",
+        )
+        original = source.read_bytes()
+        code, _, err = self._run(use_default_results=True)
+        self.assertEqual(code, 0, err)
+        report = json.loads((self.root / "incoming-stamp-results.json").read_text())
+        self.assertFalse(report["apply"])
+        self.assertIsNone(report["stamps_file"])
+        self.assertEqual(report["loaded"], 1)
+        self.assertEqual(report["done"], [source.name])
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(source.read_bytes(), original)
+        self.capture.assert_called_once_with(
+            stamp_epub.main,
+            [
+                str(source),
+                "--title",
+                "Embedded Title",
+                "--author",
+                "Ada Lovelace",
+                "--author",
+                "Mary Somerville",
+                "--isbn",
+                "9780195019193",
+            ],
+        )
+
+    def test_different_isbn_editions_omit_isbn_even_after_eight_identifiers(self):
+        source = self._epub(
+            "Two Editions.epub",
+            "<dc:identifier>9780195019193</dc:identifier>",
+            *("<dc:identifier>ignored</dc:identifier>" for _ in range(8)),
+            "<dc:identifier>0141439513</dc:identifier>",
+        )
+        code, out, err = self._run()
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("--isbn", self.capture.call_args.args[1])
+        self.assertIn("ISBN omitted", out)
+        report = json.loads(self.results.read_text())
+        self.assertEqual(report["done"], [source.name])
+        self.assertEqual(report["findings"][0]["file"], source.name)
+        self.assertIn("9780195019193", report["findings"][0]["detail"])
+        self.assertIn("0141439513", report["findings"][0]["detail"])
+
+    def test_absent_epub_metadata_and_non_isbn_codes_are_skipped(self):
+        source = self._epub(
+            "Filename Fallback.epub",
+            "<dc:identifier>9780195019194</dc:identifier>",
+            "<dc:identifier>4006381333931</dc:identifier>",
+            '<dc:identifier scheme="product">9780195019193</dc:identifier>',
+            title="",
+            author="Unknown",
+        )
+        self.read_seed.return_value = (
+            {"title": source.stem, "isbn": "9780195019193"},
+            None,
+        )
+        code, _, err = self._run()
+        self.assertEqual(code, 0, err)
+        self.capture.assert_not_called()
+        report = json.loads(self.results.read_text())
+        self.assertEqual(report["skipped"][0]["file"], source.name)
+        self.assertEqual(report["loaded"], 1)
+
+    def test_pdf_apply_verifies_the_embedded_fields_without_an_opf_isbn(self):
+        source = self.target / "Document.pdf"
+        source.touch()
+        with mock.patch.object(
+            stamp_pdf,
+            "_exiftool_arbitration_readback",
+            return_value={"title": ["Embedded Title"], "author": ["Ada Lovelace"]},
+        ):
+            code, _, err = self._run("--apply", "--backup-dir", str(self.backup))
+        self.assertEqual(code, 0, err)
+        call = self.capture.call_args.args
+        self.assertEqual(call[0], stamp_pdf.main)
+        self.assertEqual(call[1][0], str(source))
+        self.assertIn("--apply", call[1])
+        self.assertIn(str(self.backup), call[1])
+        self.assertNotIn("--isbn", call[1])
+        self.assertNotIn("--publisher", call[1])
+        self.assertTrue(json.loads(self.results.read_text())["apply"])
+
+    def test_pdf_filename_fallback_is_skipped_when_actual_tags_are_absent(self):
+        path = self.target / "Guessed.pdf"
+        path.touch()
+        self.read_seed.return_value = (
+            {"title": path.stem, "author(s)": "Unknown"},
+            None,
+        )
+        with mock.patch.object(
+            stamp_pdf, "_exiftool_arbitration_readback", return_value={}
+        ):
+            code, _, err = self._run()
+        self.assertEqual(code, 0, err)
+        self.capture.assert_not_called()
+        self.assertEqual(
+            json.loads(self.results.read_text())["skipped"][0]["file"], path.name
+        )
+
+    def test_pdf_ignores_a_filename_guess_even_when_a_different_title_is_tagged(self):
+        path = self.target / "Guessed.pdf"
+        path.touch()
+        self.read_seed.return_value = ({"title": path.stem}, None)
+        with mock.patch.object(
+            stamp_pdf,
+            "_exiftool_arbitration_readback",
+            return_value={"title": ["A Different Embedded Title"]},
+        ):
+            code, _, err = self._run()
+        self.assertEqual(code, 0, err)
+        self.capture.assert_not_called()
+        self.assertEqual(
+            json.loads(self.results.read_text())["skipped"][0]["file"], path.name
+        )
+
+    def test_single_isbn10_retains_its_valid_spelling_without_a_13_match(self):
+        self._epub("Ten.epub", "<dc:identifier>0-19-501919-9</dc:identifier>")
+        code, _, err = self._run()
+        self.assertEqual(code, 0, err)
+        argv = self.capture.call_args.args[1]
+        self.assertEqual(argv[argv.index("--isbn") + 1], "0195019199")
+
+    def test_coverage_is_rechecked_before_any_stamp_execution(self):
+        self._epub("First.epub")
+        seed = self.read_seed.return_value
+
+        def arriving_file(_):
+            self._epub("Second.epub")
+            return seed
+
+        self.read_seed.side_effect = arriving_file
+        code, _, err = self._run("--apply", "--backup-dir", str(self.backup))
+        self.assertEqual(code, 2)
+        self.assertIn("coverage assert FAILED", err)
+        self.assertIn("Second.epub", err)
+        self.capture.assert_not_called()
+        self.assertFalse(self.results.exists())
+
+    def test_a_file_changed_during_seed_read_is_not_stamped(self):
+        source = self._epub("First.epub")
+        seed = self.read_seed.return_value
+
+        def replace_bytes(_):
+            with zipfile.ZipFile(source, "a") as book:
+                book.comment = b"changed after the metadata read started"
+            return seed
+
+        self.read_seed.side_effect = replace_bytes
+        code, _, err = self._run("--apply", "--backup-dir", str(self.backup))
+        self.assertEqual(code, 1, err)
+        self.capture.assert_not_called()
+        report = json.loads(self.results.read_text())
+        self.assertEqual(
+            report["failed"],
+            [
+                {
+                    "file": source.name,
+                    "detail": "file changed after reading embedded metadata",
+                }
+            ],
+        )
+
+    def test_guards_refuse_apply_without_out_of_tree_backup_or_results(self):
+        self._epub("First.epub")
+        for flags, message in (
+            (("--apply",), "requires --backup-dir"),
+            (("--apply", "--backup-dir", str(self.target / "bak")), "must sit OUTSIDE"),
+            (("--results", str(self.target / "result.json")), "must not land inside"),
+        ):
+            with self.subTest(flags=flags):
+                code, _, err = self._run(*flags)
+                self.assertEqual(code, 2, err)
+                self.assertIn(message, err)
+        self.capture.assert_not_called()
+
+    def test_broken_seed_is_a_failed_row_and_other_inputs_are_audited(self):
+        broken = self._epub("Broken.epub")
+        other = self._epub("Second.epub")
+        unsupported = self.target / "Unsupported.mobi"
+        unsupported.touch()
+        link = self.target / "Linked.epub"
+        link.symlink_to(other)
+        seed = self.read_seed.return_value
+        self.read_seed.side_effect = lambda path: (
+            (None, "ebook-meta: exited 1") if path == broken else seed
+        )
+        code, _, err = self._run()
+        self.assertEqual(code, 1, err)
+        report = json.loads(self.results.read_text())
+        self.assertEqual(report["loaded"], 4)
+        self.assertEqual(report["done"], [other.name])
+        self.assertEqual(
+            report["failed"], [{"file": broken.name, "detail": "ebook-meta: exited 1"}]
+        )
+        self.assertEqual(
+            {row["file"] for row in report["skipped"]}, {link.name, unsupported.name}
+        )
+        self.capture.assert_called_once()
+
+
 class TestDriveStamps(unittest.TestCase):
     """Issue #29: the wave stamp driver as a tool. The coverage assert
     against the ACTUAL target directory runs before any spawn (the

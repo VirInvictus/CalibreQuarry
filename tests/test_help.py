@@ -607,6 +607,7 @@ class TestJsonTopic(unittest.TestCase):
                 "stamp epub",
                 "stamp pdf",
                 "stamp drive",
+                "stamp intake",
             },
         )
         reconcile = data["intake"]["reconcile"]

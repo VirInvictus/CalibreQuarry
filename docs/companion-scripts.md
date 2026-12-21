@@ -330,3 +330,32 @@ cquarry stamp drive stamps.json ~/Downloads
 
 Count each list with jq: `.done | length`, `.failed | length`, and
 `.skipped | length`. There is no status object to look a file up in.
+
+### `cquarry stamp intake`
+
+Use this before screening new arrivals. It previews embedded title and
+author stamps for EPUBs and PDFs in the top level of `DIR`. It uses
+`ebook-meta` and checks the actual embedded fields with the EPUB package
+metadata or ExifTool for PDFs. Empty or placeholder fields stay untouched.
+Publisher and publication date are left for the later research pass.
+
+```bash
+cquarry stamp intake ./incoming --results ./intake-preview.json
+cquarry stamp intake ./incoming --apply --backup-dir ./originals --results ./intake-apply.json
+```
+
+For EPUBs, candidate ISBNs come from package identifiers with valid
+check digits. ISBN-13 values must begin with 978 or 979. If ISBN-10
+and ISBN-13 describe the same edition, the ISBN-13 spelling wins.
+If the file carries distinct valid editions, the command omits the
+ISBN stamp and reports the ambiguity.
+
+The driver rechecks that the plan covers the directory before stamping.
+It reports unsupported formats, symbolic links and files without usable
+seeds as skips. A file changed since its metadata was read fails its row.
+Apply backs up each original outside the input directory and uses the
+existing per-file verification. Preview and apply both write a results
+ledger outside the input directory. The default is
+`DIR-stamp-results.json` beside the input directory. It uses the table
+above with `stamps_file: null` and adds `findings` objects with `file`
+and `detail` for omitted ambiguous ISBNs.
