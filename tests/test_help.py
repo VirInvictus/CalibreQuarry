@@ -75,6 +75,14 @@ class TestIntercept(unittest.TestCase):
             self.assertEqual(code, 0, topic)
             self.assertTrue(text.strip(), topic)
 
+    def test_read_help_explains_recent_order_and_empty_category_expressions(self):
+        code, help_text = handle_help(["--help", "read"])
+        self.assertEqual(code, 0)
+        prose = " ".join(help_text.split())
+        self.assertIn("by added timestamp", prose)
+        self.assertIn("--sort-by=-id --limit 1 --format json --fields id", prose)
+        self.assertIn("skip empty search_expression values", prose)
+
     def test_unknown_topic_is_a_usage_error_naming_the_topics(self):
         code, text = handle_help(["--help", "nope"])
         self.assertEqual(code, 2)

@@ -529,8 +529,9 @@ VERB_PROSE: dict[str, str] = {
         "DIR: this verb CREATES a database, so --target is required and the\n"
         "destination is never guessed. An existing metadata.db there is\n"
         "replaced only under --force (upstream keeps it as\n"
-        "metadata_pre_restore.db). No --backup-dir: the source library is\n"
-        "only read."
+        "metadata_pre_restore.db). Preview and apply report conflicting entity\n"
+        "links and the selected value when cquarry supplies those findings.\n"
+        "No --backup-dir: the source library is only read."
     ),
     "clone": (
         "Create a fresh-schema EMPTY library at --target DIR (schema and\n"
@@ -804,6 +805,9 @@ def topic_read(parser) -> str:
     lines.append(
         "composition notes:\n"
         "  --book --untagged          select every untagged book\n"
+        "  --recent                   sorts by added timestamp. For the highest book ID,\n"
+        "                             use --search '' --sort-by=-id --limit 1\n"
+        "                             --format json --fields id.\n"
         "  --health --fail-on-findings  turn the dashboard into a gate (exit 1)\n"
         "  --audit --duplicate-key KEY  select a duplicate rule (repeatable)\n"
         "  --analytics genres --genre-depth N   deeper tag-hierarchy levels\n"

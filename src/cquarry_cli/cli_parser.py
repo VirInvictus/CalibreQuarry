@@ -218,8 +218,8 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=20,
         default=None,
-        help="Show N most recently added books (default: 20; --format "
-        "json emits the slim rows)",
+        help="Show N most recent books by added timestamp (default: 20; "
+        "--format json emits the slim rows)",
     )
     group.add_argument(
         "--series",
@@ -256,7 +256,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="categories",
         action="store_true",
         help="List tag-browser categories with book counts and average ratings "
-        "(composes with --restrict, --category-sort, and --format json|csv)",
+        "(composes with --restrict, --category-sort, and --format json|csv); "
+        "skip empty search_expression values because an empty query matches the whole scope",
     )
     mods.add_argument(
         "--sort-by",

@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.25.0
+**Version:** 4.26.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.18.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -139,18 +139,18 @@ display the command's own result, including failures and empty exports.
 | Catalog | `--catalog` | Formatted text grouped by author with ratings and series; `--format md` renders the Markdown shape (headings per author, bulleted books, bold totals) |
 | All wings | `--all-wings` | Separate catalog per virtual library (`--format md` names the files `.md`); a per-file failure drops the stale file and fails the sweep |
 | All saved searches | `--all-saved-searches` | Separate catalog per saved search (`--outdir`), each headed with the search's expression |
-| Statistics | `--stats` | Format breakdown, ratings, tags, publishers |
+| Statistics | `--stats` | Total books, format breakdown, ratings, tags, publishers. The text total counts books in scope even under `--quiet`. |
 | Book picker | `--pick` | Filter the title, author, series, formats, or ID in an interactive terminal. Tab marks books and Enter emits selected IDs in title order, one per line. Esc exits cleanly with no output. `--pick-field path` emits absolute paths, preferring an existing EPUB and then other formats alphabetically. If a selected book has no eligible format, path mode exits 1 before emitting any lines. `--restrict` scopes the picker and `--theme` sets its colors. Missing or unusable terminals exit 2. A closed output pipe exits cleanly. |
 | Health digest | `--health` | Audit counts plus twelve Calibre filesystem checks under `filesystem_checks` in JSON. `catalogue_integrity` counts the books whose catalogued path the reader blanked or whose format rows it cannot resolve. Disk classification runs over the whole catalogue before filtering book-level findings to the active `--restrict` selection. Library-wide findings stay global. Repeat `--ignore-names GLOB` to omit matching paths from the filesystem checks. Exit 0 unless `--fail-on-findings` detects findings. `--suggest` adds dry-run follow-up commands. |
 | Audit | `--audit` | Untagged, unrated, coverless/low-res books, and covers the DB claims but the disk lacks; deprecated formats; duplicates; series gaps; manual conversion overrides (per-book `conversion_options`, surfaced by size and format, never unpickled); metadata-quality rows (invalid uuid, sentinel pubdate, bad language; advisory inventory from the cquarry 1.21 predicates, false-positive notes in the renderer); filesystem-vs-database tree rows (missing book dirs/format files, extra/unknown files, extra covers, orphan book/author dirs, malformed paths, root strays); catalogue-integrity rows (`catalogue_integrity`: an escaping or missing `books.path`, a format row the catalogue reader cannot resolve) |
 | Full-text search | `--fts QUERY` | Content search over the `full-text-search.db` sidecar's plain `books_text` table (read-only; no FTS5 machinery), with an index-staleness summary after the matches; `--fmt FORMAT` narrows to one format and `--snippets` attaches context excerpts; `--fts-status` reports the staleness classes and whole-library indexing preference and progress; both accept `--format json` and `--output` |
-| Recent | `--recent N` | N most recently added books (`--format json` and `--output`; `--show-id` prefixes the text listing; `--show-tags` swaps the first-tag-plus-stars shape for the whole tag block, and `--show-custom COL` appends the search listing's `<column: value>` suffixes and carries the columns onto the JSON rows) |
+| Recent | `--recent N` | N most recent books by added timestamp (`--format json` and `--output`; `--show-id` prefixes the text listing; `--show-tags` swaps the first-tag-plus-stars shape for the whole tag block, and `--show-custom COL` appends the search listing's `<column: value>` suffixes and carries the columns onto the JSON rows) |
 | Series | `--series` | All series with completeness and gap detection (`--format json` and `--output`) |
 | Analytics | `--analytics {author,pace,tags,genres,overlap,reading}` | Per-author stats, reading-pace trend (`--pace-granularity {month,year}`), tag tree (split on the library's configured tag hierarchy separator), genre share breakdown (`--genre-depth N` for deeper hierarchy levels), Wing overlap, reading analytics (`#reading_status` funnel in enum order, `#date_read` recent finishes, days-from-added-to-finished with the era split; read-only); all six accept `--format json` and `--output` |
 | Export | `--export` | Full library to JSON, CSV, or AI-readable format |
 | Search | `--search QUERY` | Books matching a search expression; prints to stdout, or a file with `--output`; supports `--sort-by`/`--desc`/`--limit`/`--offset`, `--fields`, `--count`, and `--ids-only`. Sort keys include cquarry's built-in book fields and `#custom` columns, with series index as the series tie-breaker. `--fields` accepts `comments` as an opt-in entry: the stored HTML in JSON and CSV, one line of plain text in the default listing. |
 | Facets | `--facets [QUERY]` | Per-field facet counts over `QUERY` (or the whole library) via `facet_counts_for_ids()`; composes with `--restrict`, `--facet-fields`, `--format json\|csv`, and `--output` |
-| Categories | `--categories` | Tag-browser categories via `get_categories()`; composes with `--restrict`, `--category-sort {name,popularity,rating}`, `--format json\|csv`, and `--output` |
+| Categories | `--categories` | Tag-browser categories via `get_categories()`; composes with `--restrict`, `--category-sort {name,popularity,rating}`, `--format json\|csv`, and `--output`. An empty `search_expression` in cquarry 2.19 and later means the category has no exact reproducing query. Skip empty expressions because evaluating one matches the whole scope. JSON includes the exact book IDs as `id_set`. |
 | Annotations | `--export-annotations` | E-reader highlights/bookmarks/notes as JSON, Markdown (`--format md`), or plain text (`--format text`); filterable with `--id`, `--user`, `--kind`, `--style`, and `--sort-by-cfi` |
 | Annotation search | `--search-annotations QUERY` | Ranked FTS5 search over the annotation index (raw FTS5 MATCH syntax, best first): `--id`, `--user`, `--kind`, and `--user-type {local,web}` filter, `--snippets` attaches context, `--no-stemming` searches exact word forms; composes with `--restrict` (book-id intersection) and the `--search` expression pairing; `--format json` and `--output` |
 | Entity notes | `--notes [FIELD]`, `--notes-show FIELD ITEM_ID`, `--notes-search QUERY` | Reads over `.calnotes/notes.db` through the engine's read tier: the list (field, item, display name, timestamps; orphaned notes show nameless), one note's document (the engine's plain-text export; `--as-html` for the engine's HTML export, `calres://` attachments inlined as data URLs when their resources resolve; missing exits 1), and the case/accent-folded text scan (`--field` scopes, `--snippets` attaches). Library-shape: `--restrict` refuses them (entity notes hang off fields, not books) |
@@ -166,7 +166,7 @@ display the command's own result, including failures and empty exports.
 | Library info | `--info` | Library dossier: identity UUID, wings + expressions, saved searches, `@Name` categories, grouped search terms, feeds, sync queues, conversion overrides (`--format json` and `--output`) |
 | LibraryThing | `--exportlt` | LibraryThing import CSVs (fixed eleven-column template), batched, self-checked; failures exit 1 ("do not upload") |
 | Format stats | `--format-stats` | Per-format book counts and total catalogued bytes (`--format json` and `--output`) |
-| Run: phase1 | `run phase1 DIR` | Vet a downloads directory into an `acquisition-manifest/1` batch (duplicate screen, temporary DRM audit, PDF/DJVU battery, Bindery's EPUB slice over the intake inventory); embedded-metadata stamp seeds (via `ebook-meta`, filename parse as fallback; ISBN never seeded) and provenance seeds land in the manifest for the review step to verify (since 3.66.0 the seeder has no None case: marker files seed their site, bare names seed `Z-Lib`, per the standing ruling); read-only against `metadata.db`; each same-day batch gets a distinct manifest, unsigned until `run sign` seals it. Repeatable `--exclude-dir NAME` prunes directories by name at any depth and `--exclude GLOB` drops files by name, so non-book content never enters the manifest; the run lists what it left out (silenced by `--quiet`); a path-shaped, empty, or whitespace-padded value is a usage error (exit 2) |
+| Run: phase1 | `run phase1 DIR` | Vet a downloads directory into an `acquisition-manifest/1` batch (duplicate screen, temporary DRM audit, PDF/DJVU battery, Bindery's EPUB slice over the intake inventory); embedded-metadata stamp seeds (via `ebook-meta`, filename parse as fallback; ISBN never seeded) and provenance seeds land in the manifest for the review step to verify (since 3.66.0 the seeder has no None case: marker files seed their site, including WeLib.gl and WeLib.org as `Z-Lib`; bare names seed `Z-Lib` per the standing ruling); read-only against `metadata.db`; each same-day batch gets a distinct manifest, unsigned until `run sign` seals it. Repeatable `--exclude-dir NAME` prunes directories by name at any depth and `--exclude GLOB` drops files by name, so non-book content never enters the manifest; the run lists what it left out (silenced by `--quiet`); a path-shaped, empty, or whitespace-padded value is a usage error (exit 2) |
 | Run: approve | `run approve --manifest FILE` | Rebuild `approved_for_import` from the per-file verdicts. Saves the new list and refreshes the seal if the manifest was already signed. |
 | Run: sign | `run sign --manifest FILE` | Seal the reviewed manifest for phase 2: structure checks (no seal check, so re-signing after a deliberate edit works), then an HMAC seal over the approved set, the per-file stamps, provenance, and lossy flags, and the decisions list. The approved set must equal what the per-file verdicts imply (both divergence directions refused); `run approve --manifest FILE` re-derives the list from the verdicts, the sanctioned propagation for a reviewer flip. The seal also refuses what phase 2 would refuse: pending lossy-flagged files whose consent decisions were removed instead of resolved (the all-or-nothing lossy-consent coverage gate, checked before the signature act) |
 | Run: phase2 | `run phase2 --manifest FILE` | Import the SIGNED, SEALED manifest as ONE `batch()` through `add_book` (the seal is recomputed at load; a post-sign edit refuses to load until re-signed); `#source`/`#audience` stamped (`#source` verified in-batch: a stamp that writes no state rolls the import back), tags+rating cleared on the imported ids only, eligible ISBN metadata downloads after commit, resumable. `--no-download` defers all downloads to phase 3 and a signed per-file deferral skips its file; deferrals and failures are recorded as decisions. A consent re-drive that changed nothing while Bindery still reports the book as less than clean is refused with its own cause (the nochange-with-measured-errors class), named in the decision detail and on stderr |
@@ -205,7 +205,8 @@ after that subcommand.
 matching books produces no CSV. Empty search, untagged, and annotation
 JSON exports write `[]` to their selected destination. Plain
 `--search --ids-only` writes an empty file if requested and sorts by book
-ID even with `--desc`. Markdown search output follows the requested sort
+ID even with `--desc`. To find the highest ID in scope, use `--search '' --sort-by=-id --limit 1 --format json --fields id`.
+Markdown search output follows the requested sort
 and streams to stdout if `--output` is omitted. Wing and saved-search
 sweeps discard an old generated catalog when its scope becomes empty.
 
@@ -461,6 +462,10 @@ it are never reported as never indexed. A missing sidecar is the
 
 ### 3.6 Acquisition and integration behavior
 
+`run add --empty` reports an engine plan refusal, such as an occupied
+book directory, with exit 1. JSON previews carry a failed plan row with
+the engine's explanation.
+
 Phase 1 skips reserved directories below the acquisition root and checks
 `--bindery-report` against the database and its sidecars. Phase 2 records a
 staged repair as applied only after its file is in place. A matching
@@ -485,7 +490,9 @@ the existing authors in place.
 
 Database restore uses the explicit target's metadata sidecars and can plan
 or apply when its database is corrupt or missing. Apply requires Calibre
-closed. Data-file add and rename conflicts return exit 1 and include
+closed. When cquarry reports conflicting entity links, preview and apply
+name the values, their first carrying book IDs, and the engine's selection.
+Data-file add and rename conflicts return exit 1 and include
 `plan`, `result`, and `detail` in JSON mode.
 
 Headless verbs report tool timeouts as runtime failures. Convert,

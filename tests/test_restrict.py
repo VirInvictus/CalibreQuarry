@@ -210,6 +210,13 @@ class TestRestrictModes(_TempDBCase):
         self.assertEqual(code, 0)
         self.assertIn("2 books", out)
 
+    def test_quiet_stats_reports_the_scoped_book_total(self):
+        code, out, err = self.run_cli(
+            "--stats", "--quiet", "--restrict", "tags:Fic.SciFi", "--db", self.db_path
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("Total books: 2", out.splitlines())
+
     def test_tag_dump_scoped(self):
         code, out, _ = self.run_cli(
             "--tags", "--restrict", "tags:Fic.SciFi", "--db", self.db_path

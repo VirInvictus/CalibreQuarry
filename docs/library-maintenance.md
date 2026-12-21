@@ -72,6 +72,10 @@ cquarry run trash --db "$db"
 - `run catalog-epub` uses Calibre's catalog plugin. `run catalog-bibtex` writes a `.bib` catalog natively with optional metadata when available.
 - `run news --list` lists recipes from the installed Calibre. Use `--recipe TITLE` to choose one; fetching needs `--apply`. Downloads aren't automatically imported.
 
+With cquarry 2.19 or later, `run restore-database` reports disagreeing
+entity links from the stored OPFs as restore findings. Each finding names
+the first book carrying each value and which value recovery selects.
+
 ## Review downloads before importing
 
 1. **Screen:** `cquarry run phase1 DIR --db "$db"` screens the downloads and writes a manifest. It checks for duplicates and file problems and suggests metadata from existing files or filenames. Suggestions aren't proof. Normally it leaves the ebook files alone; options such as `--stamp`, `--apply-lossy`, and `--quarantine` explicitly change that. Non-book content never has to enter the manifest: `--exclude-dir NAME` skips every directory of that name and `--exclude GLOB` skips matching file names, both repeatable, and the run lists what it left out unless `--quiet` is set. The values are directory names and file-name globs, never paths; an empty or path-shaped value is refused.

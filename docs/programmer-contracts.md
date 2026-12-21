@@ -282,6 +282,13 @@ See [the archive](contract-notes.md) for earlier release contracts.
   the imported ID and saves the outcome with it. A retry skips rows that
   already have an outcome.
 
+- **Restore and category reports (4.26.0, #292/#293).** The restore
+  renderer consumes the engine's optional `conflicts` report in both
+  preview and apply. It displays the engine's selection and the first
+  carrying book ID for each value. Category output preserves the engine's
+  expressions verbatim. An empty expression tells callers to skip query
+  evaluation and use the node's book IDs when needed.
+
 ## Decisions
 
 Moved verbatim from roadmap.md's "Records kept" on 2026-11-24 (the role

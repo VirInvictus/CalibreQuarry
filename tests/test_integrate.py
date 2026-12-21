@@ -2035,6 +2035,35 @@ class TestRestoreDatabase(_IntegrateCase):
         with CalibreDB(target / "metadata.db") as db:
             self.assertEqual(db.all_ids(), {1, 2})
 
+    def test_preview_and_apply_report_conflicting_entity_links(self):
+        target = self._target()
+        conflict = {
+            "kind": "authors",
+            "name": "Author",
+            "values": ["https://example.invalid/a", "https://example.invalid/b"],
+            "book_ids": [1, 2],
+            "selected": "https://example.invalid/a",
+        }
+        report = {
+            "conflicts": [conflict],
+            "errors": [],
+            "failed": 0,
+            "recoverable": 2,
+            "restored": 2,
+            "pre_restore_path": None,
+        }
+        args = ("run", "restore-database", "--target", str(target))
+        with mock.patch("cquarry.write.restore_database", return_value=report):
+            for flags in ((), ("--apply",)):
+                with self.subTest(flags=flags):
+                    code, _, err = self.run_cli(*args, *flags)
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(err.count("Restore finding:"), 1)
+                    self.assertIn("authors 'Author'", err)
+                    self.assertIn("'https://example.invalid/a' (book 1)", err)
+                    self.assertIn("'https://example.invalid/b' (book 2)", err)
+                    self.assertIn("selected 'https://example.invalid/a'", err)
+
     def test_missing_target_is_a_usage_error(self):
         code, _, err = self.run_cli(
             "run", "restore-database", "--db", str(self.db_path)

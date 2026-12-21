@@ -82,6 +82,7 @@ def show_stats(
     if not quiet:
         print(f"=== Library Statistics ({total} books) ===\n")
 
+    print(f"Total books: {total}\n")
     print("Formats:")
     for fmt_name, count in format_counts.most_common():
         bar = "\u2588" * (count * 40 // total) if total else ""

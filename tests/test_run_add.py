@@ -238,6 +238,21 @@ class TestRunAddDryRun(AddCase):
         self.assertEqual(row["predicted_id"], 1)
         self.assertIn("path", row)
 
+    def test_empty_plan_reports_the_engine_refusal_as_a_failed_row(self):
+        with mock.patch(
+            "cquarry.write.WritableCalibreDB.add_book",
+            side_effect=ValueError("Book directory is already occupied: A/T (1)"),
+        ):
+            code, out, err = self._run(
+                "--empty", "--title", "T", "--authors", "A", "--format", "json"
+            )
+        self.assertEqual(code, 1, err)
+        row = json.loads(out)["plan"][0]
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["detail"], "Book directory is already occupied: A/T (1)")
+        self.assertIn("(empty record)", err)
+        self.assertEqual(self._count("books"), 0)
+
     def test_seeded_file_plans(self):
         path = self._make_file("book.epub")
         seed = (
