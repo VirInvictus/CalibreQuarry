@@ -39,19 +39,26 @@ def opf_isbn(meta, ns: dict[str, str] | None = None) -> str | None:
     """Extract the fetched record's canonical ISBN-13 from an OPF metadata node.
 
     An identifier tagged ``opf:scheme=ISBN`` wins; otherwise the first
-    identifier whose value parses as an ISBN-10 or ISBN-13 wins.
+    identifier whose value parses as an ISBN-10 or ISBN-13 wins. A
+    malformed schemed ISBN is skipped, not final (#311): a later valid
+    identifier still wins.
     """
     ns = ns or _NS_MAP
     fallback = None
+    schemed = None
     for el in meta.findall("dc:identifier", ns):
         value = (el.text or "").strip()
         if not value:
             continue
         scheme = (el.get(f"{{{ns['o']}}}scheme") or el.get("scheme") or "").strip()
         if scheme.lower() == "isbn":
-            return to_isbn13(value)
+            if schemed is None:
+                schemed = to_isbn13(value)
+            continue
         if fallback is None and to_isbn13(value) is not None:
             fallback = value
+    if schemed is not None:
+        return schemed
     return to_isbn13(fallback) if fallback else None
 
 
@@ -77,7 +84,6 @@ def apply_opf_metadata(
     *,
     fields: Collection[str] | None = None,
     require_metadata_elem: bool = False,
-    normalize_isbn: bool = False,
     writer_cls=None,
 ) -> tuple[bool, str]:
     """Apply fields from an OPF file to one book in a single ``batch()``.
@@ -86,7 +92,9 @@ def apply_opf_metadata(
     (title, authors, publisher, date at day precision, description, and
     every schemed identifier). When ``fields`` is provided (e.g.
     ``run backfill``), applies only the named subset from
-    ``{title, authors, publisher, isbn}``.
+    ``{title, authors, publisher, isbn}``; an ``isbn`` request always
+    resolves the canonical ISBN-13 (#311 -- the old normalize_isbn flag
+    default dropped the field it was asked for).
 
     Returns ``(ok, detail)``; never raises on malformed XML or write errors.
     """
@@ -155,12 +163,23 @@ def apply_opf_metadata(
                         scheme = (
                             el.get(f"{_OPF_NS}scheme") or el.get("scheme") or ""
                         ).strip()
+                        # #311: uuid and calibre are identity, not
+                        # identifiers (books.uuid and books.id; the
+                        # engine's parse_opf skips them too); writing
+                        # them polluted the identifiers table on every
+                        # phase-2 download.
+                        if scheme.lower() in ("uuid", "calibre"):
+                            continue
                         value = (el.text or "").strip()
                         if scheme and value:
                             wdb.set_identifier(book_id, scheme.lower(), value)
                 elif "isbn" in wanted:
                     isbn_node = meta if meta is not None else scope
-                    isbn = opf_isbn(isbn_node, _NS_MAP) if normalize_isbn else None
+                    # #311: an isbn request always resolves the ISBN;
+                    # the old normalize_isbn flag (removed with this fix,
+                    # its only caller passed True) used to drop the field
+                    # it was asked for on the default.
+                    isbn = opf_isbn(isbn_node, _NS_MAP)
                     if isbn:
                         wdb.set_identifier(book_id, "isbn", isbn)
         return True, ""

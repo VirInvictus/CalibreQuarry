@@ -357,12 +357,18 @@ _ARBITER_TAGS = sorted({t for probes in _ARBITER_PROBES.values() for t in probes
 
 
 def _exiftool_arbitration_readback(
-    path: Path, *, tags: tuple[str, ...] = tuple(_ARBITER_TAGS)
+    path: Path,
+    *,
+    tags: tuple[str, ...] = tuple(_ARBITER_TAGS),
+    raise_on_error: bool = False,
 ) -> dict[str, list[str]]:
     """One exiftool JSON read of every arbiter tag, flattened to
     lowercase tag name -> [values]. A read that dies (rc != 0, unparseable
     output) returns {} so every disputed field stays failed (fail-closed:
-    a blind arbiter never certifies a stamp)."""
+    a blind arbiter never certifies a stamp). ``raise_on_error=True``
+    (#314) is stamp intake's seed mode instead: a dead exiftool read is
+    a RuntimeError the caller turns into a failed row, never a silent
+    skip."""
     proc = _run_exiftool(
         [
             "exiftool",
@@ -374,10 +380,16 @@ def _exiftool_arbitration_readback(
         ]
     )
     if proc.returncode != 0:
+        if raise_on_error:
+            raise RuntimeError(
+                f"exiftool exited {proc.returncode}: {(proc.stderr or '').strip()[:200]}"
+            )
         return {}
     try:
         records = json.loads(proc.stdout or "[]")
     except ValueError:
+        if raise_on_error:
+            raise RuntimeError("exiftool produced unparseable JSON") from None
         return {}
     if not isinstance(records, list):
         return {}

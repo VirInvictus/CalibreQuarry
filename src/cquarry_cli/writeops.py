@@ -314,6 +314,12 @@ def run_notes_write(
         return 1
 
     try:
+        # #308: None or blank str(backup_dir) stringified into "None"/""
+        # and snapshotted into CWD; the seam refuses it before validating.
+        if backup_dir is None or not str(backup_dir).strip():
+            raise ValueError(
+                "--backup-dir is blank; an out-of-tree directory is required."
+            )
         backup = backups.validate_backup_dir(db_path, str(backup_dir))
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
@@ -1049,6 +1055,9 @@ def action_set_link_map(kind, mapping, *, quiet=False):
     """Write one entity-kind's link map (issue #186 slice E): the
     ``mapping`` is ``{value: link-or-None}``; the affected count is the
     number of links written."""
+    # #305: link maps address custom columns too, so the NON-NEGOTIABLES
+    # refusal holds at this door like every other column write.
+    _refuse_forbidden_column(kind)
 
     def _do(wdb):
         affected = wdb.set_link_map(kind, mapping)
@@ -1777,6 +1786,9 @@ def _collect_set_link_map(args, quiet):
     if not getattr(args, "set_link_map", None):
         return []
     kind, pairs_raw = args.set_link_map
+    # #305: refuse protected labels at the argument door, before any
+    # WritableCalibreDB opens (matching _entity_kind_door).
+    _refuse_forbidden_column(kind)
     mapping = {}
     for pair in pairs_raw.split(","):
         if "=" not in pair:
@@ -1907,6 +1919,8 @@ def write_from_opf(args) -> int:
     """Import one reviewed OPF through the library's native writer."""
     from pathlib import Path
 
+    import sqlite3 as _sqlite3
+
     from cquarry.db import CalibreDB
     from cquarry.helpers import find_db, safe_data_relpath
     from cquarry.opf import parse_opf
@@ -1972,6 +1986,9 @@ def write_from_opf(args) -> int:
     try:
         with WritableCalibreDB(db_path) as writer:
             changed = writer.set_metadata_from_opf(book_id, content, cover=cover)
+    except _sqlite3.OperationalError as exc:
+        print(guards.format_lock_error(exc), file=sys.stderr)
+        return 1
     except (OSError, ValueError) as exc:
         print(f"ERROR: OPF import failed: {exc}", file=sys.stderr)
         return 1

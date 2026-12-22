@@ -7,8 +7,8 @@ import io
 import json
 import os
 import pathlib
-import shutil
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from cquarry.db import CalibreDB
+
 from cquarry_cli.cli import main
 from cquarry_cli.intake.common import ToolResult
 
@@ -6284,6 +6285,10 @@ class TestStampIntake(unittest.TestCase):
             "<dc:identifier>0-19-501919-9</dc:identifier>",
             "<dc:identifier>urn:isbn:9780195019193</dc:identifier>",
             "<dc:identifier>4006381333931</dc:identifier>",
+            # #314: author seeds corroborate against the file's own
+            # creators now, so the fixture carries both names its mocked
+            # seed reports (entity-escaped: a bare & is invalid XML).
+            author="Ada Lovelace &amp; Mary Somerville",
         )
         original = source.read_bytes()
         code, _, err = self._run(use_default_results=True)

@@ -85,7 +85,11 @@ def load_plugin(manifest: Manifest, context: PluginContext):
     # load to another's file (the cross-test ENOENT class).
     #
     dotted = "." in module_name
-    package_name = f"cquarry_plugin_{manifest.name}"
+    # #317: manifest names may carry dots (load_manifest permits them),
+    # but a dotted synthetic package name is not importable as a parent
+    # anchor -- import_module("cquarry_plugin_my.plugin.sub") needs
+    # "cquarry_plugin_my" in sys.modules. Slug the name dot-free.
+    package_name = f"cquarry_plugin_{manifest.name.replace('.', '_')}"
     if not dotted:
         package_name += f"_{module_name}"
 
@@ -124,7 +128,13 @@ def load_plugin(manifest: Manifest, context: PluginContext):
             spec.loader.exec_module(module)
             if parent is not None:
                 setattr(parent, child, module)
-        elif getattr(module, "__file__", None) != str(module_file.resolve()):
+        elif (
+            module.__file__ is None
+            or Path(module.__file__).resolve() != module_file.resolve()
+        ):
+            # #317: compare resolved paths -- importlib's __file__ keeps
+            # an unresolved spelling, so a symlinked CQUARRY_PLUGIN_HOME
+            # (or /var/tmp -> /tmp) falsely failed this identity check.
             raise ImportError(
                 f"entry did not resolve to the declared file: {module_file}"
             )

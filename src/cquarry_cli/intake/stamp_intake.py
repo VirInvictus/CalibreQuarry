@@ -6,6 +6,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 
 from cquarry.helpers import isbn_check_digit_is_valid, to_isbn13
@@ -37,7 +38,24 @@ def _embedded_opf_fields(path: Path) -> tuple[dict[str, list[str]], list[str]]:
             if node.tag == _DC + "title":
                 fields["title"].append(value)
             elif node.tag == _DC + "creator":
-                fields["author"].append(value)
+                # #314: only author and unroled creators corroborate an
+                # author seed; an illustrator or editor creator must not
+                # vouch for the filename guess (same rule as the host's
+                # opf_apply.opf_author_names).
+                role = (
+                    next(
+                        (
+                            v
+                            for k, v in node.attrib.items()
+                            if k.split("}")[-1] == "role"
+                        ),
+                        "",
+                    )
+                    .strip()
+                    .lower()
+                )
+                if role in ("", "aut"):
+                    fields["author"].append(value)
             elif node.tag == _DC + "identifier":
                 scheme = next(
                     (v for k, v in node.attrib.items() if k.split("}")[-1] == "scheme"),
@@ -95,7 +113,9 @@ def _plan_row(path: Path) -> drive_stamps.StampRow:
         if path.suffix.lower() == ".epub":
             embedded, identifiers = _embedded_opf_fields(path)
         else:
-            embedded = stamp_pdf._exiftool_arbitration_readback(path, tags=_PDF_TAGS)
+            embedded = stamp_pdf._exiftool_arbitration_readback(
+                path, tags=_PDF_TAGS, raise_on_error=True
+            )
     except (
         OSError,
         KeyError,
@@ -104,8 +124,13 @@ def _plan_row(path: Path) -> drive_stamps.StampRow:
         subprocess.TimeoutExpired,
         ValueError,
         ET.ParseError,
+        EOFError,
+        zlib.error,
         zipfile.BadZipFile,
     ) as exc:
+        # #302: a corrupt DEFLATE member raises zlib.error/EOFError,
+        # neither a BadZipFile; a failed seed read is a failed row, never
+        # a crashed batch.
         return drive_stamps.StampRow({}, error=f"embedded metadata: {exc}")
 
     fields = {}
@@ -115,10 +140,19 @@ def _plan_row(path: Path) -> drive_stamps.StampRow:
         value.split() == title.split() for value in embedded.get("title", ())
     ):
         fields["title"] = title
-    if authors and any(
-        _usable(value, _AUTHOR_SENTINELS)
+    # #314: the same corroboration for authors -- every seeded author
+    # must appear among the embedded author/creator tokens (split on the
+    # " & " join the seeds derive from), so a filename guess never rides
+    # an unrelated or non-author creator value into a stamp.
+    embedded_authors = {
+        " ".join(token.split()).casefold()
         for key in ("author", "creator")
         for value in embedded.get(key, ())
+        for token in value.split(" & ")
+        if _usable(token, _AUTHOR_SENTINELS)
+    }
+    if authors and all(
+        " ".join(author.split()).casefold() in embedded_authors for author in authors
     ):
         fields["authors"] = authors
     isbn, finding = _isbn_stamp(identifiers)

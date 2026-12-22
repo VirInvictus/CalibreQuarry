@@ -2549,7 +2549,12 @@ def _build_plugin_subparser(sub) -> None:
         "list", help="the registry rendered; --format json is the machine surface"
     )
     list_p.add_argument(
-        "--format", default=None, help="json only (text is the default)"
+        "--format",
+        # No parser choices: cmd_list validates explicitly so main()
+        # RETURNS the exit-2 refusal instead of argparse raising, and a
+        # prefix --format json restores in _main (#306).
+        default=None,
+        help="json only (text is the default)",
     )
     install_p = psub.add_parser(
         "install", help="install one plugin from an already-registered source"

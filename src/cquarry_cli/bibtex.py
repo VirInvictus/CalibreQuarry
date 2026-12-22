@@ -1,9 +1,8 @@
 """BibTeX catalog rendering from cquarry's public export rows."""
 
-from cquarry.helpers import strip_html
+from cquarry.helpers import SENTINEL_DATE_PREFIXES, strip_html
 
 from cquarry_cli.output import open_output
-
 
 _LATEX_ESCAPES = str.maketrans(
     {
@@ -47,7 +46,14 @@ def write_bibtex(db, ids: list[int], output: str) -> None:
                 "abstract": strip_html(row["comments"] or ""),
             }
             year = (row["pubdate"] or "")[:4]
-            if year.isdigit() and int(year) > 1:
+            # #309: Calibre's unset-pubdate sentinels (0101/0100) are not
+            # years; int("0101") > 1 used to let them through as
+            # year = {0101}.
+            if (
+                year.isdigit()
+                and int(year) > 1
+                and not (row["pubdate"] or "").startswith(SENTINEL_DATE_PREFIXES)
+            ):
                 values["year"] = year
             print(f"@book{{calibre{bid},", file=stream)
             if row["authors"]:

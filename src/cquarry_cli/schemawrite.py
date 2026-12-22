@@ -175,14 +175,21 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
     if not present:
         return None
     try:
+        # #318: presence for the value dests (dests.py's rule: an empty
+        # string is a real argument), truthiness for the store_true
+        # bools. Truthiness on the value dests let --ids "" and
+        # --batch-set-title "" slip past the company refusal. The
+        # mixed-vocabulary families test "is not None and is not False":
+        # None means absent for a value flag, False for a bool flag.
+        def _present(dest: str) -> bool:
+            value = getattr(args, dest, None)
+            return value is not None and value is not False
+
         combos = (
-            [d for d in SET_MODE_SOURCES if getattr(args, d, None)]
-            + [d for d in SINGLE_BOOK_DESTS if getattr(args, d, None) is not None]
-            + [
-                d
-                for d in BATCH_VALUE_DESTS + BATCH_BOOL_DESTS
-                if getattr(args, d, None)
-            ]
+            [d for d in SET_MODE_SOURCES if _present(d)]
+            + [d for d in SINGLE_BOOK_DESTS if _present(d)]
+            + [d for d in BATCH_VALUE_DESTS if _present(d)]
+            + [d for d in BATCH_BOOL_DESTS if getattr(args, d, None)]
         )
         if combos:
             raise _UsageError(
@@ -198,6 +205,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         verb = present[0]
         apply = bool(getattr(args, "apply", False))
         preview = bool(getattr(args, "preview", False))
+        quiet = bool(getattr(args, "quiet", False))
         if preview and apply:
             raise _UsageError(
                 "--preview upgrades the dry run; it cannot combine with --apply."
@@ -339,6 +347,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             _reject_empty((label.lstrip("#"),), "--set-column-meta")
             _check_column_label(label, "--set-column-meta")
             name = getattr(args, "meta_name", None)
+            if name is not None and not name.strip() and not preview and not apply:
+                # #318: a blank rename passed the plain dry run and died
+                # only at the engine; refuse it here. --preview/--apply
+                # keep the engine's own refusal (typed row / exit 1).
+                raise _UsageError("--meta-name is blank.")
             editable_raw = getattr(args, "meta_editable", None)
             display_raw = getattr(args, "meta_display", None)
             if name is None and editable_raw is None and display_raw is None:
@@ -569,7 +582,8 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             label_text = f"set the {category!r} hierarchy separator to {separator!r}"
 
         if not apply:
-            print(f"schema-write plan: {label_text}")
+            if not quiet:
+                print(f"schema-write plan: {label_text}")
             from cquarry.db import CalibreDB
 
             db = CalibreDB(db_path)
@@ -577,10 +591,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 if verb.startswith("saved_search"):
                     searches = db.get_saved_searches()
                     names = sorted(searches)
-                    print(
-                        "Saved searches now: "
-                        f"{', '.join(names) if names else '(none)'}."
-                    )
+                    if not quiet:
+                        print(
+                            "Saved searches now: "
+                            f"{', '.join(names) if names else '(none)'}."
+                        )
                     if verb == "saved_search_delete" and name.strip() not in searches:
                         raise _UsageError(
                             f"no saved search named {name.strip()!r}; nothing to delete"
@@ -598,10 +613,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 elif verb.startswith("vl_"):
                     vls = db.get_virtual_libraries()
                     names = sorted(vls)
-                    print(
-                        "Virtual libraries now: "
-                        f"{', '.join(names) if names else '(none)'}."
-                    )
+                    if not quiet:
+                        print(
+                            "Virtual libraries now: "
+                            f"{', '.join(names) if names else '(none)'}."
+                        )
                     if verb == "vl_add":
                         # Upfront expression validation (issue #186 slice
                         # D): compile against the real library before the
@@ -614,6 +630,23 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                             raise ValueError(
                                 f"--vl-add: the expression does not compile: {e}"
                             ) from None
+                        # #318: plain dry-run parity -- the same
+                        # collisions the engine refuses at apply refuse
+                        # here, so a clean dry run is a truthful plan.
+                        # --preview keeps its own contract: the engine
+                        # refusal surfaces as the typed failed row.
+                        if not preview:
+                            if vl_name.startswith("*"):
+                                raise _UsageError(
+                                    f"--vl-add: virtual library names cannot "
+                                    f"start with '*', got {vl_name!r} (reserved "
+                                    "for the GUI's temporary libraries)"
+                                )
+                            if vl_name in vls and not replace:
+                                raise _UsageError(
+                                    f"virtual library {vl_name!r} already exists; "
+                                    "pass --vl-replace to overwrite it"
+                                )
                     if verb == "vl_delete" and vl_name not in vls:
                         raise _UsageError(
                             f"no virtual library named {vl_name!r}; nothing to delete"
@@ -632,9 +665,10 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                     listed = ", ".join(
                         f"{name} ('{separators.get(name, '.')}')" for name in using
                     )
-                    print(
-                        f"Hierarchical categories now: {listed if using else '(none)'}."
-                    )
+                    if not quiet:
+                        print(
+                            f"Hierarchical categories now: {listed if using else '(none)'}."
+                        )
                     if verb == "hierarchy_remove" and category not in (
                         using + list(separators)
                     ):
@@ -642,22 +676,24 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                             f"no hierarchical category named {category!r}; "
                             "nothing to remove"
                         )
-                    if verb == "hierarchy_add" and category in using:
+                    if verb == "hierarchy_add" and category in using and not quiet:
                         print(f"{category!r} is already hierarchical.")
                     if (
                         verb == "hierarchy_separator"
                         and category in using
                         and separators.get(category, ".") == separator
+                        and not quiet
                     ):
                         print(f"{category!r} already uses {separator!r}.")
                 elif verb == "user_category_add" or verb == "user_category_remove":
                     cats = db.get_preference("user_categories") or {}
                     names = sorted(cats)
-                    print(
-                        "User categories now: "
-                        f"{', '.join(names) if names else '(none)'}."
-                    )
-                    if verb == "user_category_add" and cat_name in cats:
+                    if not quiet:
+                        print(
+                            "User categories now: "
+                            f"{', '.join(names) if names else '(none)'}."
+                        )
+                    if verb == "user_category_add" and cat_name in cats and not quiet:
                         print(f"{cat_name!r} already exists.")
                     if verb == "user_category_remove" and cat_name not in cats:
                         raise _UsageError(
@@ -666,11 +702,12 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 elif verb == "grouped_term_add" or verb == "grouped_term_remove":
                     terms = db.get_preference("grouped_search_terms") or {}
                     names = sorted(terms)
-                    print(
-                        "Grouped search terms now: "
-                        f"{', '.join(names) if names else '(none)'}."
-                    )
-                    if verb == "grouped_term_add" and term in terms:
+                    if not quiet:
+                        print(
+                            "Grouped search terms now: "
+                            f"{', '.join(names) if names else '(none)'}."
+                        )
+                    if verb == "grouped_term_add" and term in terms and not quiet:
                         print(f"{term!r} already exists.")
                     if verb == "grouped_term_remove" and term not in terms:
                         raise _UsageError(
@@ -689,12 +726,21 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                         None,
                     )
                     if col is not None:
-                        print(
-                            f"Column today: #{col.get('label')} "
-                            f"{col.get('name')!r} ({col.get('datatype')}); "
-                            "deletion FLAGS the column (mark_for_delete) and "
-                            "Calibre purges the storage at its next start."
-                        )
+                        if verb == "add_custom_column" and not preview:
+                            # #318: plain dry-run parity with the engine's
+                            # duplicate-label refusal at apply; --preview
+                            # renders it as the typed failed row itself.
+                            raise _UsageError(
+                                f"a custom column named #{key} already "
+                                "exists; refusing to add a duplicate"
+                            )
+                        if not quiet:
+                            print(
+                                f"Column today: #{col.get('label')} "
+                                f"{col.get('name')!r} ({col.get('datatype')}); "
+                                "deletion FLAGS the column (mark_for_delete) and "
+                                "Calibre purges the storage at its next start."
+                            )
                     elif verb == "remove_custom_column":
                         raise _UsageError(
                             f"no custom column named #{key}; nothing to delete"
@@ -707,17 +753,18 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 db.close()
             if preview:
                 return _schema_preview_tail(args, db_path, verb, action)
-            print(
-                "Dry run: nothing executed. --apply with --backup-dir "
-                "(outside the library, Calibre closed) runs it."
-                + (
-                    " NOTE: a new column sets Calibre's "
-                    "update_all_last_mod_dates_on_start, so the next Calibre "
-                    "start refreshes every book's last_modified."
-                    if verb == "add_custom_column"
-                    else ""
+            if not quiet:
+                print(
+                    "Dry run: nothing executed. --apply with --backup-dir "
+                    "(outside the library, Calibre closed) runs it."
+                    + (
+                        " NOTE: a new column sets Calibre's "
+                        "update_all_last_mod_dates_on_start, so the next Calibre "
+                        "start refreshes every book's last_modified."
+                        if verb == "add_custom_column"
+                        else ""
+                    )
                 )
-            )
             return 0
         rc, _backup = guards.preflight_write_rails(
             db_path,
@@ -740,7 +787,8 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         tail = ""
         if verb == "add_custom_column" and isinstance(changed, int):
             tail = f" as column number {changed}"
-        print(f"{status}: {label_text}{tail}.")
+        if not quiet:
+            print(f"{status}: {label_text}{tail}.")
         return 0
     except _UsageError as e:
         print(f"ERROR: {e}", file=sys.stderr)

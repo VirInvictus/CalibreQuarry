@@ -754,8 +754,21 @@ def canonical_dc_identifiers(
 
 
 def _opf_prefix_of(opf_text: str) -> str | None:
-    m = _OPF_PREFIX.search(opf_text)
-    return m.group(1) if m else None
+    """The bound OPF namespace prefix, read from the <package> and
+    <metadata> opening tags only (#313): a declaration on some removed
+    child element (a <dc:identifier xmlns:opf=...>) is out of scope for
+    the surgery and must not suppress synthesizing the binding where the
+    new elements can actually see it. Prefixed tags match too: a fully
+    prefixed package declares (or needs) its binding on <opf:package>
+    or <opf:metadata>, never on a bare tag."""
+    opening = re.compile(
+        rf"<(?:[A-Za-z_][\w.-]*:)?(?:package|metadata)\b(?=[\s/>]){_XML_TAG_TAIL}>"
+    )
+    for m in opening.finditer(opf_text):
+        bound = _OPF_PREFIX.search(m.group())
+        if bound:
+            return bound.group(1)
+    return None
 
 
 def _container_opf_name(container: str) -> str | None:
@@ -934,7 +947,11 @@ def _ncx_with_synced_uid(ncx_text: str, uid: str) -> str | None:
             continue
         found = True
         content_m = _attribute(opening, "content")
-        if content_m is None or content_m.group("value")[1:-1] == uid:
+        # #313: compare entity-DECODED attribute text; the raw form
+        # carries &amp; where uid has &, so a uid with XML entity
+        # characters used to rewrite the archive on every pass and never
+        # converge (the pass-1 write read back unequal to itself).
+        if content_m is None or unescape(content_m.group("value")[1:-1]) == uid:
             continue
         new_opening = (
             opening[: content_m.start("value")]

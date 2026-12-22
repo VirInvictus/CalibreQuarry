@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.28.0.
+What's done, what's next. Updated as of v4.28.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,15 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **The 2026-12-22 audit fix wave (v4.28.1, 2026-12-22)**.
+  Twenty findings closed: the write rails at every door (#304, #305,
+  #308), the manifest seal's verdict/format coverage (#310), honest
+  phase failures (#320, #299), truthful run-add plans (#303), parseable
+  machine output (#307, #306, #301), the 0-match catalog's stale-output
+  rule and the help-intercept fixes (#316), and the intake/export/plugin
+  hardening cluster (#302, #314, #311, #313, #315, #309, #317, #318,
+  #319).
 
 - [x] **Preserve labeled ISBN evidence (v4.28.0, 2026-12-21)**.
   `stamp evidence` keeps printed labels and ISBN spellings together for

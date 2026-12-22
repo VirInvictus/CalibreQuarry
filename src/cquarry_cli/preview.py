@@ -131,6 +131,11 @@ def preview_pass(
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
         return 1, [], dict(EMPTY_PAYLOAD)
+    except (_sqlite3.Error, ValueError) as e:
+        # #318: a corrupt snapshot or an engine validation refusal is a
+        # run-time failure with the typed empty payload, not a traceback.
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1, [], dict(EMPTY_PAYLOAD)
     except OSError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1, [], dict(EMPTY_PAYLOAD)

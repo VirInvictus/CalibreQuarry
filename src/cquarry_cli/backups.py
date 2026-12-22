@@ -25,6 +25,10 @@ from cquarry.db import CalibreDB
 
 def validate_backup_dir(db_path: str, backup_dir: str) -> Path:
     """Validate the destination without creating a directory or backup."""
+    # #308: "" and whitespace resolve to CWD (or CWD/"   "), silently
+    # defeating the out-of-tree rail; refuse them before resolving.
+    if not backup_dir or not str(backup_dir).strip():
+        raise ValueError("--backup-dir is blank; an out-of-tree directory is required.")
     resolved = Path(backup_dir).expanduser().resolve()
     lib_dir = Path(db_path).resolve().parent
     if resolved == lib_dir or resolved.is_relative_to(lib_dir):

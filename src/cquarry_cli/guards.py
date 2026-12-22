@@ -15,7 +15,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from cquarry_cli.backups import make_backup
+from cquarry_cli.backups import make_backup, validate_backup_dir
 
 #: Unified pgrep ceiling across every write door (previously drifted
 #: between 10s in integrate.py and 15s elsewhere).
@@ -88,6 +88,17 @@ def preflight_write_rails(
         )
         print(msg, file=sys.stderr)
         return 2, None
+
+    if require_backup and backup_dir and db_path:
+        # #308: argument validation stays in step 1. Blank/whitespace and
+        # in-tree destinations are usage problems (exit 2) whether or not
+        # a backup is taken now, and before the Calibre probe, so a
+        # running Calibre cannot mask the cheaper refusal.
+        try:
+            validate_backup_dir(db_path, str(backup_dir))
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2, None
 
     if check_calibre:
         probe = calibre_probe or calibre_running
