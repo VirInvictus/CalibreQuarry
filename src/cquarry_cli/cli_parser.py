@@ -212,6 +212,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="GLOB",
         help="With --health: ignore matching filesystem names (repeatable, case-sensitive)",
     )
+    mods.add_argument(
+        "--check",
+        dest="check",
+        action="append",
+        metavar="NAME",
+        help="With --health/--audit: run only these check families "
+        "(repeatable; see --list-checks; unrequested collectors never run)",
+    )
+    mods.add_argument(
+        "--list-checks",
+        dest="list_checks",
+        action="store_true",
+        help="With --health/--audit: list the check families --check accepts",
+    )
     group.add_argument(
         "--recent",
         type=int,

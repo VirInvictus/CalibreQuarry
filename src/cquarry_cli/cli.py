@@ -354,6 +354,13 @@ def _mode_analytics(db, args) -> int:
 
 
 def _mode_health(db, args) -> int:
+    from cquarry_cli.modes.audit import _validate_checks
+
+    try:
+        checks = _validate_checks(getattr(args, "check", None))
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
     return show_health(
         db,
         quiet=args.quiet,
@@ -362,12 +369,22 @@ def _mode_health(db, args) -> int:
         output=args.output,
         suggest=args.suggest,
         ignore_names=args.ignore_names or (),
+        checks=checks,
     )
 
 
 def _mode_audit(db, args) -> int:
+    from cquarry_cli.modes.audit import _validate_checks
+
+    try:
+        checks = _validate_checks(getattr(args, "check", None))
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
     output = args.output or "audit.csv"
-    run_audit(db, output, quiet=args.quiet, duplicate_keys=args.duplicate_key)
+    run_audit(
+        db, output, quiet=args.quiet, duplicate_keys=args.duplicate_key, checks=checks
+    )
     return 0
 
 
@@ -1341,6 +1358,21 @@ def _main(argv: list[str] | None = None) -> int:
             if refusal:
                 print(f"ERROR: --restrict {refusal}.", file=sys.stderr)
                 return 2
+        if getattr(args, "list_checks", False):
+            # #331: the catalog answers before the library opens; the
+            # flag needs --health or --audit so a stray --list-checks
+            # never hijacks an unrelated mode.
+            if not (args.health or args.audit):
+                print(
+                    "ERROR: --list-checks belongs to --health/--audit.",
+                    file=sys.stderr,
+                )
+                return 2
+            from cquarry_cli.modes.audit import CHECK_CATALOG
+
+            for name, description in CHECK_CATALOG.items():
+                print(f"{name}: {description}")
+            return 0
 
         if args.set_from_opf:
             if len(writes) != 1 or args.commit_per_book:

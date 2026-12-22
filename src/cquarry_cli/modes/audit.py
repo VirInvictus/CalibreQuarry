@@ -46,15 +46,67 @@ def _stream_opf_drift(path: str | None, book: dict) -> list[dict[str, object]]:
     return opf_drift_compare(raw, book)
 
 
+#: The #331 check catalog: canonical keys matching the --health JSON's
+#: own check families, so `--health --check NAME` reads as the JSON key
+#: it gates. `books` bundles the per-book predicates (they share one
+#: pass over the catalogue); everything else gates its own collector.
+CHECK_CATALOG: dict[str, str] = {
+    "books": "per-book predicates: no_tags/unrated/no_author/no_file/"
+    "deprecated_format_only/no_cover/cover_file_missing/low_res_cover",
+    "duplicate": "duplicate_books groups",
+    "series_gap": "missing series indices",
+    "conversion_override": "manual conversion recipes",
+    "invalid_uuid": "malformed uuid rows",
+    "sentinel_pubdate": "unset-pubdate sentinels",
+    "bad_language": "non-ISO language values",
+    "fts_coverage": "full-text index staleness and gaps",
+    "catalogue_integrity": "link-table drift",
+    "opf_drift": "sidecar vs database metadata drift",
+    "format_size_drift": "stored vs on-disk format sizes",
+    "filesystem_checks": "the 12 Calibre tree checks",
+}
+
+
+def _validate_checks(checks: Sequence[str] | None) -> list[str]:
+    """Unknown --check names are usage (exit 2 at the door); returns the
+    requested keys in catalog order ([] when everything runs)."""
+    if not checks:
+        return []
+    unknown = [name for name in checks if name not in CHECK_CATALOG]
+    if unknown:
+        raise ValueError(
+            "unknown check name(s): "
+            + ", ".join(sorted(unknown))
+            + "; valid checks: "
+            + ", ".join(CHECK_CATALOG)
+        )
+    return [name for name in CHECK_CATALOG if name in checks]
+
+
+
 def collect_issues(
-    db: CalibreDB, *, quiet: bool = False, duplicate_keys: Sequence[str] | None = None
+    db: CalibreDB,
+    *,
+    quiet: bool = False,
+    duplicate_keys: Sequence[str] | None = None,
+    checks: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, str]], dict]:
     """Derive every audit row once for both renderers (the CSV audit
     and the --health digest). Returns (issues, extras); extras carries
     the FTS staleness report and the pending OPF queue, which are
-    summarized rather than rendered as rows."""
+    summarized rather than rendered as rows. ``checks`` (#331) names the
+    only check families to run: unrequested collectors never execute
+    (the expensive disk walk, the OPF streaming, the cover reads stay
+    cold), and their JSON keys read as their skip sentinels instead of
+    zero-findings."""
+    requested = set(checks or ())
+    run_all = not requested
+
+    def wanted(key: str) -> bool:
+        return run_all or key in requested
+
     books = db.get_all_books()
-    all_series = db.get_all_series()
+    all_series = db.get_all_series() if wanted("series_gap") else []
     issues: list[dict[str, str]] = []
 
     # The per-book predicates live in cquarry.integrity now — one shared
@@ -67,8 +119,8 @@ def collect_issues(
     formatless = set(find_formatless(db))
     deprecated = set(find_deprecated_formats(db, DEPRECATED_FORMATS))
     coverless = set(find_coverless(db))
-    missing_covers = set(find_missing_cover_files(db))
-    low_res = find_low_res_covers(db)
+    missing_covers = set(find_missing_cover_files(db)) if wanted("books") else set()
+    low_res = find_low_res_covers(db) if wanted("books") else {}
 
     for b in books:
         problems: list[str] = []
@@ -103,7 +155,7 @@ def collect_issues(
                 }
             )
 
-    if duplicate_keys:
+    if wanted("duplicate") and duplicate_keys:
         books_by_id = {book["id"]: book for book in books}
         for group in find_duplicate_groups(db, keys=duplicate_keys):
             keeper = books_by_id[group.canonical_id]
@@ -120,7 +172,7 @@ def collect_issues(
                     ),
                 }
             )
-    else:
+    elif wanted("duplicate"):
         for (title, author), book_ids in find_duplicate_books(db).items():
             issues.append(
                 {
@@ -158,7 +210,7 @@ def collect_issues(
     # this is the audit's own view of the same drift.
     override_issues: list[dict[str, str]] = []
     book_names = {b["id"]: (b["title"] or "", b["author_sort"] or "") for b in books}
-    for row in db.get_conversion_profiles():
+    for row in db.get_conversion_profiles() if wanted("conversion_override") else ():
         title, author = book_names.get(row["book"], ("", ""))
         override_issues.append(
             {
@@ -181,7 +233,7 @@ def collect_issues(
     # hand-built garbage are reported as seen, not assumed away.
     uuid_values = {b["id"]: (b.get("uuid") or "") for b in books}
     uuid_rows: list[dict[str, str]] = []
-    for bid in find_invalid_uuids(db):
+    for bid in find_invalid_uuids(db) if wanted("invalid_uuid") else ():
         title, author = book_names.get(bid, ("", ""))
         value = uuid_values.get(bid, "")
         uuid_rows.append(
@@ -203,7 +255,7 @@ def collect_issues(
     # indistinguishable; nobody has one.
     pubdate_values = {b["id"]: (b.get("pubdate") or "") for b in books}
     sentinel_rows: list[dict[str, str]] = []
-    for bid in find_sentinel_pubdates(db):
+    for bid in find_sentinel_pubdates(db) if wanted("sentinel_pubdate") else ():
         title, author = book_names.get(bid, ("", ""))
         value = (pubdate_values.get(bid) or "")[:10]
         sentinel_rows.append(
@@ -225,7 +277,7 @@ def collect_issues(
     # smell the OPF linters flag.
     language_values = {b["id"]: (b.get("languages") or []) for b in books}
     language_rows: list[dict[str, str]] = []
-    for bid in find_bad_language_codes(db):
+    for bid in find_bad_language_codes(db) if wanted("bad_language") else ():
         title, author = book_names.get(bid, ("", ""))
         bad = [
             code
@@ -251,14 +303,16 @@ def collect_issues(
 
     # Filesystem-vs-database tree audit (Phase 19 A.3, CQ-native route):
     # book-level classes follow the active --restrict view, library-shape
-    # classes (orphans, malformed dirs, root strays) are global.
-    issues.extend(tree_audit(db, quiet=quiet))
+    # classes (orphans, malformed dirs, root strays) are global. The
+    # disk walk is the lane's most expensive collector (#331).
+    if wanted("filesystem_checks"):
+        issues.extend(tree_audit(db, quiet=quiet))
 
     # FTS coverage audit (Phase 19 B.6): one row per (book, format) in a
     # staleness class. With no sidecar the per-pair rows would be the
     # whole library, so the CSV stays silent and the prose summary
     # carries the never-indexed count instead.
-    staleness = fts_staleness(db)
+    staleness = fts_staleness(db) if wanted("fts_coverage") else {"sidecar_present": False, "never_indexed": [], "indexed_empty": [], "extraction_errors": {}, "sidecar_missing_count": 0}
     if staleness["sidecar_present"]:
         for bid, fmt in staleness["never_indexed"]:
             title, author = book_names.get(bid, ("", ""))
@@ -349,7 +403,10 @@ def collect_issues(
     # catalogue pays two queries for the lane instead of one per book
     # (issue #145); the sidecar bytes themselves stream per surviving
     # book.
-    backup_paths = db.backup_path_index()
+    # The OPF streaming and size verification ride one book walk
+    # (#248); either check requests the walk.
+    drift_walk = wanted("opf_drift") or wanted("format_size_drift")
+    backup_paths = db.backup_path_index() if drift_walk else {}
     opf_drift_rows: list[dict[str, str]] = []
     format_size_drift_rows: list[dict[str, str]] = []
     for b in books:
@@ -361,7 +418,11 @@ def collect_issues(
             continue
         bid = b["id"]
         title, author = book_names.get(bid, ("", ""))
-        drift = _stream_opf_drift(backup_paths.get(bid), b)
+        drift = (
+            _stream_opf_drift(backup_paths.get(bid), b)
+            if wanted("opf_drift")
+            else []
+        )
         # #334: the `unrecognized` row is diagnostics (metadata the
         # engine never consumed), not a sidecar-vs-DB disagreement; the
         # audit worklist is for actionable drift, so it stays in
@@ -406,6 +467,7 @@ def collect_issues(
     issues.extend(catalogue_rows)
 
     return issues, {
+        "checks_run": sorted(requested) or sorted(CHECK_CATALOG),
         "books": books,
         "series": all_series,
         "staleness": staleness,
@@ -426,10 +488,14 @@ def run_audit(
     *,
     quiet: bool = False,
     duplicate_keys: Sequence[str] | None = None,
+    checks: Sequence[str] | None = None,
 ) -> None:
     """Report library issues to CSV."""
+    requested = _validate_checks(checks)
     output = validate_output_file(output, db.db_path)
-    issues, extras = collect_issues(db, quiet=quiet, duplicate_keys=duplicate_keys)
+    issues, extras = collect_issues(
+        db, quiet=quiet, duplicate_keys=duplicate_keys, checks=requested
+    )
     staleness = extras["staleness"]
     override_issues = extras["override_issues"]
     uuid_rows = extras["uuid_rows"]
@@ -635,6 +701,7 @@ def show_health(
     output: str | None = None,
     suggest: bool = False,
     ignore_names: Sequence[str] = (),
+    checks: Sequence[str] | None = None,
 ) -> int:
     """The one-shot health digest: every audit class's row count in a
     short form, always exit 0 by default (a dashboard, not --audit's
@@ -646,8 +713,13 @@ def show_health(
     dashboard, an annotations-dirtied line rides beside the OPF one
     (cquarry 1.23's get_annotations_dirtied_books), and
     ``fail_on_findings`` flips the exit to 1 when anything was found
-    (opt-in: scripts that gate on the exit code ask for it)."""
-    issues, extras = collect_issues(db, quiet=quiet or fmt == "json")
+    (opt-in: scripts that gate on the exit code ask for it). ``checks``
+    (#331) names the only check families to run; the JSON payload carries
+    ``checks_run`` so a skipped check never reads as zero-findings."""
+    requested = _validate_checks(checks)
+    issues, extras = collect_issues(
+        db, quiet=quiet or fmt == "json", checks=requested
+    )
     origin = getattr(db, "origin", db)
 
     def ignored(path: str) -> bool:
@@ -701,6 +773,7 @@ def show_health(
     if fmt == "json":
         payload = {
             "library_uuid": db.get_library_uuid(),
+            "checks_run": extras.get("checks_run") or sorted(CHECK_CATALOG),
             "books": len(books),
             "issue_count": findings,
             "book_issues": len(book_rows),
