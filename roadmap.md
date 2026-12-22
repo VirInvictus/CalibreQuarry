@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.29.0.
+What's done, what's next. Updated as of v4.30.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,14 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **The TUI catch-up and the editor verb (v4.30.0, 2026-12-22)**.
+  The TUI exposes the v4.9-v4.22 read modifiers and the recent write
+  verbs through new op_* executors (#324); `run edit` curates a target
+  set in $EDITOR behind the write rails (#330); schema writes speak
+  JSON on every mode (#326's schema half); the pre-#153 dead code and
+  dead helpers are cut (#328); and --health/--audit take selective
+  --check families with checks_run in the JSON (#331).
 
 - [x] **Adopt cquarry 2.20.0 (v4.29.0, 2026-12-22)**. The floor moves
   to 2.20.0 (#333, absorbing #332) with uv.lock relocked; the OPF

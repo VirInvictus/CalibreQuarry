@@ -83,7 +83,6 @@ def _validate_checks(checks: Sequence[str] | None) -> list[str]:
     return [name for name in CHECK_CATALOG if name in checks]
 
 
-
 def collect_issues(
     db: CalibreDB,
     *,
@@ -113,16 +112,19 @@ def collect_issues(
     # definition of "incomplete" across the ecosystem; this frontend renders.
     # Flag names, per-book problem order, and the CSV shape are unchanged.
     DEPRECATED_FORMATS = {"MOBI", "LIT", "LRF", "DJVU", "PDB", "AZW"}
-    untagged = set(find_untagged(db))
-    unrated = set(find_unrated(db))
-    authorless = set(find_authorless(db))
-    formatless = set(find_formatless(db))
-    deprecated = set(find_deprecated_formats(db, DEPRECATED_FORMATS))
-    coverless = set(find_coverless(db))
-    missing_covers = set(find_missing_cover_files(db)) if wanted("books") else set()
-    low_res = find_low_res_covers(db) if wanted("books") else {}
+    books_wanted = wanted("books")
+    untagged = set(find_untagged(db)) if books_wanted else set()
+    unrated = set(find_unrated(db)) if books_wanted else set()
+    authorless = set(find_authorless(db)) if books_wanted else set()
+    formatless = set(find_formatless(db)) if books_wanted else set()
+    deprecated = (
+        set(find_deprecated_formats(db, DEPRECATED_FORMATS)) if books_wanted else set()
+    )
+    coverless = set(find_coverless(db)) if books_wanted else set()
+    missing_covers = set(find_missing_cover_files(db)) if books_wanted else set()
+    low_res = find_low_res_covers(db) if books_wanted else {}
 
-    for b in books:
+    for b in books if books_wanted else ():
         problems: list[str] = []
 
         if b["id"] in untagged:
@@ -312,7 +314,17 @@ def collect_issues(
     # staleness class. With no sidecar the per-pair rows would be the
     # whole library, so the CSV stays silent and the prose summary
     # carries the never-indexed count instead.
-    staleness = fts_staleness(db) if wanted("fts_coverage") else {"sidecar_present": False, "never_indexed": [], "indexed_empty": [], "extraction_errors": {}, "sidecar_missing_count": 0}
+    staleness = (
+        fts_staleness(db)
+        if wanted("fts_coverage")
+        else {
+            "sidecar_present": False,
+            "never_indexed": [],
+            "indexed_empty": [],
+            "extraction_errors": {},
+            "sidecar_missing_count": 0,
+        }
+    )
     if staleness["sidecar_present"]:
         for bid, fmt in staleness["never_indexed"]:
             title, author = book_names.get(bid, ("", ""))
@@ -367,7 +379,7 @@ def collect_issues(
     lib_root = os.path.dirname(os.path.abspath(db.db_path))
     stored_formats = db.get_formats_bulk()
     catalogue_rows: list[dict[str, str]] = []
-    for b in books:
+    for b in books if wanted("catalogue_integrity") else ():
         bid = b["id"]
         findings: list[str] = []
         if not is_safe_book_path(b.get("path")):
@@ -409,7 +421,7 @@ def collect_issues(
     backup_paths = db.backup_path_index() if drift_walk else {}
     opf_drift_rows: list[dict[str, str]] = []
     format_size_drift_rows: list[dict[str, str]] = []
-    for b in books:
+    for b in books if drift_walk else ():
         rel_path = b.get("path") or ""
         if not rel_path:
             continue
@@ -419,9 +431,7 @@ def collect_issues(
         bid = b["id"]
         title, author = book_names.get(bid, ("", ""))
         drift = (
-            _stream_opf_drift(backup_paths.get(bid), b)
-            if wanted("opf_drift")
-            else []
+            _stream_opf_drift(backup_paths.get(bid), b) if wanted("opf_drift") else []
         )
         # #334: the `unrecognized` row is diagnostics (metadata the
         # engine never consumed), not a sidecar-vs-DB disagreement; the
@@ -439,7 +449,11 @@ def collect_issues(
                     "issues": f"opf_drift [{fields_str}]",
                 }
             )
-        for fmt_name, info in sorted((stored_formats.get(bid) or {}).items()):
+        for fmt_name, info in (
+            sorted((stored_formats.get(bid) or {}).items())
+            if wanted("format_size_drift")
+            else ()
+        ):
             path = info.get("path") or ""
             if not os.path.isfile(path):
                 continue
@@ -638,7 +652,9 @@ def run_audit(
         )
 
         fts_rows = [i for i in issues if i["issue_type"] == "fts_coverage"]
-        if staleness["sidecar_present"]:
+        if requested and "fts_coverage" not in requested:
+            print("FTS coverage: not checked (--check fts_coverage to run it)")
+        elif staleness["sidecar_present"]:
             counts = Counter(r["issues"].split(" [")[0] for r in fts_rows)
             if counts:
                 print(
@@ -717,9 +733,7 @@ def show_health(
     (#331) names the only check families to run; the JSON payload carries
     ``checks_run`` so a skipped check never reads as zero-findings."""
     requested = _validate_checks(checks)
-    issues, extras = collect_issues(
-        db, quiet=quiet or fmt == "json", checks=requested
-    )
+    issues, extras = collect_issues(db, quiet=quiet or fmt == "json", checks=requested)
     origin = getattr(db, "origin", db)
 
     def ignored(path: str) -> bool:
@@ -737,7 +751,14 @@ def show_health(
         ]
     # Classify against the whole catalogue first, then narrow only findings
     # attached to live books. Global directory findings remain visible.
-    disk = check_library_disk(origin, name_ignores=ignore_names, parity=True)
+    # The disk walk is the filesystem_checks family's collector (#331):
+    # a skipped walk reads as checked-nothing, never as clean.
+    fs_wanted = not requested or "filesystem_checks" in requested
+    disk = (
+        check_library_disk(origin, name_ignores=ignore_names, parity=True)
+        if fs_wanted
+        else {}
+    )
     selected = db.all_ids()
     live = origin.all_ids() if db is not origin else selected
     filesystem_checks = {
@@ -766,7 +787,10 @@ def show_health(
 
     findings = len(issues)
     status = (
-        1 if fail_on_findings and (findings or any(filesystem_checks.values())) else 0
+        1
+        if fail_on_findings
+        and (findings or (fs_wanted and any(filesystem_checks.values())))
+        else 0
     )
     suggestions = _health_suggestions(db.db_path, issues, dirtied) if suggest else {}
 
@@ -796,6 +820,33 @@ def show_health(
             "pending_opf_sync": len(dirtied),
             "pending_annotations_sync": annotations_dirtied,
         }
+        # #331: a skipped family's keys read as null, never as
+        # zero-findings; checks_run names what ran.
+        skipped_keys = {
+            "books": ("books", "book_issues", "problem_counts"),
+            "duplicate": ("duplicate_groups",),
+            "series_gap": ("series_gaps",),
+            "conversion_override": ("conversion_overrides",),
+            "invalid_uuid": ("metadata_quality",),
+            "sentinel_pubdate": ("metadata_quality",),
+            "bad_language": ("metadata_quality",),
+            "fts_coverage": ("fts_coverage_findings", "fts_sidecar_present"),
+            "catalogue_integrity": ("catalogue_integrity",),
+            "opf_drift": ("opf_drift",),
+            "format_size_drift": ("format_size_drift",),
+            "filesystem_checks": ("filesystem_tree_findings", "filesystem_checks"),
+        }
+        requested = extras.get("checks_run") or sorted(CHECK_CATALOG)
+        if len(requested) < len(CHECK_CATALOG):
+            touched = {
+                key
+                for family, keys in skipped_keys.items()
+                if family in requested
+                for key in keys
+            }
+            all_family_keys = {key for keys in skipped_keys.values() for key in keys}
+            for key in all_family_keys - touched - {"library_uuid", "checks_run"}:
+                payload[key] = None
         if suggest:
             payload["suggestions"] = suggestions
         # --output works on the JSON path (#102); stdout stays

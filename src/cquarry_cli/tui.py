@@ -678,7 +678,12 @@ def _action_stats(db: CalibreDB, _db_path: str) -> None:
 
 def _action_audit(db: CalibreDB, _db_path: str) -> None:
     output = prompt_out("Output CSV", "audit.csv")
-    keys = ask("Duplicate rules (', '-separated, blank = default)", "") or None
+    keys_raw = ask("Duplicate rules (', '-separated, blank = default)", "")
+    keys = (
+        [k.strip() for k in keys_raw.split(",") if k.strip()] or None
+        if keys_raw
+        else None
+    )
     reset_terminal()
     _capture_report(
         "Audit", lambda o=output, k=keys: run_audit(db, o, duplicate_keys=k)
@@ -758,6 +763,11 @@ def _action_author_stats(db: CalibreDB, _db_path: str) -> None:
 
 def _action_pace_stats(db: CalibreDB, _db_path: str) -> None:
     granularity = ask("Granularity (month/year, blank = month)", "") or "month"
+    if granularity not in ("month", "year"):
+        # the CLI door enforces the choices; the prompt pre-validates so
+        # a typo pages a notice, not a traceback
+        _notify(f"Granularity is month or year, got {granularity!r}.")
+        return
     reset_terminal()
     run_with_capture(
         "Reading Pace", lambda g=granularity: show_pace_stats(db, granularity=g)

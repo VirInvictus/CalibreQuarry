@@ -144,6 +144,12 @@ def dispatch_run(args) -> int:
         from cquarry_cli.run_add import dispatch_add
 
         return dispatch_add(args)
+    if args.phase == "edit":
+        # The editor-driven curation verb (#330): same shape, usage
+        # doors before the library resolves.
+        from cquarry_cli.run_edit import dispatch_edit
+
+        return dispatch_edit(args)
     if args.phase == "maintain":
         from cquarry_cli.db_ops import run_maintain
 

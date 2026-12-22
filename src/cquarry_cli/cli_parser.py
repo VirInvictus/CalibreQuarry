@@ -2009,6 +2009,19 @@ def _build_run_subparser(sub) -> None:
         help="with --add: put collisions under a merge conflict directory",
     )
 
+    editp = rsub.add_parser(
+        "edit",
+        parents=[common_p, apply_p, backup_p, targets_p],
+        allow_abbrev=False,
+        help="edit one target set's metadata in $EDITOR (JSON buffer, "
+        "per-field diff, one batch on --apply)",
+    )
+    editp.add_argument(
+        "--fields",
+        default=None,
+        help="comma-separated subset of the editable fields (default: all)",
+    )
+
     # -- direct library writes (issue #186: calibredb parity) --------------
     addp = rsub.add_parser(
         "add",

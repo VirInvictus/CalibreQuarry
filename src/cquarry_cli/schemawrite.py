@@ -603,17 +603,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             label_text = f"set the {category!r} hierarchy separator to {separator!r}"
 
         if not apply:
-            if as_json:
-                print(
-                    json.dumps(
-                        {"plan": [{"verb": verb, "detail": label_text}]},
-                        indent=2,
-                        ensure_ascii=False,
-                        default=str,
-                    )
-                )
-                return 0
-            if not quiet:
+            if not quiet and not as_json:
                 print(f"schema-write plan: {label_text}")
             from cquarry.db import CalibreDB
 
@@ -784,6 +774,19 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 db.close()
             if preview:
                 return _schema_preview_tail(args, db_path, verb, action)
+            if as_json:
+                # #326: renderer-independent checks ran above; only the
+                # output shape branches here, so the JSON dry run refuses
+                # exactly what the text dry run refuses (#318 parity).
+                print(
+                    json.dumps(
+                        {"plan": [{"verb": verb, "detail": label_text}]},
+                        indent=2,
+                        ensure_ascii=False,
+                        default=str,
+                    )
+                )
+                return 0
             if not quiet:
                 print(
                     "Dry run: nothing executed. --apply with --backup-dir "

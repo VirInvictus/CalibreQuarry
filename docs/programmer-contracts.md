@@ -377,6 +377,31 @@ See [the archive](contract-notes.md) for earlier release contracts.
   mirror stamp_pdf/stamp_epub's `_check_tools` shape: exit 2 before any
   spawn, never per-file error rows.
 
+- **The editor verb's contract (4.30.0, #330 Option A).** `run edit`
+  launches `$VISUAL`/`$EDITOR` only (shlex-split, no editor guess: a
+  guessed interactive editor hangs a script), refuses a non-TTY stdin
+  with exit 2, and never half-writes (validation failures are clean
+  exit 2s; the apply pass is one `run_write_batch`). Buffer ids only
+  SELECT books; an entry for a book outside the target set refuses.
+  The NON-NEGOTIABLES vocabulary is absent from the editable fields by
+  construction.
+- **Selective checks (4.30.0, #331 Option A).** The check keys ARE the
+  health JSON's check families (`CHECK_CATALOG` in modes/audit.py is
+  the one list). A skipped check reads as its skip sentinel and
+  `checks_run` names what ran; unknown `--check` names exit 2 at the
+  door before the library opens. `--list-checks` requires --health or
+  --audit so it never hijacks another mode.
+- **The db_ops facade (4.30.0, #327).** The verb bodies live in the
+  domain modules; `db_ops.py` re-exports every historical name with
+  explicit `as` aliases (unaliased re-exports are F401 bait: ruff's
+  --fix deleted the first facade's import block wholesale). The
+  ebook-meta seed parsers are ONE function
+  (`intake.common.ebook_meta_seed`) with an `include_tags` toggle;
+  `run._run` is resolved at call time so both suites' patch seams hold.
+  Intake helpers grew public names (on_disk_ebooks, read_epub_opf,
+  local_name, ebook_meta_evidence_seed, exiftool_arbitration_readback);
+  stamp_intake makes zero cross-module `._` accesses.
+
 ## Decisions
 
 Moved verbatim from roadmap.md's "Records kept" on 2026-11-24 (the role

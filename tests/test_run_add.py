@@ -264,9 +264,7 @@ class TestRunAddDryRun(AddCase):
         )
         proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
         with (
-            mock.patch(
-                "shutil.which", return_value="/usr/bin/ebook-meta"
-            ),
+            mock.patch("shutil.which", return_value="/usr/bin/ebook-meta"),
             mock.patch("cquarry_cli.run._run", return_value=proc),
         ):
             code, out, _err = self._run(path)
@@ -353,9 +351,7 @@ class TestRunAddApply(AddCase):
         seed = "Title : Good Book\nAuthor(s) : A\n"
         proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
         with (
-            mock.patch(
-                "shutil.which", return_value="/usr/bin/ebook-meta"
-            ),
+            mock.patch("shutil.which", return_value="/usr/bin/ebook-meta"),
             mock.patch("cquarry_cli.run._run", return_value=proc),
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
         ):
@@ -402,9 +398,7 @@ class TestRunAddApply(AddCase):
         seed = "Title : T\nAuthor(s) : A\n"
         proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
         with (
-            mock.patch(
-                "shutil.which", return_value="/usr/bin/ebook-meta"
-            ),
+            mock.patch("shutil.which", return_value="/usr/bin/ebook-meta"),
             mock.patch("cquarry_cli.run._run", return_value=proc),
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
         ):
@@ -449,12 +443,18 @@ class TestRunAddEmbedded(unittest.TestCase):
     from phase 1's _stamps_from_embedded contract."""
 
     def _seed(self, stdout="", stderr="", returncode=0, which="/usr/bin/ebook-meta"):
+        # which=None simulates a missing ebook-meta: the shared parser
+        # has no PATH gate (#327), so the spawn itself raises
+        # FileNotFoundError, which the door maps to the disabled read.
         proc = subprocess.CompletedProcess(
             ["ebook-meta"], returncode, stdout=stdout, stderr=stderr
         )
         patches = [
-            mock.patch("shutil.which", return_value=which),
-            mock.patch("cquarry_cli.run._run", return_value=proc),
+            mock.patch(
+                "cquarry_cli.run._run",
+                side_effect=FileNotFoundError("ebook-meta") if which is None else None,
+                return_value=proc if which is not None else None,
+            ),
         ]
         for p in patches:
             p.start()
@@ -855,9 +855,7 @@ class TestRunAddAddMissing(unittest.TestCase):
             redirect_stdout(out),
             redirect_stderr(err),
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
-            mock.patch(
-                "shutil.which", return_value="/usr/bin/ebook-meta"
-            ),
+            mock.patch("shutil.which", return_value="/usr/bin/ebook-meta"),
             mock.patch("cquarry_cli.run._run", return_value=seed),
         ):
             code = main(

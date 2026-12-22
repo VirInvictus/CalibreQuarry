@@ -214,6 +214,10 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "library operations (dry-run by default; --apply executes)",
         (
             ("add", "import book files (or one --empty record) into the library"),
+            (
+                "edit",
+                "edit one target set's metadata in $EDITOR (JSON buffer, one batch)",
+            ),
             ("convert", "ebook-convert targets to another format"),
             ("polish", "ebook-polish EPUBs (smarten, subset, jacket, ...)"),
             ("cover", "set or remove covers"),
@@ -376,6 +380,15 @@ VERB_PROSE: dict[str, str] = {
         "mechanical pass (bindery + reconcile). Re-validates to 0 errors or\n"
         "exits 1 (curation rolls back; a mechanical-pass failure can leave\n"
         "applied file-side work behind, reported in the batch record)."
+    ),
+    "edit": (
+        "Edit one target set's metadata inside $EDITOR (#330): the verb\n"
+        "writes a JSON buffer of the selected books, launches $VISUAL or\n"
+        "$EDITOR, validates the result (book ids only select; the\n"
+        "NON-NEGOTIABLES columns are never editable), and shows a per-field\n"
+        "diff. Dry run by default; --apply with --backup-dir commits every\n"
+        "change as ONE batch with the closed-Calibre guard. Needs a\n"
+        "terminal; scripts should use the set-verb doors instead.\n"
     ),
     "add": (
         "Import book FILES into the library (or create one --empty record):\n"

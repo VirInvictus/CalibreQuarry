@@ -206,17 +206,16 @@ def ebook_meta_seed(path, *, include_tags: bool = False) -> dict | None:
     filename never seeded one either. The ``run._run`` patch seam is
     preserved (resolved at call time, exactly what both suites patch).
     """
-    import shutil
     import subprocess
     from datetime import datetime
 
-    from cquarry_cli.intake.common import file_operand
-
-    if shutil.which("ebook-meta") is None:
-        return None
     from cquarry_cli import run
 
     try:
+        # no shutil.which gate (#153's seam discipline): a missing
+        # ebook-meta surfaces as the spawn's FileNotFoundError, an
+        # OSError this door already maps to the disabled read, and a
+        # patched run._run needs no PATH at all
         proc = run._run(["ebook-meta", file_operand(path)], timeout=120)
     except OSError, subprocess.TimeoutExpired:
         return None

@@ -462,6 +462,7 @@ class TestTruthedUpPages(unittest.TestCase):
                 "refresh-sizes",
                 "annotations",
                 "notes",
+                "edit",
             },
         )
         for verb in ("flush", "convert", "backup-metadata"):
@@ -487,7 +488,7 @@ class TestJsonTopic(unittest.TestCase):
 
         self.assertEqual(data["version"], VERSION)
         self.assertEqual(data["tool"], "cquarry")
-        self.assertEqual(len(data["run"]["verbs"]), 31)
+        self.assertEqual(len(data["run"]["verbs"]), 32)
 
     def test_json_covers_every_top_level_flag(self):
         import json as jsonlib
