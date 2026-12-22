@@ -485,6 +485,10 @@ def run_export(db, args, *, apply: bool, before_apply=None) -> int:
     """Copy original formats natively, or embed metadata through Calibre."""
     from cquarry.export import export_books, plan_export as plan_files
 
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
+
     try:
         books = plan_export(db, args)
         ids = [row["book"] for row in books]
@@ -504,15 +508,32 @@ def run_export(db, args, *, apply: bool, before_apply=None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     embed = getattr(args, "update_metadata", False)
+    quiet = bool(getattr(args, "quiet", False))
     if not apply:
-        print(
-            f"export plan: {len(ids)} book(s), {len(files)} file(s) -> {dest} "
-            f"(template {options['template']!r})"
-        )
-        for row in files:
-            print(f"  #{row.book_id} {row.destination}")
-        if embed:
-            print("Calibre will embed metadata into the exported copies.")
+        if as_json:
+            emit_verb_json(
+                {
+                    "plan": {
+                        "verb": "export",
+                        "books": len(ids),
+                        "files": len(files),
+                        "dest": str(dest),
+                        "template": options["template"],
+                        "destinations": [row.destination for row in files],
+                        "embed_metadata": embed,
+                    }
+                }
+            )
+            return 0
+        if not quiet:
+            print(
+                f"export plan: {len(ids)} book(s), {len(files)} file(s) -> {dest} "
+                f"(template {options['template']!r})"
+            )
+            for row in files:
+                print(f"  #{row.book_id} {row.destination}")
+            if embed:
+                print("Calibre will embed metadata into the exported copies.")
         return 0
     if embed and not shutil.which("calibredb"):
         print("ERROR: calibredb is required for --update-metadata.", file=sys.stderr)
@@ -561,7 +582,10 @@ def run_export(db, args, *, apply: bool, before_apply=None) -> int:
         except (OSError, ValueError) as exc:
             print(f"ERROR: export failed: {exc}", file=sys.stderr)
             return 1
-    print(f"Exported {len(ids)} book(s) to {dest}.")
+    if as_json:
+        emit_verb_json({"verb": "export", "books": len(ids), "dest": str(dest)})
+    elif not bool(getattr(args, "quiet", False)):
+        print(f"Exported {len(ids)} book(s) to {dest}.")
     return 0
 
 
@@ -1042,6 +1066,9 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
     default). The verb touches nothing in the library: no backup, ever."""
     phase = args.phase
     ext = _CATALOG_EXTS[phase]
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
     dest_raw = getattr(args, "dest", None)
     if not dest_raw:
         print(f"ERROR: run {phase} needs --dest FILE (a {ext} path).", file=sys.stderr)
@@ -1065,15 +1092,23 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
     if not ids:
-        message = (
-            "0 book(s) matched the selection: nothing to catalog."
-            if explicit_selection
-            else "The library has no books: nothing to catalog."
-        )
-        print(message)
+        if as_json:
+            emit_verb_json({"plan": {"verb": phase, "books": 0}})
+        else:
+            message = (
+                "0 book(s) matched the selection: nothing to catalog."
+                if explicit_selection
+                else "The library has no books: nothing to catalog."
+            )
+            print(message)
         return 0
     library = str(Path(db.db_path).resolve().parent)
     if not apply:
+        if as_json:
+            emit_verb_json(
+                {"plan": {"verb": phase, "books": len(ids), "dest": str(dest)}}
+            )
+            return 0
         print(f"{phase} plan: {len(ids)} book(s) -> {dest}")
         print("Dry run: nothing executed. Pass --apply to write the catalog.")
         return 0
@@ -1093,7 +1128,10 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
         except OSError as e:
             print(f"ERROR: could not write the catalog: {e}", file=sys.stderr)
             return 1
-        print(f"Wrote {dest} ({len(ids)} book(s)).")
+        if as_json:
+            emit_verb_json({"verb": phase, "wrote": str(dest), "books": len(ids)})
+        else:
+            print(f"Wrote {dest} ({len(ids)} book(s)).")
         return 0
     if not shutil.which("calibredb"):
         print("ERROR: calibredb is not on PATH.", file=sys.stderr)
@@ -1125,7 +1163,10 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
     if proc.returncode != 0:
         print(f"ERROR: calibredb catalog failed: {proc.stderr[:300]}", file=sys.stderr)
         return 1
-    print(f"Wrote {dest} ({len(ids)} book(s)).")
+    if as_json:
+        emit_verb_json({"verb": phase, "wrote": str(dest), "books": len(ids)})
+    else:
+        print(f"Wrote {dest} ({len(ids)} book(s)).")
     return 0
 
 

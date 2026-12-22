@@ -4,6 +4,8 @@ verbs all open."""
 
 from __future__ import annotations
 
+import json
+
 from pathlib import Path
 
 
@@ -34,3 +36,16 @@ def _parse_csv_ids(raw: str, flag: str) -> list[int]:
     if not ids:
         raise ValueError(f"{flag} requires at least one book id")
     return list(dict.fromkeys(ids))
+
+
+def emit_verb_json(payload: dict, *, indent: int = 2) -> None:
+    """The run verbs' JSON emitter (#326): one place so stdout never
+    mixes plain text with a JSON payload (the #307 contract)."""
+    print(json.dumps(payload, indent=indent, ensure_ascii=False, default=str))
+
+
+def verb_format(args) -> str | None:
+    """The verb's --format value (None when unset or non-JSON): the run
+    verbs accept only json, matching common_p's choices."""
+    fmt = getattr(args, "format", None)
+    return "json" if fmt == "json" else None

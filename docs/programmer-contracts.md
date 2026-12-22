@@ -402,6 +402,30 @@ See [the archive](contract-notes.md) for earlier release contracts.
   local_name, ebook_meta_evidence_seed, exiftool_arbitration_readback);
   stamp_intake makes zero cross-module `._` accesses.
 
+- **The run-verb JSON contract (4.31.0, #326).** Every run verb emits
+  through `db_ops_common.emit_verb_json`; `verb_format(args)` is the
+  only read of args.format. The external tools' own stdout (customize's
+  plugin listing, debug-tools' output, device's output) wraps verbatim
+  in an `output` key — the host never re-formats calibre's text.
+- **Modifier ownership (4.31.0, #329).** `_MODIFIER_RULES` gates the
+  ~24 mode-specific modifiers. Rows whose parser default is truthy
+  (`_DEFAULT_VALUED_MODS`: pace-granularity, genre-depth, offset,
+  category-sort) gate on ARGV PRESENCE via `_walk_options`, not the
+  namespace value — a default month/1/0 must never read as supplied.
+  The gate order is the table order; tests/test_refactor_153.py pins
+  the full flag sequence. `--id` is deliberately un-gated (it is
+  `--export-annotations`' scope flag); the entity flags keep their
+  dedicated door (richer message naming all supplied flags).
+- **Schema preference reads (4.31.0, #329).** The seven preference
+  verbs' action closures close over PLAIN STATE captured at dispatch
+  (a short-lived CalibreDB read before the writer opens). The
+  action-time state read is `_pref_state(wdb, key, captured)`: through
+  the real writer's connection at apply time (post-guard, closing the
+  capture-before-guard staleness window), and the dispatch-captured
+  value on the preview handle (whose restricted surface refuses raw
+  reads; the capture matches the snapshot the preview was made from).
+  Single-verb, so no two preference writes share a process.
+
 ## Decisions
 
 Moved verbatim from roadmap.md's "Records kept" on 2026-11-24 (the role

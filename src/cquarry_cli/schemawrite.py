@@ -16,6 +16,8 @@ import re
 import sqlite3
 import sys
 
+from cquarry.db import CalibreDB
+
 from cquarry.helpers import DEFAULT_HIERARCHY_SEPARATOR, HIERARCHY_SEPARATORS
 from cquarry.search import ParseException
 
@@ -57,6 +59,33 @@ def _reject_empty(values, flag: str) -> None:
             )
 
 
+def _wdb_preference(wdb, key: str, default=None):
+    """Read one preference through a writer/connector handle (#329):
+    JSON decode mirrors the engine's typed read. Accepts the writer or
+    its raw connection."""
+    conn = wdb if not hasattr(wdb, "conn") else wdb.conn
+    row = conn.execute("SELECT val FROM preferences WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return default
+    try:
+        return json.loads(row[0])
+    except json.JSONDecodeError, TypeError:
+        return row[0]
+
+
+def _pref_state(wdb, key: str, captured):
+    """The preference state one action sees (#329): through the REAL
+    writer's connection at apply time (post-guard, post-rollback of any
+    prior batch), and the dispatch-captured value on the preview handle
+    (whose restricted surface refuses raw reads; the capture matches the
+    snapshot the preview was made from)."""
+    from cquarry.write import WritableCalibreDB
+
+    if isinstance(wdb, WritableCalibreDB):
+        return _wdb_preference(wdb, key, None)
+    return captured
+
+
 def _check_column_label(label: str, flag: str) -> None:
     """The NON-NEGOTIABLES by label, at the schema doors too: deleting the
     reading_status column would be the biggest write to it there is."""
@@ -69,14 +98,22 @@ def _check_column_label(label: str, flag: str) -> None:
         )
 
 
-def _hierarchy_state(db) -> tuple[list[str], dict[str, str]]:
+def _hierarchy_state(pref) -> tuple[list[str], dict[str, str]]:
     """The two preference rows behind Calibre's hierarchical categories:
     the categories using a hierarchy and each one's level separator.
-    A row of another shape is refused, never coerced: a stored string
+    ``pref`` is a CalibreDB or a WritableCalibreDB — both expose a
+    preference read on their own handle (#329: the action closures read
+    through the writer, never a second live CalibreDB). A row of
+    another shape is refused, never coerced: a stored string
     iterates as one category per character, and an apply would then
     write that list back."""
-    using_row = db.get_preference("categories_using_hierarchy")
-    separators_row = db.get_preference("categories_hierarchy_separators")
+    get_pref = (
+        (lambda key, default=None: _wdb_preference(pref, key, default))
+        if hasattr(pref, "conn") and not hasattr(pref, "get_preference")
+        else (lambda key, default=None: pref.get_preference(key, default))
+    )
+    using_row = get_pref("categories_using_hierarchy")
+    separators_row = get_pref("categories_hierarchy_separators")
     if using_row is not None and not (
         isinstance(using_row, list) and all(isinstance(name, str) for name in using_row)
     ):
@@ -125,7 +162,12 @@ def _schema_preview_tail(args, db_path: str, verb: str, action) -> int:
     existence checks above have already refused unknown names (exit 2);
     a refusal the ENGINE raises at apply time (a duplicate label, an
     unparsable payload) surfaces here as the typed failed row, exit 1."""
-    from cquarry_cli.preview import preview_pass, render_plan_lines, run_action
+    from cquarry_cli.preview import (
+        preview_pass,
+        preview_summary_counts,
+        render_plan_lines,
+        run_action,
+    )
 
     def work(handle):
         return [{"verb": verb, **run_action(handle, verb, action)}]
@@ -133,30 +175,28 @@ def _schema_preview_tail(args, db_path: str, verb: str, action) -> int:
     rc, rows, payload = preview_pass(db_path, work)
     if rc:
         return rc
+    failed_rows = [r for r in rows if r["status"] in ("failed", "unsupported")]
+    counts = preview_summary_counts(rows)
     if getattr(args, "format", None) == "json":
         # #326: the plan payload beside the typed rows, the setwrite
         # preview envelope's shape
         print(
             json.dumps(
-                {"preview": rows, "plan": payload},
+                {"preview": rows, "plan": payload, "summary": counts},
                 indent=2,
                 ensure_ascii=False,
                 default=str,
             )
         )
-        return 1 if any(r["status"] in ("failed", "unsupported") for r in rows) else 0
+        return 1 if failed_rows else 0
     if not args.quiet:
         print("Preview (isolated engine snapshot; nothing written):")
         for line in render_plan_lines(payload):
             print(f"  {line}")
-        applied = sum(1 for r in rows if r["status"] == "applied")
-        already = sum(1 for r in rows if r["status"] == "already-so")
-        # Unsupported rows are a separate count, not a subset of failed.
-        plain_failed = sum(1 for r in rows if r["status"] == "failed")
-        unsupported = sum(1 for r in rows if r["status"] == "unsupported")
         print(
-            f"Preview summary: {applied} would apply, {already} already-so, "
-            f"{plain_failed} failed, {unsupported} unsupported."
+            f"Preview summary: {counts['applied']} would apply, "
+            f"{counts['already']} already-so, {counts['failed']} failed, "
+            f"{counts['unsupported']} unsupported."
         )
         print(
             "Preview only: nothing executed. --apply with --backup-dir "
@@ -169,16 +209,15 @@ def _schema_preview_tail(args, db_path: str, verb: str, action) -> int:
                 else ""
             )
         )
-    failed = [r for r in rows if r["status"] in ("failed", "unsupported")]
-    if failed:
+    if failed_rows:
         # The set-mode contract: quiet suppresses decoration, never
         # failure detail; the report goes to stdout, refusals to stderr.
-        for r in failed:
+        for r in failed_rows:
             print(
                 f"  [{r['status']}] {r['verb']}: {r['detail']}",
                 file=sys.stderr,
             )
-    return 1 if failed else 0
+    return 1 if failed_rows else 0
 
 
 def dispatch_schema_write(args, db_path: str) -> int | None:
@@ -443,11 +482,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                     raise _UsageError(f"--user-category-member: blank part in {raw!r}.")
                 members.append([expr.strip(), loc.strip()])
 
-            def action(wdb):
-                from cquarry.db import CalibreDB
+            with CalibreDB(db_path) as rdb:
+                _cats_now = dict(rdb.get_preference("user_categories") or {})
 
-                with CalibreDB(db_path) as rdb:
-                    cats = dict(rdb.get_preference("user_categories") or {})
+            def action(wdb):
+                cats = dict(_pref_state(wdb, "user_categories", _cats_now) or {})
                 if cat_name in cats:
                     return False
                 cats[cat_name] = members
@@ -461,11 +500,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             _reject_empty((raw_cat,), "--user-category-remove")
             cat_name = raw_cat.strip()
 
-            def action(wdb):
-                from cquarry.db import CalibreDB
+            with CalibreDB(db_path) as rdb:
+                _cats_now = dict(rdb.get_preference("user_categories") or {})
 
-                with CalibreDB(db_path) as rdb:
-                    cats = dict(rdb.get_preference("user_categories") or {})
+            def action(wdb):
+                cats = dict(_pref_state(wdb, "user_categories", _cats_now) or {})
                 if cat_name not in cats:
                     raise ValueError(
                         f"no user category named {cat_name!r}; nothing to remove"
@@ -484,11 +523,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                     "--grouped-term-add: a blank locations value is refused."
                 )
 
-            def action(wdb):
-                from cquarry.db import CalibreDB
+            with CalibreDB(db_path) as rdb:
+                _terms_now = dict(rdb.get_preference("grouped_search_terms") or {})
 
-                with CalibreDB(db_path) as rdb:
-                    terms = dict(rdb.get_preference("grouped_search_terms") or {})
+            def action(wdb):
+                terms = dict(_pref_state(wdb, "grouped_search_terms", _terms_now) or {})
                 if term in terms:
                     return False
                 terms[term] = locations
@@ -500,11 +539,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             _reject_empty((term_name,), "--grouped-term-remove")
             term = term_name.strip()
 
-            def action(wdb):
-                from cquarry.db import CalibreDB
+            with CalibreDB(db_path) as rdb:
+                _terms_now = dict(rdb.get_preference("grouped_search_terms") or {})
 
-                with CalibreDB(db_path) as rdb:
-                    terms = dict(rdb.get_preference("grouped_search_terms") or {})
+            def action(wdb):
+                terms = dict(_pref_state(wdb, "grouped_search_terms", _terms_now) or {})
                 if term not in terms:
                     raise ValueError(
                         f"no grouped search term named {term!r}; nothing to remove"
@@ -516,11 +555,11 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         elif verb == "hierarchy_add":
             category = _hierarchy_category(args.hierarchy_add, flag="--hierarchy-add")
 
-            def action(wdb):
-                from cquarry.db import CalibreDB
+            with CalibreDB(db_path) as rdb:
+                _using_now, _seps_now = _hierarchy_state(rdb)
 
-                with CalibreDB(db_path) as rdb:
-                    using, _separators = _hierarchy_state(rdb)
+            def action(wdb):
+                using, _separators = _using_now, _seps_now
                 if category in using:
                     return False
                 return wdb.set_preference(
@@ -533,11 +572,16 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 args.hierarchy_remove, flag="--hierarchy-remove"
             )
 
-            def action(wdb):
-                from cquarry.db import CalibreDB
+            with CalibreDB(db_path) as rdb:
+                _using_now, _seps_now = _hierarchy_state(rdb)
 
-                with CalibreDB(db_path) as rdb:
-                    using, separators = _hierarchy_state(rdb)
+            def action(wdb):
+                _using, _seps = (
+                    _pref_state(wdb, "categories_using_hierarchy", _using_now) or [],
+                    _pref_state(wdb, "categories_hierarchy_separators", _seps_now)
+                    or {},
+                )
+                using, separators = list(_using), dict(_seps)
                 if category not in using and category not in separators:
                     # The apply door refuses like its dry run does; the
                     # vl_delete precedent, never a silent already-so.
@@ -569,11 +613,16 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             separator = raw_separator
             _check_separator(separator, "--hierarchy-separator")
 
-            def action(wdb):
-                from cquarry.db import CalibreDB
+            with CalibreDB(db_path) as rdb:
+                _using_now, _seps_now = _hierarchy_state(rdb)
 
-                with CalibreDB(db_path) as rdb:
-                    using, separators = _hierarchy_state(rdb)
+            def action(wdb):
+                _using, _seps = (
+                    _pref_state(wdb, "categories_using_hierarchy", _using_now) or [],
+                    _pref_state(wdb, "categories_hierarchy_separators", _seps_now)
+                    or {},
+                )
+                using, separators = list(_using), dict(_seps)
                 changed = False
                 if separator == DEFAULT_HIERARCHY_SEPARATOR:
                     # Calibre's reader drops a default-valued entry, so
@@ -605,14 +654,12 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         if not apply:
             if not quiet and not as_json:
                 print(f"schema-write plan: {label_text}")
-            from cquarry.db import CalibreDB
-
             db = CalibreDB(db_path)
             try:
                 if verb.startswith("saved_search"):
                     searches = db.get_saved_searches()
                     names = sorted(searches)
-                    if not quiet:
+                    if not quiet and not as_json:
                         print(
                             "Saved searches now: "
                             f"{', '.join(names) if names else '(none)'}."
@@ -634,7 +681,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 elif verb.startswith("vl_"):
                     vls = db.get_virtual_libraries()
                     names = sorted(vls)
-                    if not quiet:
+                    if not quiet and not as_json:
                         print(
                             "Virtual libraries now: "
                             f"{', '.join(names) if names else '(none)'}."
@@ -686,7 +733,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                     listed = ", ".join(
                         f"{name} ('{separators.get(name, '.')}')" for name in using
                     )
-                    if not quiet:
+                    if not quiet and not as_json:
                         print(
                             f"Hierarchical categories now: {listed if using else '(none)'}."
                         )
@@ -697,24 +744,35 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                             f"no hierarchical category named {category!r}; "
                             "nothing to remove"
                         )
-                    if verb == "hierarchy_add" and category in using and not quiet:
+                    if (
+                        verb == "hierarchy_add"
+                        and category in using
+                        and not quiet
+                        and not as_json
+                    ):
                         print(f"{category!r} is already hierarchical.")
                     if (
                         verb == "hierarchy_separator"
                         and category in using
                         and separators.get(category, ".") == separator
                         and not quiet
+                        and not as_json
                     ):
                         print(f"{category!r} already uses {separator!r}.")
                 elif verb == "user_category_add" or verb == "user_category_remove":
                     cats = db.get_preference("user_categories") or {}
                     names = sorted(cats)
-                    if not quiet:
+                    if not quiet and not as_json:
                         print(
                             "User categories now: "
                             f"{', '.join(names) if names else '(none)'}."
                         )
-                    if verb == "user_category_add" and cat_name in cats and not quiet:
+                    if (
+                        verb == "user_category_add"
+                        and cat_name in cats
+                        and not quiet
+                        and not as_json
+                    ):
                         print(f"{cat_name!r} already exists.")
                     if verb == "user_category_remove" and cat_name not in cats:
                         raise _UsageError(
@@ -723,12 +781,17 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 elif verb == "grouped_term_add" or verb == "grouped_term_remove":
                     terms = db.get_preference("grouped_search_terms") or {}
                     names = sorted(terms)
-                    if not quiet:
+                    if not quiet and not as_json:
                         print(
                             "Grouped search terms now: "
                             f"{', '.join(names) if names else '(none)'}."
                         )
-                    if verb == "grouped_term_add" and term in terms and not quiet:
+                    if (
+                        verb == "grouped_term_add"
+                        and term in terms
+                        and not quiet
+                        and not as_json
+                    ):
                         print(f"{term!r} already exists.")
                     if verb == "grouped_term_remove" and term not in terms:
                         raise _UsageError(
@@ -755,7 +818,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                                 f"a custom column named #{key} already "
                                 "exists; refusing to add a duplicate"
                             )
-                        if not quiet:
+                        if not quiet and not as_json:
                             print(
                                 f"Column today: #{col.get('label')} "
                                 f"{col.get('name')!r} ({col.get('datatype')}); "
@@ -787,7 +850,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                     )
                 )
                 return 0
-            if not quiet:
+            if not quiet and not as_json:
                 print(
                     "Dry run: nothing executed. --apply with --backup-dir "
                     "(outside the library, Calibre closed) runs it."

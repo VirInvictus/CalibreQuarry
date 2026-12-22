@@ -61,6 +61,9 @@ def run_customize(args, *, calibre_probe: Callable[[], bool] | None = None) -> i
     action = chosen[0]
     apply = bool(getattr(args, "apply", False))
 
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
     if action == "list-plugins":
         if not shutil.which("calibre-customize"):
             print("ERROR: calibre-customize is not on PATH.", file=sys.stderr)
@@ -78,7 +81,11 @@ def run_customize(args, *, calibre_probe: Callable[[], bool] | None = None) -> i
                 file=sys.stderr,
             )
             return 1
-        print(proc.stdout.strip())
+        # the listing is calibre's own format: JSON wraps it verbatim
+        if as_json:
+            emit_verb_json({"verb": "list-plugins", "output": proc.stdout.strip()})
+        else:
+            print(proc.stdout.strip())
         return 0
 
     value = {
@@ -106,12 +113,17 @@ def run_customize(args, *, calibre_probe: Callable[[], bool] | None = None) -> i
         "disable-plugin": "disable",
     }[action]
     if not apply:
-        print(f"customize plan: {verb} {value} (calibre-customize {flag})")
-        print(
-            "Dry run: nothing executed. --apply runs it (Calibre closed: a "
-            "live GUI keeps its plugin state in memory and writes its "
-            "config on exit)."
-        )
+        if as_json:
+            emit_verb_json(
+                {"plan": {"verb": f"customize-{verb}", "target": str(value)}}
+            )
+        else:
+            print(f"customize plan: {verb} {value} (calibre-customize {flag})")
+            print(
+                "Dry run: nothing executed. --apply runs it (Calibre closed: a "
+                "live GUI keeps its plugin state in memory and writes its "
+                "config on exit)."
+            )
         return 0
     rc, _ = preflight_write_rails(
         None,
@@ -139,7 +151,16 @@ def run_customize(args, *, calibre_probe: Callable[[], bool] | None = None) -> i
         )
         return 1
     past = {"install": "installed"}.get(verb, f"{verb}d")
-    print(proc.stdout.strip() or f"{past.capitalize()}: {value}")
+    if as_json:
+        emit_verb_json(
+            {
+                "verb": f"customize-{verb}",
+                "target": str(value),
+                "output": proc.stdout.strip(),
+            }
+        )
+    else:
+        print(proc.stdout.strip() or f"{past.capitalize()}: {value}")
     return 0
 
 
@@ -214,12 +235,19 @@ def run_debug_tools(args, *, calibre_probe: Callable[[], bool] | None = None) ->
     else:
         cmd += ["--inspect-mobi", *targets]
 
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
+    quiet = bool(getattr(args, "quiet", False))
     if mutating and not apply:
-        print(f"debug-tools plan: {' '.join(cmd)}")
-        print(
-            "Dry run: nothing executed. --apply runs it (Calibre closed "
-            "when the targets live in the library)."
-        )
+        if as_json:
+            emit_verb_json({"plan": {"verb": f"debug-{action}", "command": cmd}})
+        elif not quiet:
+            print(f"debug-tools plan: {' '.join(cmd)}")
+            print(
+                "Dry run: nothing executed. --apply runs it (Calibre closed "
+                "when the targets live in the library)."
+            )
         return 0
     if mutating:
         rc, _ = preflight_write_rails(
@@ -243,7 +271,9 @@ def run_debug_tools(args, *, calibre_probe: Callable[[], bool] | None = None) ->
             file=sys.stderr,
         )
         return 1
-    if proc.stdout.strip():
+    if as_json:
+        emit_verb_json({"verb": f"debug-{action}", "output": proc.stdout.strip()})
+    elif proc.stdout.strip():
         print(proc.stdout.strip())
     else:
         print(f"calibre-debug {action} completed.")
@@ -303,11 +333,17 @@ def run_device(args) -> int:
     command = dest.removeprefix("device_")
     apply = bool(getattr(args, "apply", False))
 
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
     if writes and not apply:
-        print(f"device plan: ebook-device {command} {' '.join(targets)}")
-        print(
-            "Dry run: nothing executed. --apply runs it against the connected device."
-        )
+        if as_json:
+            emit_verb_json({"plan": {"verb": f"device-{command}", "targets": targets}})
+        else:
+            print(f"device plan: ebook-device {command} {' '.join(targets)}")
+            print(
+                "Dry run: nothing executed. --apply runs it against the connected device."
+            )
         return 0
     if not shutil.which("ebook-device"):
         print("ERROR: ebook-device is not on PATH.", file=sys.stderr)
@@ -326,6 +362,9 @@ def run_device(args) -> int:
             file=sys.stderr,
         )
         return 1
+    if as_json:
+        emit_verb_json({"verb": f"device-{command}", "output": proc.stdout.strip()})
+        return 0
     if proc.stdout.strip():
         print(proc.stdout.strip())
     elif proc.stderr.strip():
