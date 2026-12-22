@@ -10,6 +10,10 @@ from pathlib import Path
 
 
 def _change_fts_state(db, args, verb: str, *, apply: bool, before_apply) -> int:
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
+
     from cquarry.write import WritableCalibreDB
     from cquarry_cli.backups import make_backup
     from cquarry_cli.integrate import resolve_targets
@@ -42,14 +46,17 @@ def _change_fts_state(db, args, verb: str, *, apply: bool, before_apply) -> int:
         )
         return 1
     if not apply:
-        if queue_action:
+        if as_json:
+            emit_verb_json({"plan": {"verb": f"fts_{verb}", "apply": False}})
+        elif queue_action:
             scope = "all books" if ids is None else f"{len(ids)} selected book(s)"
             print(f"FTS {verb.replace('_', '-')} plan for {scope}.")
         else:
             print(
                 f"FTS {verb} plan: set the indexing preference. Calibre manages its extraction workers."
             )
-        print("Dry run: nothing executed. Use --apply with --backup-dir.")
+        if not as_json:
+            print("Dry run: nothing executed. Use --apply with --backup-dir.")
         return 0
     if before_apply and (rc := before_apply()):
         return rc
@@ -77,12 +84,18 @@ def _change_fts_state(db, args, verb: str, *, apply: bool, before_apply) -> int:
                 else sum(writer.fts_queue_clear(bid) for bid in ids)
             )
             summary = f"Removed {count} pair(s) from the FTS queue."
-    print(summary)
+    if as_json:
+        emit_verb_json({"verb": f"fts_{verb}", "summary": summary})
+    else:
+        print(summary)
     return 0
 
 
 def run_fts_index(db, args, *, apply: bool, before_apply=None) -> int:
     """Read and manage FTS state natively; let Calibre extract format text."""
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
     if getattr(args, "fts_status", False):
         if (
             getattr(args, "ids", None) is not None
@@ -94,13 +107,33 @@ def run_fts_index(db, args, *, apply: bool, before_apply=None) -> int:
             )
             return 2
         if not db.is_fts_enabled():
-            print("FTS indexing is disabled for this library.")
-        elif not Path(db.db_path).with_name("full-text-search.db").is_file():
-            print(
-                "FTS indexing is enabled. Calibre has not initialized the index sidecar."
+            if as_json:
+                emit_verb_json({"verb": "fts-status", "enabled": False})
+            else:
+                print("FTS indexing is disabled for this library.")
+            return 0
+        if not Path(db.db_path).with_name("full-text-search.db").is_file():
+            if as_json:
+                emit_verb_json(
+                    {"verb": "fts-status", "enabled": True, "sidecar_present": False}
+                )
+            else:
+                print(
+                    "FTS indexing is enabled. Calibre has not initialized the index sidecar."
+                )
+            return 0
+        dirty, total = db.fts_indexing_progress()
+        if as_json:
+            emit_verb_json(
+                {
+                    "verb": "fts-status",
+                    "enabled": True,
+                    "sidecar_present": True,
+                    "queued": dirty,
+                    "catalogued": total,
+                }
             )
         else:
-            dirty, total = db.fts_indexing_progress()
             print(
                 f"FTS indexing is enabled: {dirty} queued format(s) of {total} catalogued."
             )
@@ -120,10 +153,16 @@ def run_fts_index(db, args, *, apply: bool, before_apply=None) -> int:
     library = str(Path(db.db_path).resolve().parent)
     queue = db.get_dirtied_formats()
     if not queue:
-        print("The extraction queue is empty: nothing to index.")
+        if as_json:
+            emit_verb_json({"verb": "fts-index", "queued": 0})
+        else:
+            print("The extraction queue is empty: nothing to index.")
         return 0
     items = [f"{book}:{fmt}" for book, fmt in queue]
     if not apply:
+        if as_json:
+            emit_verb_json({"plan": {"verb": "fts-index", "pairs": items}})
+            return 0
         print(
             f"fts-index plan: {len(queue)} queued (book:format) pair(s) "
             "for Calibre's extractor:"
@@ -165,5 +204,8 @@ def run_fts_index(db, args, *, apply: bool, before_apply=None) -> int:
             file=sys.stderr,
         )
         return 1
-    print(f"Queued {len(items)} (book:format) pair(s) for extraction.")
+    if as_json:
+        emit_verb_json({"verb": "fts-index", "queued": len(items)})
+    else:
+        print(f"Queued {len(items)} (book:format) pair(s) for extraction.")
     return 0

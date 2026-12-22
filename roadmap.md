@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.30.0.
+What's done, what's next. Updated as of v4.31.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,13 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Machine output everywhere and modifier ownership (v4.31.0,
+  2026-12-22)**. The run verbs emit JSON through one shared emitter
+  (#326's run half); mode-specific modifiers refuse on non-owning modes
+  with argv-presence gating for truthy defaults (#329); the schema
+  preference verbs read at dispatch and close over values, and the
+  preview summary counts are one shared helper.
 
 - [x] **The TUI catch-up and the editor verb (v4.30.0, 2026-12-22)**.
   The TUI exposes the v4.9-v4.22 read modifiers and the recent write

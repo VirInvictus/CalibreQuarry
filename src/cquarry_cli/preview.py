@@ -272,3 +272,16 @@ __all__ = [
     "run_action",
     "run_preview",
 ]
+
+
+def preview_summary_counts(rows: list) -> dict:
+    """The typed rows' four counts, shared by the setwrite and schema
+    preview renderers (#329): applied / already-so / failed /
+    unsupported. Unsupported rows are a separate count, not a subset of
+    failed."""
+    return {
+        "applied": sum(1 for r in rows if r["status"] == "applied"),
+        "already": sum(1 for r in rows if r["status"] == "already-so"),
+        "failed": sum(1 for r in rows if r["status"] == "failed"),
+        "unsupported": sum(1 for r in rows if r["status"] == "unsupported"),
+    }

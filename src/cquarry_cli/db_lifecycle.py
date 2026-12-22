@@ -104,6 +104,10 @@ def _legacy_index_hint(exc: BaseException) -> str:
 def run_create_library(args, *, apply: bool, before_apply=None) -> int:
     from cquarry.write import create_library
 
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
+
     if not getattr(args, "target", None):
         print("ERROR: run create-library needs --target DIR.", file=sys.stderr)
         return 2
@@ -112,10 +116,14 @@ def run_create_library(args, *, apply: bool, before_apply=None) -> int:
     except (ValueError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    quiet = bool(getattr(args, "quiet", False))
     if not apply:
-        print(
-            f"create-library plan: create an empty Calibre library in {target}. Pass --apply to create it."
-        )
+        if as_json:
+            emit_verb_json({"plan": {"verb": "create-library", "target": str(target)}})
+        elif not quiet:
+            print(
+                f"create-library plan: create an empty Calibre library in {target}. Pass --apply to create it."
+            )
         return 0
     if before_apply and (rc := before_apply()):
         return rc
@@ -124,7 +132,10 @@ def run_create_library(args, *, apply: bool, before_apply=None) -> int:
     except (ValueError, OSError) as exc:
         print(f"ERROR: could not create library: {exc}", file=sys.stderr)
         return 1
-    print(f"Created {database}.")
+    if as_json:
+        emit_verb_json({"verb": "create-library", "created": str(database)})
+    elif not quiet:
+        print(f"Created {database}.")
     return 0
 
 
@@ -161,6 +172,10 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
     """Plan or recover a catalogue from its stored OPFs."""
     from cquarry.write import restore_database
 
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
+
     raw = getattr(args, "target", None)
     if not raw:
         print("ERROR: run restore-database needs --target DIR.", file=sys.stderr)
@@ -186,10 +201,25 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
         )
         return 2
 
-    print(
-        f"restore plan: {plan['recoverable']} recoverable book(s) under {target}; "
-        f"existing metadata.db: {'YES' if db_present else 'none'}"
-    )
+    if as_json:
+        emit_verb_json(
+            {
+                "plan": {
+                    "verb": "restore-database",
+                    "target": str(target),
+                    "recoverable": plan["recoverable"],
+                    "existing_metadata_db": db_present,
+                    "errors": list(plan["errors"]),
+                    "conflicts": list(plan.get("conflicts") or []),
+                    "unrecognized_meta": plan.get("unrecognized_meta") or {},
+                }
+            }
+        )
+    else:
+        print(
+            f"restore plan: {plan['recoverable']} recoverable book(s) under {target}; "
+            f"existing metadata.db: {'YES' if db_present else 'none'}"
+        )
     for error in plan["errors"]:
         print(f"Restore finding: {error}", file=sys.stderr)
     if not plan["recoverable"]:
@@ -203,11 +233,12 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
     if not apply:
         _show_restore_conflicts(plan)
         _show_restore_unrecognized_meta(plan)
-        print(
-            "Dry run: nothing executed. --apply rebuilds the database from the stored OPFs "
-            "and available preferences with Calibre closed. Recovery cannot recover "
-            "unrecorded settings or content."
-        )
+        if not as_json and not bool(getattr(args, "quiet", False)):
+            print(
+                "Dry run: nothing executed. --apply rebuilds the database from the stored OPFs "
+                "and available preferences with Calibre closed. Recovery cannot recover "
+                "unrecorded settings or content."
+            )
         return 1 if plan["failed"] else 0
     if before_apply and (rc := before_apply()):
         return rc
@@ -231,9 +262,20 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
             print(f"Restore finding: {error}", file=sys.stderr)
     _show_restore_conflicts(outcome)
     _show_restore_unrecognized_meta(outcome)
-    print(f"Restored {outcome['restored']} book(s) under {target}.")
-    if outcome["pre_restore_path"]:
-        print(f"Previous database: {outcome['pre_restore_path']}")
+    if as_json:
+        emit_verb_json(
+            {
+                "verb": "restore-database",
+                "restored": outcome["restored"],
+                "failed": outcome["failed"],
+                "errors": list(outcome["errors"]),
+                "pre_restore_path": outcome["pre_restore_path"],
+            }
+        )
+    else:
+        print(f"Restored {outcome['restored']} book(s) under {target}.")
+        if outcome["pre_restore_path"]:
+            print(f"Previous database: {outcome['pre_restore_path']}")
     return 1 if not outcome["restored"] or outcome["failed"] else 0
 
 
@@ -254,17 +296,24 @@ def plan_clone(db, args) -> dict:
 def run_clone(db, args, *, apply: bool, before_apply=None) -> int:
     from cquarry.write import clone_library
 
+    from cquarry_cli.db_ops_common import emit_verb_json, verb_format
+
+    as_json = verb_format(args) is not None
     try:
         plan = plan_clone(db, args)
     except (ValueError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     if not apply:
-        print(
-            f"clone plan: {plan['source']} -> {plan['target']} "
-            "(fresh schema: custom columns, virtual libraries, saved searches, and settings; NO books)"
-        )
-        print("Dry run: nothing executed. --apply creates the empty clone.")
+        quiet = bool(getattr(args, "quiet", False))
+        if as_json:
+            emit_verb_json({"plan": {"verb": "clone", **plan}})
+        elif not quiet:
+            print(
+                f"clone plan: {plan['source']} -> {plan['target']} "
+                "(fresh schema: custom columns, virtual libraries, saved searches, and settings; NO books)"
+            )
+            print("Dry run: nothing executed. --apply creates the empty clone.")
         return 0
     if before_apply and (rc := before_apply()):
         return rc
@@ -273,5 +322,12 @@ def run_clone(db, args, *, apply: bool, before_apply=None) -> int:
     except (OSError, ValueError) as exc:
         print(f"ERROR: clone failed: {exc}{_legacy_index_hint(exc)}", file=sys.stderr)
         return 1
-    print(f"Cloned the schema of {plan['source']} into {plan['target']} (no books).")
+    if as_json:
+        emit_verb_json(
+            {"verb": "clone", "source": plan["source"], "target": plan["target"]}
+        )
+    else:
+        print(
+            f"Cloned the schema of {plan['source']} into {plan['target']} (no books)."
+        )
     return 0

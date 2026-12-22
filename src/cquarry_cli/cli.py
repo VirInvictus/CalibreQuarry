@@ -983,7 +983,102 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     ),
     ("--as-html", "as_html", "--notes-show", lambda a, m: m == "notes_show"),
     ("--field", "notes_field", "--notes-search", lambda a, m: m == "notes_search"),
+    # The #329 extension: the mode-specific modifiers that used to be
+    # silently ignored on non-owning modes. Each row names its owner(s);
+    # the check uses parsed-VALUE presence (is-not-None), not truthiness,
+    # so a negative or empty value still counts as supplied.
+    (
+        "--sort-by",
+        "sort_by",
+        "--search/--recent",
+        lambda a, m: m in ("search", "recent"),
+    ),
+    ("--desc", "desc", "--search", lambda a, m: m == "search"),
+    ("--limit", "limit", "--search", lambda a, m: m == "search"),
+    ("--offset", "offset", "--search", lambda a, m: m == "search"),
+    ("--ids-only", "ids_only", "--search", lambda a, m: m == "search"),
+    ("--count", "count_only", "--search", lambda a, m: m == "search"),
+    ("--fields", "fields", "--search", lambda a, m: m == "search"),
+    ("--facet-fields", "facet_fields", "--facets", lambda a, m: m == "facets"),
+    (
+        "--category-sort",
+        "category_sort",
+        "--categories",
+        lambda a, m: m == "categories",
+    ),
+    (
+        "--pace-granularity",
+        "pace_granularity",
+        "--analytics-pace/--pace-stats",
+        lambda a, m: m == "pace_stats" or getattr(a, "analytics", None) == "pace",
+    ),
+    (
+        "--genre-depth",
+        "genre_depth",
+        "--analytics-genres",
+        lambda a, m: getattr(a, "analytics", None) == "genres",
+    ),
+    (
+        "--user",
+        "annot_user",
+        "--export-annotations/--search-annotations",
+        lambda a, m: m in ("export_annotations", "search_annotations"),
+    ),
+    (
+        "--kind",
+        "annot_kind",
+        "--export-annotations/--search-annotations",
+        lambda a, m: m in ("export_annotations", "search_annotations"),
+    ),
+    (
+        "--style",
+        "annot_style",
+        "--export-annotations",
+        lambda a, m: m == "export_annotations",
+    ),
+    (
+        "--sort-by-cfi",
+        "sort_by_cfi",
+        "--export-annotations",
+        lambda a, m: m == "export_annotations",
+    ),
+    (
+        "--meta-name",
+        "meta_name",
+        "--set-column-meta",
+        lambda a, m: a.set_column_meta is not None,
+    ),
+    (
+        "--meta-editable",
+        "meta_editable",
+        "--set-column-meta",
+        lambda a, m: a.set_column_meta is not None,
+    ),
+    (
+        "--meta-display",
+        "meta_display",
+        "--set-column-meta",
+        lambda a, m: a.set_column_meta is not None,
+    ),
+    (
+        "--user-category-member",
+        "user_category_member",
+        "--user-category-add",
+        lambda a, m: a.user_category_add is not None,
+    ),
+    (
+        "--snippets",
+        "snippets",
+        "--fts/--search-annotations/--notes-search",
+        lambda a, m: m in ("fts", "search_annotations", "notes_search"),
+    ),
+    ("--fmt", "fts_fmt", "--fts", lambda a, m: m == "fts"),
 )
+
+
+#: #329: modifiers whose parser default is truthy — their gate reads
+#: argv presence (the flag token itself), not the value.
+_DEFAULT_VALUED_MODS = {"pace_granularity", "genre_depth", "offset", "category_sort"}
 
 
 def _active_read_mode(args) -> str | None:
@@ -1211,8 +1306,19 @@ def _main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        # #329: argv presence for the modifiers whose parser defaults
+        # are truthy (a default month/1/0 must not read as supplied);
+        # value truthiness for the rest.
+        supplied_mods = {
+            option for _, action, option, _ in _walk_options(parser, argv or [])
+        }
         for flag, dest, owner, valid in _MODIFIER_RULES:
-            if getattr(root_args, dest) and not valid(root_args, read_mode):
+            supplied = (
+                flag in supplied_mods
+                if dest in _DEFAULT_VALUED_MODS
+                else bool(getattr(root_args, dest, None))
+            )
+            if supplied and not valid(root_args, read_mode):
                 print(f"ERROR: {flag} is a modifier of {owner}.", file=sys.stderr)
                 return 2
         wing = root_args.wing

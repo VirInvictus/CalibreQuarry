@@ -52,7 +52,12 @@ from pathlib import Path
 
 from cquarry_cli import guards, writeops
 from cquarry_cli.dests import BATCH_BOOL_DESTS, BATCH_VALUE_DESTS, SET_MODE_SOURCES
-from cquarry_cli.preview import preview_pass, render_plan_lines, run_action
+from cquarry_cli.preview import (
+    preview_pass,
+    preview_summary_counts as preview_summary_counts,
+    render_plan_lines,
+    run_action,
+)
 
 # Set mode's target sources and verb dests come from dests.py, the one
 # shared source for every parallel dest list (restrict's refusal gate
@@ -551,10 +556,11 @@ def _run_one(results, wdb, book_id: int, label: str, make) -> None:
 
 def _counts(results, label: str) -> dict[str, int]:
     rows = [r for r in results if r["verb"] == label]
+    counts = preview_summary_counts(rows)
     return {
-        "applied": sum(1 for r in rows if r["status"] == "applied"),
-        "already": sum(1 for r in rows if r["status"] == "already-so"),
-        "failed": sum(1 for r in rows if r["status"] == "failed"),
+        "applied": counts["applied"],
+        "already": counts["already"],
+        "failed": counts["failed"],
         # #318: a --commit-per-book rollback un-applies a book's verbs;
         # the per-verb totals say so instead of losing them between
         # applied and failed.
