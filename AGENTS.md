@@ -91,7 +91,8 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 - `src/cquarry_cli/plugins/`: Manifest parsing, source registry, approvals, verification, and read, plan, write, and network gates.
 - `src/cquarry_cli/intake/`: DRM audit, PDF checks, duplicate screening, reconciliation, validation, and stamping.
 - `src/cquarry_cli/schemawrite.py`, `guards.py`, and `backups.py`: Library schema edits, write preflight, and database snapshots.
-- `src/cquarry_cli/integrate.py`, `db_ops.py`, `headless.py`, and `news.py`: Run verbs for book files, library maintenance, Calibre tools, and recipe downloads.
+- `src/cquarry_cli/integrate.py`, `db_ops.py`, `headless.py`, and `news.py`: Run verbs for book files, library maintenance, Calibre tools, and recipe downloads. `db_ops.py` is a compatibility facade over the domain modules (`db_lifecycle.py`, `db_fts.py`, `db_files.py`, `db_maintain.py`, `db_annotations_notes.py`, shared plumbing in `db_ops_common.py`) since 4.31.0 (#327).
+- `src/cquarry_cli/run_add.py` (the direct book-add verb, #186), `run_edit.py` (the `$EDITOR` metadata-curation verb, #330), `picker.py` (the interactive book picker), `bibtex.py` (the BibTeX catalog writer), `manifest.py` (the `acquisition-manifest/1` format), `coverfind.py` (declared-cover extraction), and `httpfetch.py` (the metadata-source fetch helper).
 - `src/cquarry_cli/coversource.py`, `opf_apply.py`, `epubdates.py`, and `dests.py`: Cover lookup, metadata import from OPF, EPUB normalization, and destination checks.
 - `src/cquarry_cli/helpcli.py`, `restrict.py`, and `style.py`: Help and machine contracts, read scopes, and terminal formatting.
 - `src/cquarry_cli/output.py`: The read surface's output guard (`open_output`, `ensure_output_dir`, `OutputRefusedError`). Read-path code; see the 3.32.0 contract notes.

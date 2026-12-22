@@ -149,7 +149,7 @@ cquarry reconcile --format epub   # only EPUB files
 cquarry reconcile --apply         # embed DB metadata into drifted files
 ```
 
-A full scan starts a metadata tool for every file. For a quick look, use `--sample`, `--id`, or `--format`. Select several IDs with `--id 6688,6690` or with repeated flags. Sample output:
+A full scan starts a metadata tool for every file. For a quick look, use `--sample`, `--id`, or `--format`. `--sample` accepts `--seed N` (default 20260607) for a reproducible draw: the same seed and library produce the same book set. Select several IDs with `--id 6688,6690` or with repeated flags. Sample output:
 
 ```
 Reconciling /path/to/metadata.db  [5 book(s)]

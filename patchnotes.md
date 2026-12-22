@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.31.1 (2026-12-22): Reconcile the docs against the shipped surface
+
+- The six cross-doc contradictions close (#323): the README's stale "use the CLI for --facets/--categories" sentence now describes the TUI's Display menu; the spec's annotations row lists the v4.22 flags (`--user-type`, `--collection`, `--list-users/--list-types/--list-styles` with their unscoped-library note); the `--restrict` help topic names `--notes/--notes-show/--notes-search` and the unscoped discovery dumps; the `--help json` intake section no longer lists `-h/--help` as flags; `run overview`'s shared-flag line names `--backup-dir`; `reconcile --seed` is documented beside `--sample`; and the AGENTS/spec module maps carry the active top-level modules plus the 4.31 db_ops facade.
+- The contracts file reads newest-first again (#325): the four bottom-appended release bullets (4.25 through 4.28) moved to their newest-first positions, a 4.23.0 bullet fills the gap, the em-dashes are gone from both contract files, the stale notes are pruned (the B023 claim and the dict/words/ghostscript skips reference code that no longer exists; the intake count now says ten), and the README's doc links are absolute GitHub URLs so PyPI renders them.
+
+The help-surface tests pass unchanged (`--help json`'s intake flags are data, and the pinned assertions already tolerated the topic edits). Full suite green (2,061); the CI-pinned ruff and the formatter are clean.
+
 # 4.31.0 (2026-12-22): Machine output everywhere and modifier ownership
 
 - The run verbs speak JSON (#326's run half, completing the #307 contract): `create-library`, `restore-database`, `clone`, `fts-index` (status, plan, and the state verbs), `export` (plan and outcome), `catalog-epub`/`catalog-bibtex` (plan and outcome), `customize` (list-plugins wraps calibre's own listing; the plan and outcome), `debug-tools` (plan and output), and `device` (write plans and output) all emit through one shared emitter in `db_ops_common`, so stdout never mixes plain text with JSON. `--quiet` suppresses the plan decoration and summary lines on every verb this release wired (the plan payload itself stays, in both modes).

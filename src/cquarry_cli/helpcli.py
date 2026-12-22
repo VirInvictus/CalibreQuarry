@@ -765,7 +765,9 @@ def run_overview() -> str:
         lines.append("")
     lines.append(
         "shared flags: --apply (library operations execute at --apply; the"
-        " acquisition-pathway verbs have no --apply), --db, --format json, --quiet"
+        " acquisition-pathway verbs have no --apply), --db, --format json,"
+        " --quiet, --backup-dir (required at --apply on the mutating verbs:"
+        " the out-of-tree backup rail)"
     )
     lines.append("")
     lines.append(f"exit codes: {TOPIC_DETAILS['run']['exits']}")
@@ -826,7 +828,10 @@ def topic_read(parser) -> str:
         "  --analytics genres --genre-depth N   deeper tag-hierarchy levels\n"
         "  --restrict SEARCH          scopes every read mode except --trash\n"
         "                             (library-shape); refused with write verbs,\n"
-        "                             the run verbs, --book/--id, and bare --untagged\n"
+        "                             the run verbs, --book/--id, --notes,\n"
+        "                             --notes-show/--notes-search, and bare\n"
+        "                             --untagged (the export-annotations --list-*\n"
+        "                             discovery dumps stay library-wide)\n"
         "  two modes in one invocation  a usage error (exit 2); the error\n"
         "                             names the flags involved (a bare --book\n"
         "                             alongside another mode is the one silent\n"
@@ -1128,7 +1133,7 @@ def topic_json() -> str:
                 "flags": [
                     flag_entry(a)
                     for a in module.build_parser()._actions
-                    if a.help != argparse.SUPPRESS
+                    if a.help != argparse.SUPPRESS and a.dest != "help"
                 ],
             }
             for route, module, exits in COMMANDS

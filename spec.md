@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.31.0
+**Version:** 4.31.1
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.20.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -80,7 +80,16 @@ the IDs in that view.
 | `run.py` / `run_phases/` | The acquisition run verbs: `run.py` keeps `dispatch_run`, `_run`, and the patched-seam surface, resolving every historical name from the `run_phases/` phase modules (`phase1`, `phase2`, `phase3`, `sealing`) through a lazy module `__getattr__`; moved callers reference the patched names as `run.<name>` so `mock.patch("cquarry_cli.run.<name>")` keeps intercepting (issue #153). |
 | `tui.py` | Curses-based interactive terminal UI with declarative menu dispatch. |
 | `guards.py` | Consolidated closed-Calibre probe (`pgrep ^calibre`), preflight write rails, and SQLite lock-error formatting. |
-| `headless.py` / `db_ops.py` / `opf_apply.py` | Split headless Calibre verbs, DB/trash lifecycle verbs, and shared OPF metadata applier. |
+| `headless.py` / `db_ops.py` / `opf_apply.py` | Split headless Calibre verbs, DB/trash lifecycle verbs (a compatibility facade over the `db_lifecycle`/`db_fts`/`db_files`/`db_maintain`/`db_annotations_notes` domain modules since 4.31.0), and shared OPF metadata applier. |
+| `run_add.py` / `run_edit.py` | The direct book-add verb (#186) and the `$EDITOR` metadata-curation verb (#330). |
+| `picker.py` | The interactive book picker (reads, never writes). |
+| `bibtex.py` | The BibTeX catalog writer behind `run catalog-bibtex`. |
+| `manifest.py` | The `acquisition-manifest/1` format: minting, validation, the HMAC seal (#310), and the approve/sign doors. |
+| `coverfind.py` | Declared-cover extraction from EPUB/PDF (the import doors' cover seam). |
+| `httpfetch.py` | The metadata-source fetch helper (ISBN lookups). |
+| `schemawrite.py` / `setwrite.py` / `preview.py` | Library-schema writes, set-oriented book writes, and the shared isolated-snapshot preview runner. |
+| `helpcli.py` / `restrict.py` / `style.py` | Help and machine contracts (`--help json`), the `--restrict` scoping view, and terminal themes. |
+| `output.py` | The read surface's output guard (`open_output`, `validate_output_file`, `OutputRefusedError`). |
 | `modes/*.py` | Feature-specific read-mode implementations plus shared JSON/custom/plugin helpers in `modes/common.py`. |
 ### 2.2 Virtual Library (Wing) Resolution
 The shared `cquarry` engine reads virtual-library expressions from Calibre preferences and evaluates them through `cquarry.search`, the same module that backs `--search`. It supports hierarchical tag matching (`tags:Fic.Fantasy`), boolean operators, and `vl:` cross-references.
@@ -151,7 +160,7 @@ display the command's own result, including failures and empty exports.
 | Search | `--search QUERY` | Books matching a search expression; prints to stdout, or a file with `--output`; supports `--sort-by`/`--desc`/`--limit`/`--offset`, `--fields`, `--count`, and `--ids-only`. Sort keys include cquarry's built-in book fields and `#custom` columns, with series index as the series tie-breaker. `--fields` accepts `comments` as an opt-in entry: the stored HTML in JSON and CSV, one line of plain text in the default listing. |
 | Facets | `--facets [QUERY]` | Per-field facet counts over `QUERY` (or the whole library) via `facet_counts_for_ids()`; composes with `--restrict`, `--facet-fields`, `--format json\|csv`, and `--output` |
 | Categories | `--categories` | Tag-browser categories via `get_categories()`; composes with `--restrict`, `--category-sort {name,popularity,rating}`, `--format json\|csv`, and `--output`. An empty `search_expression` in cquarry 2.19 and later means the category has no exact reproducing query. Skip empty expressions because evaluating one matches the whole scope. JSON includes the exact book IDs as `id_set`. |
-| Annotations | `--export-annotations` | E-reader highlights/bookmarks/notes as JSON, Markdown (`--format md`), or plain text (`--format text`); filterable with `--id`, `--user`, `--kind`, `--style`, and `--sort-by-cfi` |
+| Annotations | `--export-annotations` | E-reader highlights/bookmarks/notes as JSON, Markdown (`--format md`), or plain text (`--format text`); filterable with `--id`, `--user`, `--user-type {local,web}`, `--kind`, `--style`, `--sort-by-cfi`, and `--collection`; `--list-users`/`--list-types`/`--list-styles` dump the discovery surfaces (library-wide, unscoped by --restrict) |
 | Annotation search | `--search-annotations QUERY` | Ranked FTS5 search over the annotation index (raw FTS5 MATCH syntax, best first): `--id`, `--user`, `--kind`, and `--user-type {local,web}` filter, `--snippets` attaches context, `--no-stemming` searches exact word forms; composes with `--restrict` (book-id intersection) and the `--search` expression pairing; `--format json` and `--output` |
 | Entity notes | `--notes [FIELD]`, `--notes-show FIELD ITEM_ID`, `--notes-search QUERY` | Reads over `.calnotes/notes.db` through the engine's read tier: the list (field, item, display name, timestamps; orphaned notes show nameless), one note's document (the engine's plain-text export; `--as-html` for the engine's HTML export, `calres://` attachments inlined as data URLs when their resources resolve; missing exits 1), and the case/accent-folded text scan (`--field` scopes, `--snippets` attaches). Library-shape: `--restrict` refuses them (entity notes hang off fields, not books) |
 | Wings | `--wings` | List virtual libraries with book counts (`--format json` and `--output`). `--counts` follows Calibre sidebar order. |

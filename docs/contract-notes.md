@@ -1982,7 +1982,7 @@ threshold)
 - **`--help json` is the machine surface**: the complete parser
   (groups, flags, run verbs with claimed flags + prose + shared) as
   JSON generated from the live parser, `sort_keys` deterministic, and
-  NEVER painted — the intercept exempts the json topic from `paint()`
+  NEVER painted (the intercept exempts the json topic from `paint()`
   so the output stays valid JSON under FORCE_COLOR. An agent's
   single-artifact CLI reference; the AI-grokability probe (2026-10-06)
   is what drove the truth-up.
