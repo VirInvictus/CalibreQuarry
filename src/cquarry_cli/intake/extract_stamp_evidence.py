@@ -759,3 +759,9 @@ def execute(args) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+read_epub_opf = _read_epub_opf  # the #327 public name
+
+local_name = _local_name  # the #327 public name
+
+ebook_meta_evidence_seed = _seed  # the #327 public name

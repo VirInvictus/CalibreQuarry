@@ -1,0 +1,284 @@
+"""The maintain and refresh-sizes run verbs (#327)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from cquarry_cli.db_ops_common import _readonly_connect
+
+
+def run_maintain(args) -> int:
+    """``cquarry run maintain`` (issue #186): vacuum/analyze/integrity-check
+    the library database and its FTS sidecar through cquarry's
+    ``WritableCalibreDB.maintain()``.
+
+    The dry run computes the read-only report (integrity rows, page and
+    free-list counts, sizes, the actions an --apply would run) over plain
+    read-only connections; it always writes nothing and exits 0 -- a
+    finding is the report's content, not a failed verb. ``--apply`` takes
+    the full rails (closed Calibre, out-of-tree ``--backup-dir``: VACUUM
+    rewrites the database file) and then runs the engine pass -- deliberately
+    NOT inside ``batch()``: VACUUM cannot run in a transaction and the
+    engine refuses ``batch()`` for ``maintain()`` itself, so the engine
+    call IS this verb's transaction boundary. That is the one recorded
+    deviation from the one-batch-per-pass rail (issue #186 patchnotes).
+    """
+    import sqlite3 as _sqlite3
+
+    from cquarry_cli import guards
+    from cquarry_cli.cli import find_db
+
+    db_path = find_db(getattr(args, "db", None))
+    want_vacuum = not getattr(args, "no_vacuum", False)
+    want_analyze = not getattr(args, "no_analyze", False)
+    want_integrity = bool(getattr(args, "integrity_check", False))
+    want_fts = not getattr(args, "no_fts", False)
+    as_json = getattr(args, "format", None) == "json"
+    quiet = bool(getattr(args, "quiet", False))
+
+    def _readonly_report(path: str) -> dict:
+        con = _readonly_connect(path)
+        try:
+            report: dict = {
+                "integrity": [row[0] for row in con.execute("PRAGMA integrity_check")],
+                "page_count": con.execute("PRAGMA page_count").fetchone()[0],
+                "freelist_pages": con.execute("PRAGMA freelist_count").fetchone()[0],
+                "page_size": con.execute("PRAGMA page_size").fetchone()[0],
+            }
+        finally:
+            con.close()
+        report["reclaimable_bytes"] = report["freelist_pages"] * report["page_size"]
+        return report
+
+    main_report = _readonly_report(db_path)
+    fts_path = Path(db_path).parent / "full-text-search.db"
+    # The --no-fts promise covers the report too (#270): a catalogue-only
+    # pass never opens the sidecar, so an unreadable sidecar cannot block
+    # it and the exclusion is what the report says.
+    fts_report = (
+        _readonly_report(str(fts_path)) if want_fts and fts_path.is_file() else None
+    )
+
+    if not getattr(args, "apply", False):
+        plan = {
+            "vacuum": want_vacuum,
+            "analyze": want_analyze,
+            "integrity_check": want_integrity,
+            "include_fts": want_fts,
+        }
+        if as_json:
+            print(
+                json.dumps(
+                    {"db": main_report, "fts": fts_report, "plan": plan},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        elif not quiet:
+            print("run maintain plan (read-only report, nothing executed):")
+            print(
+                f"  database: integrity {'ok' if main_report['integrity'] == ['ok'] else main_report['integrity']}; "
+                f"{main_report['page_count']} pages, "
+                f"{main_report['freelist_pages']} free "
+                f"(~{main_report['reclaimable_bytes'] / 1048576:.1f} MB reclaimable)"
+            )
+            if not want_fts:
+                print("  fts sidecar: excluded (--no-fts)")
+            elif fts_report is not None:
+                print(
+                    f"  fts sidecar: integrity {'ok' if fts_report['integrity'] == ['ok'] else fts_report['integrity']}; "
+                    f"{fts_report['page_count']} pages, "
+                    f"{fts_report['freelist_pages']} free "
+                    f"(~{fts_report['reclaimable_bytes'] / 1048576:.1f} MB reclaimable)"
+                )
+            else:
+                print("  fts sidecar: not present (left alone)")
+            actions = []
+            if want_vacuum:
+                actions.append(
+                    "vacuum (compacting rewrite, both files)"
+                    if want_fts
+                    else "vacuum (compacting rewrite, metadata.db)"
+                )
+            if want_analyze:
+                actions.append("analyze (planner statistics refresh)")
+            if want_integrity:
+                actions.append("integrity check")
+            print("  would run: " + ("; ".join(actions) or "nothing"))
+            print(
+                "Dry run: nothing executed. --apply with --backup-dir "
+                "(outside the library, Calibre closed) runs it."
+            )
+        return 0
+
+    rc, _backup_path = guards.preflight_write_rails(
+        db_path,
+        backup_dir=getattr(args, "backup_dir", None),
+        require_backup=True,
+        context_label="--apply",
+        missing_backup_message=(
+            "ERROR: run maintain --apply requires --backup-dir (outside "
+            "the library): VACUUM rewrites the database file."
+        ),
+    )
+    if rc:
+        return rc
+
+    if want_fts and (want_vacuum or want_analyze) and fts_path.is_file():
+        # This pass can rewrite the sidecar: the VACUUM reaches it, and
+        # the default-on ANALYZE writes sqlite_stat1 into it through the
+        # engine's writable ATTACH (#270, review finding). It snapshots
+        # into the same backup directory as metadata.db; the FTS
+        # queue-edit path rides the same helper.
+        from cquarry_cli.backups import make_backup
+
+        try:
+            make_backup(str(fts_path), args.backup_dir, sidecar=True)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+
+    from cquarry.write import WritableCalibreDB
+
+    try:
+        with WritableCalibreDB(db_path) as wdb:
+            outcome = wdb.maintain(
+                vacuum=want_vacuum,
+                analyze=want_analyze,
+                integrity_check=want_integrity,
+                include_fts=want_fts,
+            )
+    except _sqlite3.OperationalError as e:
+        print(guards.format_lock_error(e), file=sys.stderr)
+        return 1
+    except RuntimeError as e:
+        # The engine's transaction-boundary refusal; unreachable through
+        # this door (no batch here), kept typed rather than a traceback.
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        print(
+            json.dumps(
+                {"results": outcome, "db": main_report, "fts": fts_report},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    elif not quiet:
+        ran = []
+        if outcome.get("vacuumed"):
+            ran.append("vacuumed")
+        if outcome.get("analyzed"):
+            ran.append("analyzed")
+        print("Ran: " + ("; ".join(ran) or "nothing") + ".")
+        if outcome.get("integrity_check") is not None:
+            ok = outcome["integrity_check"] == ["ok"]
+            print(f"  database integrity: {'ok' if ok else outcome['integrity_check']}")
+        if outcome.get("fts_integrity_check") is not None:
+            ok = outcome["fts_integrity_check"] == ["ok"]
+            print(
+                f"  fts sidecar integrity: {'ok' if ok else outcome['fts_integrity_check']}"
+            )
+    return 0
+
+
+def run_refresh_sizes(args) -> int:
+    """``cquarry run refresh-sizes`` (issue #186 slice E): re-sync every
+    format's stored ``uncompressed_size`` to the file's on-disk truth
+    through the engine's ``refresh_format_sizes()`` (the stored-size
+    repair the polish/flush notes name verbatim; ``set_format``-class
+    FTS/pages follow-ups queue per changed row).
+
+    The dry run is read-only: it counts and lists the rows whose stored
+    size disagrees with the disk. ``--apply`` takes the full rails
+    (closed Calibre, out-of-tree ``--backup-dir``) and commits as ONE
+    pass through the writer."""
+    import sqlite3 as _sqlite3
+
+    from cquarry_cli import guards
+    from cquarry_cli.cli import find_db
+
+    db_path = find_db(getattr(args, "db", None))
+    lib_root = Path(db_path).parent
+
+    mismatches = []
+    con = _readonly_connect(db_path)
+    try:
+        rows = con.execute(
+            "SELECT b.path, d.format, d.name, d.uncompressed_size FROM data d "
+            "JOIN books b ON b.id = d.book"
+        ).fetchall()
+    finally:
+        con.close()
+    for rel, fmt, name, stored in rows:
+        fpath = lib_root / rel / f"{name}.{fmt.lower()}"
+        try:
+            actual = fpath.stat().st_size
+        except OSError:
+            continue  # a missing file is the catalogue-integrity lane's row
+        if actual != stored:
+            mismatches.append((rel, fmt, name, stored, actual))
+
+    if not getattr(args, "apply", False):
+        plan = {"mismatched": len(mismatches), "rows": len(rows)}
+        if getattr(args, "format", None) == "json":
+            print(
+                json.dumps(
+                    {
+                        "plan": plan,
+                        "mismatches": [
+                            {
+                                "path": rel,
+                                "format": fmt,
+                                "stored": stored,
+                                "actual": actual,
+                            }
+                            for rel, fmt, name, stored, actual in mismatches
+                        ],
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        elif not getattr(args, "quiet", False):
+            print(
+                f"run refresh-sizes plan: {len(mismatches)} of {len(rows)} "
+                "format row(s) disagree with the disk."
+            )
+            for rel, fmt, name, stored, actual in mismatches[:20]:
+                print(f"  {rel}/{name}.{fmt.lower()}: stored {stored}, disk {actual}")
+            if len(mismatches) > 20:
+                print(f"  ... and {len(mismatches) - 20} more")
+            print(
+                "Dry run: nothing executed. --apply with --backup-dir "
+                "(outside the library, Calibre closed) runs it."
+            )
+        return 0
+
+    rc, _backup = guards.preflight_write_rails(
+        db_path,
+        backup_dir=getattr(args, "backup_dir", None),
+        require_backup=True,
+        context_label="--apply",
+    )
+    if rc:
+        return rc
+
+    from cquarry.write import WritableCalibreDB
+
+    try:
+        with WritableCalibreDB(db_path) as wdb:
+            refreshed = wdb.refresh_format_sizes()
+    except _sqlite3.OperationalError as e:
+        print(guards.format_lock_error(e), file=sys.stderr)
+        return 1
+    # #307: JSON mode owns stdout alone (the sibling verbs' as_json
+    # shape); the human summary rides text mode only.
+    if getattr(args, "format", None) == "json":
+        print(json.dumps({"refreshed": refreshed}, indent=2))
+    elif not getattr(args, "quiet", False):
+        print(f"Refreshed {refreshed} format size(s).")
+    return 0

@@ -38,10 +38,7 @@ the standard lock error, exit 1.
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 
 from cquarry_cli import writeops
@@ -66,63 +63,13 @@ def _split_list(raw: str | None, flag: str) -> list[str]:
 
 
 def _read_embedded(path: str) -> dict:
-    """The file's embedded metadata seed, read through the ebook-meta
-    spawn. Returns {} when ebook-meta is missing, the read fails, or the
-    file carries nothing usable. The three calibre-display rules (a
-    traceback on stderr disables the read, "Unknown" placeholders drop,
-    the author bracket wraps the WHOLE list so the cut precedes the
-    split) are phase 1's ``_stamps_from_embedded`` contract, mirrored
-    here; see the module docstring for why this is a sibling, not a
-    shared helper."""
-    if shutil.which("ebook-meta") is None:
-        return {}
-    from cquarry_cli import run
-    from cquarry_cli.intake.common import file_operand
+    """The file's embedded metadata seed, through the shared parser
+    (#327): ``{}`` when ebook-meta is missing, the read fails, or the
+    file carries nothing usable. See ``intake.common.ebook_meta_seed``
+    for the display rules and the ``run._run`` patch seam."""
+    from cquarry_cli.intake.common import ebook_meta_seed
 
-    try:
-        # #315: spell a leading-dash filename as an absolute path so
-        # ebook-meta reads it as an operand, never as its own options.
-        proc = run._run(["ebook-meta", file_operand(path)], timeout=120)
-    except OSError, subprocess.TimeoutExpired:
-        return {}
-    if proc.returncode != 0:
-        return {}
-    if "traceback" in (proc.stderr or "").lower():
-        return {}
-    fields: dict[str, str] = {}
-    for line in (proc.stdout or "").splitlines():
-        if " : " not in line:
-            continue
-        label, value = line.split(" : ", 1)
-        fields[label.strip()] = value.strip()
-
-    seed: dict = {}
-    title = fields.get("Title") or ""
-    if title and title != "Unknown":
-        seed["title"] = title
-    author_line = (fields.get("Author(s)") or "").partition(" [")[0]
-    authors = [a.strip() for a in author_line.split(" & ") if a.strip()]
-    if authors and authors != ["Unknown"]:
-        seed["authors"] = authors
-    if fields.get("Publisher"):
-        seed["publisher"] = fields["Publisher"]
-    published = fields.get("Published") or ""
-    if published:
-        try:
-            datetime.fromisoformat(published)
-        except ValueError:
-            published = ""
-    if published:
-        seed["pubdate"] = published
-    languages = [
-        v.strip() for v in (fields.get("Languages") or "").split(",") if v.strip()
-    ]
-    if languages:
-        seed["languages"] = languages
-    tags = [v.strip() for v in (fields.get("Tags") or "").split(",") if v.strip()]
-    if tags:
-        seed["tags"] = tags
-    return seed
+    return ebook_meta_seed(path, include_tags=True) or {}
 
 
 def _seed_row(path: str, title: str | None, authors: list[str] | None) -> dict:

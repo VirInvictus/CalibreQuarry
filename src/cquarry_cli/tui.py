@@ -383,6 +383,124 @@ def _edit_remove_cover_image(db_path: str, bid: int) -> None:
     _change_cover_image(db_path, bid, image=None)
 
 
+def _edit_set_tags(db_path: str, bid: int) -> None:
+    raw = ask("Tags (', '-separated; blank cancels)", "")
+    if not raw:
+        return
+    tags = [t.strip() for t in raw.split(",") if t.strip()]
+    run_with_capture("Set Tags", lambda t=tags: writeops.op_set_tags(db_path, bid, t))
+
+
+def _edit_set_timestamp(db_path: str, bid: int) -> None:
+    val = ask("Timestamp (ISO, blank cancels)", "")
+    if val:
+        run_with_capture(
+            "Set Timestamp", lambda v=val: writeops.op_set_timestamp(db_path, bid, v)
+        )
+
+
+def _edit_set_series_index(db_path: str, bid: int) -> None:
+    raw = ask("Series index (blank cancels)", "")
+    if not raw:
+        return
+    try:
+        index = float(raw)
+    except ValueError:
+        _notify(f"Not a number: {raw!r}")
+        return
+    if not math.isfinite(index):
+        _notify(f"Not a finite number: {raw!r}")
+        return
+    run_with_capture(
+        "Set Series Index",
+        lambda i=index: writeops.op_set_series_index(db_path, bid, i),
+    )
+
+
+def _edit_set_custom_series_index(db_path: str, bid: int) -> None:
+    label = ask("Custom series column label (without #)", "")
+    if not label:
+        return
+    raw = ask("Series index (blank cancels)", "")
+    if not raw:
+        return
+    try:
+        index = float(raw)
+    except ValueError:
+        _notify(f"Not a number: {raw!r}")
+        return
+    if not math.isfinite(index):
+        _notify(f"Not a finite number: {raw!r}")
+        return
+    run_with_capture(
+        "Set Custom Series Index",
+        lambda lb=label, i=index: writeops.op_set_custom_series_index(
+            db_path, bid, lb, i
+        ),
+    )
+
+
+def _edit_add_format_file(db_path: str, bid: int) -> None:
+    fmt = ask("Format name (e.g. EPUB)", "")
+    if not fmt:
+        return
+    source = ask("Source file path", "")
+    if not source:
+        return
+    replace = ask_yn("Replace the existing format? (y/N)")
+    run_with_capture(
+        "Add Format File",
+        lambda f=fmt, s=source, r=replace: writeops.op_add_format_file(
+            db_path, bid, f, s, replace=r
+        ),
+    )
+
+
+def _action_set_author_sort_name(_db: CalibreDB, db_path: str) -> None:
+    # entity-scoped: the author NAME's sort, not one book's field
+    name = ask("Author name", "")
+    if not name:
+        return
+    sort = ask("Author sort (blank cancels)", "")
+    if not sort:
+        return
+    run_with_capture(
+        "Set Author Sort",
+        lambda n=name, s=sort: writeops.op_set_author_sort_name(db_path, n, s),
+    )
+
+
+def _action_set_link_map(_db: CalibreDB, db_path: str) -> None:
+    # entity-scoped: link values on a column, not one book's field
+    kind = ask("Column or entity kind (e.g. authors, #genre)", "")
+    if not kind:
+        return
+    pairs = ask("VALUE=LINK pairs (', '-separated, LINK empty clears)", "")
+    if not pairs:
+        return
+    run_with_capture(
+        "Set Link Map",
+        lambda k=kind, p=pairs: writeops.op_set_link_map(db_path, k, p),
+    )
+
+
+def _action_remove_entity(_db: CalibreDB, db_path: str) -> None:
+    # entity-scoped: remove an entity everywhere (writeops refuses the
+    # protected labels; the op asks for confirmation through its rails)
+    kind = ask("Entity kind (authors/tags/series/publishers)", "")
+    if not kind:
+        return
+    name = ask("Entity name", "")
+    if not name:
+        return
+    if not confirm(f"Remove {kind} {name!r} everywhere?", False):
+        return
+    run_with_capture(
+        "Remove Entity",
+        lambda k=kind, n=name: writeops.op_remove_entity(db_path, k, n),
+    )
+
+
 _EDIT_BOOK_SPECS: list[tuple[str, Callable[[str, int], None]]] = [
     ("Set Title", _edit_set_title),
     ("Set Authors", _edit_set_authors),
@@ -395,6 +513,11 @@ _EDIT_BOOK_SPECS: list[tuple[str, Callable[[str, int], None]]] = [
     ("Remove Tag", _edit_remove_tag),
     ("Set Series", _edit_set_series),
     ("Clear Series", _edit_clear_series),
+    ("Set Series Index", _edit_set_series_index),
+    ("Set Custom Series Index", _edit_set_custom_series_index),
+    ("Set Tags", _edit_set_tags),
+    ("Set Timestamp", _edit_set_timestamp),
+    ("Add Format From File", _edit_add_format_file),
     ("Set Publisher", _edit_set_publisher),
     ("Clear Publisher", _edit_clear_publisher),
     ("Set Languages", _edit_set_languages),
@@ -510,7 +633,7 @@ def _action_catalog(db: CalibreDB, _db_path: str) -> None:
     primary = ask_yn("Primary author only? (y/N)")
     tags = ask_yn("Show tags instead of ratings? (y/N)")
     ids = ask_yn("Show book IDs? (y/N)")
-    show_custom = ask("Custom column to show (blank = none)", "") or None
+    show_custom = ask("Custom columns (', '-separated, blank = none)", "") or None
     plugin_data = ask("Plugin data key to show (blank = none)", "") or None
     md = ask_yn("Markdown format? (y/N)")
     output = ask("Output file (blank for pager)", "").strip() or None
@@ -555,15 +678,23 @@ def _action_stats(db: CalibreDB, _db_path: str) -> None:
 
 def _action_audit(db: CalibreDB, _db_path: str) -> None:
     output = prompt_out("Output CSV", "audit.csv")
+    keys_raw = ask("Duplicate rules (', '-separated, blank = default)", "")
+    keys = (
+        [k.strip() for k in keys_raw.split(",") if k.strip()] or None
+        if keys_raw
+        else None
+    )
     reset_terminal()
-    _capture_report("Audit", lambda o=output: run_audit(db, o))
+    _capture_report(
+        "Audit", lambda o=output, k=keys: run_audit(db, o, duplicate_keys=k)
+    )
 
 
 def _action_search(db: CalibreDB, _db_path: str) -> None:
     query = ask("Search query (Calibre format)", "")
     if not query:
         return
-    show_custom = ask("Custom column to show (blank = none)", "") or None
+    show_custom = ask("Custom columns (', '-separated, blank = none)", "") or None
     plugin_data = ask("Plugin data key to show (blank = none)", "") or None
     output = ask("Output file (blank for pager)", "").strip() or None
     reset_terminal()
@@ -608,8 +739,11 @@ def _action_saved_searches(db: CalibreDB, _db_path: str) -> None:
 
 def _action_health(db: CalibreDB, _db_path: str) -> None:
     restricted = _restricted(db)
+    suggest = ask_yn("Include fix suggestions? (y/N)")
     reset_terminal()
-    run_with_capture("Library Health", lambda v=restricted: show_health(v))
+    run_with_capture(
+        "Library Health", lambda v=restricted, s=suggest: show_health(v, suggest=s)
+    )
 
 
 def _action_format_stats(db: CalibreDB, _db_path: str) -> None:
@@ -628,8 +762,16 @@ def _action_author_stats(db: CalibreDB, _db_path: str) -> None:
 
 
 def _action_pace_stats(db: CalibreDB, _db_path: str) -> None:
+    granularity = ask("Granularity (month/year, blank = month)", "") or "month"
+    if granularity not in ("month", "year"):
+        # the CLI door enforces the choices; the prompt pre-validates so
+        # a typo pages a notice, not a traceback
+        _notify(f"Granularity is month or year, got {granularity!r}.")
+        return
     reset_terminal()
-    run_with_capture("Reading Pace", lambda: show_pace_stats(db))
+    run_with_capture(
+        "Reading Pace", lambda g=granularity: show_pace_stats(db, granularity=g)
+    )
 
 
 def _action_tag_tree(db: CalibreDB, _db_path: str) -> None:
@@ -668,8 +810,16 @@ def _action_recent(db: CalibreDB, _db_path: str) -> None:
     if count <= 0:
         _notify("Enter a positive book count.")
         return
+    ids = ask_yn("Show book IDs? (y/N)")
+    tags = ask_yn("Show tags? (y/N)")
+    show_custom = ask("Custom columns (', '-separated, blank = none)", "") or None
     reset_terminal()
-    run_with_capture("Recently Added", lambda c=count: show_recent(db, c))
+    run_with_capture(
+        "Recently Added",
+        lambda c=count, i=ids, t=tags, sc=show_custom: show_recent(
+            db, c, show_id=i, show_tags=t, show_custom=sc
+        ),
+    )
 
 
 def _action_series(db: CalibreDB, _db_path: str) -> None:
@@ -678,8 +828,9 @@ def _action_series(db: CalibreDB, _db_path: str) -> None:
 
 
 def _action_wings(db: CalibreDB, _db_path: str) -> None:
+    counts = ask_yn("Include book counts? (y/N)")
     reset_terminal()
-    run_with_capture("Virtual Libraries", lambda: show_wings(db))
+    run_with_capture("Virtual Libraries", lambda c=counts: show_wings(db, counts=c))
 
 
 def _action_tag_dump(db: CalibreDB, _db_path: str) -> None:
@@ -906,6 +1057,9 @@ _MAIN_MENU_SPECS: list[tuple[str, list[tuple[str, _MenuHandler | None]]]] = [
             ("Edit Book", _action_edit_book),
             ("Remove Book", _action_remove_book),
             ("Rename Entity", _action_rename_entity),
+            ("Remove Entity", _action_remove_entity),
+            ("Set Author Sort (entity)", _action_set_author_sort_name),
+            ("Set Link Map", _action_set_link_map),
         ],
     ),
     (

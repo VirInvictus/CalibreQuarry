@@ -2045,5 +2045,54 @@ class TestOpfDriftBulkPath(unittest.TestCase):
             self.assertEqual(opf_drift_compare(None, book), [])
 
 
+class TestSelectiveChecks331(unittest.TestCase):
+    """#331's gating pins: a requested family runs, an unrequested
+    collector stays cold, unknown names refuse at the door, and the
+    JSON names what ran."""
+
+    def _health(self, db_path, *extra):
+        import contextlib
+        import io
+
+        from cquarry_cli.cli import main
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(["--health", "--format", "json", "--db", str(db_path), *extra])
+        # rc==2 refusals write nothing on stdout; the caller decides
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_unknown_check_name_exits_two_naming_the_valid_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp) / "lib", with_files=False)
+            rc, _, err = self._health(db_path, "--check", "bogus")
+            self.assertEqual(rc, 2, err)
+            self.assertIn("unknown check name", err)
+            self.assertIn("opf_drift", err)
+
+    def test_selective_run_carries_checks_run_and_skips_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = _make_library(root / "lib", with_files=True)
+            rc, raw, err = self._health(db_path, "--check", "duplicate")
+            self.assertEqual(rc, 0, err)
+            health = json.loads(raw)
+            self.assertEqual(health["checks_run"], ["duplicate"])
+            # the unrequested families read as checked-nothing (None),
+            # never as zero-findings
+            self.assertIsNone(health["books"])
+            self.assertIsNone(health["opf_drift"])
+
+    def test_full_run_lists_every_family(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = _make_library(Path(tmp) / "lib", with_files=False)
+            rc, raw, _ = self._health(db_path)
+            self.assertEqual(rc, 0)
+            health = json.loads(raw)
+            from cquarry_cli.modes.audit import CHECK_CATALOG
+
+            self.assertEqual(health["checks_run"], sorted(CHECK_CATALOG))
+
+
 if __name__ == "__main__":
     unittest.main()

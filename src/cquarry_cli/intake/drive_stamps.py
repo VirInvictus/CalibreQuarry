@@ -489,3 +489,7 @@ def drive_plan(
 
 if __name__ == "__main__":
     sys.exit(main())
+
+STAMP_TOOLS = _STAMP_TOOLS  # the #327 public name
+
+on_disk_ebooks = _on_disk  # the #327 public name

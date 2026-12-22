@@ -354,6 +354,13 @@ def _mode_analytics(db, args) -> int:
 
 
 def _mode_health(db, args) -> int:
+    from cquarry_cli.modes.audit import _validate_checks
+
+    try:
+        checks = _validate_checks(getattr(args, "check", None))
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
     return show_health(
         db,
         quiet=args.quiet,
@@ -362,12 +369,22 @@ def _mode_health(db, args) -> int:
         output=args.output,
         suggest=args.suggest,
         ignore_names=args.ignore_names or (),
+        checks=checks,
     )
 
 
 def _mode_audit(db, args) -> int:
+    from cquarry_cli.modes.audit import _validate_checks
+
+    try:
+        checks = _validate_checks(getattr(args, "check", None))
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
     output = args.output or "audit.csv"
-    run_audit(db, output, quiet=args.quiet, duplicate_keys=args.duplicate_key)
+    run_audit(
+        db, output, quiet=args.quiet, duplicate_keys=args.duplicate_key, checks=checks
+    )
     return 0
 
 
@@ -1341,6 +1358,21 @@ def _main(argv: list[str] | None = None) -> int:
             if refusal:
                 print(f"ERROR: --restrict {refusal}.", file=sys.stderr)
                 return 2
+        if getattr(args, "list_checks", False):
+            # #331: the catalog answers before the library opens; the
+            # flag needs --health or --audit so a stray --list-checks
+            # never hijacks an unrelated mode.
+            if not (args.health or args.audit):
+                print(
+                    "ERROR: --list-checks belongs to --health/--audit.",
+                    file=sys.stderr,
+                )
+                return 2
+            from cquarry_cli.modes.audit import CHECK_CATALOG
+
+            for name, description in CHECK_CATALOG.items():
+                print(f"{name}: {description}")
+            return 0
 
         if args.set_from_opf:
             if len(writes) != 1 or args.commit_per_book:
@@ -1426,432 +1458,6 @@ def _main(argv: list[str] | None = None) -> int:
                 if spec.handler is None or not spec.matches(args):
                     continue
                 return spec.handler(db, args)
-
-            print(paint(overview(parser)))
-            return 2
-        if args.pick:
-            from cquarry_cli.picker import run_picker
-
-            if io_error := _validate_mode_io(args):
-                print(f"ERROR: {io_error}", file=sys.stderr)
-                return 2
-            return run_picker(args.db, args.restrict, args.pick_field or "id")
-
-        db_path = find_db(args.db)
-        # Set writes dispatch FIRST so a single-book/set combination is
-        # rejected before any single-book verb executes; it returns None
-        # when no set-mode flag is present. Write verbs (opt-in) are
-        # dispatched before any read mode opens the database read-only;
-        # writeops owns WritableCalibreDB and the error-to-exit-code
-        # mapping (validation -> 2, lock/write -> 1).
-        # Schema writes dispatch first: mixing a library-wide preference
-        # write with a book-targeting verb is refused, never sorted out.
-        handled = dispatch_schema_write(args, db_path)
-        if handled is not None:
-            return handled
-
-        handled = dispatch_set_write(args, db_path)
-        if handled is not None:
-            return handled
-
-        handled = dispatch_write(args, db_path)
-        if handled is not None:
-            return handled
-
-        io_error = _validate_mode_io(args)
-        if io_error is not None:
-            print(f"ERROR: {io_error}", file=sys.stderr)
-            return 2
-
-        with CalibreDB(db_path) as db:
-            if args.restrict:
-                # One resolve point for the whole read surface: the view
-                # below scopes every mode's universe to these ids. A
-                # parse failure exits 1, matching --search's.
-                from cquarry.search import ParseException
-
-                try:
-                    restrict_query = db.compile_search(args.restrict)
-                    restrict_ids = restrict_query.evaluate()
-                except (ParseException, ValueError) as e:
-                    print(
-                        f"ERROR: could not parse the --restrict expression: {e}",
-                        file=sys.stderr,
-                    )
-                    return 1
-                db = RestrictedView(db, restrict_ids, query=restrict_query)
-
-            if args.format_stats:
-                show_format_stats(
-                    db, quiet=args.quiet, fmt=args.format, output=args.output
-                )
-                return 0
-
-            if args.export_annotations:
-                return run_annotations_export(
-                    db,
-                    args.book_id,
-                    args.output,
-                    user=args.annot_user,
-                    kind=args.annot_kind,
-                    style=args.annot_style,
-                    sort_by_cfi=args.sort_by_cfi,
-                    fmt=args.format,
-                    quiet=args.quiet,
-                )
-
-            if args.exportlt:
-                outdir = args.outdir or args.output or "librarything_export"
-                matching_ids = None
-                if args.search is not None:
-                    try:
-                        matching_ids = evaluate_search(db, args.search)
-                    except Exception as e:
-                        print(f"Error parsing search query: {e}", file=sys.stderr)
-                        return 1
-                    if not matching_ids:
-                        print(
-                            f"No books matched the query: '{args.search}'. Nothing written.",
-                            file=sys.stderr,
-                        )
-                        return 0
-
-                # The self-check verdict ("do not upload") is the
-                # contract: a failed check must fail the verb, not exit 0
-                # behind the operator's back.
-                return run_librarything_export(
-                    db, outdir=outdir, matching_ids=matching_ids, quiet=args.quiet
-                )
-
-            if args.catalog:
-                output = args.output or (
-                    "catalog.md" if args.format == "md" else "catalog.txt"
-                )
-                return write_catalog(
-                    db,
-                    output,
-                    wing=args.wing,
-                    primary_only=args.primary_only,
-                    show_tags=args.show_tags,
-                    show_id=args.show_id,
-                    show_custom=args.show_custom,
-                    plugin_data=args.plugin_data,
-                    author_details=args.show_author_details,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                )
-
-            if args.all_wings:
-                outdir = args.outdir or "catalogs"
-                return write_all_wings(
-                    db,
-                    outdir,
-                    primary_only=args.primary_only,
-                    show_tags=args.show_tags,
-                    show_id=args.show_id,
-                    show_custom=args.show_custom,
-                    plugin_data=args.plugin_data,
-                    author_details=args.show_author_details,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                )
-
-            if args.all_saved_searches:
-                outdir = args.outdir or "saved_search_catalogs"
-                return run_all_saved_searches(
-                    db,
-                    outdir,
-                    primary_only=args.primary_only,
-                    show_tags=args.show_tags,
-                    show_id=args.show_id,
-                    show_custom=args.show_custom,
-                    plugin_data=args.plugin_data,
-                    author_details=args.show_author_details,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                )
-
-            if args.stats:
-                show_stats(db, quiet=args.quiet, fmt=args.format, output=args.output)
-                return 0
-
-            if args.analytics == "author":
-                show_author_stats(
-                    db, quiet=args.quiet, fmt=args.format, output=args.output
-                )
-                return 0
-            elif args.analytics == "pace":
-                show_pace_stats(
-                    db,
-                    quiet=args.quiet,
-                    granularity=args.pace_granularity,
-                    fmt=args.format,
-                    output=args.output,
-                )
-                return 0
-            elif args.analytics == "tags":
-                show_tag_tree(db, quiet=args.quiet, fmt=args.format, output=args.output)
-                return 0
-            elif args.analytics == "genres":
-                if args.genre_depth < 1:
-                    print("--genre-depth must be at least 1", file=sys.stderr)
-                    return 2
-                show_genre_breakdown(
-                    db,
-                    depth=args.genre_depth,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                    output=args.output,
-                )
-                return 0
-            elif args.analytics == "overlap":
-                show_wing_overlap(
-                    db, quiet=args.quiet, fmt=args.format, output=args.output
-                )
-                return 0
-            elif args.analytics == "reading":
-                show_reading_stats(
-                    db, quiet=args.quiet, fmt=args.format, output=args.output
-                )
-                return 0
-
-            if args.health:
-                return show_health(
-                    db,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                    fail_on_findings=args.fail_on_findings,
-                    output=args.output,
-                    suggest=args.suggest,
-                    ignore_names=args.ignore_names or (),
-                )
-
-            if args.audit:
-                output = args.output or "audit.csv"
-                run_audit(
-                    db, output, quiet=args.quiet, duplicate_keys=args.duplicate_key
-                )
-                return 0
-
-            if args.recent is not None:
-                if args.recent <= 0:
-                    print(
-                        f"ERROR: --recent needs a positive count, got {args.recent}.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                return show_recent(
-                    db,
-                    args.recent,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                    output=args.output,
-                    show_id=args.show_id,
-                    show_tags=args.show_tags,
-                    show_custom=args.show_custom,
-                )
-
-            if args.series:
-                show_series(db, quiet=args.quiet, fmt=args.format, output=args.output)
-                return 0
-
-            if args.export:
-                fmt = args.format or "json"
-                output = args.output or f"library.{fmt}"
-                return run_export(
-                    db,
-                    output,
-                    fmt,
-                    show_custom=args.show_custom,
-                    author_details=args.show_author_details,
-                    quiet=args.quiet,
-                )
-
-            if args.search is not None:
-                # No --output: stream to stdout. --format selects a structured
-                # form (json/csv/ai); otherwise a plain-text listing. A
-                # parse failure exits 1, matching --exportlt --search.
-                return run_search_export(
-                    db,
-                    args.search,
-                    args.output,
-                    fmt=args.format,
-                    show_custom=args.show_custom,
-                    plugin_data=args.plugin_data,
-                    author_details=args.show_author_details,
-                    sort_by=args.sort_by,
-                    desc=args.desc,
-                    limit=args.limit,
-                    offset=args.offset,
-                    fields=args.fields,
-                    count_only=args.count_only,
-                    ids_only=args.ids_only,
-                    quiet=args.quiet,
-                )
-
-            if args.facets is not None:
-                locations = (
-                    [f.strip() for f in args.facet_fields.split(",") if f.strip()]
-                    if args.facet_fields is not None
-                    else None
-                )
-                if locations == []:
-                    print(
-                        "ERROR: --facet-fields needs at least one field.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                return show_facets(
-                    db,
-                    args.facets,
-                    locations=locations,
-                    fmt=args.format,
-                    output=args.output,
-                    quiet=args.quiet,
-                )
-
-            if args.categories:
-                return show_categories(
-                    db,
-                    sort=args.category_sort,
-                    fmt=args.format,
-                    output=args.output,
-                    quiet=args.quiet,
-                )
-
-            if args.fts is not None:
-                return run_fts_search(
-                    db,
-                    args.fts,
-                    args.output,
-                    fmt=args.format,
-                    fts_fmt=args.fts_fmt,
-                    snippets=args.snippets,
-                    quiet=args.quiet,
-                )
-
-            if args.fts_status:
-                run_fts_status(
-                    db, quiet=args.quiet, fmt=args.format, output=args.output
-                )
-                return 0
-
-            if getattr(args, "identifierless", False):
-                show_identifierless(
-                    db, quiet=args.quiet, fmt=args.format, output=args.output
-                )
-                return 0
-
-            if args.trash:
-                show_trash(db, quiet=args.quiet, fmt=args.format, output=args.output)
-                return 0
-
-            if args.wings:
-                show_wings(
-                    db,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                    output=args.output,
-                    counts=args.counts,
-                )
-                return 0
-
-            if args.tags:
-                show_tag_dump(db, quiet=args.quiet, fmt=args.format, output=args.output)
-                return 0
-
-            if args.untagged or args.book is not None:
-                if args.untagged:
-                    if args.book:
-                        print(
-                            "ERROR: --untagged selects the books itself; give "
-                            "--book ids, or use `--book --untagged` with no ids.",
-                            file=sys.stderr,
-                        )
-                        return 2
-                    ids = find_untagged(db)
-                    if not ids:
-                        if args.format == "json":
-                            emit_json([], args.output, db.db_path, quiet=args.quiet)
-                        if not args.quiet:
-                            print(
-                                "No untagged books: the library is fully tagged.",
-                                file=sys.stderr
-                                if args.format == "json"
-                                else sys.stdout,
-                            )
-                        return 0
-                elif not args.book:
-                    print(
-                        "ERROR: --book needs at least one id, or --book --untagged.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                else:
-                    ids = args.book
-                if args.as_opf:
-                    if len(ids) != 1 or args.untagged:
-                        print(
-                            "ERROR: --as-opf requires one explicit --book ID.",
-                            file=sys.stderr,
-                        )
-                        return 2
-                    from cquarry_cli.modes.detail import show_book_opf
-
-                    return show_book_opf(db, ids[0], args.output)
-                if args.format == "json":
-                    # Phase 17: machine-readable dossiers (phase 3's input).
-                    ok = show_book_json(db, ids, quiet=args.quiet, output=args.output)
-                    return 0 if ok else 1
-                ok = True
-                for i, book_id in enumerate(ids):
-                    if i and not args.quiet:
-                        print()
-                    ok = show_book(db, book_id, quiet=args.quiet) and ok
-                return 0 if ok else 1
-
-            if args.entities:
-                show_entities(
-                    db,
-                    args.entities,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                    output=args.output,
-                )
-                return 0
-
-            if args.reading_progress:
-                show_reading_progress(
-                    db, quiet=args.quiet, fmt=args.format, output=args.output
-                )
-                return 0
-
-            if args.columns:
-                show_columns(db, quiet=args.quiet, fmt=args.format, output=args.output)
-                return 0
-
-            if args.info:
-                show_info(db, quiet=args.quiet, fmt=args.format, output=args.output)
-                return 0
-
-            # If --wing was given without a mode, default to catalog
-            if args.wing is not None:
-                output = args.output or (
-                    "catalog.md" if args.format == "md" else "catalog.txt"
-                )
-                return write_catalog(
-                    db,
-                    output,
-                    wing=args.wing,
-                    primary_only=args.primary_only,
-                    show_tags=args.show_tags,
-                    show_id=args.show_id,
-                    show_custom=args.show_custom,
-                    plugin_data=args.plugin_data,
-                    author_details=args.show_author_details,
-                    quiet=args.quiet,
-                    fmt=args.format,
-                )
 
             print(paint(overview(parser)))
             return 2

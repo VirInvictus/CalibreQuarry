@@ -1204,6 +1204,66 @@ def op_rename_entity(db_path, kind, old, new, *, quiet=False) -> int:
     return run_write(db_path, action)
 
 
+def op_set_tags(db_path, book_id, tags, *, quiet=False) -> int:
+    return run_write(db_path, action_set_tags(book_id, tags, quiet=quiet))
+
+
+def op_set_timestamp(db_path, book_id, value, *, quiet=False) -> int:
+    return run_write(db_path, action_set_timestamp(book_id, value, quiet=quiet))
+
+
+def op_set_series_index(db_path, book_id, index, *, quiet=False) -> int:
+    if not isinstance(index, float) or not math.isfinite(index):
+        raise _ArgError(f"series index must be a finite float, got {index!r}")
+    return run_write(db_path, action_set_series_index(book_id, index, quiet=quiet))
+
+
+def op_set_custom_series_index(db_path, book_id, label, index, *, quiet=False) -> int:
+    _refuse_forbidden_column(label)
+    if not isinstance(index, float) or not math.isfinite(index):
+        raise _ArgError(f"series index must be a finite float, got {index!r}")
+    return run_write(
+        db_path, action_set_custom_series_index(book_id, label, index, quiet=quiet)
+    )
+
+
+def op_add_format_file(
+    db_path, book_id, fmt, source, *, replace=False, quiet=False
+) -> int:
+    if not Path(source).is_file():
+        raise _ArgError(f"{source!r} is not a readable file.")
+    return run_write(
+        db_path,
+        action_add_format_file(book_id, fmt, source, replace=replace, quiet=quiet),
+    )
+
+
+def op_set_author_sort_name(db_path, name, sort, *, quiet=False) -> int:
+    return run_write(db_path, action_set_author_sort_name(name, sort, quiet=quiet))
+
+
+def parse_link_pairs(pairs_raw: str) -> dict:
+    """The VALUE=LINK pair grammar --set-link-map and the TUI share."""
+    mapping = {}
+    for pair in pairs_raw.split(","):
+        if "=" not in pair:
+            raise _ArgError(
+                f"{pair!r} needs a VALUE=LINK shape (LINK empty clears, "
+                "e.g. 'Website=' )."
+            )
+        value, link = pair.split("=", 1)
+        if not value.strip():
+            raise _ArgError(f"blank VALUE in {pair!r}.")
+        mapping[value.strip()] = link.strip() or None
+    return mapping
+
+
+def op_set_link_map(db_path, kind, pairs_raw, *, quiet=False) -> int:
+    return run_write(
+        db_path, action_set_link_map(kind, parse_link_pairs(pairs_raw), quiet=quiet)
+    )
+
+
 def op_remove_entity(db_path, kind, name, *, quiet=False) -> int:
     try:
         action = action_remove_entity(kind, name, quiet=quiet)
@@ -1789,17 +1849,7 @@ def _collect_set_link_map(args, quiet):
     # #305: refuse protected labels at the argument door, before any
     # WritableCalibreDB opens (matching _entity_kind_door).
     _refuse_forbidden_column(kind)
-    mapping = {}
-    for pair in pairs_raw.split(","):
-        if "=" not in pair:
-            raise _ArgError(
-                f"--set-link-map: {pair!r} needs a VALUE=LINK shape "
-                "(LINK empty clears, e.g. 'Website=' )."
-            )
-        value, link = pair.split("=", 1)
-        if not value.strip():
-            raise _ArgError(f"--set-link-map: blank VALUE in {pair!r}.")
-        mapping[value.strip()] = link.strip() or None
+    mapping = parse_link_pairs(pairs_raw)
     return [
         (
             f"set {kind} link map",

@@ -212,6 +212,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="GLOB",
         help="With --health: ignore matching filesystem names (repeatable, case-sensitive)",
     )
+    mods.add_argument(
+        "--check",
+        dest="check",
+        action="append",
+        metavar="NAME",
+        help="With --health/--audit: run only these check families "
+        "(repeatable; see --list-checks; unrequested collectors never run)",
+    )
+    mods.add_argument(
+        "--list-checks",
+        dest="list_checks",
+        action="store_true",
+        help="With --health/--audit: list the check families --check accepts",
+    )
     group.add_argument(
         "--recent",
         type=int,
@@ -1993,6 +2007,19 @@ def _build_run_subparser(sub) -> None:
         "--auto-rename",
         action="store_true",
         help="with --add: put collisions under a merge conflict directory",
+    )
+
+    editp = rsub.add_parser(
+        "edit",
+        parents=[common_p, apply_p, backup_p, targets_p],
+        allow_abbrev=False,
+        help="edit one target set's metadata in $EDITOR (JSON buffer, "
+        "per-field diff, one batch on --apply)",
+    )
+    editp.add_argument(
+        "--fields",
+        default=None,
+        help="comma-separated subset of the editable fields (default: all)",
     )
 
     # -- direct library writes (issue #186: calibredb parity) --------------

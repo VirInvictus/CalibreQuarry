@@ -56,14 +56,6 @@ _SCREEN_EXTS = (".epub", ".pdf", ".mobi", ".azw3")
 _FILENAME_STAMP = re.compile(r"^(?P<author>.+?)\s+-\s+(?P<title>.+?)$")
 
 
-def _run(
-    cmd: list[str], *, cwd: str | None = None, timeout: int = 600
-) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        cmd, capture_output=True, text=True, errors="replace", timeout=timeout, cwd=cwd
-    )
-
-
 def _now_stamp() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
@@ -184,68 +176,17 @@ def _stamps_from_filename(path: str) -> dict[str, Any]:
 
 
 def _stamps_from_embedded(path: str) -> dict[str, Any] | None:
-    """The file's embedded metadata as seed stamps, read through the
-    ebook-meta seam (the 2026-09-18 roadmap box: z-library parenthetical
-    filenames seeded whole-filename stamps and made the review pass the
-    pipeline's highest-risk human step, while the skill's deep-stamp pass
-    has usually already written verified metadata into the file).
+    """The file's embedded metadata as seed stamps, through the shared
+    parser (#327). Non-empty embedded fields win over the filename parse
+    (the merge is the caller's); ISBN is deliberately never seeded --
+    embedded identifiers are misidentification-prone, and the filename
+    never seeded one either. Returns None when ebook-meta is missing or
+    the file cannot be read; an empty dict means the read succeeded and
+    carried nothing usable. See ``intake.common.ebook_meta_seed`` for
+    the display rules and the ``run._run`` patch seam."""
+    from cquarry_cli.intake.common import ebook_meta_seed
 
-    Non-empty embedded fields win over the filename parse (the merge is
-    the caller's); ISBN is deliberately never seeded -- embedded
-    identifiers are misidentification-prone, and the filename never
-    seeded one either. ``pubdate`` is carried only when it parses as ISO:
-    a bare year is unstoreable (cquarry's add_book raises on it) and a
-    wrong-format seed must not fail phase 2. Returns None when ebook-meta
-    is missing or the file cannot be read; an empty dict means the read
-    succeeded and carried nothing usable. Authors arrive joined with
-    " & " (calibre's ebook-meta display form), with the whole line cut at
-    the FIRST " [" before the split: calibre wraps the sort forms for the
-    WHOLE list in one trailing bracket (`A & B [SortA & SortB]`), and
-    splitting first leaked them as phantom authors."""
-    try:
-        proc = run._run(["ebook-meta", path], timeout=120)
-    except OSError, subprocess.TimeoutExpired:
-        return None
-    if proc.returncode != 0:
-        return None
-    # A file calibre cannot parse still exits 0, prints ITS OWN
-    # filename-derived guess (the opposite "Title - Author" reading this
-    # pipeline deliberately rejects) and a traceback on stderr. That
-    # guess must never beat the filename parse, so a traceback disables
-    # the read, and calibre's "Unknown" placeholders are dropped.
-    if "traceback" in (proc.stderr or "").lower():
-        return None
-    fields: dict[str, str] = {}
-    for line in (proc.stdout or "").splitlines():
-        if " : " not in line:
-            continue
-        label, value = line.split(" : ", 1)
-        fields[label.strip()] = value.strip()
-    stamps: dict[str, Any] = {}
-    title = fields.get("Title") or ""
-    if title and title != "Unknown":
-        stamps["title"] = title
-    # The bracket cut comes BEFORE the " & " split: the bracket wraps the
-    # whole author LIST, so splitting first landed the sort forms inside it
-    # in the seeds (2026-09-26: a correct 4-author stamp seeded 7). Same
-    # display-segment shape stamp_epub's _display_author compares.
-    author_line = (fields.get("Author(s)") or "").partition(" [")[0]
-    authors = [a.strip() for a in author_line.split(" & ") if a.strip()]
-    if authors and authors != ["Unknown"]:
-        stamps["authors"] = authors
-    if fields.get("Publisher"):
-        stamps["publisher"] = fields["Publisher"]
-    if fields.get("Languages"):
-        stamps["language"] = fields["Languages"].split(",")[0].strip()
-    published = fields.get("Published") or ""
-    if published:
-        try:
-            datetime.fromisoformat(published)
-        except ValueError:
-            published = ""
-    if published:
-        stamps["pubdate"] = published
-    return stamps
+    return ebook_meta_seed(path, include_tags=False)
 
 
 #: Filename-evidence provenance seeds, mapped onto the library's #source

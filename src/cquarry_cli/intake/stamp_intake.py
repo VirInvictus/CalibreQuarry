@@ -28,11 +28,11 @@ def _usable(value: str, sentinels: set[str]) -> bool:
 
 def _embedded_opf_fields(path: Path) -> tuple[dict[str, list[str]], list[str]]:
     with zipfile.ZipFile(path) as archive:
-        _, package = extract_stamp_evidence._read_epub_opf(archive)
+        _, package = extract_stamp_evidence.read_epub_opf(archive)
     fields: dict[str, list[str]] = {"title": [], "author": []}
     identifiers: list[str] = []
     for metadata in package:
-        if extract_stamp_evidence._local_name(metadata) != "metadata":
+        if extract_stamp_evidence.local_name(metadata) != "metadata":
             continue
         for node in metadata:
             value = "".join(node.itertext()).strip()
@@ -92,14 +92,14 @@ def _isbn_stamp(identifiers: list[str]) -> tuple[str | None, str]:
 def _plan_row(path: Path) -> drive_stamps.StampRow:
     if path.is_symlink():
         return drive_stamps.StampRow({}, skip_reason="symbolic link")
-    if path.suffix.lower() not in drive_stamps._STAMP_TOOLS:
+    if path.suffix.lower() not in drive_stamps.STAMP_TOOLS:
         # The driver records formats it does not stamp as skips.
         return drive_stamps.StampRow({})
     try:
         input_stat = path.stat(follow_symlinks=False)
     except OSError as exc:
         return drive_stamps.StampRow({}, error=f"input file: {exc}")
-    seed, error = extract_stamp_evidence._seed(path)
+    seed, error = extract_stamp_evidence.ebook_meta_evidence_seed(path)
     if seed is None:
         return drive_stamps.StampRow({}, error=error or "no metadata read")
 
@@ -114,7 +114,7 @@ def _plan_row(path: Path) -> drive_stamps.StampRow:
         if path.suffix.lower() == ".epub":
             embedded, identifiers = _embedded_opf_fields(path)
         else:
-            embedded = stamp_pdf._exiftool_arbitration_readback(
+            embedded = stamp_pdf.exiftool_arbitration_readback(
                 path, tags=_PDF_TAGS, raise_on_error=True
             )
     except (
@@ -198,7 +198,7 @@ def execute(args) -> int:
     if not target.is_dir():
         print(f"ERROR: target directory not found: {target}", file=sys.stderr)
         return 2
-    names = sorted(drive_stamps._on_disk(target))
+    names = sorted(drive_stamps.on_disk_ebooks(target))
     # #322: the setup doors run BEFORE the scan. The rails are
     # drive_plan's own validation (a typo'd --backup-dir is an immediate
     # exit 2, not minutes of spawns later), and the tools mirror the
