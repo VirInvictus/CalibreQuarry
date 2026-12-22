@@ -183,3 +183,80 @@ def stamp_validate_backup_dir(backup_dir: Path, files: list[Path]) -> int | None
             )
             return 2
     return None
+
+
+def ebook_meta_seed(path, *, include_tags: bool = False) -> dict | None:
+    """One ebook-meta read for every seed consumer (#327): phase 1's
+    stamp seeding and ``run add``'s embedded metadata were two drifting
+    copies of the same spawn-and-parse (the missing ``file_operand``
+    and the tag-shape drift both came from that fork).
+
+    Returns the seed dict ({}`` when the read succeeded and carried
+    nothing usable), ``None`` when ebook-meta is missing or the read
+    fails: a missing tool disables the read (phase 1 falls back to the
+    filename parse; ``run add`` treats it as no seed). The three
+    calibre-display rules are the shared contract: a traceback on
+    stderr disables the read (calibre printed its own filename guess),
+    "Unknown" placeholders drop, and the author bracket wraps the WHOLE
+    list so the cut precedes the " & " split. ``include_tags=False``
+    (phase 1) carries the first language under ``language`` and never
+    tags; ``include_tags=True`` (``run add``) carries the full
+    ``languages`` and ``tags`` lists. ISBN is deliberately never
+    seeded: embedded identifiers are misidentification-prone, and the
+    filename never seeded one either. The ``run._run`` patch seam is
+    preserved (resolved at call time, exactly what both suites patch).
+    """
+    import shutil
+    import subprocess
+    from datetime import datetime
+
+    from cquarry_cli.intake.common import file_operand
+
+    if shutil.which("ebook-meta") is None:
+        return None
+    from cquarry_cli import run
+
+    try:
+        proc = run._run(["ebook-meta", file_operand(path)], timeout=120)
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    if proc.returncode != 0:
+        return None
+    if "traceback" in (proc.stderr or "").lower():
+        return None
+    fields: dict[str, str] = {}
+    for line in (proc.stdout or "").splitlines():
+        if " : " not in line:
+            continue
+        label, value = line.split(" : ", 1)
+        fields[label.strip()] = value.strip()
+    seed: dict = {}
+    title = fields.get("Title") or ""
+    if title and title != "Unknown":
+        seed["title"] = title
+    author_line = (fields.get("Author(s)") or "").partition(" [")[0]
+    authors = [a.strip() for a in author_line.split(" & ") if a.strip()]
+    if authors and authors != ["Unknown"]:
+        seed["authors"] = authors
+    if fields.get("Publisher"):
+        seed["publisher"] = fields["Publisher"]
+    published = fields.get("Published") or ""
+    if published:
+        try:
+            datetime.fromisoformat(published)
+        except ValueError:
+            published = ""
+    if published:
+        seed["pubdate"] = published
+    if include_tags:
+        languages = [
+            v.strip() for v in (fields.get("Languages") or "").split(",") if v.strip()
+        ]
+        if languages:
+            seed["languages"] = languages
+        tags = [v.strip() for v in (fields.get("Tags") or "").split(",") if v.strip()]
+        if tags:
+            seed["tags"] = tags
+    elif fields.get("Languages"):
+        seed["language"] = fields["Languages"].split(",")[0].strip()
+    return seed

@@ -11,6 +11,7 @@ default, ``--apply`` with the closed-Calibre guard and an out-of-tree
 timestamped backup, exit 0/1/2. Read modes never import this module.
 """
 
+import json
 import re
 import sqlite3
 import sys
@@ -132,6 +133,18 @@ def _schema_preview_tail(args, db_path: str, verb: str, action) -> int:
     rc, rows, payload = preview_pass(db_path, work)
     if rc:
         return rc
+    if getattr(args, "format", None) == "json":
+        # #326: the plan payload beside the typed rows, the setwrite
+        # preview envelope's shape
+        print(
+            json.dumps(
+                {"preview": rows, "plan": payload},
+                indent=2,
+                ensure_ascii=False,
+                default=str,
+            )
+        )
+        return 1 if any(r["status"] in ("failed", "unsupported") for r in rows) else 0
     if not args.quiet:
         print("Preview (isolated engine snapshot; nothing written):")
         for line in render_plan_lines(payload):
@@ -206,6 +219,14 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         apply = bool(getattr(args, "apply", False))
         preview = bool(getattr(args, "preview", False))
         quiet = bool(getattr(args, "quiet", False))
+        fmt = getattr(args, "format", None)
+        if fmt not in (None, "", "json"):
+            # #326: setwrite's refusal shape; json is the only structured
+            # form the schema doors render.
+            raise _UsageError(
+                f"saved-search writes support --format json only, got {fmt!r}"
+            )
+        as_json = fmt == "json"
         if preview and apply:
             raise _UsageError(
                 "--preview upgrades the dry run; it cannot combine with --apply."
@@ -582,6 +603,16 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             label_text = f"set the {category!r} hierarchy separator to {separator!r}"
 
         if not apply:
+            if as_json:
+                print(
+                    json.dumps(
+                        {"plan": [{"verb": verb, "detail": label_text}]},
+                        indent=2,
+                        ensure_ascii=False,
+                        default=str,
+                    )
+                )
+                return 0
             if not quiet:
                 print(f"schema-write plan: {label_text}")
             from cquarry.db import CalibreDB
@@ -787,7 +818,16 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         tail = ""
         if verb == "add_custom_column" and isinstance(changed, int):
             tail = f" as column number {changed}"
-        if not quiet:
+        if as_json:
+            print(
+                json.dumps(
+                    {"verb": verb, "status": status, "detail": label_text + tail},
+                    indent=2,
+                    ensure_ascii=False,
+                    default=str,
+                )
+            )
+        elif not quiet:
             print(f"{status}: {label_text}{tail}.")
         return 0
     except _UsageError as e:

@@ -452,7 +452,9 @@ class TestCorruptEpubMembersFailTheirRow(_CliCase):
             {"title": "T", "author(s)": "A"},
             None,
         )
-        with mock.patch.object(extract_stamp_evidence, "_seed", return_value=seed):
+        with mock.patch.object(
+            extract_stamp_evidence, "ebook_meta_evidence_seed", return_value=seed
+        ):
             row = stamp_intake._plan_row(path)
         self.assertIn("embedded metadata", row.error or "")
 
@@ -898,7 +900,9 @@ class TestIntakeHardening314(_CliCase):
             {"ch1.xhtml": "<html><p>text</p></html>"},
         )
         seed = ({"title": "T", "author(s)": "Filename Guess [Sort]"}, None)
-        with mock.patch.object(extract_stamp_evidence, "_seed", return_value=seed):
+        with mock.patch.object(
+            extract_stamp_evidence, "ebook_meta_evidence_seed", return_value=seed
+        ):
             row = stamp_intake._plan_row(epub)
         self.assertNotIn("authors", row.fields)
 

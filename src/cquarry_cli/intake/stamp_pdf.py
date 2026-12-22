@@ -693,3 +693,5 @@ def execute(args) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+exiftool_arbitration_readback = _exiftool_arbitration_readback  # the #327 public name

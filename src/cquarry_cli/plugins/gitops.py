@@ -86,14 +86,6 @@ def reset_to(path: Path, commit: str) -> None:
     _run(["reset", "--hard", "--quiet", commit], cwd=path)
 
 
-def is_repo(path: Path) -> bool:
-    try:
-        _run(["rev-parse", "--is-inside-work-tree"], cwd=path)
-        return True
-    except GitError:
-        return False
-
-
 def slug_for(url: str) -> str:
     """A cache-directory slug from a git URL or local path's basename."""
     if "://" in url:

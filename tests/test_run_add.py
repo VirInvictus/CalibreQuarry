@@ -66,7 +66,7 @@ class AddCase(unittest.TestCase):
         _build_library(self.db_path)
         # The ebook-meta seam is OFF by default (see module docstring);
         # seeding tests patch it explicitly.
-        which = mock.patch("cquarry_cli.run_add.shutil.which", return_value=None)
+        which = mock.patch("shutil.which", return_value=None)
         which.start()
         self.addCleanup(which.stop)
 
@@ -265,7 +265,7 @@ class TestRunAddDryRun(AddCase):
         proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
         with (
             mock.patch(
-                "cquarry_cli.run_add.shutil.which", return_value="/usr/bin/ebook-meta"
+                "shutil.which", return_value="/usr/bin/ebook-meta"
             ),
             mock.patch("cquarry_cli.run._run", return_value=proc),
         ):
@@ -354,7 +354,7 @@ class TestRunAddApply(AddCase):
         proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
         with (
             mock.patch(
-                "cquarry_cli.run_add.shutil.which", return_value="/usr/bin/ebook-meta"
+                "shutil.which", return_value="/usr/bin/ebook-meta"
             ),
             mock.patch("cquarry_cli.run._run", return_value=proc),
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
@@ -403,7 +403,7 @@ class TestRunAddApply(AddCase):
         proc = subprocess.CompletedProcess(["ebook-meta"], 0, stdout=seed, stderr="")
         with (
             mock.patch(
-                "cquarry_cli.run_add.shutil.which", return_value="/usr/bin/ebook-meta"
+                "shutil.which", return_value="/usr/bin/ebook-meta"
             ),
             mock.patch("cquarry_cli.run._run", return_value=proc),
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
@@ -453,7 +453,7 @@ class TestRunAddEmbedded(unittest.TestCase):
             ["ebook-meta"], returncode, stdout=stdout, stderr=stderr
         )
         patches = [
-            mock.patch("cquarry_cli.run_add.shutil.which", return_value=which),
+            mock.patch("shutil.which", return_value=which),
             mock.patch("cquarry_cli.run._run", return_value=proc),
         ]
         for p in patches:
@@ -856,7 +856,7 @@ class TestRunAddAddMissing(unittest.TestCase):
             redirect_stderr(err),
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch(
-                "cquarry_cli.run_add.shutil.which", return_value="/usr/bin/ebook-meta"
+                "shutil.which", return_value="/usr/bin/ebook-meta"
             ),
             mock.patch("cquarry_cli.run._run", return_value=seed),
         ):

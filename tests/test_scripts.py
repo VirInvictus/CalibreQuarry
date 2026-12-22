@@ -6252,7 +6252,7 @@ class TestStampIntake(unittest.TestCase):
         self.read_seed = self.enterContext(
             mock.patch.object(
                 extract_stamp_evidence,
-                "_seed",
+                "ebook_meta_evidence_seed",
                 return_value=(
                     {
                         "title": "Embedded Title",
@@ -6420,7 +6420,7 @@ class TestStampIntake(unittest.TestCase):
         source.touch()
         with mock.patch.object(
             stamp_pdf,
-            "_exiftool_arbitration_readback",
+            "exiftool_arbitration_readback",
             return_value={"title": ["Embedded Title"], "author": ["Ada Lovelace"]},
         ):
             code, _, err = self._run("--apply", "--backup-dir", str(self.backup))
@@ -6442,7 +6442,7 @@ class TestStampIntake(unittest.TestCase):
             None,
         )
         with mock.patch.object(
-            stamp_pdf, "_exiftool_arbitration_readback", return_value={}
+            stamp_pdf, "exiftool_arbitration_readback", return_value={}
         ):
             code, _, err = self._run()
         self.assertEqual(code, 0, err)
@@ -6457,7 +6457,7 @@ class TestStampIntake(unittest.TestCase):
         self.read_seed.return_value = ({"title": path.stem}, None)
         with mock.patch.object(
             stamp_pdf,
-            "_exiftool_arbitration_readback",
+            "exiftool_arbitration_readback",
             return_value={"title": ["A Different Embedded Title"]},
         ):
             code, _, err = self._run()
