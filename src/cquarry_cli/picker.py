@@ -169,11 +169,11 @@ def run_picker(db_arg: str | None, restrict: str | None, field: str) -> int:
         # unsupported TERM instead of raising to Python.
         curses.setupterm(fd=tty)
         with CalibreDB(find_db(db_arg)) as db:
-            view = (
-                RestrictedView(db, db.compile_search(restrict).evaluate())
-                if restrict
-                else db
-            )
+            if restrict:
+                query = db.compile_search(restrict)
+                view = RestrictedView(db, query.evaluate(), query=query)
+            else:
+                view = db
             with _terminal_stdio(tty), interactive_session() as screen:
                 if screen is not None:
                     selected = pick_books(screen, view, multiple=True)

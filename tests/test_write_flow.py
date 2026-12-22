@@ -33,8 +33,14 @@ class _TempDBCase(unittest.TestCase):
         self.enterContext(
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         )
-        fd, self.db_path = tempfile.mkstemp(suffix=".db", prefix="cquarry_write_")
-        os.close(fd)
+        # #312: the db (and any directories WritableCalibreDB.add_book
+        # creates beside it) lives in a per-test TemporaryDirectory now;
+        # a mkstemp directly in $TMPDIR leaked book directories there
+        # forever, and cquarry 2.19.0+'s occupied-directory guard made
+        # the leak fatal to every later run sharing TMPDIR.
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="cquarry_write_")
+        self.addCleanup(self._tmpdir.cleanup)
+        self.db_path = os.path.join(self._tmpdir.name, "metadata.db")
         con = sqlite3.connect(self.db_path)
         con.executescript(_SCHEMA)
         con.executemany(
@@ -77,9 +83,6 @@ class _TempDBCase(unittest.TestCase):
         )
         con.commit()
         con.close()
-
-    def tearDown(self):
-        os.remove(self.db_path)
 
 
 class TestWritePreflight(_TempDBCase):

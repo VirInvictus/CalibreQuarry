@@ -362,6 +362,11 @@ def collect_issues(
         bid = b["id"]
         title, author = book_names.get(bid, ("", ""))
         drift = _stream_opf_drift(backup_paths.get(bid), b)
+        # #334: the `unrecognized` row is diagnostics (metadata the
+        # engine never consumed), not a sidecar-vs-DB disagreement; the
+        # audit worklist is for actionable drift, so it stays in
+        # detail --opf and the restore report alone.
+        drift = [d for d in drift if d["field"] != "unrecognized"]
         if drift:
             fields_str = ", ".join(str(d["field"]) for d in drift)
             opf_drift_rows.append(

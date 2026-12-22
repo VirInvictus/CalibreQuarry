@@ -98,6 +98,7 @@ class TestRealInstruments(unittest.TestCase):
             ("validate",),
             ("stamp", "evidence"),
             ("stamp", "epub"),
+            ("stamp", "intake"),
             ("stamp", "pdf"),
             ("stamp", "drive"),
         )

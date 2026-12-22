@@ -281,6 +281,59 @@ def execute(args) -> int:
     )
 
 
+def _plan_rails(args, target: Path, stamps_path: Path | None):
+    """The apply/backup/results rail validation and derivation, shared
+    by drive_plan and stamp intake's pre-scan door (#322): stamp intake
+    validates BEFORE the minutes-long metadata scan, so a typo'd flag is
+    an immediate exit 2. Returns ``(error, backup_dir, results_path)``;
+    the paths are meaningful only when ``error`` is None."""
+    backup_dir: Path | None = None
+    if args.apply:
+        if not args.backup_dir:
+            return (
+                "--apply requires --backup-dir (back up originals OUTSIDE "
+                "the target directory).",
+                None,
+                None,
+            )
+        backup_dir = Path(args.backup_dir).expanduser()
+        if not _outside(backup_dir, target):
+            return (
+                "--backup-dir must sit OUTSIDE the target directory "
+                "(the stamp tools' rule).",
+                None,
+                None,
+            )
+        backup_dir.mkdir(parents=True, exist_ok=True)
+    elif args.backup_dir:
+        # A dry preview with a backup dir shows the command the apply
+        # run would carry, not a literal "None".
+        backup_dir = Path(args.backup_dir).expanduser()
+
+    if args.results:
+        results_path = Path(args.results).expanduser()
+    elif stamps_path is not None:
+        results_path = stamps_path.resolve().parent / "stamp_results.json"
+    else:
+        results_path = target.parent / f"{target.name}-stamp-results.json"
+    if not _outside(results_path, target):
+        return (
+            "the results file must not land inside the target directory "
+            "(nothing writes into the wave tree).",
+            None,
+            None,
+        )
+    if stamps_path is not None and results_path.resolve() == stamps_path.resolve():
+        return ("the results file must not be the stamps file itself.", None, None)
+    if results_path.is_dir():
+        return (f"--results needs a file path: {results_path}", None, None)
+    try:
+        report_db_path(str(results_path), None)
+    except OutputRefusedError as e:
+        return (str(e), None, None)
+    return None, backup_dir, results_path
+
+
 def drive_plan(
     args,
     target: Path,
@@ -318,55 +371,9 @@ def drive_plan(
         flush=True,
     )
 
-    backup_dir: Path | None = None
-    if args.apply:
-        if not args.backup_dir:
-            print(
-                "ERROR: --apply requires --backup-dir (back up originals OUTSIDE "
-                "the target directory).",
-                file=sys.stderr,
-            )
-            return 2
-        backup_dir = Path(args.backup_dir).expanduser()
-        if not _outside(backup_dir, target):
-            print(
-                "ERROR: --backup-dir must sit OUTSIDE the target directory "
-                "(the stamp tools' rule).",
-                file=sys.stderr,
-            )
-            return 2
-        backup_dir.mkdir(parents=True, exist_ok=True)
-    elif args.backup_dir:
-        # A dry preview with a backup dir shows the command the apply
-        # run would carry, not a literal "None".
-        backup_dir = Path(args.backup_dir).expanduser()
-
-    if args.results:
-        results_path = Path(args.results).expanduser()
-    elif stamps_path is not None:
-        results_path = stamps_path.resolve().parent / "stamp_results.json"
-    else:
-        results_path = target.parent / f"{target.name}-stamp-results.json"
-    if not _outside(results_path, target):
-        print(
-            "ERROR: the results file must not land inside the target directory "
-            "(nothing writes into the wave tree).",
-            file=sys.stderr,
-        )
-        return 2
-    if stamps_path is not None and results_path.resolve() == stamps_path.resolve():
-        print(
-            "ERROR: the results file must not be the stamps file itself.",
-            file=sys.stderr,
-        )
-        return 2
-    if results_path.is_dir():
-        print(f"ERROR: --results needs a file path: {results_path}", file=sys.stderr)
-        return 2
-    try:
-        report_db_path(str(results_path), None)
-    except OutputRefusedError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+    error, backup_dir, results_path = _plan_rails(args, target, stamps_path)
+    if error:
+        print(f"ERROR: {error}", file=sys.stderr)
         return 2
 
     done: list[str] = []

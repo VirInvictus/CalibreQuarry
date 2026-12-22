@@ -1714,6 +1714,38 @@ class TestUniformReadModeJson(unittest.TestCase):
 
 
 class TestDriftVerificationRemoveEntityAndOriginals(unittest.TestCase):
+    def test_diagnostics_only_sidecars_never_count_as_opf_drift(self):
+        # #334's scope line: the engine's `unrecognized` diagnostics row
+        # stays in detail --opf and the restore report; the audit lane
+        # (and the --health count over it) drops it, so a sidecar that
+        # MATCHES the database but carries an unconsumed tag (a
+        # contributor, a translator creator) is not a finding.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = _make_library(root / "diag", with_files=True)
+            b1_dir = db_path.parent / "Frank Herbert" / "Dune (1)"
+            (b1_dir / "metadata.opf").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" '
+                'xmlns:opf="http://www.idpf.org/2007/opf">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                "<dc:title>Dune</dc:title>"
+                "<dc:creator>Frank Herbert</dc:creator>"
+                "<dc:publisher>Chilton</dc:publisher>"
+                "<dc:contributor>Someone</dc:contributor>"
+                '<dc:creator opf:role="trl">Translator</dc:creator>'
+                "</metadata></package>",
+                encoding="utf-8",
+            )
+            rc, out, err = _run_cli(
+                ["--health", "--format", "json", "--db", str(db_path), "--quiet"]
+            )
+            self.assertEqual(rc, 0, err)
+            health = json.loads(out)
+            self.assertEqual(
+                health["opf_drift"], 0, "diagnostics-only sidecars counted as drift"
+            )
+
     def test_opf_drift_format_size_drift_and_page_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

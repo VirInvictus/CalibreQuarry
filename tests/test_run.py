@@ -4121,6 +4121,84 @@ class TestRunPhase2(RunCase):
             ],
         )
 
+    def test_non_deferred_decisions_do_not_suppress_eligible_downloads(self):
+        # #321: the deferral map keys on detail == "deferred_to_phase3"
+        # only; a stale decision of any other detail (a prior run's
+        # no_result) never suppresses a pending eligible download.
+        path = self._make_file("Fresh Import.epub")
+        man_path = self._manifest(path)
+        man = manifest.load(man_path)
+        manifest.add_decision(
+            man, "metadata_download", file=path, book_id=1, detail="no_result"
+        )
+        manifest.save(man, man_path)
+        argv = [
+            "--db",
+            self.db_path,
+            "run",
+            "phase2",
+            "--manifest",
+            man_path,
+            "--backup-dir",
+            os.path.join(self.temp_dir, "backups"),
+        ]
+        with (
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+            mock.patch(
+                "cquarry_cli.run._fetch_metadata", return_value="no_result"
+            ) as fetch,
+            mock.patch("cquarry_cli.run._apply_opf", return_value=True),
+        ):
+            self.assertEqual(main(argv), 0)
+        fetch.assert_called_once()
+
+    def test_no_isbn_book_defers_with_and_without_downloads_allowed(self):
+        # #321's pinned intent: a book without an ISBN never fetches,
+        # and its download still defers to phase 3 with a decision --
+        # both with downloads allowed and under --no-download (the two
+        # arms ride the same `downloads_allowed and isbn` gate).
+        for extra in ([], ["--no-download"]):
+            with self.subTest(extra=extra):
+                # a fresh name AND payload per arm: the engine's
+                # byte-identity floor refuses a second import of the
+                # same bytes under any name
+                path = self._make_file(
+                    f"No Isbn Book {len(extra)}.epub",
+                    payload=f"EPUBDATA-{len(extra)}".encode(),
+                )
+                man_path = self._manifest(path)
+                man = manifest.load(man_path)
+                del man["files"][0]["stamps"]["isbn"]
+                manifest.save(man, man_path)
+                argv = [
+                    "--db",
+                    self.db_path,
+                    "run",
+                    "phase2",
+                    "--manifest",
+                    man_path,
+                    "--backup-dir",
+                    os.path.join(self.temp_dir, "backups"),
+                    *extra,
+                ]
+                with (
+                    mock.patch(
+                        "cquarry_cli.guards.calibre_running", return_value=False
+                    ),
+                    mock.patch("cquarry_cli.run._fetch_metadata") as fetch,
+                    mock.patch("cquarry_cli.run._apply_opf") as apply_opf,
+                ):
+                    self.assertEqual(main(argv), 0)
+                fetch.assert_not_called()
+                apply_opf.assert_not_called()
+                man = manifest.load(man_path)
+                imported = man["files"][0]["import"]
+                self.assertEqual(imported["download_outcome"], "deferred_to_phase3")
+                self.assertEqual(
+                    [d["kind"] for d in man["decisions_needed"]],
+                    ["metadata_download"],
+                )
+
     def test_signed_per_file_deferral_applies_only_to_the_named_file(self):
         deferred = self._make_file("Reviewed Metadata.epub")
         eligible = self._make_file("Unreviewed Metadata.epub", payload=b"distinct")

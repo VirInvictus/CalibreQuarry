@@ -62,6 +62,7 @@ screen_duplicate = _load("screen_duplicate")
 stamp_pdf = _load("stamp_pdf")
 stamp_epub = _load("stamp_epub")
 extract_stamp_evidence = _load("extract_stamp_evidence")
+stamp_intake = _load("stamp_intake")
 
 
 def _make_epub(
@@ -6236,6 +6237,13 @@ class TestStampIntake(unittest.TestCase):
         self.target.mkdir()
         self.results = self.root / "results.json"
         self.backup = self.root / "backup"
+        # #322's pre-scan tool door needs ebook-meta on PATH; the class
+        # mocks the seed and the driver, so a synthetic PATH answer keeps
+        # the doors open on hosts without calibre (CI) while the
+        # missing-tool refusal pins its own which->None inside its test.
+        self.enterContext(
+            mock.patch("shutil.which", return_value="/usr/bin/ebook-meta")
+        )
         self.capture = self.enterContext(
             mock.patch.object(
                 drive_stamps, "capture", return_value=ToolResult(0, "", "")
@@ -6278,6 +6286,61 @@ class TestStampIntake(unittest.TestCase):
             identifiers=identifiers,
         )
         return path
+
+    def test_missing_and_nondirectory_targets_refuse_at_exit_two(self):
+        # #321: the DIR door is a usage refusal before any scan.
+        for argv in (
+            ["stamp", "intake", str(self.root / "nope")],
+            ["stamp", "intake", str(self.results)],  # a file, not a dir
+        ):
+            with self.subTest(argv=argv):
+                with (
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()) as err,
+                ):
+                    code = main(argv)
+                self.assertEqual(code, 2, err.getvalue())
+                self.assertIn("ERROR:", err.getvalue())
+
+    def test_non_978_979_isbn13_is_never_stamped(self):
+        # #321: an ISBN-13 with a valid EAN check digit but a non-book
+        # prefix (977 = serials) is not an ISBN stamp; the row still
+        # plans its title and authors.
+        source = self._epub(
+            "Serial.epub",
+            # a valid-EAN 977 (serials): the 978/979 shape refuses it
+            "<dc:identifier>9771234567898</dc:identifier>",
+        )
+        row = stamp_intake._plan_row(source)
+        self.assertIn("title", row.fields)
+        self.assertNotIn("isbn", row.fields)
+
+    def test_corrupt_archive_and_malformed_opf_record_failed_rows(self):
+        # #321: a truncated zip and a broken OPF each record a failed
+        # row in the ledger instead of crashing the batch.
+        good = self._epub(
+            "Broken Zip.epub", "<dc:identifier>9780141439518</dc:identifier>"
+        )
+        raw = good.read_bytes()
+        good.write_bytes(raw[: len(raw) // 2])
+        broken = self._epub("Broken Opf.epub")
+        import zipfile as _zipfile
+
+        with _zipfile.ZipFile(broken, "a") as z:
+            z.writestr("content.opf", "<package><metadata><dc:title>")
+        code, _, err = self._run(use_default_results=True)
+        self.assertEqual(code, 1, err)
+        report = json.loads((self.root / "incoming-stamp-results.json").read_text())
+        failed_files = {r["file"] for r in report["failed"]}
+        self.assertEqual(failed_files, {good.name, broken.name}, report["failed"])
+
+    def test_empty_and_unsupported_only_directories_are_a_clean_zero(self):
+        # #321: zero stampable inputs is a clean report (exit 0), the
+        # observed drive_plan shape for an empty planned set.
+        (self.target / "notes.txt").write_text("not an ebook")
+        code, out, _err = self._run(use_default_results=True)
+        self.assertEqual(code, 0)
+        self.assertIn("previewed 0", out)
 
     def test_default_preview_uses_embedded_fields_and_collapses_isbn_pair(self):
         source = self._epub(

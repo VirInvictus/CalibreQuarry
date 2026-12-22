@@ -357,6 +357,26 @@ See [the archive](contract-notes.md) for earlier release contracts.
     note gained the 4.28.1 stderr-print sentence and both skills' tool
     currency stamps moved to 4.28.1.
 
+- **The 2.20.0 floor adoption (4.29.0, #333).** The floor is a
+  behavioral adoption, not a number: case-only `set_custom_column`
+  writes now re-case the shared row (they silently kept the old
+  spelling on 2.18), `saved_search_add` re-cases case variants instead
+  of shadowing, dry-run disk preflights raise at plan time, and the
+  other surfaces in the issue body ride unchanged. uv.lock relocks in
+  the same pass (untracked, PyPI registry source). #332's 2.19.1
+  notes-safety requirement is subsumed by the single bump.
+- **AST-level restriction composition (4.29.0, #335).** The
+  RestrictedView carries the compiled restriction query; the CLI, the
+  TUI scope prompt, and the picker pass it. `evaluate_search` composes
+  `restriction & query`; views built from a bare id set (no query) keep
+  the candidate-piping fallback. Host-side exclusion filters via `~`
+  stay unbuilt: no UI surface requests them yet.
+- **Stamp intake's setup doors (4.29.0, #322).** The rails live in one
+  shared `_plan_rails` helper (drive_stamps.py) that both drive_plan and
+  the pre-scan door call; the refusals cannot drift. The tool checks
+  mirror stamp_pdf/stamp_epub's `_check_tools` shape: exit 2 before any
+  spawn, never per-file error rows.
+
 ## Decisions
 
 Moved verbatim from roadmap.md's "Records kept" on 2026-11-24 (the role
