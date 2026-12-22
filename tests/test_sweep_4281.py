@@ -1484,7 +1484,7 @@ class Test320PhaseHardening(_CliCase):
         args = SimpleNamespace(
             phase="phase1",
             dir=str(self.downloads),
-            db=None,
+            db=self.db_path,
             manifest=None,
             bindery_report=None,
             stamp=None,
