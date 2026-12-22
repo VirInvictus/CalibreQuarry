@@ -6,7 +6,115 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **The run-verb JSON contract (4.31.0, #326).** Every run verb emits
+  through `db_ops_common.emit_verb_json`; `verb_format(args)` is the
+  only read of args.format. The external tools' own stdout (customize's
+  plugin listing, debug-tools' output, device's output) wraps verbatim
+  in an `output` key; the host never re-formats calibre's text.
+- **The editor verb's contract (4.30.0, #330 Option A).** `run edit`
+  launches `$VISUAL`/`$EDITOR` only (shlex-split, no editor guess: a
+  guessed interactive editor hangs a script), refuses a non-TTY stdin
+  with exit 2, and never half-writes (validation failures are clean
+  exit 2s; the apply pass is one `run_write_batch`). Buffer ids only
+  SELECT books; an entry for a book outside the target set refuses.
+  The NON-NEGOTIABLES vocabulary is absent from the editable fields by
+  construction.
+- **The 2.20.0 floor adoption (4.29.0, #333).** The floor is a
+  behavioral adoption, not a number: case-only `set_custom_column`
+  writes now re-case the shared row (they silently kept the old
+  spelling on 2.18), `saved_search_add` re-cases case variants instead
+  of shadowing, dry-run disk preflights raise at plan time, and the
+  other surfaces in the issue body ride unchanged. uv.lock relocks in
+  the same pass (untracked, PyPI registry source). #332's 2.19.1
+  notes-safety requirement is subsumed by the single bump.
+- **The 2026-12-22 audit fix wave (4.28.1, #299-#320).** The wave's
+  standing contracts, grouped by door:
+  - **Seal coverage (#310).** `_seal_payload` binds `verdicts` and
+    `formats` (keyed by path, beside stamps/provenance/lossy). Manifests
+    signed before 4.28.1 fail `verify_seal` after the upgrade; the
+    documented repair is a deliberate re-sign (`run sign`, whose
+    derivation check still requires `run approve` first for verdict
+    flips). `import` outcomes stay outside the seal.
+  - **Usage-vs-runtime door order (#308, #304, #316).** Backup-directory
+    validation (blank, whitespace, in-tree) is argument validation: it
+    runs inside `preflight_write_rails` step 1 before the Calibre probe,
+    and inside `run_notes_write` before the engine import. Refusals are
+    exit 2. `--set-from-opf --preview` is a usage refusal (the plain
+    plan is the dry run); `write_from_opf` maps
+    `sqlite3.OperationalError` through `guards.format_lock_error` to
+    exit 1.
+  - **Phase honesty (#320, #299).** Approved files that vanish between
+    phase 1 and phase 2 record `manual_repair` decisions and exit 1;
+    resuming after fixing the tree re-runs cleanly. Phase 3 prints
+    bindery's stderr for every nonzero exit. `run flush` normalizes and
+    size-syncs chunks that embedded before a later chunk failed.
+  - **Prefix-flag restore (#306).** A permitted prefix flag
+    (`--format/--apply/--backup-dir/--quiet`) before a `plugin`/`intake`
+    verb restores in `_main` when the verb's tail did not set it,
+    detected as "value equals the child default"; the run parents'
+    SUPPRESS defaults never hit the restore. The recorded ambiguity: a
+    tail value equal to the child default reads as unset, so
+    `--format json verb --format text` (default text) restores json.
+  - **Catalog 0-match output (#316, Option A).** `write_catalog` on zero
+    matches with an `--output` validates the destination (refusals exit
+    2, nothing written) and replaces any existing file with the empty
+    header-only catalog. spec 3.3 carries the new sentence. The help
+    intercept reads `-h/--help` as an option request only
+    (`_help_option_index` models argparse's value-slot consumption);
+    unknown option-like tokens are skipped, not fatal, because a
+    subcommand tail may own them.
+  - **Set/schema parity (#318).** Value-dest presence is
+    `is not None and is not False`: an empty string is a real argument,
+    and `False` is the store_true absence. The plain dry run refuses what
+    the engine refuses at apply (duplicate VL without `--vl-replace`,
+    `*`-prefixed VL names, duplicate column labels, blank
+    `--meta-name`); `--preview` keeps the typed-failed-row contract and
+    is deliberately excluded from those door checks.
+  - **Engine adoption notes.** `opf_apply` skips `uuid`/`calibre`
+    identifier schemes (identity, not identifiers) and the
+    `normalize_isbn` parameter is REMOVED (an `isbn` request always
+    resolves the canonical ISBN-13; the only caller passed it True).
+  - **Library-skills sync.** The phase-3 skill's bindery exit-contract
+    note gained the 4.28.1 stderr-print sentence and both skills' tool
+    currency stamps moved to 4.28.1.
+
+- **Printed ISBN labels (4.28.0, #298).** `stamp evidence` extracts
+  `labeled_isbns` from the same text as `isbn_snips`, including the
+  copyright documents read at `--copyright-doc`. The new field preserves
+  the source label and number spelling in scan order. Identical pairs
+  collapse and distinct labels remain separate. The scan windows and
+  `isbn_snips` contract stay the same.
+
+- **Embedded intake stamps (4.27.0, #287).** `stamp intake` composes the
+  evidence reader and the shared stamp driver. It corroborates the title
+  seed with the embedded package or PDF tags because `ebook-meta` may
+  infer a filename title on a clean exit. ISBN stamps come from the EPUB
+  package and use cquarry for checksum validation and edition comparison.
+  All recognized top-level ebook inputs get a result row. The shared
+  driver checks coverage again before dispatch and checks the input stat
+  for stampable intake rows. Apply uses the existing backup and read-back
+  paths.
+
+- **Restore and category reports (4.26.0, #292/#293).** The restore
+  renderer consumes the engine's optional `conflicts` report in both
+  preview and apply. It displays the engine's selection and the first
+  carrying book ID for each value. Category output preserves the engine's
+  expressions verbatim. An empty expression tells callers to skip query
+  evaluation and use the node's book IDs when needed.
+
+- **Phase 2 download deferral (4.25.0, #290).** `--no-download` gates the
+  post-commit fetch and OPF apply for every pending row. A signed
+  `metadata_download` decision with `detail: deferred_to_phase3` gates
+  the same work for its named file. Phase 2 links an existing decision to
+  the imported ID and saves the outcome with it. A retry skips rows that
+  already have an outcome.
+
 - **The 2026-12-20 sweep's coherence batch (4.24.0, #273/#276/#277/#280 +
+- **The cquarry 2.18 adoption (4.23.0, #282/#283).** The floor
+  moves to `cquarry >= 2.18.0`: text sort keys fold case/accent,
+  the genre distribution and series-gap readers arrive, and the
+  frontend renders every shape the engine emits.
+
   the bindery fold).** The annotation read doors resolve their request
   through ONE side-effect-free resolver (`modes/annotations.py`
   `resolve_annotation_request`: the `--user TYPE:` prefix parse, the
@@ -15,17 +123,17 @@ See [the archive](contract-notes.md) for earlier release contracts.
   zero-scope notice returned for the caller to print); the consequence
   is that the export door now refuses a qualifier disagreement BEFORE
   its render-path refusals (discovery/format/collection), the same
-  order search mode always had — the coherence the refactor exists for.
+  order search mode always had: the coherence the refactor exists for.
   Focused annotation reads resolve titles through the engine's indexed
   `get_book` and never hydrate the catalogue; broad results retain the
   batched read (the engine's `list_books` filters over that same
-  catalogue read, so it saves nothing here — the recorded reason the
-  projection pretense was rejected in review). `run add`'s
+  catalogue read, so it saves nothing here; the recorded reason the
+  projection pretense was rejected in review. `run add`'s
   `add_missing` policy is frontend-only: it maps to the engine's
   `automerge="ignore"` + `merge_into` against a caller-found match, and
   the colliding-format skip reads the LIVE formats through
   `catalogued_format_path(..., verify=False)` on the write handle,
-  whose connection sees uncommitted batch rows — that property is what
+  whose connection sees uncommitted batch rows; that property is what
   makes an earlier row's merge visible to a later row's check, and no
   second connection may replace it. `opf_drift_compare` reads through
   the engine's `parse_opf` (one sidecar grammar); the fold's recorded
@@ -94,11 +202,11 @@ See [the archive](contract-notes.md) for earlier release contracts.
   `INTEGRATE_PHASES`, and a lazy module `__getattr__` that resolves every
   historical `cquarry_cli.run` name from the phase modules (plus the two
   import seams, `capture` and `declared_epub_cover`, from their origin
-  modules). THE RULE: any name the tests patch on `cquarry_cli.run` —
+  modules). THE RULE: any name the tests patch on `cquarry_cli.run`
   `_run`, `_walk`, `_screen_duplicates`, `_drm_verdicts`, `_pdf_battery`,
   `_bindery_phase1`, `_stamps_from_embedded`, `_now_stamp`,
   `_drive_stamp`, `_fetch_metadata`, `_apply_opf`, `capture`,
-  `declared_epub_cover`, and the phase entry functions — must be
+  `declared_epub_cover`, and the phase entry functions must be
   referenced from moved or new code as `run.<name>`, never imported
   directly, because the patch intercepts only when the caller resolves
   the name through the run module's namespace at call time. A bare call
@@ -115,7 +223,7 @@ See [the archive](contract-notes.md) for earlier release contracts.
   `build_parser`, which is the import path every consumer uses). The
   read surface has ONE registry, `_READ_MODE_SPECS` in `cli.py`: each
   `_ReadModeSpec` row carries the dest, the presence-predicate kind
-  (truthiness for store_true modes, `is not None` for value modes —
+  (truthiness for store_true modes, `is not None` for value modes;
   an empty string is still a selection, the #139 class), the
   `--format`/`--output` contract, and a handler defined at cli's module
   level so the `cquarry_cli.cli.<name>` patch seams keep intercepting
@@ -192,13 +300,6 @@ See [the archive](contract-notes.md) for earlier release contracts.
 - **Keep plugin manifests and write checks reliable (4.4.7, #197, #205).**
   Plugin manifests and source, approval, and config stores validate their structure before use. Bare verify targets check registered plugins first, and plugin logs flush when handlers fail.
 
-- **Run command validation (4.4.3, #195, #198).** Export and catalog
-  validate output paths outside the library without creating anything
-  during planning. Only an omitted catalog selection means all books.
-  Database run verbs validate plans before checking whether Calibre is
-  closed, and take any required backup before mutating files or rows.
-  Polish commits its staged output and format metadata through cquarry.
-
 - **Empty reports and terminal guards (4.4.6, #191, #203, #204).**
   Search and annotation exports validate explicit destinations even
   when there are no rows. Each file report stages independently.
@@ -214,6 +315,13 @@ See [the archive](contract-notes.md) for earlier release contracts.
   Match active elements and exact attribute names when editing the OPF
   or NCX. Keep the final copy of a ZIP member when a rewrite encounters
   repeated names, matching the reader's lookup rule.
+
+- **Run command validation (4.4.3, #195, #198).** Export and catalog
+  validate output paths outside the library without creating anything
+  during planning. Only an omitted catalog selection means all books.
+  Database run verbs validate plans before checking whether Calibre is
+  closed, and take any required backup before mutating files or rows.
+  Polish commits its staged output and format metadata through cquarry.
 
 - **One EPUB normalization pass (4.4.0, #150).** Reconcile and
   flush read the archive once after embedding, run date and identifier
@@ -268,163 +376,17 @@ See [the archive](contract-notes.md) for earlier release contracts.
   gates. Factories with action output forward `quiet=True` so plugins
   can emit a JSON report without capturing stdout.
 
-- **Installed intake tools (4.0.0, #101).** Nine commands live in
-  `src/cquarry_cli/intake/`. The acquisition phases and stamp driver call
+- **Installed intake tools (4.0.0, #101).** Nine commands landed in
+  `src/cquarry_cli/intake/` (stamp intake joined as the tenth in 4.27.0).
+  The acquisition phases and stamp driver call
   the same tools in-process. External Calibre, bindery, and PDF/DJVU
   binaries still run through the subprocess seams. The installed commands
   and exit contracts are listed by `--help intake` and `--help json`.
   Optional curation tools ship in cquarry-plugins. The migration map is in
   `docs/companion-scripts.md`.
-- **Phase 2 download deferral (4.25.0, #290).** `--no-download` gates the
-  post-commit fetch and OPF apply for every pending row. A signed
-  `metadata_download` decision with `detail: deferred_to_phase3` gates
-  the same work for its named file. Phase 2 links an existing decision to
-  the imported ID and saves the outcome with it. A retry skips rows that
-  already have an outcome.
-
-- **Restore and category reports (4.26.0, #292/#293).** The restore
-  renderer consumes the engine's optional `conflicts` report in both
-  preview and apply. It displays the engine's selection and the first
-  carrying book ID for each value. Category output preserves the engine's
-  expressions verbatim. An empty expression tells callers to skip query
-  evaluation and use the node's book IDs when needed.
-
-- **Embedded intake stamps (4.27.0, #287).** `stamp intake` composes the
-  evidence reader and the shared stamp driver. It corroborates the title
-  seed with the embedded package or PDF tags because `ebook-meta` may
-  infer a filename title on a clean exit. ISBN stamps come from the EPUB
-  package and use cquarry for checksum validation and edition comparison.
-  All recognized top-level ebook inputs get a result row. The shared
-  driver checks coverage again before dispatch and checks the input stat
-  for stampable intake rows. Apply uses the existing backup and read-back
-  paths.
-
-- **Printed ISBN labels (4.28.0, #298).** `stamp evidence` extracts
-  `labeled_isbns` from the same text as `isbn_snips`, including the
-  copyright documents read at `--copyright-doc`. The new field preserves
-  the source label and number spelling in scan order. Identical pairs
-  collapse and distinct labels remain separate. The scan windows and
-  `isbn_snips` contract stay the same.
-
-- **The 2026-12-22 audit fix wave (4.28.1, #299-#320).** The wave's
-  standing contracts, grouped by door:
-  - **Seal coverage (#310).** `_seal_payload` binds `verdicts` and
-    `formats` (keyed by path, beside stamps/provenance/lossy). Manifests
-    signed before 4.28.1 fail `verify_seal` after the upgrade; the
-    documented repair is a deliberate re-sign (`run sign`, whose
-    derivation check still requires `run approve` first for verdict
-    flips). `import` outcomes stay outside the seal.
-  - **Usage-vs-runtime door order (#308, #304, #316).** Backup-directory
-    validation (blank, whitespace, in-tree) is argument validation: it
-    runs inside `preflight_write_rails` step 1 before the Calibre probe,
-    and inside `run_notes_write` before the engine import. Refusals are
-    exit 2. `--set-from-opf --preview` is a usage refusal (the plain
-    plan is the dry run); `write_from_opf` maps
-    `sqlite3.OperationalError` through `guards.format_lock_error` to
-    exit 1.
-  - **Phase honesty (#320, #299).** Approved files that vanish between
-    phase 1 and phase 2 record `manual_repair` decisions and exit 1;
-    resuming after fixing the tree re-runs cleanly. Phase 3 prints
-    bindery's stderr for every nonzero exit. `run flush` normalizes and
-    size-syncs chunks that embedded before a later chunk failed.
-  - **Prefix-flag restore (#306).** A permitted prefix flag
-    (`--format/--apply/--backup-dir/--quiet`) before a `plugin`/`intake`
-    verb restores in `_main` when the verb's tail did not set it,
-    detected as "value equals the child default"; the run parents'
-    SUPPRESS defaults never hit the restore. The recorded ambiguity: a
-    tail value equal to the child default reads as unset, so
-    `--format json verb --format text` (default text) restores json.
-  - **Catalog 0-match output (#316, Option A).** `write_catalog` on zero
-    matches with an `--output` validates the destination (refusals exit
-    2, nothing written) and replaces any existing file with the empty
-    header-only catalog. spec 3.3 carries the new sentence. The help
-    intercept reads `-h/--help` as an option request only
-    (`_help_option_index` models argparse's value-slot consumption);
-    unknown option-like tokens are skipped, not fatal, because a
-    subcommand tail may own them.
-  - **Set/schema parity (#318).** Value-dest presence is
-    `is not None and is not False`: an empty string is a real argument,
-    and `False` is the store_true absence. The plain dry run refuses what
-    the engine refuses at apply (duplicate VL without `--vl-replace`,
-    `*`-prefixed VL names, duplicate column labels, blank
-    `--meta-name`); `--preview` keeps the typed-failed-row contract and
-    is deliberately excluded from those door checks.
-  - **Engine adoption notes.** `opf_apply` skips `uuid`/`calibre`
-    identifier schemes (identity, not identifiers) and the
-    `normalize_isbn` parameter is REMOVED (an `isbn` request always
-    resolves the canonical ISBN-13; the only caller passed it True).
-  - **Library-skills sync.** The phase-3 skill's bindery exit-contract
-    note gained the 4.28.1 stderr-print sentence and both skills' tool
-    currency stamps moved to 4.28.1.
-
-- **The 2.20.0 floor adoption (4.29.0, #333).** The floor is a
-  behavioral adoption, not a number: case-only `set_custom_column`
-  writes now re-case the shared row (they silently kept the old
-  spelling on 2.18), `saved_search_add` re-cases case variants instead
-  of shadowing, dry-run disk preflights raise at plan time, and the
-  other surfaces in the issue body ride unchanged. uv.lock relocks in
-  the same pass (untracked, PyPI registry source). #332's 2.19.1
-  notes-safety requirement is subsumed by the single bump.
-- **AST-level restriction composition (4.29.0, #335).** The
-  RestrictedView carries the compiled restriction query; the CLI, the
-  TUI scope prompt, and the picker pass it. `evaluate_search` composes
-  `restriction & query`; views built from a bare id set (no query) keep
-  the candidate-piping fallback. Host-side exclusion filters via `~`
-  stay unbuilt: no UI surface requests them yet.
-- **Stamp intake's setup doors (4.29.0, #322).** The rails live in one
-  shared `_plan_rails` helper (drive_stamps.py) that both drive_plan and
-  the pre-scan door call; the refusals cannot drift. The tool checks
-  mirror stamp_pdf/stamp_epub's `_check_tools` shape: exit 2 before any
-  spawn, never per-file error rows.
-
-- **The editor verb's contract (4.30.0, #330 Option A).** `run edit`
-  launches `$VISUAL`/`$EDITOR` only (shlex-split, no editor guess: a
-  guessed interactive editor hangs a script), refuses a non-TTY stdin
-  with exit 2, and never half-writes (validation failures are clean
-  exit 2s; the apply pass is one `run_write_batch`). Buffer ids only
-  SELECT books; an entry for a book outside the target set refuses.
-  The NON-NEGOTIABLES vocabulary is absent from the editable fields by
-  construction.
-- **Selective checks (4.30.0, #331 Option A).** The check keys ARE the
-  health JSON's check families (`CHECK_CATALOG` in modes/audit.py is
-  the one list). A skipped check reads as its skip sentinel and
-  `checks_run` names what ran; unknown `--check` names exit 2 at the
-  door before the library opens. `--list-checks` requires --health or
-  --audit so it never hijacks another mode.
-- **The db_ops facade (4.30.0, #327).** The verb bodies live in the
-  domain modules; `db_ops.py` re-exports every historical name with
-  explicit `as` aliases (unaliased re-exports are F401 bait: ruff's
-  --fix deleted the first facade's import block wholesale). The
-  ebook-meta seed parsers are ONE function
-  (`intake.common.ebook_meta_seed`) with an `include_tags` toggle;
-  `run._run` is resolved at call time so both suites' patch seams hold.
-  Intake helpers grew public names (on_disk_ebooks, read_epub_opf,
-  local_name, ebook_meta_evidence_seed, exiftool_arbitration_readback);
-  stamp_intake makes zero cross-module `._` accesses.
-
-- **The run-verb JSON contract (4.31.0, #326).** Every run verb emits
-  through `db_ops_common.emit_verb_json`; `verb_format(args)` is the
-  only read of args.format. The external tools' own stdout (customize's
-  plugin listing, debug-tools' output, device's output) wraps verbatim
-  in an `output` key — the host never re-formats calibre's text.
-- **Modifier ownership (4.31.0, #329).** `_MODIFIER_RULES` gates the
-  ~24 mode-specific modifiers. Rows whose parser default is truthy
-  (`_DEFAULT_VALUED_MODS`: pace-granularity, genre-depth, offset,
-  category-sort) gate on ARGV PRESENCE via `_walk_options`, not the
-  namespace value — a default month/1/0 must never read as supplied.
-  The gate order is the table order; tests/test_refactor_153.py pins
-  the full flag sequence. `--id` is deliberately un-gated (it is
-  `--export-annotations`' scope flag); the entity flags keep their
-  dedicated door (richer message naming all supplied flags).
-- **Schema preference reads (4.31.0, #329).** The seven preference
-  verbs' action closures close over PLAIN STATE captured at dispatch
-  (a short-lived CalibreDB read before the writer opens). The
-  action-time state read is `_pref_state(wdb, key, captured)`: through
-  the real writer's connection at apply time (post-guard, closing the
-  capture-before-guard staleness window), and the dispatch-captured
-  value on the preview handle (whose restricted surface refuses raw
-  reads; the capture matches the snapshot the preview was made from).
-  Single-verb, so no two preference writes share a process.
+**Deferred with dated notes:** the db_util consolidation (the private
+connect_ro copies have genuinely drifted: reconcile needs Row rows and
+its own tmp layout).
 
 ## Decisions
 
@@ -499,42 +461,3 @@ one-line pointer.
   informational `batch_volumes` advisory (never a refusal, never exit-1). Named
   shapes: Moral Letters vols 1-3, Monster Vault 2, Arcana Unleashed: Deadfall,
   Mothership: Wages of Sin, the Wandering Inn flood guard.
-- **Route decisions:** the tree audit shipped CQ-native (3.37.0), so calibredb
-  check_library subprocess parity was SKIPPED by decision; @Name user-category
-  resolution was SKIPPED by its own gate (the library has zero user categories and
-  one saved search; if categories ever appear, the right home is cquarry's engine,
-  not this frontend); the pypi-environment deployment policy was probed and REVERTED
-  (REST policies are branch-type only and reject tag deployments outright; the
-  release-tags-protected ruleset covers tags; a UI-applied policy is the recorded
-  reopen piece, see the open box).
-- **Phase non-goals (charter):** no EPUB pre-stamping was OVERTURNED by Brandon's
-  2026-09-22 ruling (`stamp_epub.py` shipped 3.53.0, mandatory for all filetypes);
-  no in-`~/Downloads` backups or writes beyond the stamped file; no library-copy
-  deletion on duplicate hits (duplicates route to recoverable trash; the deletion
-  question stays Brandon's); no `--get-id` alias (the verb is `--book`); no new read
-  APIs (standing rule); no book deletion in set mode; no set-mode comment/description
-  writes; no implicit library-wide predicates; no single-verb behavior changes; no
-  dependency pinning; no GUI automation; no Goodreads/Amazon API work (downloads ride
-  Calibre's own source plugins); no taxonomy or genre decisions in phase 2; no bulk
-  anything (every write manifest-scoped); no replacement of the manual path (the
-  skills' command lists remain the fallback and the documentation of record).
-- **Do not "fix" as bugs:** the B023 hits in `tui.py` are false positives; every
-  flagged lambda is invoked within the same loop iteration by `vir_tui.run_with_capture()`,
-  so late binding never bites. Bind defaults only if the lint should be quiet.
-- **Deferred with dated notes:** the two CI skips (`/usr/share/dict/words`,
-  ghostscript (host tools, not code)); the db_util consolidation (the private
-  connect_ro copies have genuinely drifted: reconcile needs Row rows and its own tmp
-  layout). The shared test `_SCHEMA` builder deferred here on 2026-09-29 SHIPPED
-  in 3.60.1 (tests/_fixtures.py: one canonical schema over what had grown to 19
-  drifted DDL copies, plus build_library()/seed_book()); the CI skips and the
-  db_util consolidation stay deferred.
-- **By-author's-call records:** the "X, not Y" prose rhythm stays by author's call;
-  the pre-v3.37.0 GitHub Release cutoff is deliberately scoped, never decided.
-- **Manager-pass records (2026-09-12):** `ids=` scoping on `get_entities`/analytics
-  is a recorded future cquarry promotion candidate with no consumer yet; a drill
-  plan-line trailing space was the one cosmetic finding.
-- **Historical:** the audit_epub companions were extracted to bindery-cli on
-  2026-08-21 (commit 7fce60c; they ship there as `bindery audit`); every Phase 18
-  upstream finding closed in cquarry 1.15.0/1.17.0; the Phase 18 "leave Phase 17's
-  boxes ticked" note is honored by this ledger (the P0s were correctness debt on top
-  of shipped surface, all since fixed).

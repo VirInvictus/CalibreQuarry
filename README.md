@@ -34,7 +34,7 @@ cquarry --db "$db" --health
 
 `--stats` includes a total book count. To find the highest book ID, use `--search '' --sort-by=-id --limit 1 --format json --fields id`. `--recent` sorts by the date added. `--health` summarizes problems and Calibre's filesystem checks. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
 
-Run `cquarry` with no arguments to open the interactive menu. It includes Identifierless Books and Rename Entity, and the Edit Book menu can set author and title sort keys. Use the CLI for `--facets` and `--categories`. If the CLI picks the wrong library, pass `--db` on the command you run.
+Run `cquarry` with no arguments to open the interactive menu. Its Display menu includes Facets, Categories, and Data Files alongside the read modes, and the Edit Book menu covers the single-book writes including author and title sort keys. If the CLI picks the wrong library, pass `--db` on the command you run.
 
 <details>
 <summary>See a sample statistics report</summary>
@@ -86,7 +86,7 @@ Use `cquarry stamp evidence FILE --out REPORT.json` to collect metadata and
 ISBN evidence before stamping. The report pairs printed ISBN labels with
 their values so you can distinguish ebook and print evidence. It checks
 the end of an EPUB or PDF when
-the front yields no ISBN. The [intake guide](docs/companion-scripts.md)
+the front yields no ISBN. The [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md)
 covers the full set of checks and stamp commands.
 
 ## Plugins and related tools
@@ -97,8 +97,8 @@ Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds 
 
 CalibreQuarry separates library inspection from explicit mutation, with database access provided by [cquarry](https://github.com/VirInvictus/cquarry).
 
-- [Specification](spec.md) and [programmer contracts](docs/programmer-contracts.md) document current behavior and compatibility. [Earlier contract notes](docs/contract-notes.md) record the release history.
-- [CLI reference](docs/cli-reference.md) and [maintenance guide](docs/library-maintenance.md): operational interfaces.
+- [Specification](https://github.com/VirInvictus/CalibreQuarry/blob/main/spec.md) and [programmer contracts](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/programmer-contracts.md) document current behavior and compatibility. [Earlier contract notes](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/contract-notes.md) record the release history.
+- [CLI reference](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/cli-reference.md) and [maintenance guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/library-maintenance.md): operational interfaces.
 - [Regression tests](tests/) cover search, reporting, schema writes, and command behavior. Run `./run_tests.sh` with the package dependencies installed. Pass a database path, or set `CQUARRY_SMOKE_DB`, to add a few read-only CLI smoke checks. The suite runs without a Calibre library configured.
 
 ## Interactive book picker
@@ -122,8 +122,8 @@ cquarry --help examples
 cquarry run --help phase2
 ```
 
-- [Search and reporting](docs/search-and-reporting.md): query syntax, catalogs, exports, and sample output.
-- [Library maintenance](docs/library-maintenance.md): edits, backups, conversion, and reviewed imports.
+- [Search and reporting](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/search-and-reporting.md): query syntax, catalogs, exports, and sample output.
+- [Library maintenance](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/library-maintenance.md): edits, backups, conversion, and reviewed imports.
 - [CLI reference](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/cli-reference.md) and [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md)
 - [Release notes](https://github.com/VirInvictus/CalibreQuarry/blob/main/patchnotes.md) and [issue tracker](https://github.com/VirInvictus/CalibreQuarry/issues)
 
