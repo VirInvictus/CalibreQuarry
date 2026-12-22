@@ -766,6 +766,8 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
     # generally non-contiguous: "5-900" once wrote 896 books the queue
     # never named); --library is a DIRECTORY.
     library = str(Path(db.db_path).resolve().parent)
+    embedded_ids: list[int] = []
+    embed_error: str | None = None
     for c in chunks:
         targets = [str(i) for i in c]
         proc = subprocess.run(
@@ -780,8 +782,14 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
                 f"ERROR: embed_metadata {targets} failed: {proc.stderr[:200]}",
                 file=sys.stderr,
             )
-            return 1
+            # #320: stop embedding, but keep going to normalization for
+            # the chunks that DID embed -- a later chunk's failure must
+            # not leave earlier chunks' EPUBs unnormalized with stale
+            # sizes.
+            embed_error = f"embed_metadata {targets} failed"
+            break
         done += len(c)
+        embedded_ids.extend(c)
     # The dc:date cleanup rides every EPUB embed (the 3.56.0 pass, issue
     # #3): calibredb's EPUB2 writer rewrites only the earliest dc:date and
     # leaves the rest standing, so a flushed multi-dated EPUB2 kept the
@@ -800,7 +808,7 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
     # re-synced to disk in one batch after the loop.
     resized: list[tuple[int, int, str]] = []
     norm_error: str | None = None
-    for bid in ids:
+    for bid in embedded_ids:
         entry = db.get_formats(bid).get("EPUB")
         if entry is None:
             continue
@@ -850,6 +858,11 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
                     wdb.set_format(bid, "EPUB", name, size)
     if norm_error:
         print(f"ERROR: {norm_error}", file=sys.stderr)
+        return 1
+    if embed_error:
+        # #320: the failure was already printed with its chunk context;
+        # everything embedded before it is normalized and size-synced,
+        # the rest of the queue waits for the rerun.
         return 1
     # Post-apply honesty: re-read the queue so a calibredb run that exited 0
     # without draining it (or dirtied work that raced the run) is reported,
@@ -1004,7 +1017,6 @@ def _apply_backfill(db, plan: dict, opf_path: str) -> bool:
         opf_path,
         fields=plan["fields"],
         require_metadata_elem=True,
-        normalize_isbn=True,
         writer_cls=WritableCalibreDB,
     )
     if not ok:
@@ -1067,10 +1079,20 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
         return 0
     if phase == "catalog-bibtex":
         from cquarry_cli.bibtex import write_bibtex
+        from cquarry_cli.output import OutputRefusedError
 
         if before_apply and (rc := before_apply()):
             return rc
-        write_bibtex(db, ids, output_path)
+        try:
+            write_bibtex(db, ids, output_path)
+        except OutputRefusedError as e:
+            # #315: an unguarded write seam must fail as a clean usage
+            # refusal, not a traceback.
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+        except OSError as e:
+            print(f"ERROR: could not write the catalog: {e}", file=sys.stderr)
+            return 1
         print(f"Wrote {dest} ({len(ids)} book(s)).")
         return 0
     if not shutil.which("calibredb"):

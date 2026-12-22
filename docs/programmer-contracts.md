@@ -306,6 +306,57 @@ See [the archive](contract-notes.md) for earlier release contracts.
   collapse and distinct labels remain separate. The scan windows and
   `isbn_snips` contract stay the same.
 
+- **The 2026-12-22 audit fix wave (4.28.1, #299-#320).** The wave's
+  standing contracts, grouped by door:
+  - **Seal coverage (#310).** `_seal_payload` binds `verdicts` and
+    `formats` (keyed by path, beside stamps/provenance/lossy). Manifests
+    signed before 4.28.1 fail `verify_seal` after the upgrade; the
+    documented repair is a deliberate re-sign (`run sign`, whose
+    derivation check still requires `run approve` first for verdict
+    flips). `import` outcomes stay outside the seal.
+  - **Usage-vs-runtime door order (#308, #304, #316).** Backup-directory
+    validation (blank, whitespace, in-tree) is argument validation: it
+    runs inside `preflight_write_rails` step 1 before the Calibre probe,
+    and inside `run_notes_write` before the engine import. Refusals are
+    exit 2. `--set-from-opf --preview` is a usage refusal (the plain
+    plan is the dry run); `write_from_opf` maps
+    `sqlite3.OperationalError` through `guards.format_lock_error` to
+    exit 1.
+  - **Phase honesty (#320, #299).** Approved files that vanish between
+    phase 1 and phase 2 record `manual_repair` decisions and exit 1;
+    resuming after fixing the tree re-runs cleanly. Phase 3 prints
+    bindery's stderr for every nonzero exit. `run flush` normalizes and
+    size-syncs chunks that embedded before a later chunk failed.
+  - **Prefix-flag restore (#306).** A permitted prefix flag
+    (`--format/--apply/--backup-dir/--quiet`) before a `plugin`/`intake`
+    verb restores in `_main` when the verb's tail did not set it,
+    detected as "value equals the child default"; the run parents'
+    SUPPRESS defaults never hit the restore. The recorded ambiguity: a
+    tail value equal to the child default reads as unset, so
+    `--format json verb --format text` (default text) restores json.
+  - **Catalog 0-match output (#316, Option A).** `write_catalog` on zero
+    matches with an `--output` validates the destination (refusals exit
+    2, nothing written) and replaces any existing file with the empty
+    header-only catalog. spec 3.3 carries the new sentence. The help
+    intercept reads `-h/--help` as an option request only
+    (`_help_option_index` models argparse's value-slot consumption);
+    unknown option-like tokens are skipped, not fatal, because a
+    subcommand tail may own them.
+  - **Set/schema parity (#318).** Value-dest presence is
+    `is not None and is not False`: an empty string is a real argument,
+    and `False` is the store_true absence. The plain dry run refuses what
+    the engine refuses at apply (duplicate VL without `--vl-replace`,
+    `*`-prefixed VL names, duplicate column labels, blank
+    `--meta-name`); `--preview` keeps the typed-failed-row contract and
+    is deliberately excluded from those door checks.
+  - **Engine adoption notes.** `opf_apply` skips `uuid`/`calibre`
+    identifier schemes (identity, not identifiers) and the
+    `normalize_isbn` parameter is REMOVED (an `isbn` request always
+    resolves the canonical ISBN-13; the only caller passed it True).
+  - **Library-skills sync.** The phase-3 skill's bindery exit-contract
+    note gained the 4.28.1 stderr-print sentence and both skills' tool
+    currency stamps moved to 4.28.1.
+
 ## Decisions
 
 Moved verbatim from roadmap.md's "Records kept" on 2026-11-24 (the role

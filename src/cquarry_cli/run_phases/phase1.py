@@ -640,7 +640,11 @@ def _vet_bindery_inventory(
                 destination = path.resolve(strict=True)
                 original = destination.stat()
                 shutil.copy2(destination, staged_path)
-                staged[str(staged_path)] = (path, destination, original)
+                # realpath on both sides (#320): bindery reports resolved
+                # paths, and a symlinked TMPDIR ancestor otherwise makes
+                # the staged.get lookup miss and silently skip the
+                # copy-back of a repaired EPUB.
+                staged[os.path.realpath(staged_path)] = (path, destination, original)
             else:
                 # Bindery's dry run only reads the input EPUBs. Stage links
                 # to avoid copying every book just to prune reserved folders.
@@ -651,7 +655,7 @@ def _vet_bindery_inventory(
             for book in shape.get("books", []):
                 if not isinstance(book, dict):
                     continue
-                record = staged.get(book.get("path"))
+                record = staged.get(os.path.realpath(book.get("path") or ""))
                 if record is None or not (book.get("repair") or {}).get("applied"):
                     continue
                 path, destination, original = record

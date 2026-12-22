@@ -63,6 +63,7 @@ import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from html import unescape
 from pathlib import Path
 
@@ -285,7 +286,14 @@ def _epub_front(
                     doc = z.read(member).decode("utf-8", "replace")
                 except KeyError:
                     continue
-                except OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile:
+                except (
+                    OSError,
+                    RuntimeError,
+                    NotImplementedError,
+                    EOFError,
+                    zlib.error,
+                    zipfile.BadZipFile,
+                ):
                     if not skip_seen:
                         raise
                     continue
@@ -323,6 +331,8 @@ def _epub_front(
                         OSError,
                         RuntimeError,
                         NotImplementedError,
+                        EOFError,
+                        zlib.error,
                         zipfile.BadZipFile,
                         # A dangling spine href, the arm read_docs already
                         # has: a missing member must not blank the row.
@@ -367,6 +377,8 @@ def _epub_front(
                     OSError,
                     RuntimeError,
                     NotImplementedError,
+                    EOFError,
+                    zlib.error,
                     zipfile.BadZipFile,
                     # A dangling spine href must not blank the row.
                     KeyError,
@@ -468,6 +480,9 @@ def _isbn_snips(text: str) -> list[str]:
     the lexicographically first spelling winning); snippets, not
     verdicts: every candidate is checksum-validated by the research pass
     before it becomes a stamp."""
+    # #314: HTML entities decode first, exactly like _labeled_isbns, so
+    # an entity-split ISBN (978&#8209;0&#8209;...) lands in both scans.
+    text = unescape(text)
     per_key: dict[str, set[str]] = {}
     normalized = text.translate(_ISBN_SEPARATORS)
     spans = []
@@ -506,6 +521,7 @@ def _labeled_isbns(text: str) -> list[dict[str, str]]:
 def _copyright_snips(text: str) -> list[str]:
     """The copyright page's edition lines and LCCNs from the full front
     text (issue #41). Snippets, not verdicts, like the ISBN shapes."""
+    text = unescape(text)
     found = {m.group(0).strip(" :;,") for m in _EDITION_SNIP_RE.finditer(text)}
     found.update(m.group(0) for m in _LCCN_SNIP_RE.finditer(text))
     return sorted(found)[:_SNIP_CAP]

@@ -428,6 +428,7 @@ def _mode_search(db, args) -> int:
         count_only=args.count_only,
         ids_only=args.ids_only,
         quiet=args.quiet,
+        show_id=args.show_id,
     )
 
 
@@ -1024,9 +1025,13 @@ def _preapply_theme(parser, argv: list[str]) -> None:
         configure_theme(preset=selected)
 
 
-def _supplied(args, dest: str) -> bool:
+def _supplied(args, dest: str, *, empty_counts: bool = False) -> bool:
     value = getattr(args, dest, None)
-    return value is not None and value is not False and value != []
+    if value is None or value is False:
+        return False
+    if value == [] and not empty_counts:
+        return False
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1094,7 +1099,15 @@ def _main(argv: list[str] | None = None) -> int:
                 prefix = argv[:position]
                 root_args = parser.parse_args(prefix)
         modes_group = next(g for g in parser._action_groups if g.title == MODES_TITLE)
-        picked = [a for a in modes_group._group_actions if _supplied(root_args, a.dest)]
+        picked = [
+            a
+            for a in modes_group._group_actions
+            # #316: bare --book parses to [] but its spec predicate counts
+            # it as active (an all-books selection), so the mode-conflict
+            # check must count it too; --stats --book and --book --info
+            # then refuse identically instead of by table order.
+            if _supplied(root_args, a.dest, empty_counts=(a.dest == "book"))
+        ]
         picked_dests = {a.dest for a in picked}
         # The sanctioned pairings: --search scopes exactly one export/search
         # surface (#104's --exportlt --search shape, extended by issue #188
@@ -1135,8 +1148,10 @@ def _main(argv: list[str] | None = None) -> int:
                 child = sub.choices[getattr(args, sub.dest)]
             permitted = {"db", "theme", "quiet", "format", "apply", "backup_dir"}
             child_options = {a.dest: a for a in child._actions}
+            prefix_dests = set()
             conflicts = []
             for _, action, flag, _ in _walk_options(parser, prefix):
+                prefix_dests.add(action.dest)
                 dest = action.dest
                 if dest in {"db", "theme"}:
                     continue
@@ -1158,6 +1173,21 @@ def _main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
+            # #306: a subparser's explicit defaults clobber prefix values
+            # during the full parse (--apply --backup-dir D intake verb
+            # parsed as a dry run; --format json plugin list parsed as
+            # text). The run parents carry SUPPRESS defaults and never
+            # hit this; for the rest, a permitted prefix flag the verb's
+            # own tail did not set restores here. A tail value equal to
+            # the child default reads as unset, so `--format json verb
+            # --format text` (default text) restores json -- the one
+            # ambiguous shape argparse cannot distinguish.
+            for dest in permitted & prefix_dests & child_options.keys():
+                child_default = child_options[dest].default
+                if child_default is argparse.SUPPRESS:
+                    continue
+                if getattr(args, dest, None) == child_default:
+                    setattr(args, dest, getattr(root_args, dest))
         elif read_mode and writes:
             print(
                 "ERROR: read modes cannot be combined with write flags.",
@@ -1315,6 +1345,15 @@ def _main(argv: list[str] | None = None) -> int:
         if args.set_from_opf:
             if len(writes) != 1 or args.commit_per_book:
                 print("ERROR: --set-from-opf is a standalone write.", file=sys.stderr)
+                return 2
+            if args.preview:
+                # #304: the OPF importer has no snapshot preview; silently
+                # ignoring --preview let --preview --apply mutate the db.
+                print(
+                    "ERROR: --set-from-opf has no snapshot preview; "
+                    "drop --preview (the plain plan is the dry run).",
+                    file=sys.stderr,
+                )
                 return 2
             from cquarry_cli.writeops import write_from_opf
 

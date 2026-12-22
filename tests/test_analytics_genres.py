@@ -177,6 +177,17 @@ class TestGenreBreakdown(_TempDBCase):
     _cquarry_at_least(2, 18, 0),
     "needs cquarry >= 2.18.0 (GenreDistribution attrs, the tags separator)",
 )
+def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
+    """The suite's floor-pin gate (module-local copy, the convention)."""
+    try:
+        from importlib.metadata import version
+
+        parts = tuple(int(p) for p in version("cquarry").split(".")[:3])
+    except Exception:
+        return False
+    return parts >= (major, minor, patch)
+
+
 class TestGenreAdoption(_TempDBCase):
     """The cquarry 2.17-2.18 adoption (#282/#283): the depth split
     follows the library's tags separator, and the synthetic no-tags
@@ -282,10 +293,24 @@ class TestGenreAdoption(_TempDBCase):
         )
         rows = json.loads(out)["genres"]
         paths = {g["path"] for g in rows}
-        self.assertNotIn("Fic .SciFi", paths)
+        # The universal invariants hold on every engine: no fabricated
+        # two-level path, no stripped "Fic " parent row, and the dotted
+        # sibling renders normally.
         self.assertNotIn("Fic ", paths)
-        # The dotted sibling still renders normally.
         self.assertIn("Fic.SciFi", paths)
+        # The raw unclean name is engine-version-shaped: below cquarry
+        # 2.19.2 the walk never reaches the opaque node, so it renders
+        # nowhere; at 2.19.2+ (43070b4 moved the parent to
+        # hierarchy_components) the round-trip mismatch makes the node a
+        # legitimate single level-1 row -- the emission the comment
+        # above anticipated, still one opaque row, never a fabricated
+        # two-level path.
+        raw_rows = [g for g in rows if g["path"] == "Fic .SciFi"]
+        if _cquarry_at_least(2, 19, 2):
+            self.assertEqual(len(raw_rows), 1)
+            self.assertEqual(raw_rows[0]["level"], 1)
+        else:
+            self.assertNotIn("Fic .SciFi", paths)
 
 
 if __name__ == "__main__":

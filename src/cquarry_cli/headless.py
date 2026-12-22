@@ -292,6 +292,14 @@ def run_device(args) -> int:
     dest, writes = chosen[0]
     value = getattr(args, dest)
     targets = list(value) if isinstance(value, (list, tuple)) else []
+    # #315: spell a leading-dash operand as an absolute path so
+    # ebook-device parses it as a file, never as its own options (the
+    # dry-run plan prints the effective operands). Remote device paths
+    # (/mnt, carda:) never start with a dash, so a dash-leading target
+    # is by definition a local path.
+    from cquarry_cli.intake.common import file_operand
+
+    targets = [file_operand(t) for t in targets]
     command = dest.removeprefix("device_")
     apply = bool(getattr(args, "apply", False))
 

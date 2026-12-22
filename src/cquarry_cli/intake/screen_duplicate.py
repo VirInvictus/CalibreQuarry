@@ -165,13 +165,18 @@ import subprocess
 import sys
 import unicodedata
 from pathlib import Path
-from vir_tui import core as ui
 
 from cquarry.helpers import isbn_check_digit_is_valid as _isbn_valid
 from cquarry.helpers import isbn_normalize as _isbn_digits
 from cquarry.helpers import to_isbn13
-from cquarry_cli.intake.common import file_operand, resolve_db_path, parse_ebook_meta
+from vir_tui import core as ui
 
+from cquarry_cli.intake.common import (
+    file_operand,
+    is_placeholder_isbn10,
+    parse_ebook_meta,
+    resolve_db_path,
+)
 
 EBOOK_EXTENSIONS = {".epub", ".pdf", ".mobi", ".azw3"}
 
@@ -198,8 +203,12 @@ _ASIN_SHAPE_RE = re.compile(r"^[Bb][A-Za-z0-9]{9}$")
 def _isbn_shaped(value: str) -> bool:
     """True for an ISBN-10/13-shaped value (producer punctuation
     tolerated, no checksum). The gate every ISBN binding passes; the
-    junk-URL class fails the shape alone."""
-    return bool(_ISBN_SHAPE_RE.match(_isbn_digits(value)))
+    junk-URL class fails the shape alone. Placeholder ISBN-10s
+    (0000000000, 0123456789) fail too (#314): every sibling intake door
+    refuses them, and two unrelated books carrying the same placeholder
+    once false-bound as isbn_bound duplicates."""
+    digits = _isbn_digits(value)
+    return bool(_ISBN_SHAPE_RE.match(digits) and not is_placeholder_isbn10(digits))
 
 
 def _bindable_asin(value: str) -> bool:
@@ -219,9 +228,10 @@ def _isbn13_form(value: str) -> str | None:
     junk_isbn path kept off the isbn bind. No checksum requirement,
     matching that gate: mechanical conversion preserves whatever
     equality the pair already had (the same-typo rule), and a typo
-    converts to a 13-form nobody holds."""
+    converts to a 13-form nobody holds. Placeholder ISBN-10s return
+    None (#314), like every sibling door."""
     digits = _isbn_digits(value)
-    if not _ISBN_SHAPE_RE.match(digits):
+    if not _ISBN_SHAPE_RE.match(digits) or is_placeholder_isbn10(digits):
         return None
     return to_isbn13(digits)
 

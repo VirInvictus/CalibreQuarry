@@ -700,9 +700,19 @@ class WriteGate(PlanGate):
     ) -> int:
         from cquarry_cli.backups import make_backup
 
-        if any(isinstance(a, writeops.NotesWriteOp) for _label, a in actions):
+        if any(
+            isinstance(item, writeops.NotesWriteOp)
+            or (
+                isinstance(item, tuple)
+                and len(item) == 2
+                and isinstance(item[1], writeops.NotesWriteOp)
+            )
+            for item in actions
+        ):
             # Loud over cryptic: calling the op as an action would raise
-            # a bare TypeError deep in run_write_batch.
+            # a bare TypeError deep in run_write_batch. #317: a bare
+            # PlanGate.plan_notes(...) op (not a (label, op) pair) used
+            # to die unpacking in this very check.
             raise ValueError(
                 "a NotesWriteOp cannot ride the metadata.db batch (the "
                 "notes lifecycle snapshots and dispatches outside "

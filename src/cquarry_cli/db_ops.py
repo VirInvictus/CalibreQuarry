@@ -1544,10 +1544,12 @@ def run_refresh_sizes(args) -> int:
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
         return 1
-    if not getattr(args, "quiet", False):
-        print(f"Refreshed {refreshed} format size(s).")
+    # #307: JSON mode owns stdout alone (the sibling verbs' as_json
+    # shape); the human summary rides text mode only.
     if getattr(args, "format", None) == "json":
         print(json.dumps({"refreshed": refreshed}, indent=2))
+    elif not getattr(args, "quiet", False):
+        print(f"Refreshed {refreshed} format size(s).")
     return 0
 
 
@@ -2132,7 +2134,9 @@ def run_notes_verbs(args) -> int:
         rc = run_notes_write(
             db_path, op, backup_dir=getattr(args, "backup_dir", None), quiet=True
         )
-        if rc == 0 and not quiet:
+        # #307: --quiet silences chatter, never the JSON payload (the
+        # dry-run branch above already emits under --quiet).
+        if rc == 0:
             print(
                 json.dumps(
                     {

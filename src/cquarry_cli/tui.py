@@ -9,6 +9,7 @@ a traceback. Main menu and Edit Book menus dispatch from declarative
 
 from collections.abc import Callable
 from types import SimpleNamespace
+import math
 import os
 import sqlite3
 import sys
@@ -219,6 +220,11 @@ def _edit_set_series(db_path: str, bid: int) -> None:
         index = float(raw) if raw.strip() else None
     except ValueError:
         _notify(f"Not a number: {raw!r}")
+        return
+    if index is not None and not math.isfinite(index):
+        # #319: nan/inf parse fine but no series index is a finite
+        # number; the CLI door has refused them since #275.
+        _notify(f"Not a finite number: {raw!r}")
         return
     run_with_capture(
         "Set Series",
@@ -575,8 +581,11 @@ def _action_fts_search(db: CalibreDB, _db_path: str) -> None:
         return
     output = ask("Output file (blank for pager)", "").strip() or None
     restricted = _restricted(db)
-    reset_terminal()
+    # #319: the y/N prompt is still curses work; resetting the terminal
+    # before it blanked the prompt. Reset only once every prompt is done,
+    # immediately before the report capture.
     snippets = ask_yn("Show matching excerpts? (y/N)")
+    reset_terminal()
     _capture_report(
         "FTS Content Search",
         lambda: run_fts_search(restricted, query, output, snippets=snippets),
@@ -754,7 +763,7 @@ def _action_export_db(db: CalibreDB, _db_path: str) -> None:
 
 def _action_annotations(db: CalibreDB, _db_path: str) -> None:
     bid = prompt_int("Book ID (0 for the whole library)", 0)
-    output = ask("Output JSON file (blank for pager)", "").strip() or None
+    output = ask("Output JSON file (blank for the text pager)", "").strip() or None
     reset_terminal()
     _capture_report(
         "Annotations",
@@ -780,6 +789,10 @@ def _action_notes(db: CalibreDB, _db_path: str) -> None:
     mode = ask("Notes: (l)ist, (s)how, (f)ind [list]", "l").strip().lower()
     if mode.startswith("s"):
         field = ask("Field (e.g. tags, authors, publisher)", "").strip()
+        if not field:
+            # #319: a blank field cancels, like the find branch below;
+            # passing "" on ran a note lookup for a nonexistent column.
+            return
         item = prompt_int("Item id", 1)
         as_html = ask("Emit stored HTML? [y/N]", "").strip().lower().startswith("y")
         reset_terminal()
@@ -879,7 +892,9 @@ _MAIN_MENU_SPECS: list[tuple[str, list[tuple[str, _MenuHandler | None]]]] = [
         "Export",
         [
             ("Export Database (JSON/CSV/AI)", _action_export_db),
-            ("Annotations (JSON)", _action_annotations),
+            # #319: the blank-output path is the text pager; JSON is what
+            # a named file gets, so the label names both shapes.
+            ("Annotations (pager text / JSON file)", _action_annotations),
             ("Annotation Search", _action_annotation_search),
             ("LibraryThing (CSV)", _action_librarything),
         ],

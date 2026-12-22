@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.28.0
+**Version:** 4.28.1
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.18.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -410,8 +410,11 @@ write and delete inside the library; a sibling whose name merely shares
 a string prefix stays legal, containment compares path components). A
 refusal is an argument error: exit 2, nothing written. `run export` and
 `run catalog-epub` / `run catalog-bibtex` apply the same library-tree
-rule during planning. A catalog selection with zero matches exits 0
-without writing a catalog. Empty search and annotation reports still
+rule during planning. A catalog selection with zero matches exits 0: with an `--output`,
+the destination is validated (a refused target still exits 2, nothing
+written) and any existing file is replaced with the empty header-only
+catalog, so a stale report never outlives its query; without an
+`--output`, stderr carries the no-books notice and nothing is written. Empty search and annotation reports still
 use the destination guard. Empty CSV search output includes its header.
 Regular file outputs use a unique temporary file and replace the destination
 only after the writer closes cleanly. The null device can discard a report. This is

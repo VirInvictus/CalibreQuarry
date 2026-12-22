@@ -77,9 +77,12 @@ def _read_embedded(path: str) -> dict:
     if shutil.which("ebook-meta") is None:
         return {}
     from cquarry_cli import run
+    from cquarry_cli.intake.common import file_operand
 
     try:
-        proc = run._run(["ebook-meta", path], timeout=120)
+        # #315: spell a leading-dash filename as an absolute path so
+        # ebook-meta reads it as an operand, never as its own options.
+        proc = run._run(["ebook-meta", file_operand(path)], timeout=120)
     except OSError, subprocess.TimeoutExpired:
         return {}
     if proc.returncode != 0:
@@ -308,9 +311,12 @@ def _render_row(row: dict) -> str:
     return head
 
 
-def _plan_empty(args, db_path: str, authors: list[str]) -> list[dict]:
-    from cquarry.write import WritableCalibreDB
-
+def _plan_empty(args, authors: list[str]) -> list[dict]:
+    """The --empty row as a pure dict (#303): planning opens no
+    WritableCalibreDB here, so --apply fails in preflight before any
+    write handle opens, and the dry-run loop plans the row exactly once
+    (the old eager add_book(dry_run=True) ran twice and opened the
+    database before the --backup-dir rail)."""
     row: dict = {
         "title": args.title,
         "authors": authors,
@@ -319,17 +325,6 @@ def _plan_empty(args, db_path: str, authors: list[str]) -> list[dict]:
         "cover": bool(getattr(args, "cover", None)),
         "status": "planned",
     }
-    kwargs = _add_kwargs(row, args, for_apply=False)
-    kwargs.pop("automerge", None)
-    try:
-        with WritableCalibreDB(db_path) as wdb:
-            plan = wdb.add_book(dry_run=True, **kwargs)
-    except ValueError as exc:
-        row["status"] = "failed"
-        row["detail"] = str(exc) or "could not plan the empty record"
-    else:
-        row["predicted_id"] = plan["predicted_id"]
-        row["path"] = plan["books_row"]["path"]
     return [row]
 
 
@@ -350,7 +345,7 @@ def dispatch_add(args) -> int:
     automerge = getattr(args, "automerge", "disabled")
 
     if not files:
-        rows = _plan_empty(args, db_path, authors or [])
+        rows = _plan_empty(args, authors or [])
     else:
         rows = []
         for path in files:
@@ -372,6 +367,18 @@ def dispatch_add(args) -> int:
             row["series_index"] = getattr(args, "series_index", None)
             row["cover"] = bool(getattr(args, "cover", None))
             rows.append(row)
+
+    # #303: --tags/--languages are effective values at add_book time;
+    # stamp them onto every planned row (file seeds and --empty alike)
+    # so the dry-run text and JSON show what --apply would write, not
+    # the stale embedded values.
+    tags = _split_list(getattr(args, "tags", None), "--tags")
+    languages = _split_list(getattr(args, "languages", None), "--languages")
+    for row in rows:
+        if tags:
+            row["tags"] = tags
+        if languages:
+            row["languages"] = languages
 
     if not apply:
         # The engine's own dry plan per planned row: predicted id and the

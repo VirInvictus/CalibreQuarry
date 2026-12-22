@@ -222,10 +222,14 @@ def run_phase2(
     # must cover every flagged file before anything runs.
     flagged = {f["path"] for f in man["files"] if f["lossy"]["flagged"]}
     lossy_consents = {
-        d["file"]
+        # .get: validate() checks the decision kind, not its payload keys,
+        # so a hand-edited consent without a file key reaches this door's
+        # clean refusal path, not a KeyError (same shape as sealing.py).
+        d.get("file")
         for d in man["decisions_needed"]
         if d["kind"] == "lossy_consent" and d.get("resolution") == "apply"
     }
+    lossy_consents.discard(None)
     approved = set(man["approved_for_import"])
     pending = {
         f["path"]
@@ -446,6 +450,7 @@ def run_phase2(
     from cquarry.write import WritableCalibreDB
 
     imported: list[tuple[str, int]] = []
+    vanished: list[str] = []
     try:
         with WritableCalibreDB(db_path) as wdb:
             with wdb.batch():
@@ -460,6 +465,7 @@ def run_phase2(
                             file=path,
                             detail="approved file vanished since phase 1",
                         )
+                        vanished.append(path)
                         continue
                     stamps = entry["stamps"] or {}
                     # The GUI add door catalogues a declared EPUB cover on
@@ -598,12 +604,36 @@ def run_phase2(
         manifest.save(man, manifest_path)
 
     if not quiet:
-        print(f"Phase 2: imported {len(imported)} book(s); backup {backup}.")
+        # #299: read the backup back from disk and print the on-disk
+        # name (with its size as the proof of the read), so a caller
+        # copying the printed path finds the file.
+        try:
+            backup_note = (
+                f"backup {os.path.basename(backup)} ({os.path.getsize(backup)} bytes)"
+            )
+        except OSError:
+            backup_note = f"backup {os.path.basename(backup)} (not re-readable)"
+        print(f"Phase 2: imported {len(imported)} book(s); {backup_note}.")
         for path, book_id in imported:
             print(f"  {os.path.basename(path)} -> book {book_id}")
+        for path in vanished:
+            print(
+                f"  APPROVED FILE MISSING: {os.path.basename(path)} "
+                "(manual_repair decision queued; see phase 3)."
+            )
         pending = len(man["decisions_needed"])
         if pending:
             print(f"{pending} decision(s) queued for phase 3.")
+    if vanished:
+        # #320: an approved file vanishing between phase 1 and phase 2 is
+        # a partial import, not a clean pass; exit 1 so the lane stops
+        # instead of reading the summary as success.
+        print(
+            f"ERROR: {len(vanished)} approved file(s) vanished since phase 1; "
+            "imported the rest, queued manual_repair decision(s).",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

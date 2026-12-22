@@ -537,6 +537,7 @@ class TestSearchListParity(unittest.TestCase):
             db_path = _make_library(Path(tmp))
             base = ["--db", str(db_path)]
             output = Path(tmp) / "catalog.txt"
+            output.write_text("STALE: a previous catalog's full text\n")
             rc, _, err = _run_cli(
                 [
                     *base,
@@ -547,8 +548,25 @@ class TestSearchListParity(unittest.TestCase):
                     str(output),
                 ]
             )
+            # #316: a 0-match catalog replaces a stale --output with the
+            # empty (header-only) catalog, the #204/#265 stale-output rule.
             self.assertEqual(rc, 0, err)
-            self.assertFalse(output.exists())
+            self.assertTrue(output.exists())
+            self.assertNotIn("STALE", output.read_text())
+            self.assertIn("Calibre Library Export", output.read_text())
+            # The refused destination: the database itself.
+            rc, _, err = _run_cli(
+                [
+                    *base,
+                    "--catalog",
+                    "--restrict",
+                    "tags:NoBooks",
+                    "--output",
+                    str(db_path),
+                ]
+            )
+            self.assertEqual(rc, 2, err)
+            self.assertIn("ERROR:", err)
             for flags in (
                 ["--from-search", ""],
                 ["--ids", "1", "--batch-set-cover", ""],

@@ -982,6 +982,13 @@ def _public(row: dict) -> dict:
 
 
 def run_cover_source(db, args, *, apply: bool, take_backup=None) -> int:
+    # #315: a non-positive --timeout is usage (exit 2, news.py's door);
+    # 0 used to fall through to the default and a negative value failed
+    # per row only after the backup existed.
+    timeout = getattr(args, "timeout", None)
+    if timeout is not None and timeout <= 0:
+        print("ERROR: --timeout must be positive.", file=sys.stderr)
+        return 2
     try:
         rows = plan_cover_source(db, args)
     except ValueError as e:
@@ -993,6 +1000,7 @@ def run_cover_source(db, args, *, apply: bool, take_backup=None) -> int:
     if take_backup and (rc := take_backup()):
         return rc
     timeout = getattr(args, "timeout", None) or _DEFAULT_URL_TIMEOUT
+    # The door above has already refused <= 0; None rides the default.
     applied = failed = 0
     for row in rows:
         if row["action"] == "fetch_url":

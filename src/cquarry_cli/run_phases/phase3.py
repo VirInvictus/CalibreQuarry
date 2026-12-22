@@ -349,15 +349,16 @@ def run_phase3(
         # (epubcheck missing, bad args) -- the old "not in (0, 1)" read
         # that invocation failure as a clean pass (issue #84). Failure
         # detail survives --quiet: quiet suppresses decoration, never
-        # trouble.
-        if bindery.returncode == 1:
-            print(
-                f"bindery run phase3 failed to run: {bindery.stderr.strip()}",
-                file=sys.stderr,
+        # trouble. Any OTHER nonzero code (a crash or signal) prints its
+        # stderr too (#320): exit 1 below regardless, but never silently.
+        if bindery.returncode not in (0, None):
+            label = (
+                "failed to run"
+                if bindery.returncode == 1
+                else f"exited {bindery.returncode}"
             )
-        elif bindery.returncode == 2:
             print(
-                f"bindery run phase3 reported: {bindery.stderr.strip()}",
+                f"bindery run phase3 {label}: {(bindery.stderr or '').strip()}",
                 file=sys.stderr,
             )
         reconcile = run.capture(

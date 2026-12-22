@@ -306,6 +306,7 @@ def run_search_export(
     count_only: bool = False,
     ids_only: bool = False,
     quiet: bool = False,
+    show_id: bool = False,
 ) -> int:
     """Evaluate a search query and write matching books.
 
@@ -468,10 +469,10 @@ def run_search_export(
                 comments_map=comments_map,
             )
         else:
-            stream.write(f"Search Query: {query}\n")
-            stream.write(f"Matches: {len(books)}\n")
-            stream.write("=" * 40 + "\n\n")
+            # #301: --show-id prefixes the text listing like --recent
+            # (#234/#278); JSON, CSV, and ids-only already carry ids.
             for b in books:
+                id_str = f"[{b['id']}] " if show_id else ""
                 if selected_fields is not None:
                     rec = _book_to_dict(
                         b,
@@ -492,7 +493,7 @@ def run_search_export(
                         else:
                             val = _custom_display(val)
                         parts.append(f"{field_name}={val if val is not None else ''}")
-                    stream.write("  * " + " | ".join(parts) + "\n")
+                    stream.write("  * " + id_str + " | ".join(parts) + "\n")
                     continue
                 author = b["author_sort"] or "Unknown"
                 title = b["title"] or "Untitled"
@@ -500,7 +501,9 @@ def run_search_export(
                 plugin_str = ""
                 if plugin_data and b["id"] in plugin_map:
                     plugin_str = f" <{plugin_data}: {plugin_map[b['id']]}>"
-                stream.write(f"  * {title} - {author}{custom_str}{plugin_str}\n")
+                stream.write(
+                    f"  * {id_str}{title} - {author}{custom_str}{plugin_str}\n"
+                )
 
     if not quiet:
         if out_path:

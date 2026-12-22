@@ -59,7 +59,7 @@ import re
 import sys
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import to_isbn13
+from cquarry.helpers import SENTINEL_DATE_PREFIXES, to_isbn13
 
 from cquarry_cli.output import ensure_output_dir
 
@@ -83,7 +83,6 @@ COLUMNS = 11
 
 DEFAULT_BATCH = 500
 READ_STATUS = "Read"
-SENTINEL_PUBDATE = "0101"
 
 
 def tag_list(taxonomy: str | None, translators: str | None) -> str:
@@ -117,7 +116,10 @@ def build_rows(
         if matching_ids is not None and r["id"] not in matching_ids:
             continue
         year = ""
-        if r["pubdate"] and not r["pubdate"].startswith(SENTINEL_PUBDATE):
+        if r["pubdate"] and not r["pubdate"].startswith(SENTINEL_DATE_PREFIXES):
+            # #309: both unset-pubdate sentinels (0101 and the legacy
+            # 0100) leave DATE empty; the old single "0101" check let a
+            # 0100 sentinel export as the year 100.
             year = r["pubdate"][:4].lstrip("0")
         # cquarry 1.8's to_isbn13 returns None for garbage; the CSV
         # column stays "" exactly as before.
@@ -231,7 +233,9 @@ def run_librarything_export(
 
     read, main_rows = build_rows(db, want_call_number, matching_ids)
     if not read and not main_rows:
-        print("No books to export.", file=sys.stderr)
+        # #309: the empty-export note is chatter; --quiet silences it.
+        if not quiet:
+            print("No books to export.", file=sys.stderr)
         return 0
 
     # A batch with no rows writes nothing: a header-only

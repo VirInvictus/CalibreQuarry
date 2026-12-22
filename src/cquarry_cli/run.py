@@ -161,35 +161,44 @@ def dispatch_run(args) -> int:
 
         return run_notes_verbs(args)
     db_path = find_db(getattr(args, "db", None))
-    if args.phase == "phase1":
-        return _THIS_MODULE.run_phase1(
-            args.dir,
-            db_path,
-            bindery_report=args.bindery_report,
-            stamp=args.stamp,
-            apply_lossy=args.apply_lossy,
-            quarantine=args.quarantine,
-            quiet=quiet,
-            exclude_dirs=args.exclude_dirs or (),
-            exclude_globs=args.exclude_globs or (),
-        )
-    if args.phase == "phase2":
-        return _THIS_MODULE.run_phase2(
+    try:
+        if args.phase == "phase1":
+            return _THIS_MODULE.run_phase1(
+                args.dir,
+                db_path,
+                bindery_report=args.bindery_report,
+                stamp=args.stamp,
+                apply_lossy=args.apply_lossy,
+                quarantine=args.quarantine,
+                quiet=quiet,
+                exclude_dirs=args.exclude_dirs or (),
+                exclude_globs=args.exclude_globs or (),
+            )
+        if args.phase == "phase2":
+            return _THIS_MODULE.run_phase2(
+                args.manifest,
+                db_path,
+                backup_dir=args.backup_dir,
+                # No flag means the documented default, never the literal
+                # string 'None' the old argparse None produced.
+                audience=args.audience or DEFAULT_AUDIENCE,
+                no_download=args.no_download,
+                quiet=quiet,
+            )
+        return _THIS_MODULE.run_phase3(
             args.manifest,
             db_path,
-            backup_dir=args.backup_dir,
-            # No flag means the documented default, never the literal
-            # string 'None' the old argparse None produced.
-            audience=args.audience or DEFAULT_AUDIENCE,
-            no_download=args.no_download,
+            answer_file=args.answer_file,
             quiet=quiet,
         )
-    return _THIS_MODULE.run_phase3(
-        args.manifest,
-        db_path,
-        answer_file=args.answer_file,
-        quiet=quiet,
-    )
+    except subprocess.TimeoutExpired as e:
+        # #320: the acquisition phases spawn bindery with their own
+        # timeouts; a blown deadline is a clean exit 1 like the
+        # headless/integrate verbs above, never a traceback.
+        executable = e.cmd[0] if isinstance(e.cmd, (list, tuple)) and e.cmd else e.cmd
+        tool = Path(executable).name if isinstance(executable, str) else args.phase
+        print(f"ERROR: {tool} timed out after {e.timeout:g} seconds.", file=sys.stderr)
+        return 1
 
 
 #: Import-seam names the phases reach through this facade without

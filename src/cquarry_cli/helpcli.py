@@ -1213,6 +1213,54 @@ def first_positional_index(parser, argv: list[str]) -> int | None:
     return None
 
 
+def _help_option_index(parser, argv: list[str]) -> int | None:
+    """The first -h/--help argparse reads as an option request (#316):
+    never a value slot of a preceding option and never a token after the
+    ``--`` terminator. The walk mirrors argparse's own consumption rules
+    (fixed-arity options take their value slots raw, single- and
+    variadic-value options stop at option-looking tokens, and a
+    single-value option starved by one errors before help fires)."""
+    i = 0
+    n = len(argv)
+    while i < n:
+        tok = argv[i]
+        if tok == "--":
+            return None
+        if tok in ("--help", "-h"):
+            return i
+        if not tok.startswith("-") or tok == "-":
+            i += 1
+            continue
+        options = parser._parse_optional(tok)
+        if options is None or len(options) != 1 or options[0][0] is None:
+            # Unknown to THIS parser: it may belong to a subcommand tail
+            # (run phase1 --manifest x --help), so skip it and keep
+            # scanning rather than deciding for a parser we cannot see.
+            i += 1
+            continue
+        action, _opt, _marker, explicit = options[0]
+        i += 1
+        if explicit is not None:
+            continue  # --opt=value carries its value inline
+        arity = action.nargs
+        if isinstance(arity, int):
+            i = min(i + arity, n)
+        elif arity is None:
+            # Exactly one value: starved by an option-looking token is
+            # argparse's error ("expected one argument"), never help.
+            if i < n and parser._parse_optional(argv[i]) is not None:
+                return None
+            if i < n:
+                i += 1
+        elif arity == "?":
+            if i < n and parser._parse_optional(argv[i]) is None:
+                i += 1
+        else:  # "+" or "*": variadic values stop at option-looking tokens
+            while i < n and parser._parse_optional(argv[i]) is None:
+                i += 1
+    return None
+
+
 def handle_help(argv: list[str], *, parser=None) -> tuple[int, str] | None:
     """The pre-parse help intercept. Returns (exit code, text) when this
     request is help's to answer, None to fall through to argparse (bare
@@ -1220,6 +1268,9 @@ def handle_help(argv: list[str], *, parser=None) -> tuple[int, str] | None:
     if not ("--help" in argv or "-h" in argv):
         return None
     parser = parser or _parser()
+    help_i = _help_option_index(parser, argv)
+    if help_i is None:
+        return None
     index = first_positional_index(parser, argv)
     command = argv[index] if index is not None else None
     subparsers = next(
@@ -1241,19 +1292,19 @@ def handle_help(argv: list[str], *, parser=None) -> tuple[int, str] | None:
                 verb_index = first_positional_index(
                     subparsers.choices["run"], rest[:hi]
                 )
-                if verb_index is not None and rest[verb_index] in RUN_VERBS:
-                    return 0, paint(verb_page(rest[verb_index]))
+                if verb_index is not None:
+                    if rest[verb_index] in RUN_VERBS:
+                        return 0, paint(verb_page(rest[verb_index]))
+                    # #316: a named-but-unknown verb before --help is the
+                    # unknown-verb error, never the run overview.
+                    return 2, _unknown_verb(rest[verb_index])
                 return 0, paint(run_overview())
-    for h in ("--help", "-h"):
-        if h in argv:
-            i = argv.index(h)
-            if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
-                topic = argv[i + 1]
-                if topic in TOPICS:
-                    text = render_topic(topic)
-                    if topic != "json":  # JSON must stay valid under FORCE_COLOR
-                        text = paint(text)
-                    return 0, text
-                return 2, _unknown_topic(topic)
-            return None
+    if help_i + 1 < len(argv) and not argv[help_i + 1].startswith("-"):
+        topic = argv[help_i + 1]
+        if topic in TOPICS:
+            text = render_topic(topic)
+            if topic != "json":  # JSON must stay valid under FORCE_COLOR
+                text = paint(text)
+            return 0, text
+        return 2, _unknown_topic(topic)
     return None

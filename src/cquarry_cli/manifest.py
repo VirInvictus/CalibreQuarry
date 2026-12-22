@@ -248,9 +248,11 @@ def _seal_payload(data: dict[str, Any]) -> dict[str, Any]:
     stamps, provenance, and lossy flags, and the decisions list. Stamps and
     provenance because phase 2 imports them as metadata; the decisions
     because removing a blocking decision is as much an attack as adding an
-    approval. Import outcomes (imported ids, download records) are
-    deliberately outside: they are the phases' own product, written after
-    the gate."""
+    approval. Verdicts and formats are sealed too (#310): phase 2 reads the
+    verdict to settle the duplicate gate and the format for cover extraction
+    and #91 recovery, so a post-sign flip of either must fail every load.
+    Import outcomes (imported ids, download records) are deliberately
+    outside: they are the phases' own product, written after the gate."""
     files = [
         f for f in data.get("files") or [] if isinstance(f, dict) and f.get("path")
     ]
@@ -260,6 +262,8 @@ def _seal_payload(data: dict[str, Any]) -> dict[str, Any]:
         "stamps": {f["path"]: f.get("stamps") for f in files},
         "provenance": {f["path"]: f.get("provenance") for f in files},
         "lossy": {f["path"]: f.get("lossy") for f in files},
+        "verdicts": {f["path"]: f.get("verdict") for f in files},
+        "formats": {f["path"]: f.get("format") for f in files},
         "decisions_needed": data.get("decisions_needed") or [],
     }
 
@@ -283,8 +287,9 @@ def sign(manifest: dict[str, Any]) -> None:
     """Brandon signs the phase-1 report (``cquarry run sign``): standing
     consent for the lossy repairs the report listed, and the gate phase 2
     refuses to run without. Signing also seals the approved set, the
-    stamps, the provenance, the lossy flags, and the decisions list: any
-    later edit to those fails every load until the manifest is re-signed."""
+    stamps, the provenance, the lossy flags, the per-file verdicts and
+    formats (#310), and the decisions list: any later edit to those fails
+    every load until the manifest is re-signed."""
     manifest["signed"] = True
     manifest["signed_at"] = datetime.now(UTC).isoformat()
     manifest["signature"] = _compute_seal(manifest)
@@ -352,6 +357,11 @@ def validate(
             for key in _REQUIRED_LOSSY:
                 if key not in lossy:
                     errors.append(f"{path}: lossy missing key: {key}")
+        elif "lossy" in entry:
+            # #310: sealing.py indexes f["lossy"]["flagged"]; a null or
+            # non-object lossy must be a structural error here, never a
+            # TypeError at the seal door.
+            errors.append(f"{path}: lossy must be an object, got {lossy!r}")
         import_block = entry.get("import")
         if isinstance(import_block, dict):
             for key in _REQUIRED_IMPORT:
@@ -360,6 +370,11 @@ def validate(
             outcome = import_block.get("download_outcome")
             if outcome is not None and outcome not in DOWNLOAD_OUTCOMES:
                 errors.append(f"{path}: unknown download_outcome {outcome!r}")
+        elif "import" in entry:
+            errors.append(f"{path}: import must be an object, got {import_block!r}")
+    approved = data.get("approved_for_import", [])
+    if not isinstance(approved, list):
+        errors.append(f"approved_for_import must be a list, got {approved!r}")
     decisions = data.get("decisions_needed", [])
     if not isinstance(decisions, list):
         errors.append("decisions_needed must be a list")
@@ -369,8 +384,8 @@ def validate(
             errors.append("every decisions_needed entry needs a kind")
         elif decision["kind"] not in DECISION_KINDS:
             errors.append(f"unknown decision kind {decision['kind']!r}")
-    if check_approval_pairing:
-        for path in data.get("approved_for_import", []):
+    if check_approval_pairing and isinstance(approved, list):
+        for path in approved:
             if path not in known_paths:
                 errors.append(f"approved_for_import names an unlisted file: {path!r}")
             elif verdicts.get(path) != "approved_for_import":

@@ -365,6 +365,17 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
         )
     if args.batch_set_custom_series_index:
         label, raw_index = args.batch_set_custom_series_index
+        # #318: the value-bearing flags' empty-string refusal covers the
+        # pair form too; ''/"#" labels and a blank index passed dry-run
+        # here and died only at preview/apply.
+        _reject_empty(
+            args.batch_set_custom_series_index, "--batch-set-custom-series-index"
+        )
+        if not label.lstrip("#").strip():
+            # a bare "#" names no column after the prefix strips off
+            raise writeops._ArgError(
+                "--batch-set-custom-series-index: the column label is blank."
+            )
         _check_forbidden_label(label, "--batch-set-custom-series-index")
         try:
             index = float(raw_index)
@@ -544,6 +555,10 @@ def _counts(results, label: str) -> dict[str, int]:
         "applied": sum(1 for r in rows if r["status"] == "applied"),
         "already": sum(1 for r in rows if r["status"] == "already-so"),
         "failed": sum(1 for r in rows if r["status"] == "failed"),
+        # #318: a --commit-per-book rollback un-applies a book's verbs;
+        # the per-verb totals say so instead of losing them between
+        # applied and failed.
+        "rolled_back": sum(1 for r in rows if r["status"] == "rolled_back"),
     }
 
 
@@ -564,9 +579,10 @@ def _report_text(
         print(f"Backed up metadata.db to {backup}")
     for _name, label, _make in specs:
         c = _counts(results, label)
+        rolled = f", {c['rolled_back']} rolled back" if c["rolled_back"] else ""
         print(
             f"{label}: {c['applied']} applied, {c['already']} already-so, "
-            f"{c['failed']} failed"
+            f"{c['failed']} failed{rolled}"
         )
     applied = sum(1 for r in results if r["status"] == "applied")
     already = sum(1 for r in results if r["status"] == "already-so")
@@ -741,6 +757,22 @@ def dispatch_set_write(args, db_path: str) -> int | None:
                     for f in rating_manifest["files"]
                     if f["import"]["imported_id"]
                 )
+                # #318: the manifest's ids are targets like any other --
+                # an empty set or ids the library has never seen are the
+                # same usage refusal the id-list door raises, at every
+                # mode (a deleted-id manifest used to pass dry-run).
+                known = set(db.all_ids())
+                unknown = [str(i) for i in ids if i not in known]
+                if not ids:
+                    raise _UsageError(
+                        "the batch manifest records no imported ids; nothing to clear"
+                    )
+                if unknown:
+                    raise _UsageError(
+                        "the batch manifest names book(s) missing from the "
+                        f"library: {', '.join(unknown[:8])}"
+                        + (" ..." if len(unknown) > 8 else "")
+                    )
                 target = f"--from-manifest {args.from_manifest}"
             else:
                 ids, target = _resolve_targets(args, db)
@@ -823,7 +855,13 @@ def dispatch_set_write(args, db_path: str) -> int | None:
                                 _run_one(results, wdb, book_id, label, make)
                             if any(r["status"] == "failed" for r in results[start:]):
                                 raise _RollbackNeeded()
-                    except (_RollbackNeeded, _sqlite3.OperationalError, OSError) as e:
+                    except (
+                        _RollbackNeeded,
+                        _sqlite3.Error,
+                        ValueError,
+                        RuntimeError,
+                        OSError,
+                    ) as e:
                         rolled_back_books.append(book_id)
                         if not isinstance(e, _RollbackNeeded):
                             detail = (
@@ -863,6 +901,13 @@ def dispatch_set_write(args, db_path: str) -> int | None:
         committed = False
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
+        return 1
+    except (_sqlite3.Error, ValueError, RuntimeError) as e:
+        # #318: batch.__exit__ can raise the engine's validation errors
+        # (ValueError) and integrity errors (sqlite3.IntegrityError, a
+        # DatabaseError); they are run-time refusals with a clean exit 1,
+        # never tracebacks.
+        print(f"ERROR: {e}", file=sys.stderr)
         return 1
     except OSError as e:
         print(f"ERROR: {e}", file=sys.stderr)

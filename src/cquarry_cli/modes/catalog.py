@@ -8,19 +8,24 @@ from pathlib import Path
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
     author_sort_key,
-    normalize_rating,
     format_stars,
     normalize_author_display,
+    normalize_rating,
 )
 
-from cquarry_cli.modes.common import series_index_value
 from cquarry_cli.modes.common import (
     custom_segments,
     load_custom_maps,
     load_plugin_map,
     normalize_custom_columns,
+    series_index_value,
 )
-from cquarry_cli.output import ensure_output_dir, open_output
+from cquarry_cli.output import (
+    OutputRefusedError,
+    ensure_output_dir,
+    open_output,
+    validate_output_file,
+)
 from cquarry_cli.style import C_HEADER, C_TITLE, color
 
 
@@ -75,9 +80,19 @@ def write_catalog(
         books = [b for b in books if b["id"] in matching_ids]
 
     if not books:
-        if not quiet:
-            print("No books found.", file=sys.stderr if output is None else sys.stdout)
-        return 0
+        if not output:
+            if not quiet:
+                print("No books found.", file=sys.stderr)
+            return 0
+        # #316: a 0-match catalog replaces a stale --output with the
+        # empty (header-only) catalog, the #204/#265 stale-output rule
+        # this door had missed; the destination still validates first,
+        # so a refused target is the usual exit 2 and nothing is written.
+        try:
+            validate_output_file(output, db.db_path)
+        except OutputRefusedError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
 
     if not preserve_order:
         books.sort(

@@ -192,7 +192,10 @@ def cmd_add(args) -> int:
         print(f"source {slug} already registered; --force re-discovers")
         return 0
     commit = ""
-    refreshing = known is not None and not is_local
+    # #317: a --force refresh of a LOCAL source runs the same
+    # removed-plugin detection and atomic save as a git source; the old
+    # `and not is_local` left local refreshes silently skipping both.
+    refreshing = known is not None
     installed = _installed_names(registry, slug) if refreshing else set()
     with ExitStack() as cleanup:
         if is_local:
@@ -714,7 +717,13 @@ def cmd_run(args) -> int:
     if db_path is None:
         from cquarry.helpers import find_db
 
-        db_path = find_db(None)
+        try:
+            db_path = find_db(None)
+        except FileNotFoundError:
+            # #317: find_db raises rather than returning None, so the
+            # None fallback below was dead and dispatch_plugin's OSError
+            # mapping turned a missing library into exit 1.
+            db_path = None
     if db_path is None:
         _err("no calibre library found (cquarry --db PATH to name one)")
         return 2
