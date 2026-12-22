@@ -150,13 +150,23 @@ _ISBN_SEPARATORS = str.maketrans(
 )
 
 #: Preserve format-specific labels, including an EPUB edition line with
-#: an optional copyright date before its ISBN (issue #298).
+#: an optional copyright date before its ISBN (issue #298), and the
+#: format-prefix and parenthetical-qualifier shapes (#322): "EPUB ISBN:",
+#: "Print ISBN:", "Electronic ISBN:" keep their format word in the
+#: label, and "ISBN (EPUB):", "ISBN (13):", "ISBN (pbk.):" keep the
+#: qualifier inside it, so a rebuild can tell editions apart the way
+#: the page prints them.
 _LABELED_ISBN_RE = re.compile(
     r"\b(?:"
     r"(?P<edition>epub[ -]+edition)\b"
     r"(?:\s+(?:©\s*)?(?:[a-z]{3,9}\s+)?[12][0-9]{3}\b)?"
     r"(?:[ :;,=-]*isbn(?:[ -]?(?:10|13))?\b)?"
-    r"|(?P<label>(?:e[ -]?book[ -]+isbn|e[ -]?isbn|isbn)(?:[ -]?(?:10|13))?)\b"
+    r"|(?P<label>"
+    r"(?:(?:trade[ -]paperback|electronic|hardcover|paperback|kindle|digital|epub|pdf|print|e[ -]?book)[ -]+)?"
+    r"(?:e[ -]?isbn|e[ -]?book[ -]+isbn|isbn)"
+    r"(?:[ -]?(?:10|13))?"
+    r"(?:[ -]*\([a-z0-9][a-z0-9. /-]{0,20}\))?"
+    r")(?![a-z0-9_])"
     r")[ :;,=()-]*"
     rf"(?P<raw>{_ISBN_BARE_RE.pattern}|{_ISBN_BARE_10_RE.pattern})(?![0-9Xx]|-[0-9Xx])",
     re.IGNORECASE,

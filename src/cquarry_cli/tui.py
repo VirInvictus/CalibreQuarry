@@ -130,7 +130,8 @@ def _restricted(db: CalibreDB) -> CalibreDB:
     from cquarry_cli.restrict import RestrictedView
 
     try:
-        return RestrictedView(db, set(db.search(expr)))
+        query = db.compile_search(expr)
+        return RestrictedView(db, set(query.evaluate()), query=query)
     except (ParseException, ValueError) as e:
         _notify(f"Could not parse the expression ({e}); using the whole library.")
         return db

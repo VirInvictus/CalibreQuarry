@@ -57,8 +57,16 @@ def restrict_refusal(args: argparse.Namespace) -> str | None:
 
 
 def evaluate_search(db: CalibreDB, expression: str) -> set[int]:
-    """Validate before reading book rows and honor the active view's candidate set."""
+    """Validate before reading book rows and honor the active view.
+
+    Under a restriction the user query composes with the compiled
+    restriction at the AST level (`restriction & query`, #335): the
+    combined query carries accurate metadata (locations, vl and
+    saved-search refs, lazy-field use) where candidate piping evaluated
+    the user query alone and narrowed only its answer set."""
     query = db.compile_search(expression)
+    if isinstance(db, RestrictedView) and db.restrict_query is not None:
+        return (db.restrict_query & query).evaluate()
     candidates = db.restrict_ids if isinstance(db, RestrictedView) else None
     return query.evaluate(candidates)
 
@@ -72,14 +80,23 @@ class RestrictedView(CalibreDB):
     restricted universe through the overridden collection methods.
     """
 
-    def __init__(self, db: CalibreDB, ids: set[int]):
+    def __init__(self, db: CalibreDB, ids: set[int], query=None):
         self.__dict__.update(db.__dict__)
         self._ids = frozenset(ids)
         self._origin = db
+        # #335: the compiled restriction, when the caller has one, lets
+        # evaluate_search compose `restriction & query` at the AST level
+        # (accurate combined metadata); candidate piping stays the
+        # fallback for callers that only carry the id set.
+        self._restrict_query = query
 
     @property
     def restrict_ids(self) -> frozenset[int]:
         return self._ids
+
+    @property
+    def restrict_query(self):
+        return self._restrict_query
 
     @property
     def origin(self) -> CalibreDB:

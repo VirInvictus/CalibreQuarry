@@ -82,6 +82,13 @@ def opf_drift_compare(raw: bytes | None, book: dict) -> list[dict[str, object]]:
     if opf_isbn_val and db_isbn_val and opf_isbn_val != db_isbn_val:
         drift.append({"field": "isbn", "db": db_isbn_val, "opf": opf_isbn_val})
 
+    # #334: the engine's lossless OPF diagnostics (cquarry 2.20.0). A
+    # tag parse_opf did not consume is metadata a restore will not
+    # carry, so the sidecar row surfaces it with an empty db side.
+    unrecognized = [t for t in (meta.get("unrecognized") or []) if t]
+    if unrecognized:
+        drift.append({"field": "unrecognized", "db": "", "opf": unrecognized})
+
     return drift
 
 

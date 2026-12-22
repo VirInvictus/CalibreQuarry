@@ -230,7 +230,16 @@ class TestBookDetail(_TempDBCase):
             '<dc:creator opf:role="trl">Translator</dc:creator><dc:publisher>Ace</dc:publisher></metadata></package>'
         )
         with mock.patch.object(self.db, "read_backup", return_value=opf.encode()):
-            self.assertEqual(opf_drift_for_book(self.db, self.db.get_book(1)), [])
+            drift = opf_drift_for_book(self.db, self.db.get_book(1))
+        # A translator alongside an author is not FIELD drift: no
+        # compared field disagrees. The engine's lossless diagnostics
+        # (#334, cquarry 2.20.0) legitimately report the unconsumed
+        # creator role as an `unrecognized` row, so only that row may
+        # appear.
+        self.assertEqual(
+            [d for d in drift if d["field"] != "unrecognized"],
+            [],
+        )
 
     def test_opf_drift_flags_a_copied_sidecar_stamp(self):
         # #283 item 4's read-side mirror (the bindery sweep's fold): a

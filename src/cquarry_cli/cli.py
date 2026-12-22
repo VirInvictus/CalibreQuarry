@@ -1409,14 +1409,15 @@ def _main(argv: list[str] | None = None) -> int:
                 from cquarry.search import ParseException
 
                 try:
-                    restrict_ids = db.compile_search(args.restrict).evaluate()
+                    restrict_query = db.compile_search(args.restrict)
+                    restrict_ids = restrict_query.evaluate()
                 except (ParseException, ValueError) as e:
                     print(
                         f"ERROR: could not parse the --restrict expression: {e}",
                         file=sys.stderr,
                     )
                     return 1
-                db = RestrictedView(db, restrict_ids)
+                db = RestrictedView(db, restrict_ids, query=restrict_query)
 
             # The declarative read-mode dispatch (issue #153): the
             # table's order is the chain's order, and each handler
@@ -1470,14 +1471,15 @@ def _main(argv: list[str] | None = None) -> int:
                 from cquarry.search import ParseException
 
                 try:
-                    restrict_ids = db.compile_search(args.restrict).evaluate()
+                    restrict_query = db.compile_search(args.restrict)
+                    restrict_ids = restrict_query.evaluate()
                 except (ParseException, ValueError) as e:
                     print(
                         f"ERROR: could not parse the --restrict expression: {e}",
                         file=sys.stderr,
                     )
                     return 1
-                db = RestrictedView(db, restrict_ids)
+                db = RestrictedView(db, restrict_ids, query=restrict_query)
 
             if args.format_stats:
                 show_format_stats(

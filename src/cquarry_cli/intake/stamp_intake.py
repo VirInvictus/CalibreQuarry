@@ -2,6 +2,7 @@
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -197,7 +198,38 @@ def execute(args) -> int:
     if not target.is_dir():
         print(f"ERROR: target directory not found: {target}", file=sys.stderr)
         return 2
-    planned = {
-        name: _plan_row(target / name) for name in sorted(drive_stamps._on_disk(target))
-    }
+    names = sorted(drive_stamps._on_disk(target))
+    # #322: the setup doors run BEFORE the scan. The rails are
+    # drive_plan's own validation (a typo'd --backup-dir is an immediate
+    # exit 2, not minutes of spawns later), and the tools mirror the
+    # stamp_pdf/stamp_epub checks: ebook-meta always, exiftool when the
+    # batch carries PDFs. A missing tool is a setup error (exit 2),
+    # never a directory of per-file error rows (exit 1).
+    error, _backup_dir, _results = drive_stamps._plan_rails(args, target, None)
+    if error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 2
+    if shutil.which("ebook-meta") is None:
+        print(
+            "ERROR: ebook-meta is not on PATH: the embedded stamp seeds need it.",
+            file=sys.stderr,
+        )
+        return 2
+    if (
+        any(Path(name).suffix.lower() == ".pdf" for name in names)
+        and shutil.which("exiftool") is None
+    ):
+        print(
+            "ERROR: exiftool is not on PATH: stamping PDF seeds needs it.",
+            file=sys.stderr,
+        )
+        return 2
+    planned: dict = {}
+    total = len(names)
+    for index, name in enumerate(names, 1):
+        if not getattr(args, "quiet", False):
+            # [i/N] scan progress on stderr, evidence's shape: stdout
+            # stays the report's alone.
+            print(f"[{index}/{total}] scanning {name}", file=sys.stderr, flush=True)
+        planned[name] = _plan_row(target / name)
     return drive_stamps.drive_plan(args, target, planned)

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.28.1.
+What's done, what's next. Updated as of v4.29.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,14 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Adopt cquarry 2.20.0 (v4.29.0, 2026-12-22)**. The floor moves
+  to 2.20.0 (#333, absorbing #332) with uv.lock relocked; the OPF
+  diagnostics surface in the sidecar drift and the restore report
+  (#334); restriction and search compose at the AST level (#335);
+  stamp intake validates before the scan and labeled_isbns keeps
+  format-prefix and parenthetical labels (#322); the write-flow fixture
+  stops leaking into $TMPDIR (#312); and the #321 test gaps are pinned.
 
 - [x] **The 2026-12-22 audit fix wave (v4.28.1, 2026-12-22)**.
   Twenty findings closed: the write rails at every door (#304, #305,
