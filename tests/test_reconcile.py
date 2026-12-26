@@ -513,6 +513,10 @@ class TestVerifyWiring(unittest.TestCase):
     #9177 shape the whole feature exists for."""
 
     def setUp(self):
+        # These wiring tests use placeholder format bytes and mock all writers.
+        self.enterContext(
+            mock.patch.object(rfm, "inspect_metadata_edit", return_value=None)
+        )
         state = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}))
 
@@ -2243,8 +2247,7 @@ class TestEpubNcxNormalization(unittest.TestCase):
             r"name=\"dtb:uid\" content=\"([^\"]*)\"", ncx_bytes.decode()
         ).group(1)
 
-    def test_archive_rewrite_keeps_one_member_with_its_final_payload(self):
-        new_date = "2026-12-16T00:00:00Z"
+    def test_archive_with_duplicate_members_remains_byte_identical(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = self._build_epub(tmp, self.NCX_OPF, self.NCX_TEXT)
             with warnings.catch_warnings():
@@ -2252,27 +2255,14 @@ class TestEpubNcxNormalization(unittest.TestCase):
                 with zipfile.ZipFile(path, "a") as archive:
                     archive.writestr("OEBPS/content.opf", self.NCX_OPF)
                     archive.writestr(
-                        "OEBPS/c01.html", "<html><body>final</body></html>"
+                        "OEBPS/c01.html", "<html><body>second</body></html>"
                     )
+            original = path.read_bytes()
             result = epd.normalize_epub(
-                path, date_target=new_date, identifiers={}, uuid="book-uuid"
+                path, date_target="2026-12-16", identifiers={}, uuid="book-uuid"
             )
-            self.assertTrue(all(result))
-            with zipfile.ZipFile(path) as archive:
-                self.assertEqual(archive.namelist()[0], "mimetype")
-                self.assertEqual(archive.namelist().count("OEBPS/content.opf"), 1)
-                self.assertEqual(archive.namelist().count("OEBPS/c01.html"), 1)
-                self.assertIn(new_date.encode(), archive.read("OEBPS/content.opf"))
-                self.assertIn(b"final", archive.read("OEBPS/c01.html"))
-            canonical = path.read_bytes()
-            self.assertTrue(
-                all(
-                    epd.normalize_epub(
-                        path, date_target=new_date, identifiers={}, uuid="book-uuid"
-                    )
-                )
-            )
-            self.assertEqual(path.read_bytes(), canonical)
+            self.assertEqual(result, epd.EpubNormalization(False, False, False))
+            self.assertEqual(path.read_bytes(), original)
 
     def test_ncx_sync_updates_active_meta_and_preserves_the_comment(self):
         comment = '<!-- <ncx:meta name="dtb:uid" content="old-comment"/> -->'

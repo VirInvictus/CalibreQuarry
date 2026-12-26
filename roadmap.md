@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.31.3.
+What's done, what's next. Updated as of v4.31.4.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **EPUB preservation (v4.31.4, 2026-12-26)**. Validate archive identity, protect publication IDs, verify obfuscation declarations and preserve namespace bindings (#367, #383, #384, #385).
 
 - [x] **Write arguments and intake paths (v4.31.3, 2026-12-26)**. Blank entity scopes and backup paths refuse early. Bindery decisions survive symlinked temporary directories (#352, #354, #355).
 

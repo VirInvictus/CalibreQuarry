@@ -82,6 +82,14 @@ from typing import NamedTuple
 from urllib.parse import unquote
 from xml.sax.saxutils import escape as xml_escape
 
+from cquarry_cli.epub_archive import (
+    archive_members,
+    open_archive,
+    package_member,
+    read_xml,
+    refuse_protected_members,
+)
+
 # File-side identifier types that are not drift when the database lacks
 # them: every calibredb embed re-adds the book uuid (ebook-meta surfaces it
 # as a `uri` id), and some publisher files keep an `ean` the library does
@@ -208,21 +216,25 @@ def canonical_dc_dates(opf_text: str, target: str) -> str | None:
     `target` as its element text, or none when target is '' (the unset/sentinel
     case, matching how the diff compares; callers build the target with
     canonical_date_target). Returns byte-identical text when the
-    file is already canonical, or None when the shape cannot be safely
-    rewritten: no metadata block, or dates to insert while the dc prefix is
-    bound nowhere in scope — neither in the metadata block nor on an
-    ancestor of it, a default-namespace EPUB3's <package> included (an
-    insertion the document cannot name must not be half-edited; the
-    read-back re-diff stays the arbiter).
-    Surgery is confined to the metadata block — everything outside it,
-    including EPUB3's dcterms:modified meta element, is untouched."""
+    file is already canonical, or None when no safe insertion point exists
+    or the candidate fails XML parsing. A date without an ancestor binding
+    carries its own Dublin Core namespace declaration. The edit is confined
+    to dc:date elements. EPUB3 dcterms:modified metadata is unaffected."""
     markup = _markup_view(opf_text)
     block_m = _METADATA_BLOCK.search(markup)
     if block_m is None:
         return None
     block = opf_text[block_m.start() : block_m.end()]
     active_block = block_m.group()
-    canonical = f"<dc:date>{target}</dc:date>"
+    opening = _METADATA_OPEN.match(active_block)
+    package = _PACKAGE_TAG.search(markup, 0, block_m.start())
+    assert opening is not None
+    binding = _attribute_value(opening.group(), "xmlns:dc")
+    if binding is None and package is not None:
+        binding = _attribute_value(package.group(), "xmlns:dc")
+    dc_uri = "http://purl.org/dc/elements/1.1/"
+    namespace = "" if binding == dc_uri else f' xmlns:dc="{dc_uri}"'
+    canonical = f"<dc:date{namespace}>{xml_escape(target)}</dc:date>"
     spans = list(_DC_DATE_SPAN.finditer(active_block))
     if not spans and not target:
         return opf_text
@@ -233,10 +245,6 @@ def canonical_dc_dates(opf_text: str, target: str) -> str | None:
     ):
         return opf_text
     if not spans:
-        if not _DC_NS_BINDING.search(active_block) and not _DC_NS_BINDING.search(
-            markup, 0, block_m.start()
-        ):
-            return None
         anchor = None
         for tag in _DATE_PREDECESSORS:
             for m in _element_span(tag).finditer(active_block):
@@ -248,7 +256,7 @@ def canonical_dc_dates(opf_text: str, target: str) -> str | None:
         indent = block[line_start : anchor.start()]
         if indent.strip():  # anchor shares a line with something else
             indent = ""
-        return (
+        return _well_formed(
             opf_text[: block_m.start()]
             + block[: anchor.end()]
             + "\n"
@@ -275,7 +283,17 @@ def canonical_dc_dates(opf_text: str, target: str) -> str | None:
         out.append(block[pos:start])
         pos = span.end()
     out.append(block[pos:])
-    return opf_text[: block_m.start()] + "".join(out) + opf_text[block_m.end() :]
+    return _well_formed(
+        opf_text[: block_m.start()] + "".join(out) + opf_text[block_m.end() :]
+    )
+
+
+def _well_formed(text: str) -> str | None:
+    try:
+        ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    return text
 
 
 def _norm_ident(value: str | None) -> str:
@@ -776,7 +794,7 @@ def _container_opf_name(container: str) -> str | None:
     return rootfile.get("full-path") if rootfile is not None else None
 
 
-def _rewrite_archive(path: Path, infos, payloads) -> bool:
+def _rewrite_archive(path: Path, infos, payloads, comment: bytes) -> bool:
     """Write the whole archive back through a temp file + os.replace, entry
     order and per-entry zip metadata preserved, so a crash never leaves a
     half-written EPUB behind. The tail both pass rewrites share."""
@@ -787,6 +805,7 @@ def _rewrite_archive(path: Path, infos, payloads) -> bool:
             os.fdopen(fd, "wb") as tf,
             zipfile.ZipFile(tf, "w", strict_timestamps=False) as zout,
         ):
+            zout.comment = comment
             for info in infos:
                 zout.writestr(info, payloads[info])
         os.chmod(tmp_name, mode)
@@ -801,19 +820,14 @@ def _rewrite_archive(path: Path, infos, payloads) -> bool:
 
 
 def _read_archive(path: Path):
-    with zipfile.ZipFile(path, "r", strict_timestamps=False) as archive:
-        # Match ZipFile.getinfo's last-entry rule. Keep the first position
-        # for each name so entries such as mimetype retain their order.
-        infos = list({info.filename: info for info in archive.infolist()}.values())
+    with open_archive(path) as archive:
+        members = archive_members(archive)
+        refuse_protected_members(members)
+        opf = package_member(archive, members)
+        opf_text = read_xml(archive, opf).decode("utf-8-sig")
+        infos = archive.infolist()
         payloads = {info: archive.read(info) for info in infos}
-        container = payloads[archive.getinfo("META-INF/container.xml")].decode(
-            "utf-8-sig"
-        )
-        name = _container_opf_name(container)
-        if name is None:
-            raise ValueError("EPUB has no declared OPF")
-        opf = archive.getinfo(name)
-    return infos, payloads, opf, payloads[opf].decode("utf-8-sig")
+        return infos, payloads, opf, opf_text, archive.comment
 
 
 def _rewrite_opf(path: Path, surgery) -> bool:
@@ -825,14 +839,16 @@ def _rewrite_opf(path: Path, surgery) -> bool:
     and per-entry zip metadata preserved, so a crash never leaves a
     half-written EPUB behind."""
     try:
-        infos, payloads, opf_info, opf_text = _read_archive(path)
+        infos, payloads, opf_info, opf_text, comment = _read_archive(path)
         new_text = surgery(opf_text)
         if new_text is None:
             return False
         if new_text == opf_text:
             return True
+        if _well_formed(new_text) is None:
+            return False
         payloads[opf_info] = new_text.encode("utf-8")
-        return _rewrite_archive(path, infos, payloads)
+        return _rewrite_archive(path, infos, payloads, comment)
     except Exception:
         return False
 
@@ -982,11 +998,11 @@ def normalize_epub_ncx(path: Path) -> bool:
     this cannot locate, a zip that cannot be rebuilt — the same refusal
     surface as the two OPF passes."""
     try:
-        infos, payloads, opf_info, opf_text = _read_archive(path)
+        infos, payloads, opf_info, opf_text, comment = _read_archive(path)
         changed = _sync_ncx_payload(opf_text, opf_info.filename, payloads)
         if not changed:
             return True
-        return _rewrite_archive(path, infos, payloads)
+        return _rewrite_archive(path, infos, payloads, comment)
     except Exception:
         return False
 
@@ -1005,6 +1021,8 @@ def _sync_ncx_payload(opf_text: str, opf_name: str, payloads) -> bool:
     new = _ncx_with_synced_uid(old, uid)
     if new is None or new == old:
         return False
+    if _well_formed(new) is None:
+        raise ValueError("NCX normalization produced invalid XML")
     payloads[entry] = new.encode("utf-8")
     return True
 
@@ -1031,7 +1049,7 @@ def normalize_epub(
     before its read-back check. Flush stops at the first refusal.
     """
     try:
-        infos, payloads, opf, original = _read_archive(path)
+        infos, payloads, opf, original, comment = _read_archive(path)
     except Exception:
         return EpubNormalization(False, False, False)
     try:
@@ -1048,7 +1066,9 @@ def normalize_epub(
             normalized = canonical_dc_identifiers(opf_text, identifiers, uuid)
         except Exception:
             pass
-    ids_ok = normalized is not None
+    ids_ok = normalized is not None and (
+        normalized == opf_text or _well_formed(normalized) is not None
+    )
     ids_changed = ids_ok and normalized != opf_text
     if ids_ok:
         opf_text = normalized
@@ -1066,7 +1086,7 @@ def normalize_epub(
     try:
         if opf_text != original:
             payloads[opf] = opf_text.encode("utf-8")
-        saved = _rewrite_archive(path, infos, payloads)
+        saved = _rewrite_archive(path, infos, payloads, comment)
     except Exception:
         saved = False
     return EpubNormalization(

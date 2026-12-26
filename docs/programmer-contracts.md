@@ -6,6 +6,15 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **EPUB metadata preservation (4.31.4, #367, #383, #384, #385).**
+  `epub_archive` validates ZIP paths, member count and sizes, and the single
+  container rootfile before archive rewrites. Normalization preserves the
+  archive comment and unrelated member payloads. Date changes bind the
+  Dublin Core prefix in scope and validate the candidate XML. Audit accepts
+  a font-obfuscation declaration only when the scheme and stored, declared
+  resource agree. Stamping verifies a staged copy before replacing the
+  original. Reconcile and flush inspect the EPUB sibling before any
+  book-level embed, regardless of which format prompted the write.
 - **The run-verb JSON contract (4.31.0, #326).** Every run verb emits
   through `db_ops_common.emit_verb_json`; `verb_format(args)` is the
   only read of args.format. The external tools' own stdout (customize's
