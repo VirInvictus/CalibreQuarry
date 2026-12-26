@@ -1756,13 +1756,18 @@ def resolve_entity_scope(args, db_path: str) -> None:
     collectors; the cli.py door refuses the flags without their verb."""
     raw_ids = getattr(args, "entity_ids", None)
     search = getattr(args, "entity_search", None)
-    if not raw_ids and not search:
+    if raw_ids is None and search is None:
         return
+    if search is not None and not search.strip():
+        raise _ArgError("--entity-search requires a nonblank search expression.")
     from cquarry.db import CalibreDB
 
-    if raw_ids:
+    if raw_ids is not None:
+        tokens = raw_ids.replace(",", " ").split()
+        if not tokens:
+            raise _ArgError("--entity-ids requires at least one book id.")
         ids = []
-        for token in raw_ids.replace(",", " ").split():
+        for token in tokens:
             parsed = parse_book_id(token)
             if parsed is None:
                 raise _ArgError("")  # parse_book_id printed the cause

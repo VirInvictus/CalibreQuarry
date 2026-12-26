@@ -1,5 +1,10 @@
 # CalibreQuarry Patch Notes
 
+# 4.31.3 (2026-12-26): Reject blank write arguments and preserve intake review decisions
+
+- Reject empty or whitespace-only entity scopes before a rename or removal. Reconcile and the four stamp commands refuse explicitly blank backup paths with exit 2 (#352, #355).
+- Keep Bindery report paths tied to the original input files when the temporary directory has a symlinked parent. Phase 1 retains review decisions, and phase 2 can match and import the repaired file (#354).
+
 # 4.31.2 (2026-12-25): Reject misplaced CLI modifiers consistently
 
 - Close the modifier-ownership gaps in #346: `--check` belongs to `--health` and `--audit`; explicit zero and empty values count as supplied; `--sort-by` belongs to `--search`, while `--recent` stays ordered by addition date. Analytics refusals name the actual `--analytics pace` and `--analytics genres` modes. Subcommands retain their own argument scope.

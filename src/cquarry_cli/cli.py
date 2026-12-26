@@ -1368,8 +1368,11 @@ def _main(argv: list[str] | None = None) -> int:
         entity_flags = [
             name
             for name, present in (
-                ("entity-ids", getattr(root_args, "entity_ids", None)),
-                ("entity-search", getattr(root_args, "entity_search", None)),
+                ("entity-ids", getattr(root_args, "entity_ids", None) is not None),
+                (
+                    "entity-search",
+                    getattr(root_args, "entity_search", None) is not None,
+                ),
                 ("entity-split", getattr(root_args, "entity_split", False)),
                 (
                     "entity-series-preference",
@@ -1389,8 +1392,9 @@ def _main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        if getattr(root_args, "entity_ids", None) and getattr(
-            root_args, "entity_search", None
+        if (
+            getattr(root_args, "entity_ids", None) is not None
+            and getattr(root_args, "entity_search", None) is not None
         ):
             print(
                 "ERROR: --entity-ids and --entity-search refuse each other: "

@@ -572,7 +572,9 @@ def _vet_bindery_inventory(
     epubs = [Path(path) for path in files if Path(path).suffix.lower() == ".epub"]
     if not epubs:
         return {}
-    with tempfile.TemporaryDirectory(prefix="cquarry-vet-") as stage:
+    with tempfile.TemporaryDirectory(prefix="cquarry-vet-") as staging_dir:
+        # Bindery reports the canonical staging root even when TMPDIR is a link.
+        stage = os.path.realpath(staging_dir)
         staged = {}
         for path in epubs:
             staged_path = Path(stage) / path.relative_to(downloads_dir)

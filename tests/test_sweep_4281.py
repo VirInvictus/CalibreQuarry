@@ -625,6 +625,36 @@ class TestPrefixFlagsBeforeCommands(_CliCase):
         self.assertTrue(captured.get("quiet"))
 
 
+class TestBlankIntakeBackupArgument(_CliCase):
+    def test_refuses_before_inspecting_inputs(self):
+        _library(self.db_path, [])
+        target = self.root / "incoming"
+        target.mkdir()
+        epub = target / "fixture.epub"
+        pdf = target / "fixture.pdf"
+        epub.touch()
+        pdf.touch()
+        stamps = self.root / "stamps.json"
+        stamps.write_text("{}", encoding="utf-8")
+        commands = (
+            ("reconcile", self.db_path),
+            ("stamp", "epub", str(epub), "--title", "Fixture"),
+            ("stamp", "pdf", str(pdf), "--title", "Fixture"),
+            ("stamp", "drive", str(stamps), str(target)),
+            ("stamp", "intake", str(target)),
+        )
+        for command in commands:
+            for value in ("", "  "):
+                flags = ("--apply", "--backup-dir", value)
+                for argv in ((*command, *flags), (*flags, *command)):
+                    with self.subTest(argv=argv):
+                        code, _, err = self.run_cli(*argv)
+                        self.assertEqual(code, 2, err)
+                        self.assertIn("--backup-dir is blank", err)
+        self.assertEqual(set(self.root.iterdir()), {target, stamps, Path(self.db_path)})
+        self.assertEqual(set(target.iterdir()), {epub, pdf})
+
+
 class TestRunJsonPurity(_CliCase):
     """#307: refresh-sizes printed a text line before its JSON payload
     and notes --apply --format json --quiet emitted nothing."""
@@ -1389,22 +1419,26 @@ class Test320PhaseHardening(_CliCase):
             replaced[str(dst)] = str(src)
 
         def fake_phase1(stage, *, apply_lossy):
-            # bindery reports RESOLVED paths: the symlinked-TMPDIR shape
             resolved = str((Path(stage) / "Book.epub").resolve())
             return {
-                "books": [{"path": resolved, "repair": {"applied": True, "fixes": []}}]
+                "books": [{"path": resolved, "repair": {"applied": True, "fixes": []}}],
+                "decisions": [{"files": [resolved], "detail": f"Review {resolved}"}],
             }
 
         with (
-            mock.patch.dict(os.environ, {"TMPDIR": str(link_tmp)}),
+            mock.patch.object(tempfile, "tempdir", str(link_tmp)),
             mock.patch.object(phase1.run, "_bindery_phase1", side_effect=fake_phase1),
             mock.patch.object(
                 phase1, "_replace_repaired_epub", side_effect=fake_replace
             ),
         ):
-            phase1._vet_bindery_inventory(
+            report = phase1._vet_bindery_inventory(
                 str(self.downloads), [str(epub)], apply_lossy=True
             )
+        self.assertEqual(report["books"][0]["path"], str(epub))
+        self.assertEqual(
+            report["decisions"], [{"files": [str(epub)], "detail": f"Review {epub}"}]
+        )
         self.assertEqual(
             replaced,
             {str(epub.resolve()): replaced.get(str(epub.resolve()))},

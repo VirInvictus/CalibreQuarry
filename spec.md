@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 4.31.2
+**Version:** 4.31.3
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.20.0), `vir-tui` (>= 2.6.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -265,7 +265,8 @@ KIND also accepts a `#label` custom column (the NON-NEGOTIABLES labels
 refused at the door), both entity verbs scope through `--entity-ids
 ID[,ID...]` (validated against the catalogue; unknown ids abort) or
 `--entity-search EXPR` (resolved read-only; exactly one scope, the flags
-refuse to travel alone), and `--rename-entity` takes `--entity-split`
+refuse to travel alone). A blank explicit scope exits 2 before writing.
+`--rename-entity` takes `--entity-split`
 (the engine's custom-item/tag split) and `--entity-series-preference`
 (index assignment on series splits and merges). `--set-author-sort-name
 NAME SORT` writes the AUTHOR ROW's sort key (recomputing every linked
@@ -562,7 +563,9 @@ These commands ship in the `calibrequarry` wheel. The acquisition phases
 and stamp driver call their implementations directly. They still use the
 external tools listed in the [command reference](docs/companion-scripts.md).
 Each command exposes its flags and exit codes via `--help`; machine help
-lists the same flags and exit contracts under `intake`.
+lists the same flags and exit contracts under `intake`. Reconcile and the
+stamp commands reject explicitly blank `--backup-dir` values with exit 2.
+An omitted reconcile backup path uses its state directory default.
 
 | Command | Contract |
 |---------|----------|

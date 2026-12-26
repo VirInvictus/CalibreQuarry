@@ -164,11 +164,24 @@ def stamp_check_isbn(isbn: str) -> int | None:
     return None
 
 
-def stamp_validate_backup_dir(backup_dir: Path, files: list[Path]) -> int | None:
+def check_backup_arg(backup_dir: str | Path | None) -> int | None:
+    """Reject an explicitly blank backup path before converting it to Path."""
+    if backup_dir is not None and not str(backup_dir).strip():
+        print(
+            "ERROR: --backup-dir is blank; specify an out-of-tree directory.",
+            file=sys.stderr,
+        )
+        return 2
+    return None
+
+
+def stamp_validate_backup_dir(backup_dir: str | Path, files: list[Path]) -> int | None:
     """--backup-dir is required for --apply and must sit outside every target
     directory: a backup parked beside the file gets imported."""
+    if rc := check_backup_arg(backup_dir):
+        return rc
     try:
-        resolved = backup_dir.expanduser().resolve()
+        resolved = Path(backup_dir).expanduser().resolve()
     except OSError as e:
         print(f"ERROR: unusable --backup-dir: {e}", file=sys.stderr)
         return 2
