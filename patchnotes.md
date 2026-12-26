@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 4.31.2 (2026-12-25): Reject misplaced CLI modifiers consistently
+
+- Close the modifier-ownership gaps in #346: `--check` belongs to `--health` and `--audit`; explicit zero and empty values count as supplied; `--sort-by` belongs to `--search`, while `--recent` stays ordered by addition date. Analytics refusals name the actual `--analytics pace` and `--analytics genres` modes. Subcommands retain their own argument scope.
+- Regression tests cover misplaced modifiers, explicit default values and valid owning modes. The full local suite passes (2,053 tests), and CI passes with published dependencies and cquarry's upstream main.
+
+Thanks to @Vuap12 for the contribution (#406).
+
 # 4.31.1 (2026-12-22): Reconcile the docs against the shipped surface
 
 - The six cross-doc contradictions close (#323): the README's stale "use the CLI for --facets/--categories" sentence now describes the TUI's Display menu; the spec's annotations row lists the v4.22 flags (`--user-type`, `--collection`, `--list-users/--list-types/--list-styles` with their unscoped-library note); the `--restrict` help topic names `--notes/--notes-show/--notes-search` and the unscoped discovery dumps; the `--help json` intake section no longer lists `-h/--help` as flags; `run overview`'s shared-flag line names `--backup-dir`; `reconcile --seed` is documented beside `--sample`; and the AGENTS/spec module maps carry the active top-level modules plus the 4.31 db_ops facade.
