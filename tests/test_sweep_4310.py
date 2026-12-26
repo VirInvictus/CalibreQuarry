@@ -128,6 +128,53 @@ class TestModifierOwnership329(_CliCase):
         self.assertEqual(code, 2, err)
         self.assertIn("--sort-by is a modifier of", err)
 
+    def test_misplaced_check_exits_two_naming_health_audit(self):
+        code, _, err = self.run_cli(
+            "--db", self.db_path, "--stats", "--check", "books"
+        )
+        self.assertEqual(code, 2, err)
+        self.assertIn("--check is a modifier of --health/--audit.", err)
+
+    def test_falsy_supplied_values_still_count_as_supplied(self):
+        cases = [
+            ("--limit", "0"),
+            ("--fields", ""),
+            ("--sort-by", ""),
+            ("--facet-fields", ""),
+            ("--user", ""),
+            ("--kind", ""),
+            ("--style", ""),
+            ("--fmt", ""),
+            ("--field", ""),
+            ("--meta-name", ""),
+        ]
+        for flag, value in cases:
+            with self.subTest(flag=flag):
+                code, _, err = self.run_cli(
+                    "--db", self.db_path, "--stats", flag, value
+                )
+                self.assertEqual(code, 2, err)
+                self.assertIn(f"{flag} is a modifier of", err)
+
+    def test_sort_by_on_recent_exits_two(self):
+        code, _, err = self.run_cli(
+            "--db", self.db_path, "--recent", "5", "--sort-by", "title"
+        )
+        self.assertEqual(code, 2, err)
+        self.assertIn("--sort-by is a modifier of --search.", err)
+
+    def test_analytics_owner_strings_name_real_modes(self):
+        for flag, value, owner in [
+            ("--pace-granularity", "month", "--analytics pace"),
+            ("--genre-depth", "1", "--analytics genres"),
+        ]:
+            with self.subTest(flag=flag):
+                code, _, err = self.run_cli(
+                    "--db", self.db_path, "--stats", flag, value
+                )
+                self.assertEqual(code, 2, err)
+                self.assertIn(f"{flag} is a modifier of {owner}.", err)
+
     def test_owning_mode_still_accepts_the_modifier(self):
         code, out, err = self.run_cli(
             "--db",
