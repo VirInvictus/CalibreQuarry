@@ -1006,13 +1006,13 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         "--pace-granularity",
         "pace_granularity",
         "--analytics pace",
-        lambda a, m: m == "pace_stats" or getattr(a, "analytics", None) == "pace",
+        lambda a, m: m == "analytics" and a.analytics == "pace",
     ),
     (
         "--genre-depth",
         "genre_depth",
         "--analytics genres",
-        lambda a, m: getattr(a, "analytics", None) == "genres",
+        lambda a, m: m == "analytics" and a.analytics == "genres",
     ),
     (
         "--user",
@@ -1305,10 +1305,13 @@ def _main(argv: list[str] | None = None) -> int:
         # #329: argv presence for the modifiers whose parser defaults
         # are truthy (a default month/1/0 must not read as supplied);
         # parsed-value presence for the rest, so a falsy supplied value
-    # such as --limit 0 or --fields "" still counts (#346). For a
-    # subcommand only the prefix before it is walked.
+        # such as --limit 0 or --fields "" still counts (#346). For a
+        # subcommand only the prefix before it is walked.
         supplied_mods = {
-            option for _, action, option, _ in _walk_options(parser, prefix if command else argv or [])
+            option
+            for _, action, option, _ in _walk_options(
+                parser, prefix if command else argv or []
+            )
         }
         for flag, dest, owner, valid in _MODIFIER_RULES:
             supplied = (
