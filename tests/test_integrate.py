@@ -843,6 +843,9 @@ class TestCalibredbSeams(unittest.TestCase):
         self.tmpdir = Path(tempfile.mkdtemp(prefix="cquarry_int3_"))
         self.addCleanup(_rm, self.tmpdir)
         self.db_path = _build(self.tmpdir)
+        self.enterContext(
+            mock.patch.object(integrate, "inspect_metadata_edit", return_value=None)
+        )
         # These fixtures use fake EPUB bytes. The normalization seam is
         # exercised with real archives in test_reconcile.py.
         self.enterContext(
@@ -1264,6 +1267,9 @@ class TestFlushIdTargets(unittest.TestCase):
         self.tmpdir = Path(tempfile.mkdtemp(prefix="cquarry_flush_"))
         self.addCleanup(_rm, self.tmpdir)
         self.db_path = _build(self.tmpdir)
+        self.enterContext(
+            mock.patch.object(integrate, "inspect_metadata_edit", return_value=None)
+        )
         self.backups = Path(tempfile.mkdtemp(prefix="cquarry_flush_bak_"))
         self.addCleanup(_rm, self.backups)
         # The fixture EPUBs contain fake bytes.

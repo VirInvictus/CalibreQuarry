@@ -49,7 +49,8 @@ The target list is an exact-path mapping with bijection asserts: every
 target must exist on disk, a target named twice is refused, and a stamp
 that fails STOPS the run with every not-yet-stamped remainder named (no
 staged file is ever left unstamped silently). Originals are copied to the
-backup dir before each write.
+backup directory. The writer operates on a temporary copy, which replaces
+the input only after archive inspection and metadata read-back pass.
 
 Dry-run by default; `--apply` writes and REQUIRES `--backup-dir`, which is
 refused when it resolves inside the directory holding any target file (a
@@ -61,15 +62,18 @@ Exit codes: 0 = dry-run or all stamps verified, 1 = STAMP_FAILED,
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
 
+from cquarry_cli.epub_archive import inspect_metadata_edit
 from cquarry_cli.intake.common import (
     stamp_derive_from_filename as _derive_from_filename,
 )
@@ -283,6 +287,54 @@ def main(argv=None) -> int:
     return invoke(execute, build_parser().parse_args(argv))
 
 
+def _stage_and_verify(
+    path: Path, destination: Path, original, backup: Path, args, report: dict
+) -> bool:
+    with tempfile.TemporaryDirectory(prefix=".stamp-", dir=destination.parent) as stage:
+        candidate = Path(stage) / destination.name
+        shutil.copy2(backup, candidate)
+        if refusal := inspect_metadata_edit(candidate):
+            print(f"  STAMP_HELD [{refusal.code}]: {refusal}", file=sys.stderr)
+            report.update(
+                status="stamp_failed", error=str(refusal), reason=refusal.code
+            )
+            return False
+        write_args = _build_ebook_meta_args(
+            args.title, args.author, args.publisher, args.isbn
+        )
+        proc = _run_ebook_meta([*write_args, file_operand(candidate)])
+        if proc.returncode != 0:
+            error = proc.stderr.strip()
+            print(f"  STAMP_FAILED (ebook-meta exited {proc.returncode}): {error}")
+            report.update(status="stamp_failed", error=error)
+            return False
+        if refusal := inspect_metadata_edit(candidate):
+            print(f"  STAMP_FAILED [{refusal.code}]: {refusal}", file=sys.stderr)
+            report.update(
+                status="stamp_failed", error=str(refusal), reason=refusal.code
+            )
+            return False
+        readback = _read_ebook_meta(candidate)
+        identifiers = _opf_identifier_candidates(candidate) if args.isbn else ()
+        failed_fields = _verify(
+            readback, identifiers, args.title, args.author, args.publisher, args.isbn
+        )
+        if failed_fields:
+            print(f"  STAMP_FAILED: read-back disagrees on: {', '.join(failed_fields)}")
+            report.update(status="stamp_failed", failed_fields=failed_fields)
+            return False
+        current = destination.stat()
+        if (
+            path.resolve(strict=True) != destination
+            or not os.path.samestat(original, current)
+            or original.st_size != current.st_size
+            or original.st_mtime_ns != current.st_mtime_ns
+        ):
+            raise OSError("input EPUB changed during stamping")
+        os.replace(candidate, destination)
+    return True
+
+
 def execute(args) -> int:
     if rc := check_backup_arg(args.backup_dir):
         return rc
@@ -352,60 +404,35 @@ def execute(args) -> int:
             print("  " + ui.color("dry run — nothing written", DIM))
             continue
 
+        if refusal := inspect_metadata_edit(f):
+            print(f"  STAMP_HELD [{refusal.code}]: {refusal}", file=sys.stderr)
+            report.update(
+                status="stamp_failed", error=str(refusal), reason=refusal.code
+            )
+            failed_any = True
+            break
+
         try:
+            destination = f.resolve(strict=True)
+            original = destination.stat()
             backup = backup_original(f, backup_dir)
         except OSError as e:
             print(f"  STAMP_FAILED (backup): {e}", file=sys.stderr)
             report.update(status="stamp_failed", error=str(e))
             failed_any = True
             break
-        write_args = _build_ebook_meta_args(
-            args.title, args.author, args.publisher, args.isbn
-        )
-        write_args.append(file_operand(f))
         try:
-            proc = _run_ebook_meta(write_args)
-            readback = _read_ebook_meta(f) if proc.returncode == 0 else None
-        except subprocess.TimeoutExpired:
-            shutil.copy2(backup, f)
-            error = "ebook-meta timed out. Original restored."
+            if not _stage_and_verify(f, destination, original, backup, args, report):
+                failed_any = True
+                break
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            error = (
+                "ebook-meta timed out. Original untouched."
+                if isinstance(exc, subprocess.TimeoutExpired)
+                else str(exc)
+            )
             print(f"  STAMP_FAILED: {error}", file=sys.stderr)
             report.update(status="stamp_failed", error=error)
-            failed_any = True
-            break
-        if proc.returncode != 0:
-            shutil.copy2(backup, f)
-            print(
-                "  "
-                + ui.color(
-                    f"STAMP_FAILED (ebook-meta exited {proc.returncode}): {proc.stderr.strip()}",
-                    RED,
-                )
-            )
-            report["status"] = "stamp_failed"
-            report["error"] = proc.stderr.strip()
-            failed_any = True
-            break
-
-        try:
-            candidates = _opf_identifier_candidates(f)
-        except Exception as e:  # malformed/absent OPF: the ISBN cannot verify
-            candidates = []
-            if args.isbn:
-                report["error"] = f"OPF unreadable for ISBN verify: {e}"
-        failed_fields = _verify(
-            readback, candidates, args.title, args.author, args.publisher, args.isbn
-        )
-        if failed_fields:
-            print(
-                "  "
-                + ui.color(
-                    f"STAMP_FAILED: read-back disagrees on: {', '.join(failed_fields)}",
-                    RED,
-                )
-            )
-            report["status"] = "stamp_failed"
-            report["failed_fields"] = failed_fields
             failed_any = True
             break
         report["status"] = "stamped_verified"

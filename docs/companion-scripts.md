@@ -294,9 +294,11 @@ cquarry stamp epub ./incoming/book.epub --title 'Example Title' \
   --apply --backup-dir ./stamp-backups
 ```
 
-The write is read back through `ebook-meta` and the ISBN is checked in
-the EPUB's OPF. A failed stamp stops the batch and reports which files
-remain. Use `--json FILE` for one result per input.
+The stamper reads back a staged copy through `ebook-meta` and checks the
+ISBN in the EPUB's OPF before replacing the original. EPUBs with protection
+metadata, ambiguous archives, or unsupported archive layouts are held.
+A failed or held stamp stops the batch and names the remaining files.
+Use `--json FILE` for one result per input, with a reason code for an archive hold.
 
 ### `cquarry stamp pdf` pre-stamp PDF metadata for clean imports (writes with `--apply`)
 

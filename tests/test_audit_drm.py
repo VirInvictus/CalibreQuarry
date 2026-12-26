@@ -22,11 +22,29 @@ from cquarry_cli.intake import audit_drm as drm
 # fixture builders
 # --------------------------------------------------------------------------- #
 def _epub(tmp, name, extra_files):
-    """Minimal EPUB: mimetype + container.opf + whatever extra entries given."""
+    """Minimal EPUB whose encryption declarations can be checked against its OPF."""
     p = pathlib.Path(tmp) / name
     with zipfile.ZipFile(p, "w") as z:
         z.writestr("mimetype", "application/epub+zip")
-        z.writestr("OEBPS/content.opf", "<package/>")
+        z.writestr(
+            "META-INF/container.xml",
+            '<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>',
+        )
+        z.writestr("OEBPS/ch1.xhtml", b"content fixture")
+        z.writestr(
+            "content.opf",
+            "<package><manifest>"
+            '<item id="a" href="OEBPS/fonts/body.otf" media-type="font/otf"/>'
+            '<item id="b" href="fonts/x.ttf" media-type="font/ttf"/>'
+            '<item id="c" href="fonts/00002.dat" media-type="application/vnd.ms-opentype"/>'
+            '<item id="d" href="fonts/space%20name" media-type="font/woff2"/>'
+            '<item id="ch" href="OEBPS/ch1.xhtml" media-type="application/xhtml+xml"/>'
+            "</manifest></package>",
+        )
+        z.writestr("OEBPS/fonts/body.otf", b"font fixture")
+        z.writestr("fonts/x.ttf", b"font fixture")
+        z.writestr("fonts/00002.dat", b"font fixture")
+        z.writestr("fonts/space name", b"font fixture")
         for entry, data in extra_files.items():
             z.writestr(entry, data)
     return p
@@ -64,7 +82,7 @@ class EpubTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
 
     def test_clean_epub(self):
-        p = _epub(self.tmp, "clean.epub", {"OEBPS/ch1.xhtml": "<html/>"})
+        p = _epub(self.tmp, "clean.epub", {})
         self.assertEqual(drm.classify_epub(p).status, drm.CLEAN)
 
     def test_font_obfuscation_is_benign(self):
@@ -134,11 +152,75 @@ class EpubTests(unittest.TestCase):
         self.assertEqual(v.status, drm.DRM)
         self.assertEqual(v.kind, "Apple FairPlay")
 
-    def test_unparseable_encryption_xml_naming_content_is_drm(self):
+    def test_unparseable_encryption_xml_needs_review(self):
         p = _epub(
             self.tmp, "broken.epub", {"META-INF/encryption.xml": "<broken ch1.xhtml"}
         )
-        self.assertEqual(drm.classify_epub(p).status, drm.DRM)
+        self.assertEqual(drm.classify_epub(p).status, drm.UNVERIFIED)
+
+    def test_inconsistent_font_declarations_require_review(self):
+        for algorithm, uri, reason in (
+            (
+                "http://www.idpf.org/2008/embedding",
+                "OEBPS/ch1.xhtml",
+                "no matching font",
+            ),
+            ("http://example.invalid/other", "fonts/x.ttf", "unknown encryption"),
+            (
+                "http://www.idpf.org/2008/embedding",
+                "fonts/missing.ttf",
+                "missing or empty",
+            ),
+        ):
+            with self.subTest(algorithm=algorithm, uri=uri):
+                p = _epub(
+                    self.tmp,
+                    "invalid.epub",
+                    {
+                        "META-INF/encryption.xml": _enc_xml(algorithm, uri),
+                        "META-INF/rights.xml": "<rights/>",
+                    },
+                )
+                result = drm.classify_epub(p)
+                self.assertEqual(result.status, drm.UNVERIFIED)
+                self.assertIn(reason, result.detail)
+
+    def test_mixed_font_and_content_encryption_is_drm(self):
+        xml = _enc_xml("http://www.idpf.org/2008/embedding", "fonts/x.ttf")
+        content = _enc_xml(
+            "http://www.w3.org/2001/04/xmlenc#aes128-cbc", "OEBPS/ch1.xhtml"
+        )
+        encrypted_record = content[
+            content.index("<EncryptedData") : content.index("</encryption>")
+        ]
+        mixed = xml.replace("</encryption>", encrypted_record + "</encryption>")
+        p = _epub(self.tmp, "mixed.epub", {"META-INF/encryption.xml": mixed})
+        result = drm.classify_epub(p)
+        self.assertEqual(result.status, drm.DRM)
+        self.assertIn("1 encrypted resource", result.detail)
+
+    def test_zip_encryption_indicator_is_reported(self):
+        p = _epub(self.tmp, "encrypted-member.epub", {})
+        raw = bytearray(p.read_bytes())
+        entry_header = raw.index(b"PK\x01\x02")
+        raw[entry_header + 8] |= 1
+        p.write_bytes(raw)
+        result = drm.classify_epub(p)
+        self.assertEqual((result.status, result.kind), (drm.DRM, "ZIP encryption"))
+
+    def test_percent_encoded_extensionless_font_resolves_to_zip_member(self):
+        p = _epub(
+            self.tmp,
+            "space.epub",
+            {
+                "META-INF/encryption.xml": _enc_xml(
+                    "http://www.idpf.org/2008/embedding", "fonts/space%20name"
+                ),
+            },
+        )
+        result = drm.classify_epub(p)
+        self.assertEqual(result.status, drm.BENIGN)
+        self.assertIn("1 declared font resource", result.detail)
 
 
 class PdfTests(unittest.TestCase):

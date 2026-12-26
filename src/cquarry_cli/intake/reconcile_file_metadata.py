@@ -151,6 +151,7 @@ from cquarry_cli.intake.common import (
 
 from vir_tui import core as ui
 
+from cquarry_cli.epub_archive import inspect_metadata_edit
 from cquarry_cli.epubdates import (
     FILE_ONLY_IDENTIFIERS,
     canonical_date_target,
@@ -1033,10 +1034,27 @@ def execute(args) -> int:
     from cquarry_cli.writeops import run_write_batch
 
     ids_to_embed = set(drifted_calibredb)
-    unique_ids = sorted(ids_to_embed)
+    held = {}
+    for rec in records:
+        book_id = rec["id"]
+        if book_id not in ids_to_embed:
+            continue
+        # Calibre embeds at book scope. A protected EPUB sibling can be
+        # touched even when only an AZW3 or MOBI row prompted the embed.
+        epub = rec["formats"].get("EPUB")
+        if epub is not None and (refusal := inspect_metadata_edit(epub)):
+            held[book_id] = (
+                f"#{book_id} [EPUB] {epub.name}: held [{refusal.code}]: {refusal}"
+            )
+    safe_ids = ids_to_embed - held.keys()
+    unique_ids = sorted(safe_ids)
+    for book_id in held:
+        # The refused embed must not generate a size-only write for its EPUB.
+        size_targets.get(book_id, set()).discard("EPUB")
+    calibredb_rows = [row for row in calibredb_rows if row[0]["id"] not in held]
     epub_rows = {rec["id"] for rec, _, fmt in calibredb_rows if fmt == "EPUB"}
     for rec in records:
-        if rec["id"] in ids_to_embed - epub_rows:
+        if rec["id"] in safe_ids and rec["id"] not in epub_rows:
             epub = rec["formats"].get("EPUB")
             if epub is not None and epub.is_file():
                 calibredb_rows.append((rec, epub, "EPUB"))
@@ -1058,7 +1076,7 @@ def execute(args) -> int:
 
     # apply (only drifted)
     print(f"\n{ui.color('Applying', BOLD)} (database -> file)...")
-    ok = True
+    ok = not held
     # Files whose embed reported success get read back and re-diffed below;
     # a writer's rc 0 is not proof the file changed.
     verify_rows: list[tuple[dict, Path, str]] = []
@@ -1066,7 +1084,7 @@ def execute(args) -> int:
     # the final summary (issue #6: the inline failure lines go to stderr as
     # they happen, so a capture that lost stderr showed "COMPLETED WITH
     # ERRORS (see above)" over an empty above).
-    failures: list[str] = []
+    failures = list(held.values())
     # A normalization refusal is held per-file and arbitrated by the
     # read-back re-diff below (issue #20's secondary nit): on a file the
     # read-back finds in sync the refusal is a note, because there is no

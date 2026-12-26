@@ -69,6 +69,15 @@ import struct
 import subprocess
 import zipfile
 from cquarry.db import CalibreDB
+from cquarry_cli.epub_archive import (
+    ENCRYPTION_PATH,
+    ZIP_ENCRYPTED,
+    archive_members,
+    open_archive,
+    package_member,
+    read_xml,
+    resource_path,
+)
 from cquarry_cli.intake.common import (
     file_operand,
     invoke,
@@ -96,14 +105,31 @@ DRM_RESIDUE = "DRM_RESIDUE"  # orphaned handler dict: already decrypted, not a l
 BENIGN = "BENIGN"  # font obfuscation / permission flags: looks encrypted, isn't a lock
 NA = "N/A"  # format that does not carry DRM (DJVU)
 ERROR = "ERROR"
-UNVERIFIED = "UNVERIFIED"  # active encryption with an unknown password requirement
+UNVERIFIED = "UNVERIFIED"  # encryption or a declaration needs review
 
 # EPUB font-obfuscation algorithms: encryption of fonts ONLY, not a content lock.
 FONT_OBFUSCATION_ALGOS = {
     "http://www.idpf.org/2008/embedding",
     "http://ns.adobe.com/pdf/enc#rc",
 }
-FONT_EXTS = (".ttf", ".otf", ".woff", ".woff2", ".dfont", ".ttc")
+FONT_MEDIA_TYPES = {
+    "font/ttf",
+    "font/otf",
+    "font/sfnt",
+    "font/woff",
+    "font/woff2",
+    "font/collection",
+    "application/font-sfnt",
+    "application/font-woff",
+    "application/vnd.ms-opentype",
+    "application/x-font-ttf",
+    "application/x-font-truetype",
+    "application/x-font-opentype",
+}
+CONTENT_ENCRYPTION_ALGORITHMS = {
+    f"http://www.w3.org/2001/04/xmlenc#{cipher}-cbc"
+    for cipher in ("aes128", "aes192", "aes256", "tripledes")
+}
 
 # PDF third-party security-handler signatures (bytes). Their presence anywhere
 # in the file, active or residual, means the file was DRM'd.
@@ -139,34 +165,33 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def _is_font_uri(uri: str) -> bool:
-    """A font resource by extension or by living under a fonts/ directory.
-    Obfuscated fonts are often named fonts/00001.dat with no font extension."""
-    u = uri.lower()
-    return u.endswith(FONT_EXTS) or "/fonts/" in u or u.startswith("fonts/")
-
-
 def classify_epub(path: Path) -> Verdict:
     try:
-        with zipfile.ZipFile(path) as z:
-            names = set(z.namelist())
-            has_rights = "META-INF/rights.xml" in names
-            has_sinf = any(n.lower().endswith("sinf.xml") for n in names)
-            # The lock is content encryption, not the marker files. An ADEPT
-            # rights token or a FairPlay sinf left in an archive whose content
-            # is NOT encrypted is a residual marker (the book was freed); it
-            # reads fine and embeds fine, so it is not DRM. Decide on whether
-            # content is actually encrypted, then name the scheme.
-            enc = None
-            if "META-INF/encryption.xml" in names:
-                enc = _classify_encryption_xml(z.read("META-INF/encryption.xml"))
-            if enc is not None and enc.status == DRM:
-                scheme = (
-                    "Adobe ADEPT"
-                    if has_rights
-                    else ("Apple FairPlay" if has_sinf else enc.kind)
+        with open_archive(path) as archive:
+            members = archive_members(archive)
+            if any(member.flag_bits & ZIP_ENCRYPTED for member in members.values()):
+                return Verdict(
+                    DRM, "ZIP encryption", "EPUB contains ZIP-encrypted members"
                 )
-                return Verdict(DRM, scheme, enc.detail)
+            has_rights = "META-INF/rights.xml" in members
+            has_sinf = any(name.lower().endswith("sinf.xml") for name in members)
+            if (declaration := members.get(ENCRYPTION_PATH)) is not None:
+                enc = _classify_encryption_xml(
+                    read_xml(archive, declaration), archive, members
+                )
+                if enc.status == DRM:
+                    kind = (
+                        "Adobe ADEPT"
+                        if has_rights
+                        else "Apple FairPlay"
+                        if has_sinf
+                        else enc.kind
+                    )
+                    return Verdict(DRM, kind, enc.detail)
+                if enc.status == UNVERIFIED or enc.kind == "font obfuscation":
+                    return enc
+                if not (has_rights or has_sinf):
+                    return enc
             if has_rights or has_sinf:
                 marker = "Adobe ADEPT" if has_rights else "Apple FairPlay"
                 return Verdict(
@@ -174,62 +199,118 @@ def classify_epub(path: Path) -> Verdict:
                     "residual DRM marker",
                     f"{marker} marker present, content not encrypted",
                 )
-            if enc is not None:
-                return enc  # font-only obfuscation (benign) or empty
             return Verdict(CLEAN)
-    except zipfile.BadZipFile as e:
-        return Verdict(ERROR, "unreadable", f"bad zip: {e}")
-    except Exception as e:
-        return Verdict(ERROR, "unreadable", f"{type(e).__name__}: {e}")
+    except zipfile.BadZipFile as exc:
+        return Verdict(ERROR, "unreadable", f"bad zip: {exc}")
+    except Exception as exc:
+        return Verdict(ERROR, "unreadable", f"{type(exc).__name__}: {exc}")
 
 
-def _classify_encryption_xml(raw: bytes) -> Verdict:
-    """encryption.xml is DRM unless every encrypted entry is font obfuscation."""
+def _font_targets(archive, members):
+    opf = package_member(archive, members)
+    package = ET.fromstring(read_xml(archive, opf))
+    base = opf.filename.rpartition("/")[0]
+    targets = {}
+    for item in package.findall("./{*}manifest/{*}item"):
+        href = item.get("href", "")
+        try:
+            target = resource_path(href, base=base)
+        except ValueError:
+            # Other manifest items may refer to resources outside the ZIP.
+            continue
+        targets.setdefault(target, []).append(item.get("media-type", "").lower())
+    return targets
+
+
+def _classify_encryption_xml(raw: bytes, archive, members) -> Verdict:
+    """Corroborate declared font obfuscation against the package and ZIP."""
     try:
         root = ET.fromstring(raw)
     except ET.ParseError:
-        # Malformed: if it names a content document, treat as DRM; else flag it.
-        low = raw.lower()
-        if b".xhtml" in low or b".html" in low or b".opf" in low:
-            return Verdict(DRM, "encrypted content", "unparseable encryption.xml")
-        return Verdict(DRM, "unknown", "unparseable encryption.xml")
+        return Verdict(UNVERIFIED, "malformed encryption", "unparseable encryption.xml")
+    if _local(root.tag) != "encryption":
+        return Verdict(
+            UNVERIFIED, "malformed encryption", "wrong encryption.xml root element"
+        )
 
-    entries = []  # (algorithm, uri)
-    for data in root.iter():
-        if _local(data.tag) != "EncryptedData":
-            continue
-        algo, uri = "", ""
-        for el in data.iter():
-            name = _local(el.tag)
-            if name == "EncryptionMethod":
-                algo = (el.get("Algorithm") or "").strip()
-            elif name == "CipherReference":
-                uri = (el.get("URI") or "").strip()
-        entries.append((algo.lower(), uri))
-
-    if not entries:
+    records = [node for node in root.iter() if _local(node.tag) == "EncryptedData"]
+    if not records:
+        if len(root):
+            return Verdict(
+                UNVERIFIED,
+                "malformed encryption",
+                "encryption.xml has no valid records",
+            )
         return Verdict(BENIGN, "empty", "encryption.xml lists nothing")
 
-    content_hits = []
-    for algo, uri in entries:
-        # An entry is benign font obfuscation if it uses a font-scrambling
-        # algorithm (IDPF/Adobe #RC are font-only by spec) OR targets a font
-        # resource. The target test matters because publishers name obfuscated
-        # fonts fonts/00001.dat (no font extension), which an algorithm- or
-        # extension-only check would misread as an encrypted content document.
-        if algo in FONT_OBFUSCATION_ALGOS or _is_font_uri(uri):
+    fonts = None
+    font_names = set()
+    encrypted = []
+    uncertain = []
+    seen = set()
+    for record in records:
+        methods = record.findall("./{*}EncryptionMethod")
+        references = record.findall("./{*}CipherData/{*}CipherReference")
+        if len(methods) != 1 or len(references) != 1:
+            uncertain.append("malformed encryption record")
             continue
-        content_hits.append(uri or algo or "?")
+        algorithm = methods[0].get("Algorithm", "").strip().lower()
+        uri = references[0].get("URI", "").strip()
+        try:
+            target = resource_path(uri)
+        except ValueError:
+            uncertain.append(f"unresolved reference {uri!r}")
+            continue
+        member = members.get(target)
+        if member is None or member.is_dir() or not member.file_size:
+            uncertain.append(f"missing or empty resource {uri!r}")
+            continue
+        if target in seen:
+            uncertain.append(f"repeated encryption reference {uri!r}")
+            continue
+        seen.add(target)
+        if algorithm in CONTENT_ENCRYPTION_ALGORITHMS:
+            encrypted.append(uri)
+            continue
+        if algorithm not in FONT_OBFUSCATION_ALGOS:
+            uncertain.append(f"unknown encryption scheme for {uri!r}")
+            continue
+        if fonts is None:
+            try:
+                fonts = _font_targets(archive, members)
+            except ET.ParseError, ValueError:
+                fonts = {}
+        types = fonts.get(target, [])
+        if len(types) != 1 or types[0] not in FONT_MEDIA_TYPES:
+            uncertain.append(
+                f"font scheme has no matching font declaration for {uri!r}"
+            )
+            continue
+        with archive.open(member) as file:
+            prefix = file.read(64).lstrip().lower()
+        if prefix.startswith((b"<?xml", b"<html", b"<!doctype", b"%pdf-", b"\x89png")):
+            uncertain.append(
+                f"font declaration contradicts the member content for {uri!r}"
+            )
+            continue
+        font_names.add(target)
 
-    if not content_hits:
-        return Verdict(
-            BENIGN,
-            "font obfuscation",
-            f"{len(entries)} font(s) obfuscated, no content lock",
+    if encrypted:
+        detail = f"{len(encrypted)} encrypted resource(s): {', '.join(encrypted[:3])}"
+        if uncertain:
+            detail += f"; {len(uncertain)} declaration(s) need review: {', '.join(uncertain[:3])}"
+        return Verdict(DRM, "encrypted content", detail)
+    if uncertain:
+        detail = (
+            f"{len(uncertain)} declaration(s) need review: {', '.join(uncertain[:3])}"
         )
-    sample = ", ".join(content_hits[:3])
+        if font_names:
+            detail += f"; {len(font_names)} declared font resource(s) found"
+        return Verdict(UNVERIFIED, "unverified encryption", detail)
     return Verdict(
-        DRM, "encrypted content", f"{len(content_hits)} non-font entr(y/ies): {sample}"
+        BENIGN,
+        "font obfuscation",
+        f"{len(font_names)} declared font resource(s) found, no content lock",
     )
 
 

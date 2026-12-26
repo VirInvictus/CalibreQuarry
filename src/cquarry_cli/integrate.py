@@ -47,6 +47,7 @@ from cquarry_cli.db_ops import (
     run_restore_database as run_restore_database,
     run_trash as run_trash,
 )
+from cquarry_cli.epub_archive import inspect_metadata_edit
 from cquarry_cli.epubdates import (
     canonical_date_target,
     normalize_epub,
@@ -784,6 +785,22 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
         return 2
     if before_apply and (rc := before_apply()):
         return rc
+    held = []
+    safe_ids = []
+    for book_id in ids:
+        epub = db.get_formats(book_id).get("EPUB")
+        refusal = inspect_metadata_edit(Path(epub["path"])) if epub else None
+        if refusal is None:
+            safe_ids.append(book_id)
+            continue
+        held.append(
+            {"book_id": book_id, "reason": refusal.code, "detail": str(refusal)}
+        )
+        print(
+            f"ERROR: EPUB for book #{book_id} held [{refusal.code}]: {refusal}",
+            file=sys.stderr,
+        )
+    chunks = [safe_ids[i : i + chunk] for i in range(0, len(safe_ids), chunk)]
     done = 0
     # embed_metadata takes space-separated ids (its hyphen range is a
     # COUNT of every book between the endpoints, and the dirtied set is
@@ -900,6 +917,7 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
             ncx=ncx_normalized,
             resized=len(resized),
             queue_remaining=len(remaining),
+            held=held,
         )
     else:
         line = f"Flushed {done} book(s): embedded metadata regenerated."
@@ -917,11 +935,11 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
                 f"Queue after flush: {len(remaining)} book(s) still queued "
                 "(the queue drains on Calibre's next start too)."
             )
-    return 0
+    return 1 if held else 0
 
 
 def _print_flush_json(
-    *, flushed=0, dates=0, identifiers=0, ncx=0, resized=0, queue_remaining=0
+    *, flushed=0, dates=0, identifiers=0, ncx=0, resized=0, queue_remaining=0, held=()
 ) -> int:
     print(
         json.dumps(
@@ -933,6 +951,7 @@ def _print_flush_json(
                     "epub_ncx_normalized": ncx,
                     "epub_sizes_resynced": resized,
                     "queue_remaining": queue_remaining,
+                    **({"held": held} if held else {}),
                 }
             },
             indent=1,

@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 4.31.4 (2026-12-26): Preserve EPUB structure and publication identity
+
+- Preserve element-local Dublin Core namespace bindings when normalizing dates. Check changed XML before publishing the rewrite (#367).
+- Verify that a recognized font-obfuscation declaration resolves to a stored resource declared as a font in its package. Report unknown, stale, malformed, and contradictory declarations for review (#383).
+- Hold EPUB metadata writes when files declare protection, carry signatures or rights metadata, exceed inspection limits, or contain ambiguous members or packages. Reconcile and flush check EPUB siblings before a book-level embed. The EPUB stamper verifies a staged copy before replacing the original (#384, #385).
+
 # 4.31.3 (2026-12-26): Reject blank write arguments and preserve intake review decisions
 
 - Reject empty or whitespace-only entity scopes before a rename or removal. Reconcile and the four stamp commands refuse explicitly blank backup paths with exit 2 (#352, #355).

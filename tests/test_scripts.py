@@ -79,7 +79,8 @@ def _make_epub(
     opf = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<package xmlns="http://www.idpf.org/2007/opf" '
-        'xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">\n'
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:opf="http://www.idpf.org/2007/opf" version="2.0">\n'
         "  <metadata>\n"
         f"    <dc:title>{title}</dc:title>\n"
         f"    <dc:creator>{author}</dc:creator>\n"
@@ -3626,7 +3627,7 @@ class TestStampEpubMain(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.backup, True)
 
         def failed_write(args):
-            self.epub.write_bytes(b"partial write")
+            Path(args[-1]).write_bytes(b"partial write")
             return subprocess.CompletedProcess(args, 1, "", "cannot stamp")
 
         report = self.dir / "reports" / "stamp.json"
@@ -3685,7 +3686,7 @@ class TestStampEpubMain(unittest.TestCase):
         original = self.epub.read_bytes()
 
         def timeout(args):
-            self.epub.write_bytes(b"changed")
+            Path(args[-1]).write_bytes(b"changed")
             raise subprocess.TimeoutExpired(cmd=args, timeout=1)
 
         with (
@@ -3855,7 +3856,10 @@ class TestStampEpubMain(unittest.TestCase):
         )
         called = run_mock.call_args.args[0]
         self.assertEqual(called[0], "ebook-meta")
-        self.assertEqual(called[-1], str(self.epub))
+        staged = Path(called[-1])
+        self.assertEqual(staged.name, self.epub.name)
+        self.assertEqual(staged.parent.parent, self.epub.parent)
+        self.assertFalse(staged.exists())
         self.assertIn("--authors", called)
 
     def test_write_failure_stops_the_list(self):

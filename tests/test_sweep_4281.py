@@ -1602,6 +1602,9 @@ class Test320PhaseHardening(_CliCase):
             ),
             mock.patch("subprocess.run", side_effect=fake_run),
             mock.patch(
+                "cquarry_cli.integrate.inspect_metadata_edit", return_value=None
+            ),
+            mock.patch(
                 "cquarry_cli.integrate.normalize_epub", side_effect=fake_normalize
             ),
         ):
