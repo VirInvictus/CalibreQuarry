@@ -195,6 +195,8 @@ def dispatch_run(args) -> int:
             args.manifest,
             db_path,
             answer_file=args.answer_file,
+            backup_dir=getattr(args, "backup_dir", None),
+            reviewed_associations=getattr(args, "reviewed_associations", None),
             quiet=quiet,
         )
     except subprocess.TimeoutExpired as e:

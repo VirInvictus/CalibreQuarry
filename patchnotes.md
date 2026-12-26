@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 5.0.0 (2026-12-26): Bind acquisition approvals and receipts to reviewed books
+
+- Phase 1 records reviewed source paths, file identities, sizes, SHA-256 digests and Bindery evidence. Phase 2 verifies the full approved set before importing and runs approved repairs on temporary copies. The import receipt identifies the target library, new book UUIDs, reviewed and installed formats, and metadata outcomes (#375).
+- Phase 3 verifies the committed receipt across the full target set, including already tagged books. It takes an out-of-tree database backup and format and cover backups, checks that Calibre is closed before each write stage, and records before and after format digests. Catalogue comparisons use cquarry 2.23.0 and report unknown coverage or changes outside the approved set (#376).
+- Legacy manifests remain readable. Re-vet pending imports in phase 1. For already imported books, supply a reviewed association with library identity, per-book UUIDs and installed file digests. Phase 3 now requires `--backup-dir`.
+
 # 4.31.4 (2026-12-26): Preserve EPUB structure and publication identity
 
 - Preserve element-local Dublin Core namespace bindings when normalizing dates. Check changed XML before publishing the rewrite (#367).

@@ -342,7 +342,7 @@ VERB_PROSE: dict[str, str] = {
         "Vet a downloads directory into a review manifest ({date}-batch.json,\n"
         "written under the library's .claude/manifests/ directory; the run\n"
         "prints the path): bindery repairs (consent-gated when lossy), the\n"
-        "DRM audit, the duplicate screen, filename stamps, provenance seeds.\n"
+        "DRM audit, the duplicate screen, filename stamps, source digests.\n"
         "metadata.db is only read. Sign that printed path with `run sign`.\n"
         "This verb takes no --manifest: the output path is derived, never\n"
         "supplied. The file-side writes are separate opt-ins: --stamp drives\n"
@@ -353,8 +353,8 @@ VERB_PROSE: dict[str, str] = {
     "sign": (
         "Seal the reviewed manifest for phase 2: structure checks (no seal\n"
         "check, so re-signing after a deliberate edit works), then an HMAC\n"
-        "seal over the approved set, stamps, provenance, lossy flags, and\n"
-        "decisions. Sign via `run sign --manifest FILE`, never by hand."
+        "seal over the approved files, reviewed source bytes, repair evidence,\n"
+        "metadata, and decisions. Use `run sign --manifest FILE`."
     ),
     "approve": (
         "Re-derive the approved set from the per-file verdicts: the sanctioned\n"
@@ -363,8 +363,10 @@ VERB_PROSE: dict[str, str] = {
         "refused."
     ),
     "phase2": (
-        "Import the SIGNED manifest as ONE batch() transaction: bindery\n"
-        "consent first, then add_book per approved file with the #source and\n"
+        "Verify every approved source before staging repairs or importing.\n"
+        "Use a signed acquisition-manifest/2. Import once and record a receipt\n"
+        "with the library identity, book UUIDs and installed format digests.\n"
+        "Apply the #source and\n"
         "#audience stamps (--audience, default: the constant house default).\n"
         "Requires\n"
         "--backup-dir (outside the library) and Calibre closed. Use --no-download\n"
@@ -374,7 +376,10 @@ VERB_PROSE: dict[str, str] = {
         "is still closed. An import failure rolls back the batch."
     ),
     "phase3": (
-        "Curate the freshly imported books (tags, comments, fixes) from\n"
+        "Verify the signed approval, committed receipt and installed files.\n"
+        "Requires --backup-dir outside the library and Calibre closed.\n"
+        "Legacy imports require explicit --reviewed-associations.\n"
+        "Curate the verified books (tags, comments, fixes) from\n"
         "--answer-file JSON or TTY prompts (unattended runs always pass\n"
         "--answer-file; the prompts need a terminal), then drive the\n"
         "mechanical pass (bindery + reconcile). Re-validates to 0 errors or\n"
@@ -922,7 +927,7 @@ def topic_examples() -> str:
             "  cquarry run phase1 ~/Downloads",
             "  cquarry run sign --manifest <library>/.claude/manifests/2026-10-06-batch.json",
             "  cquarry run phase2 --manifest <same-path> --backup-dir ~/bak --no-download",
-            "  cquarry run phase3 --manifest <same-path> --answer-file a.json",
+            "  cquarry run phase3 --manifest <same-path> --backup-dir ~/bak --answer-file a.json",
             "",
             "# Headless calibre verbs",
             "  cquarry run flush --apply --backup-dir ~/bak --db ~/Calibre/metadata.db",

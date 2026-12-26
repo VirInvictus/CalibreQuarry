@@ -157,3 +157,75 @@ def build_library(path, books=()):
     finally:
         con.close()
     return path
+
+
+def seed_acquisition_receipt(db_path, manifest_path, data):
+    """Model an already committed import without invoking external tools."""
+    import contextlib
+    from pathlib import Path
+
+    from cquarry.db import CalibreDB
+
+    from cquarry_cli import acquisition, manifest
+
+    with contextlib.closing(sqlite3.connect(db_path)) as con:
+        con.execute("CREATE TABLE IF NOT EXISTS library_id (uuid TEXT NOT NULL)")
+        con.execute(
+            "INSERT INTO library_id SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM library_id)"
+        )
+        for entry in data["files"]:
+            book_id = entry["import"]["imported_id"]
+            fmt = entry["format"]
+            if (
+                book_id
+                and con.execute(
+                    "SELECT id FROM books WHERE id=?", (book_id,)
+                ).fetchone()
+            ):
+                con.execute(
+                    "INSERT INTO data (book,format,name,uncompressed_size) "
+                    "SELECT ?,?,'fixture',7 WHERE NOT EXISTS (SELECT 1 FROM data WHERE book=? AND format=?)",
+                    (book_id, fmt, book_id, fmt),
+                )
+        con.commit()
+
+    books = {}
+    with CalibreDB(str(db_path)) as db:
+        identity = acquisition.library_identity(db)
+        for entry in data["files"]:
+            book_id = entry["import"]["imported_id"]
+            if not book_id:
+                continue
+            book = db.get_book(book_id)
+            assert book
+            entry["verdict"] = "approved_for_import"
+            paths = acquisition.book_artifacts(db, book_id)
+            for path in paths.values():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if not path.exists():
+                    path.write_bytes(b"fixture")
+            source = Path(manifest_path).parent / f"original-{book_id}.epub"
+            source.write_bytes(b"fixture")
+            entry["source"] = acquisition.fingerprint(source)
+            entry["size"] = entry["source"]["size"]
+            books[entry["path"]] = {
+                "book_id": book_id,
+                "uuid": book["uuid"],
+                "artifacts": acquisition.artifact_contents(db, book_id),
+                "reviewed": entry["source"],
+            }
+    manifest.approve(data, list(books))
+    manifest.sign(data)
+    manifest.save(data, str(manifest_path))
+    if books:
+        acquisition.save_receipt(
+            acquisition.receipt_path(str(manifest_path)),
+            {
+                "schema": acquisition.RECEIPT_SCHEMA,
+                "approval": manifest.review_identity(data),
+                "library": identity,
+                "catalogue": {},
+                "books": books,
+                "history": [],
+            },
+        )

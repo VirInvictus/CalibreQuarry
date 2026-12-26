@@ -10,6 +10,7 @@ which pins the two phase-1 seams to their instruments' REAL shapes (the
 that crashed on first real contact shipped green).
 """
 
+from copy import deepcopy
 import glob
 import io
 import json
@@ -70,6 +71,8 @@ from _fixtures import SCHEMA as _RUN_BASE
 _RUN_SCHEMA = (
     _RUN_BASE
     + """
+CREATE TABLE library_id (uuid TEXT NOT NULL);
+INSERT INTO library_id VALUES (lower(hex(randomblob(16))));
 CREATE TRIGGER books_insert_trg AFTER INSERT ON books
 BEGIN
     UPDATE books SET sort = title_sort(NEW.title), uuid = uuid4()
@@ -3184,18 +3187,73 @@ class TestRunPhase2(RunCase):
         manifest.approve(man, list(paths))
         if signed:
             manifest.sign(man)
-        path = os.path.join(self.temp_dir, "batch.json")
+        fd, path = tempfile.mkstemp(prefix="batch-", suffix=".json", dir=self.temp_dir)
+        os.close(fd)
         manifest.save(man, path)
         return path
 
     def _import(self, manifest_path, **kw):
         backup = os.path.join(self.temp_dir, "backups")
+        from cquarry_cli import run
+
+        instrument = run._bindery_phase1
+
+        def report_for_stage(directory, *, apply_lossy):
+            shape = deepcopy(instrument(directory, apply_lossy=apply_lossy))
+            paths = list(Path(directory).glob("*/*.epub"))
+            for row in shape.get("books", []):
+                if "path" not in row:
+                    continue
+                old = Path(row["path"])
+                matches = [path for path in paths if path.name == old.name]
+                if old.is_relative_to(self.downloads) and len(matches) == 1:
+                    row["path"] = str(matches[0])
+                    if (row.get("repair") or {}).get("applied"):
+                        with matches[0].open("ab") as candidate:
+                            candidate.write(b"reviewed fixture repair")
+            return shape
+
         with (
+            mock.patch("cquarry_cli.run._bindery_phase1", side_effect=report_for_stage),
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run._fetch_metadata", return_value="no_result"),
         ):
             rc = run_phase2(manifest_path, self.db_path, backup_dir=backup, **kw)
         return rc, backup
+
+    def test_changed_approved_source_refuses_the_entire_import(self):
+        first = self._make_file("First.epub", b"first")
+        second = self._make_file("Second.epub", b"second")
+        path = self._manifest(first, second)
+        Path(second).write_bytes(b"latest")  # Same size as the reviewed bytes.
+
+        with mock.patch("cquarry_cli.run._bindery_phase1") as repair:
+            rc, _ = self._import(path, no_download=True)
+        self.assertEqual(rc, 2)
+        repair.assert_not_called()
+        self.assertFalse(Path(path + ".receipt.json").exists())
+        with closing(sqlite3.connect(self.db_path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM books").fetchone()[0], 0)
+        self.assertEqual(Path(first).read_bytes(), b"first")
+
+    def test_replaced_symlink_cannot_reuse_the_previous_approval(self):
+        path = self._make_file("Fixture.epub", b"fixture")
+        man_path = self._manifest(path)
+        moved = Path(self.downloads) / "older.epub"
+        Path(path).rename(moved)
+        Path(path).symlink_to(moved)
+        self.assertEqual(self._import(man_path, no_download=True)[0], 2)
+        self.assertFalse(Path(man_path + ".receipt.json").exists())
+
+    def test_repair_cannot_apply_an_operation_outside_the_review(self):
+        source = self._make_file("Fixture.epub", b"fixture")
+        man_path = self._lossy_manifest(source, resolved=True)
+        unexpected = self._apply_shape(source)
+        unexpected["books"][0]["repair"]["summary"] = "different-operation:1"
+        with mock.patch("cquarry_cli.run._bindery_phase1", return_value=unexpected):
+            self.assertEqual(self._import(man_path, no_download=True)[0], 1)
+        self.assertEqual(Path(source).read_bytes(), b"fixture")
+        self.assertFalse(Path(man_path + ".receipt.json").exists())
 
     def test_guards_fire_before_anything_touches_the_library(self):
         path = self._make_file("Fifth Head.epub")
@@ -3350,15 +3408,17 @@ class TestRunPhase2(RunCase):
                 ):
                     self.assertEqual(self._import(man_path)[0], 1)
                 man = manifest.load(man_path)
-                self.assertTrue(
+                self.assertFalse(
                     manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
                 )
-                self.assertFalse(
+                self.assertTrue(
                     any(d["kind"] == "lossy_consent" for d in man["decisions_needed"])
                 )
-                with mock.patch("cquarry_cli.run._bindery_phase1") as bindery:
+                with mock.patch(
+                    "cquarry_cli.run._bindery_phase1", return_value=shape
+                ) as bindery:
                     self.assertEqual(self._import(man_path)[0], 0)
-                    bindery.assert_not_called()
+                    bindery.assert_called_once()
 
     def test_partial_lossy_consent_refused_before_anything_runs(self):
         # Consent is all-or-nothing: bindery's re-drive applies every
@@ -3436,7 +3496,7 @@ class TestRunPhase2(RunCase):
             for d in man["decisions_needed"]
             if d["kind"] == "manual_repair" and d.get("file") == path
         )
-        self.assertIn("bindery could not apply", decision["detail"])
+        self.assertIn("did not match the reviewed repair", decision["detail"])
         # The record stays honest: nothing stamped the unapplied strip.
         self.assertFalse(
             manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
@@ -3465,7 +3525,12 @@ class TestRunPhase2(RunCase):
         entry = manifest.file_by_path(manifest.load(man_path), path)
         self.assertIsNotNone(entry["import"]["imported_id"])
         self.assertTrue(entry["lossy"]["repairs"][0]["applied"])
-        self.assertEqual(Path(path).read_bytes(), b"Repaired EPUB fixture")
+        self.assertEqual(Path(path).read_bytes(), b"EPUBDATA")
+        from cquarry.db import CalibreDB
+
+        with CalibreDB(self.db_path) as db:
+            installed = Path(db.get_format_path(entry["import"]["imported_id"], "EPUB"))
+            self.assertEqual(installed.read_bytes(), b"Repaired EPUB fixture")
 
     def test_pending_structural_repairs_trigger_the_re_drive(self):
         # Issue #97: bindery 1.3.0's gate-accepted NON-lossy repairs need
@@ -3485,8 +3550,10 @@ class TestRunPhase2(RunCase):
             }
         )
         manifest.save(man, man_path)
+        shape = self._apply_shape(path)
+        shape["books"][0]["repair"]["summary"] = "add-img-alt:4"
         with mock.patch(
-            "cquarry_cli.run._bindery_phase1", return_value=self._apply_shape(path)
+            "cquarry_cli.run._bindery_phase1", return_value=shape
         ) as bindery:
             rc, _ = self._import(man_path)
         self.assertEqual(rc, 0)
@@ -3581,22 +3648,8 @@ class TestRunPhase2(RunCase):
             for d in man["decisions_needed"]
             if d["kind"] == "manual_repair" and d.get("file") == path
         )
-        # Issue #233: the refusal names this class itself instead of the
-        # three unapplied-repair causes, so it is diagnosable from the
-        # verb output alone.
-        self.assertIn(
-            "bindery's re-drive made no change and still reports the book as "
-            "problem (repair nochange): the consented strip leaves errors "
-            "bindery will not clear; fix the file by hand or exclude it "
-            "from the batch",
-            decision["detail"],
-        )
-        self.assertNotIn("could not apply the pending repair", decision["detail"])
-        self.assertIn(
-            "1 of those made no change and still measure errors "
-            "(repair nochange, book problem): residual_nochange.epub",
-            err.getvalue(),
-        )
+        self.assertIn("repair nochange with measured errors", decision["detail"])
+        self.assertIn("repair nochange with measured errors", err.getvalue())
         self.assertFalse(
             manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
         )
@@ -3646,21 +3699,10 @@ class TestRunPhase2(RunCase):
             if d["kind"] == "manual_repair"
         }
         self.assertEqual(set(details), {residual, fatal})
-        self.assertIn(
-            "made no change and still reports the book as problem", details[residual]
-        )
-        self.assertIn("bindery could not apply the pending repair", details[fatal])
-        self.assertNotIn("repair nochange", details[fatal])
-        self.assertIn(
-            "could not apply the pending repairs to 2 file(s) "
-            "(residual_nochange.epub, still_fatal.epub)",
-            err.getvalue(),
-        )
-        self.assertIn(
-            "1 of those made no change and still measure errors "
-            "(repair nochange, book problem): residual_nochange.epub",
-            err.getvalue(),
-        )
+        self.assertIn("repair nochange with measured errors", details[residual])
+        self.assertIn("did not match the reviewed repair", details[fatal])
+        self.assertIn(Path(residual).name, err.getvalue())
+        self.assertIn(Path(fatal).name, err.getvalue())
 
     def test_hand_fixed_file_reads_clean_and_satisfies_the_flip_pass(self):
         # The reviewer's (b) shape: the failed decision's own advice is
@@ -3884,9 +3926,8 @@ class TestRunPhase2(RunCase):
         con.close()
         self.assertEqual(count, 0)
         man = manifest.load(man_path)
-        # Per-file: the lossy record flipped (its strip landed), the
-        # structural one carries the refusal decision.
-        self.assertTrue(
+        # The successful staged repair is discarded with the refused batch.
+        self.assertFalse(
             manifest.file_by_path(man, lossy_path)["lossy"]["repairs"][0]["applied"]
         )
         self.assertTrue(
@@ -4277,7 +4318,10 @@ class TestRunPhase2(RunCase):
         man_path = self._manifest(path)
         backup = os.path.join(self.temp_dir, "backups")
         with (
-            mock.patch("cquarry_cli.guards.calibre_running", side_effect=[False, True]),
+            mock.patch(
+                "cquarry_cli.guards.calibre_running",
+                side_effect=[False, False, False, True],
+            ),
             mock.patch("cquarry_cli.run._fetch_metadata") as fetch,
         ):
             rc = run_phase2(man_path, self.db_path, backup_dir=backup)
@@ -4416,24 +4460,15 @@ class TestRunPhase2(RunCase):
                 "cquarry_cli.run.manifest.save", side_effect=OSError("disk full")
             ),
         ):
-            with self.assertRaises(OSError):
-                run_phase2(man_path, self.db_path, backup_dir=backup)
+            self.assertEqual(run_phase2(man_path, self.db_path, backup_dir=backup), 1)
         con = sqlite3.connect(self.db_path)
         count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
         con.close()
         self.assertEqual(count, 1)  # committed
         man = manifest.load(man_path)
         self.assertIsNone(manifest.file_by_path(man, path)["import"]["imported_id"])
-        # The retry restores the id from the public format index.
-        from cquarry.db import CalibreDB
-
-        with mock.patch.object(
-            CalibreDB,
-            "get_formats",
-            side_effect=AssertionError("per-book format query"),
-        ):
-            rc, _ = self._import(man_path)
-        self.assertEqual(rc, 0)
+        # The retry verifies the receipt's UUID and installed bytes.
+        self.assertEqual(self._import(man_path)[0], 0)
         con = sqlite3.connect(self.db_path)
         count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
         con.close()
@@ -4464,8 +4499,9 @@ class TestRunPhase2(RunCase):
             with mock.patch(
                 "cquarry_cli.run.manifest.save", side_effect=OSError("disk full")
             ):
-                with self.assertRaisesRegex(OSError, "disk full"):
-                    run_phase2(man_path, self.db_path, backup_dir=backup)
+                self.assertEqual(
+                    run_phase2(man_path, self.db_path, backup_dir=backup), 1
+                )
             fetch.assert_not_called()
 
             self.assertEqual(run_phase2(man_path, self.db_path, backup_dir=backup), 0)
@@ -4499,6 +4535,7 @@ class TestRunPhase2(RunCase):
             wdb.set_custom_column(bid, "#source", "Z-Lib")
         manifest.file_by_path(man, path)["import"]["imported_id"] = None
         manifest.save(man, man_path)  # re-seals the rewound state
+        Path(man_path + ".receipt.json").unlink()
         with open(man_path + ".import-journal.json", "w") as f:
             json.dump(
                 {
@@ -4508,16 +4545,14 @@ class TestRunPhase2(RunCase):
                 f,
             )
         rc, _ = self._import(man_path)
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 2)
         con = sqlite3.connect(self.db_path)
         count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
         con.close()
         self.assertEqual(count, 1)
 
-    def test_stale_journal_recovers_nothing_and_the_pass_proceeds(self):
-        # The fault-before-commit shape: a journal exists, but nothing
-        # was ever committed. Recovery is a no-op and the fresh import
-        # proceeds, replacing the journal, then cleaning it.
+    def test_legacy_journal_requires_review_before_import(self):
+        # A numeric-only legacy journal cannot prove whether an import committed.
         path = self._make_file("Fifth Head.epub")
         man_path = self._manifest(path)
         with open(man_path + ".import-journal.json", "w") as f:
@@ -4529,12 +4564,12 @@ class TestRunPhase2(RunCase):
                 f,
             )
         rc, _ = self._import(man_path)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 2)
         con = sqlite3.connect(self.db_path)
         count = con.execute("SELECT COUNT(*) FROM books").fetchone()[0]
         con.close()
-        self.assertEqual(count, 1)
-        self.assertFalse(os.path.exists(man_path + ".import-journal.json"))
+        self.assertEqual(count, 0)
+        self.assertTrue(os.path.exists(man_path + ".import-journal.json"))
 
     def _re_drive_import(self, man_path, foreign=None):
         """`foreign` is the staged path of another mint's EPUB under the
@@ -4579,7 +4614,7 @@ class TestRunPhase2(RunCase):
             rc, _ = self._import(man_path)
         return rc, seen
 
-    def test_copy_back_failure_leaves_the_repair_pending(self):
+    def test_candidate_staging_failure_leaves_the_repair_pending(self):
         path = self._make_file("Fixture.epub")
         man_path = self._manifest(path)
         man = manifest.load(man_path)
@@ -4593,26 +4628,16 @@ class TestRunPhase2(RunCase):
             }
         )
         manifest.save(man, man_path)
-        copy = shutil.copy2
-
-        def fail_copy_back(src, dst, *args, **kwargs):
-            if os.fspath(src) != path:
-                raise OSError("copy-back fixture failure")
-            return copy(src, dst, *args, **kwargs)
-
-        with mock.patch("cquarry_cli.run.shutil.copy2", side_effect=fail_copy_back):
+        with mock.patch(
+            "cquarry_cli.run_phases.phase2.shutil.copyfile",
+            side_effect=OSError("candidate staging fixture failure"),
+        ):
             self.assertEqual(self._re_drive_import(man_path)[0], 1)
         man = manifest.load(man_path)
         self.assertFalse(
             manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
         )
         self.assertEqual(Path(path).read_bytes(), b"EPUBDATA")
-        self.assertTrue(
-            any(
-                d["kind"] == "manual_repair" and d["file"] == path
-                for d in man["decisions_needed"]
-            )
-        )
 
     def test_re_drive_is_scoped_to_the_manifests_own_files(self):
         # #108: bindery's sweep walks whatever tree it is handed, so the
@@ -4647,8 +4672,13 @@ class TestRunPhase2(RunCase):
         self.assertNotEqual(seen["directory"], self.downloads)
         self.assertNotIn("foreign_staged", seen)  # the slice holds ours only
         # The repaired bytes copied back onto the REAL file.
-        with open(path, "rb") as f:
-            self.assertTrue(f.read().endswith(b"<repaired/>"))
+        self.assertEqual(Path(path).read_bytes(), b"EPUBDATA")
+        from cquarry.db import CalibreDB
+
+        entry = manifest.file_by_path(manifest.load(man_path), path)
+        with CalibreDB(self.db_path) as db:
+            installed = Path(db.get_format_path(entry["import"]["imported_id"], "EPUB"))
+            self.assertTrue(installed.read_bytes().endswith(b"<repaired/>"))
         # The foreign file is byte-untouched.
         with open(foreign_staged, "rb") as f:
             self.assertEqual(f.read(), b"FOREIGN EPUB BYTES")
@@ -5091,7 +5121,17 @@ class TestRunPhase3(RunCase):
             )
         )
 
+    def _curate(self, manifest_path, db_path, **kwargs):
+        return run_phase3(
+            manifest_path,
+            db_path,
+            backup_dir=os.path.join(self.temp_dir, "backups"),
+            **kwargs,
+        )
+
     def _ready_manifest(self, imported_ids):
+        from _fixtures import seed_acquisition_receipt
+
         man = manifest.new_manifest(self.downloads)
         entry = manifest.new_file_entry("book.epub")
         entry["import"]["imported_id"] = imported_ids[0]
@@ -5100,9 +5140,8 @@ class TestRunPhase3(RunCase):
             e = manifest.new_file_entry(f"book{extra}.epub")
             e["import"]["imported_id"] = extra
             manifest.add_file(man, e)
-        man["signed"] = True
         path = os.path.join(self.temp_dir, "batch.json")
-        manifest.save(man, path)
+        seed_acquisition_receipt(self.db_path, path, man)
         return path
 
     def _rich_library(self):
@@ -5148,6 +5187,103 @@ class TestRunPhase3(RunCase):
             )
         return path
 
+    def test_refuses_wrong_library_and_changed_already_tagged_book(self):
+        from cquarry.db import CalibreDB
+
+        self._rich_library()
+        man_path = self._ready_manifest([10, 11])
+        with CalibreDB(self.db_path) as db:
+            tagged_format = Path(db.get_format_path(11, "EPUB"))
+        original = tagged_format.read_bytes()
+        with mock.patch("cquarry_cli.run._run") as mechanical:
+            with closing(sqlite3.connect(self.db_path)) as connection, connection:
+                original_uuid = connection.execute(
+                    "SELECT uuid FROM library_id"
+                ).fetchone()[0]
+                connection.execute(
+                    "UPDATE library_id SET uuid = 'different fixture library'"
+                )
+            self.assertEqual(
+                self._curate(man_path, self.db_path, answer_file=self._answers()), 2
+            )
+            with closing(sqlite3.connect(self.db_path)) as connection, connection:
+                connection.execute("UPDATE library_id SET uuid = ?", (original_uuid,))
+            tagged_format.write_bytes(b"changed")
+            self.assertEqual(
+                self._curate(man_path, self.db_path, answer_file=self._answers()), 2
+            )
+            tagged_format.write_bytes(original)
+            data = manifest.load(man_path)
+            data["files"][0]["import"]["imported_id"] = 11
+            manifest.save(data, man_path)
+            self.assertEqual(
+                self._curate(man_path, self.db_path, answer_file=self._answers()), 2
+            )
+        mechanical.assert_not_called()
+        self.assertEqual(self._tags_of(10), [])
+        self.assertFalse((Path(self.temp_dir) / "backups").exists())
+
+    def test_legacy_import_requires_an_explicit_reviewed_association(self):
+        from cquarry_cli import acquisition
+
+        self._rich_library()
+        path = self._ready_manifest([10])
+        receipt_file = acquisition.receipt_path(path)
+        receipt = acquisition.load_receipt(receipt_file)
+        receipt_file.unlink()
+        old = manifest.load(path)
+        old["schema"] = manifest.LEGACY_SCHEMA_NAME
+        manifest.sign(old)
+        manifest.save(old, path)
+        answers = self._answers()
+        self.assertEqual(self._curate(path, self.db_path, answer_file=answers), 2)
+
+        association = Path(self.temp_dir) / "legacy-association.json"
+        association.write_text(
+            json.dumps(
+                {
+                    "schema": "acquisition-association/1",
+                    "library": receipt["library"],
+                    "books": receipt["books"],
+                }
+            )
+        )
+        clean = mock.Mock(returncode=0, stderr="", stdout="")
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch("cquarry_cli.run._run", return_value=clean),
+        ):
+            self.assertEqual(
+                self._curate(
+                    path,
+                    self.db_path,
+                    answer_file=answers,
+                    reviewed_associations=str(association),
+                ),
+                0,
+            )
+        recorded = acquisition.load_receipt(receipt_file)
+        self.assertTrue(recorded["legacy"])
+        self.assertEqual(self._tags_of(10), ["SciFi", "Curated"])
+
+    def test_backup_is_required_and_calibre_reopen_holds_curation(self):
+        self._rich_library()
+        man_path = self._ready_manifest([10, 11])
+        answers = self._answers()
+        self.assertEqual(run_phase3(man_path, self.db_path, answer_file=answers), 2)
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch(
+                "cquarry_cli.guards.calibre_running", side_effect=[False, False, True]
+            ),
+            mock.patch("cquarry_cli.run._run") as mechanical,
+        ):
+            self.assertEqual(
+                self._curate(man_path, self.db_path, answer_file=answers), 1
+            )
+        mechanical.assert_not_called()
+        self.assertEqual(self._tags_of(10), [])
+
     def test_curation_batch_mechanical_pass_and_record(self):
         self._rich_library()
         man_path = self._ready_manifest([10, 11])
@@ -5159,7 +5295,7 @@ class TestRunPhase3(RunCase):
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
             mock.patch("cquarry_cli.run._run", return_value=proc) as run_mock,
         ):
-            rc = run_phase3(man_path, self.db_path, answer_file=answers)
+            rc = self._curate(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 0)
         con = sqlite3.connect(self.db_path)
         tags = [
@@ -5188,7 +5324,15 @@ class TestRunPhase3(RunCase):
         )
         self.assertEqual(
             reconcile.args[1],
-            [self.db_path, "--apply", "--repair-pdf", "--id", "10,11"],
+            [
+                self.db_path,
+                "--apply",
+                "--repair-pdf",
+                "--id",
+                "10,11",
+                "--backup-dir",
+                os.path.join(self.temp_dir, "backups"),
+            ],
         )
         self.assertEqual(
             validate.args[0].__module__, "cquarry_cli.intake.validate_metadata"
@@ -5208,7 +5352,7 @@ class TestRunPhase3(RunCase):
                 return_value=mock.Mock(returncode=0, stderr="", stdout=""),
             ),
         ):
-            rc = run_phase3(man_path, self.db_path, answer_file=answers)
+            rc = self._curate(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 0)
         con = sqlite3.connect(self.db_path)
         kept = con.execute(
@@ -5246,7 +5390,7 @@ class TestRunPhase3(RunCase):
                 return_value=mock.Mock(returncode=0, stderr="", stdout=""),
             ),
         ):
-            return run_phase3(man_path, self.db_path, answer_file=answers)
+            return self._curate(man_path, self.db_path, answer_file=answers)
 
     def test_string_tags_refused_before_any_write(self):
         # #98: a JSON string where the per-book tag list belongs used to
@@ -5320,7 +5464,7 @@ class TestRunPhase3(RunCase):
             mock.patch("sys.stdin.isatty", return_value=False),
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
         ):
-            rc = run_phase3(man_path, self.db_path, answer_file=None)
+            rc = self._curate(man_path, self.db_path, answer_file=None)
         self.assertEqual(rc, 2)
 
     def test_interactive_eof_refuses_before_opening_writer(self):
@@ -5334,7 +5478,7 @@ class TestRunPhase3(RunCase):
             mock.patch("cquarry.write.WritableCalibreDB") as writer,
             redirect_stderr(io.StringIO()) as err,
         ):
-            self.assertEqual(run_phase3(man_path, self.db_path), 2)
+            self.assertEqual(self._curate(man_path, self.db_path), 2)
         writer.assert_not_called()
         self.assertIn("input ended", err.getvalue())
 
@@ -5348,7 +5492,7 @@ class TestRunPhase3(RunCase):
             mock.patch("cquarry_cli.guards.calibre_running", return_value=True),
             mock.patch("cquarry_cli.run._run") as run_mock,
         ):
-            rc = run_phase3(man_path, self.db_path, answer_file=answers)
+            rc = self._curate(man_path, self.db_path, answer_file=answers)
         # Lock-class refusal (exit 1), unified with phase 2/setwrite.
         self.assertEqual(rc, 1)
         run_mock.assert_not_called()  # nothing mechanical, nothing written
@@ -5373,7 +5517,7 @@ class TestRunPhase3(RunCase):
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
         ):
-            rc = run_phase3(man_path, self.db_path, answer_file=answers)
+            rc = self._curate(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 2)
         con = sqlite3.connect(self.db_path)
         kept = con.execute(
@@ -5397,7 +5541,7 @@ class TestRunPhase3(RunCase):
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
             mock.patch("cquarry_cli.run._run", return_value=procs[0]),
         ):
-            rc = run_phase3(man_path, self.db_path, answer_file=answers)
+            rc = self._curate(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 1)
         records = sorted(
             n
@@ -5426,7 +5570,7 @@ class TestRunPhase3(RunCase):
                 return_value=mock.Mock(returncode=1, stderr="", stdout=""),
             ),
         ):
-            rc = run_phase3(
+            rc = self._curate(
                 man_path, self.db_path, answer_file=self._answers(), quiet=True
             )
         self.assertEqual(rc, 1)
@@ -5454,7 +5598,7 @@ class TestRunPhase3(RunCase):
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
             mock.patch("cquarry_cli.run._run", return_value=procs[0]),
         ):
-            rc = run_phase3(man_path, self.db_path, answer_file=answers)
+            rc = self._curate(man_path, self.db_path, answer_file=answers)
         self.assertEqual(rc, 1)
         records = sorted(
             n
@@ -5483,7 +5627,7 @@ class TestRunPhase3(RunCase):
             redirect_stderr(io.StringIO()) as err,
         ):
             self.assertEqual(
-                run_phase3(man_path, self.db_path, answer_file=answers, quiet=True), 1
+                self._curate(man_path, self.db_path, answer_file=answers, quiet=True), 1
             )
         self.assertNotIn(invalid.stdout, out.getvalue())
         self.assertIn(invalid.stdout, err.getvalue())
@@ -5500,7 +5644,7 @@ class TestRunPhase3(RunCase):
             mock.patch("cquarry_cli.run.shutil.which", return_value=None),
             mock.patch("cquarry_cli.run._run") as run_mock,
         ):
-            rc = run_phase3(man_path, self.db_path, answer_file=self._answers())
+            rc = self._curate(man_path, self.db_path, answer_file=self._answers())
         self.assertEqual(rc, 1)
         run_mock.assert_not_called()
         con = sqlite3.connect(self.db_path)
@@ -5700,7 +5844,12 @@ class TestPhaseFlagWiring(RunCase):
             )
         self.assertEqual(code, 0)
         phase3.assert_called_once_with(
-            manifest_path, self.db_path, answer_file=answer_path, quiet=False
+            manifest_path,
+            self.db_path,
+            answer_file=answer_path,
+            backup_dir=None,
+            reviewed_associations=None,
+            quiet=False,
         )
 
     def test_phase3_answer_file_defaults_to_none(self):

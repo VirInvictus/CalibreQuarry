@@ -447,6 +447,7 @@ class TestTruthedUpPages(unittest.TestCase):
             backup_verbs,
             {
                 "phase2",
+                "phase3",
                 "add",
                 "maintain",
                 "convert",

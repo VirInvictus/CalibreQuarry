@@ -1677,10 +1677,15 @@ def _build_run_subparser(sub) -> None:
 
     p3 = rsub.add_parser(
         "phase3",
-        parents=[common_p],
+        parents=[common_p, backup_p],
         help="curate the import, then the mechanical pass",
     )
     p3.add_argument("--manifest", metavar="FILE", help="the batch manifest")
+    p3.add_argument(
+        "--reviewed-associations",
+        metavar="FILE",
+        help="explicit library, book UUID and format evidence for a legacy import",
+    )
     p3.add_argument(
         "--answer-file",
         dest="answer_file",

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v4.31.4.
+What's done, what's next. Updated as of v5.0.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Acquisition approvals and receipts (v5.0.0, 2026-12-26)**. Bind reviewed input bytes, record committed imports, and verify and back up the full curation scope (#375, #376).
 
 - [x] **EPUB preservation (v4.31.4, 2026-12-26)**. Validate archive identity, protect publication IDs, verify obfuscation declarations and preserve namespace bindings (#367, #383, #384, #385).
 

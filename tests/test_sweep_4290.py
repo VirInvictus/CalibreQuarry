@@ -336,13 +336,13 @@ class TestFloorAdoption333(_CliCase):
         with CalibreDB(self.db_path) as db:
             self.assertEqual(list(db.get_saved_searches()), ["FIC"])
 
-    def test_floor_is_declared_at_2200(self):
+    def test_floor_supports_the_2200_contract(self):
         import re
         from pathlib import Path
 
         pyproject = Path(__file__).parent.parent.joinpath("pyproject.toml").read_text()
         m = re.search(r'"cquarry>=([\d.]+)"', pyproject)
-        self.assertEqual(m.group(1), "2.20.0")
+        self.assertGreaterEqual(tuple(map(int, m.group(1).split("."))), (2, 20, 0))
 
 
 if __name__ == "__main__":

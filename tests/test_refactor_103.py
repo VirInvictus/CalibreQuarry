@@ -157,8 +157,9 @@ class TestPhase3ThroughWriteops(unittest.TestCase):
             entry["import"]["imported_id"] = 2
             man["files"].append(entry)
             man["approved_for_import"] = [entry["path"]]
-            manifest.sign(man)
-            manifest.save(man, str(man_path))
+            from _fixtures import seed_acquisition_receipt
+
+            seed_acquisition_receipt(db_path, man_path, man)
 
             answers_path = root / "answers.json"
             answers_path.write_text(
@@ -196,6 +197,7 @@ class TestPhase3ThroughWriteops(unittest.TestCase):
                     str(man_path),
                     str(db_path),
                     answer_file=str(answers_path),
+                    backup_dir=str(root / "backups"),
                     quiet=True,
                 )
             self.assertEqual(rc, 0)

@@ -303,6 +303,12 @@ class TestPhase2SummaryNamesTheOnDiskBackup(unittest.TestCase):
         con = sqlite3.connect(self.db_path)
         con.executescript(
             """
+            CREATE TRIGGER acquisition_fixture_uuid AFTER INSERT ON books
+            BEGIN
+                UPDATE books SET uuid = lower(hex(randomblob(16))) WHERE id = NEW.id;
+            END;
+            CREATE TABLE IF NOT EXISTS library_id (uuid TEXT NOT NULL);
+            INSERT INTO library_id SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM library_id);
             CREATE TABLE custom_column_10 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
             CREATE TABLE books_custom_column_10_link (book INTEGER, value INTEGER,
                 UNIQUE(book, value));
@@ -1383,6 +1389,8 @@ class Test320PhaseHardening(_CliCase):
         con = sqlite3.connect(self.db_path)
         con.executescript(
             """
+            CREATE TABLE library_id (uuid TEXT NOT NULL);
+            INSERT INTO library_id VALUES (lower(hex(randomblob(16))));
             CREATE TABLE custom_column_10 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
             CREATE TABLE books_custom_column_10_link (book INTEGER, value INTEGER,
                 UNIQUE(book, value));
@@ -1462,16 +1470,18 @@ class Test320PhaseHardening(_CliCase):
         self.assertEqual(rc, 2, err)
         self.assertIn("all-or-nothing", err)
 
-    def test_vanished_approved_file_exits_one_with_a_decision(self):
+    def test_vanished_approved_file_refuses_before_import(self):
         self._register_phase2_columns()
-        gone = str(self.downloads / "Gone.epub")  # never created
-        manifest_path = self._phase2_manifest([(gone, {"size": 8, "provenance": "p"})])
-        rc, out, err = self._run_phase2(manifest_path)
-        self.assertEqual(rc, 1, err)
-        self.assertIn("vanished", err)
-        man = manifest.load(manifest_path)
-        kinds = [d["kind"] for d in man["decisions_needed"]]
-        self.assertIn("manual_repair", kinds)
+        path = self.downloads / "Gone.epub"
+        path.write_bytes(b"EPUBDATA")
+        manifest_path = self._phase2_manifest(
+            [(str(path), {"size": 8, "provenance": "p"})]
+        )
+        path.unlink()
+        rc, _, err = self._run_phase2(manifest_path)
+        self.assertEqual(rc, 2, err)
+        self.assertIn("Gone.epub", err)
+        self.assertFalse(Path(str(manifest_path) + ".receipt.json").exists())
 
     def test_phase3_prints_stderr_for_any_nonzero_bindery_exit(self):
         from cquarry_cli.run import run_phase3
@@ -1493,9 +1503,10 @@ class Test320PhaseHardening(_CliCase):
             entry = manifest.new_file_entry(f"book{bid}.epub")
             entry["import"]["imported_id"] = bid
             manifest.add_file(man, entry)
-        man["signed"] = True
+        from _fixtures import seed_acquisition_receipt
+
         manifest_path = self.root / "batch.json"
-        manifest.save(man, str(manifest_path))
+        seed_acquisition_receipt(self.db_path, manifest_path, man)
         answers = self.root / "answers.json"
         answers.write_text(json.dumps({"10": {"tags": ["Curated"]}}))
         dead_bindery = mock.Mock(returncode=3, stdout="", stderr="boom")
@@ -1507,7 +1518,12 @@ class Test320PhaseHardening(_CliCase):
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
             mock.patch("cquarry_cli.run._run", return_value=dead_bindery),
         ):
-            rc = run_phase3(manifest_path, self.db_path, answer_file=answers)
+            rc = run_phase3(
+                manifest_path,
+                self.db_path,
+                answer_file=answers,
+                backup_dir=str(self.root / "phase3-backups"),
+            )
         self.assertEqual(rc, 1)
         self.assertIn("exited 3", err.getvalue())
         self.assertIn("boom", err.getvalue())

@@ -10,7 +10,6 @@ import those helpers directly here.
 
 from __future__ import annotations
 
-import filecmp
 import json
 import os
 import shutil
@@ -19,9 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from cquarry_cli import guards, manifest, opf_apply, run
+from cquarry_cli import acquisition, guards, manifest, opf_apply, run
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
-from cquarry_cli.run_phases.phase1 import _replace_repaired_epub
 
 
 def _fetch_metadata(isbn: str, opf_path: str) -> str:
@@ -67,82 +65,94 @@ def _apply_opf(book_id: int, opf_path: str, db_path: str) -> bool:
     return ok
 
 
-def _recover_committed_ids(man, db_path: str, files: list[str]) -> int:
-    """The #91 recovery pass: for each pending journal file, the book
-    whose format is byte-identical AND whose #source, title, and authors
-    all agree with the manifest's own record is the interrupted pass's
-    commit; its id returns to the manifest. Anything less agreeing stays
-    untouched -- the byte-identity floor refuses it on the retry, the
-    same honest wall as before."""
-    from cquarry.db import CalibreDB
-    from cquarry.helpers import unpipe_author
+def _recover_receipt(man, db, journal_path):
+    """Recover a committed batch by exact UUID and installed bytes."""
+    from cquarry.catalogue import capture_catalogue
 
-    journal_paths = {os.path.abspath(p) for p in files}
-    pending = {}
-    for p in man["approved_for_import"]:
-        entry = manifest.file_by_path(man, p)
+    if not journal_path.exists():
+        return None
+    receipt = acquisition.load_receipt(journal_path)
+    if receipt.get("approval") != manifest.review_identity(man) or receipt.get(
+        "library"
+    ) != acquisition.library_identity(db):
+        raise ValueError(
+            "pending import journal belongs to a different approval or library"
+        )
+    ids = [row.get("book_id") for row in receipt["books"].values()]
+    if not ids or any(type(book_id) is not int or book_id < 1 for book_id in ids):
+        raise ValueError("invalid pending journal book ID")
+    if not any(db.get_book(book_id) for book_id in ids):
+        if capture_catalogue(db).digest != receipt["catalogue"].get("before"):
+            raise ValueError(
+                "uncommitted import journal needs review: catalogue evidence changed"
+            )
+        journal_path.unlink()
+        return None
+    acquisition.check_receipt(man, db, receipt)
+    return receipt
+
+
+def _bindery_candidates(man, staged, flip_set, directory):
+    """Repair private copies and accept only the reviewed operation."""
+    directory.mkdir()
+    paths = {}
+    for number, path in enumerate(sorted(flip_set)):
+        candidate = directory / str(number) / staged[path].name
+        candidate.parent.mkdir()
+        shutil.copyfile(staged[path], candidate)
+        paths[path] = candidate
+    reports = run._bindery_phase1(str(directory), apply_lossy=True)
+    books = {}
+    for row in reports.get("books", []):
+        if not isinstance(row, dict) or not row.get("path"):
+            continue
+        key = Path(row["path"]).resolve()
+        if key in books:
+            raise ValueError(f"Bindery reported a candidate twice: {key.name}")
+        books[key] = row
+    results = {}
+    refused = {}
+    for path, candidate in paths.items():
+        entry = manifest.file_by_path(man, path)
+        book = books.get(candidate.resolve(), {})
+        repair = book.get("repair") or {}
+        expected = {
+            item.get("summary", "")
+            for item in entry["lossy"]["repairs"]
+            if not item.get("applied")
+        }
+        reviewed_operation = entry["checks"].get("bindery_operation")
+        unchanged = acquisition.content(staged[path]) == acquisition.content(candidate)
         if (
-            entry is not None
-            and not entry["import"]["imported_id"]
-            and os.path.abspath(p) in journal_paths
+            book.get("status") == "clean"
+            and repair.get("status") in (None, "nochange")
+            and unchanged
         ):
-            pending[p] = entry
-    if not pending:
-        return 0
-    db = CalibreDB(db_path)
-    try:
-        try:
-            sources = db.load_custom_column("#source") or {}
-        except ValueError:
-            # A library without the #source column: the stamp half of
-            # the check degenerates; bytes + title + authors still bind.
-            sources = {}
-        books = {book["id"]: book for book in db.get_all_books()}
-        by_format: dict[str, list[tuple[str, int]]] = {}
-        for candidate, book_id in db.format_path_index().items():
-            fmt = Path(candidate).suffix.lstrip(".").upper()
-            if book_id in books:
-                by_format.setdefault(fmt, []).append((candidate, book_id))
-        recovered = 0
-        for path, entry in pending.items():
-            fmt = entry["format"]
-            try:
-                size = os.path.getsize(path)
-            except OSError:
-                continue
-            stamps = entry.get("stamps") or {}
-            provenance = entry.get("provenance") or ""
-            title = (stamps.get("title") or "").strip() or "Unknown"
-            authors = {
-                unpipe_author(author.strip()).lower()
-                for author in (stamps.get("authors") or [])
-                if author.strip()
-            }
-            for candidate, book_id in by_format.get(fmt, []):
-                book = books[book_id]
-                if book.get("title") != title:
-                    continue
-                if {
-                    unpipe_author(author).lower()
-                    for author in (book.get("authors") or [])
-                } != authors:
-                    continue
-                if (sources.get(book_id) or "") != provenance:
-                    continue
-                try:
-                    candidate_size = os.path.getsize(candidate)
-                except OSError:
-                    continue
-                if candidate_size != size or not filecmp.cmp(
-                    path, candidate, shallow=False
-                ):
-                    continue
-                entry["import"]["imported_id"] = book_id
-                recovered += 1
-                break
-        return recovered
-    finally:
-        db.close()
+            results[path] = staged[path]
+            continue
+        if (
+            repair.get("applied")
+            and not unchanged
+            and repair.get("status") in ("accept", "partial")
+            and expected == {(repair.get("summary") or "").strip()}
+            and (
+                reviewed_operation is None
+                or reviewed_operation
+                == acquisition.json_digest(repair.get("fixes") or {})
+            )
+        ):
+            results[path] = candidate
+            continue
+        status = book.get("status", "unreported")
+        if repair.get("status") == "nochange":
+            refused[path] = (
+                f"Bindery repair nochange with measured errors (book {status})"
+            )
+        else:
+            refused[path] = (
+                f"Bindery result ({status}) did not match the reviewed repair"
+            )
+    return results, refused
 
 
 def run_phase2(
@@ -154,12 +164,47 @@ def run_phase2(
     no_download: bool = False,
     quiet: bool = False,
 ) -> int:
+    try:
+        with (
+            acquisition.batch_lock(manifest_path),
+            tempfile.TemporaryDirectory(prefix="cquarry-acquisition-") as directory,
+        ):
+            return _run_phase2(
+                str(Path(manifest_path).resolve()),
+                db_path,
+                stage=Path(directory).resolve(),
+                backup_dir=backup_dir,
+                audience=audience,
+                no_download=no_download,
+                quiet=quiet,
+            )
+    except acquisition.EVIDENCE_ERRORS as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run_phase2(
+    manifest_path: str,
+    db_path: str,
+    *,
+    stage: Path,
+    backup_dir: str | None = None,
+    audience: str = DEFAULT_AUDIENCE,
+    no_download: bool = False,
+    quiet: bool = False,
+) -> int:
     """Import the manifest's approved files. Guards first: signed,
     decisions_needed empty, Calibre closed; --backup-dir mandatory."""
     try:
         man = manifest.load(manifest_path)
     except (OSError, ValueError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    if man["schema"] != manifest.SCHEMA_NAME:
+        print(
+            "ERROR: legacy manifests require a fresh phase-1 review before importing.",
+            file=sys.stderr,
+        )
         return 2
     if not man["signed"]:
         print(
@@ -202,6 +247,7 @@ def run_phase2(
         require_backup=True,
         check_calibre=True,
         context_label="phase 2",
+        make_backup_now=False,
         missing_backup_message=(
             "ERROR: phase 2 requires --backup-dir (outside the library)."
         ),
@@ -261,213 +307,95 @@ def run_phase2(
             file=sys.stderr,
         )
         return 2
-    if pending or lossy_consents:
-        # The re-drive is scoped to THIS manifest's files (#108): bindery's
-        # sweep walks whatever tree it is handed, so handing it the
-        # downloads root let one trigger apply repairs -- lossy strips
-        # included -- to every EPUB under it, including other mints'
-        # completed/ staging trees and _quarantine/ refusals whose consent
-        # records never covered this pass. The trigger files stage into a
-        # temp slice (one file per subdir, so repeated basenames cannot
-        # collide), bindery drives that slice only, and the repaired bytes
-        # copy back onto the real files before the flip gate judges them.
-        staged: dict[str, str] = {}
-        copy_failed: set[str] = set()
-        flip_set = pending | (lossy_consents & approved)
-        with tempfile.TemporaryDirectory(prefix="cquarry-redrive-") as staging_dir:
-            stage = os.path.realpath(staging_dir)
-            for i, path in enumerate(sorted(flip_set)):
-                sub = os.path.join(stage, str(i))
-                os.makedirs(sub, exist_ok=True)
-                staged_path = os.path.join(sub, os.path.basename(path))
-                shutil.copy2(path, staged_path)
-                staged[os.path.abspath(staged_path)] = os.path.abspath(path)
-            shape = run._bindery_phase1(stage, apply_lossy=True)
-            for b in shape.get("books", []):
-                if isinstance(b, dict):
-                    real = staged.get(os.path.abspath(str(b.get("path") or "")))
-                    if real is not None:
-                        # The records ride the REAL paths from here on;
-                        # the flip gate reads manifest paths.
-                        b["path"] = real
-            # A staged repair lands only when it copies back: a failed
-            # copy joins the flip pass's failures below, whatever its
-            # record says.
-            for staged_path, real in staged.items():
-                try:
-                    _replace_repaired_epub(Path(staged_path), Path(real).resolve())
-                except OSError as e:
-                    copy_failed.add(real)
-                    print(
-                        f"ERROR: could not copy the repaired file back to "
-                        f"{os.path.basename(real)}: {e}",
-                        file=sys.stderr,
-                    )
-        books_by_path = {
-            os.path.abspath(str(b.get("path") or "")): b
-            for b in shape.get("books", [])
-            if isinstance(b, dict)
-        }
-        # The refuse/flip pass judges the per-book record bindery's
-        # re-drive wrote: `applied` true with an accept/partial status
-        # and a summary means the strips landed (a still-fatal partial
-        # is never applied; stamping it applied would import an
-        # unrepaired file, issue #84). A book the re-drive reads CLEAN
-        # -- audit clean, no repair record at all, or an explicit
-        # nochange -- is satisfied, not refused: the preemption class
-        # (#19, a same-day sweep got there first) and this pass's own
-        # retry after a sibling failed both land here, which is what
-        # breaks the old retry deadlock. An `equal` verdict is NOT
-        # satisfied: bindery's equal branch SKIPS the apply (its bar
-        # said no change was warranted, which for the dead-font strip
-        # means the consented strip never landed), so it refuses like
-        # any other unapplied repair.
-        failed: list[str] = []
-        # The nochange-with-measured-errors class (issue #233): the
-        # re-drive changed nothing and bindery still reports the book as
-        # less than clean, so the refusal is named apart from the
-        # unapplied repairs instead of sending the operator probing.
-        # Path -> the book status bindery reported.
-        nochange_residual: dict[str, str] = {}
-        for path in sorted(flip_set):
-            absolute = os.path.abspath(path)
-            if absolute in copy_failed:
-                failed.append(path)
-                continue
-            book = books_by_path.get(absolute)
-            repair = book.get("repair") if isinstance(book, dict) else None
-            book_clean = isinstance(book, dict) and book.get("status") == "clean"
-            nochange = isinstance(repair, dict) and repair.get("status") == "nochange"
-            already_clean = book_clean and (repair is None or nochange)
-            if not already_clean and (
-                not isinstance(repair, dict)
-                or not repair.get("applied")
-                or repair.get("status") not in ("accept", "partial")
-                or not (repair.get("summary") or "").strip()
-            ):
-                failed.append(path)
-                if nochange and isinstance(book, dict):
-                    nochange_residual[path] = str(book.get("status") or "unknown")
-                continue
-            entry = manifest.file_by_path(man, path)
-            for record in entry["lossy"]["repairs"]:
-                record["applied"] = True
-        if failed:
-            # Durable before the exit: the succeeded files' strips
-            # already happened on disk, so their flips record, and each
-            # failure carries its own manual_repair decision the
-            # blockers filter enforces on the retry (the old shape
-            # returned WITHOUT saving; the retry's nochange reports then
-            # deadlocked the batch forever, issue #84).
-            for path in failed:
-                if not any(
-                    d["kind"] == "manual_repair" and d.get("file") == path
-                    for d in man["decisions_needed"]
-                ):
-                    if path in nochange_residual:
-                        detail = (
-                            "bindery's re-drive made no change and still reports "
-                            f"the book as {nochange_residual[path]} (repair "
-                            "nochange): the consented strip leaves errors bindery "
-                            "will not clear; fix the file by hand or exclude it "
-                            "from the batch"
-                        )
-                    else:
-                        detail = (
-                            "bindery could not apply the pending repair "
-                            "(still-fatal, refused, or bindery's equal "
-                            "bar skipped it): fix the file by hand or "
-                            "exclude it from the batch"
-                        )
-                    manifest.add_decision(
-                        man, "manual_repair", file=path, detail=detail
-                    )
-            manifest.save(man, manifest_path)
-            print(
-                "ERROR: bindery could not apply the pending repairs to "
-                f"{len(failed)} file(s) "
-                f"({', '.join(os.path.basename(p) for p in failed)}); "
-                "nothing was imported. The pass recorded what it did; "
-                "resolve the manual_repair decision(s), then re-sign.",
-                file=sys.stderr,
-            )
-            if nochange_residual:
-                statuses = ", ".join(sorted(set(nochange_residual.values())))
-                print(
-                    f"  {len(nochange_residual)} of those made no change and "
-                    f"still measure errors (repair nochange, book {statuses}): "
-                    + ", ".join(os.path.basename(p) for p in nochange_residual),
-                    file=sys.stderr,
-                )
-            return 1
-        man["decisions_needed"] = [
-            d for d in man["decisions_needed"] if d["kind"] != "lossy_consent"
-        ]
-        # Durable before the import: a crash after this point must not
-        # re-drive the strips on a resume (save re-seals the signed
-        # manifest).
-        manifest.save(man, manifest_path)
+    from cquarry.catalogue import capture_catalogue
+    from cquarry.db import CalibreDB
 
-    # #91: the recovery pass rides a journal written just before the
-    # batch. A crash (or a failed save) between the import commit and
-    # the manifest save used to strand the committed books without
-    # their ids: the retry refused on the byte-identity floor and phase
-    # 3 refused for lack of ids. On a retry, a byte-identical library
-    # match whose #source, title, and authors all agree with the
-    # manifest's own record restores the id instead of refusing.
-    journal_path = f"{manifest_path}.import-journal.json"
-    journal = None
+    approved_receipt = acquisition.receipt_path(manifest_path)
+    journal_path = Path(f"{manifest_path}.import-journal.json")
     try:
-        with open(journal_path, encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and data.get("manifest") == os.path.abspath(
-            manifest_path
+        with CalibreDB(db_path) as db:
+            target_library = acquisition.library_identity(db)
+            target_catalogue_id = capture_catalogue(db, book_ids=[]).library_id
+            if approved_receipt.exists():
+                receipt = acquisition.load_receipt(approved_receipt)
+                acquisition.check_receipt(man, db, receipt)
+            else:
+                receipt = _recover_receipt(man, db, journal_path)
+        if receipt is None and any(
+            entry["import"]["imported_id"] is not None for entry in man["files"]
         ):
-            journal = data
-    except OSError, json.JSONDecodeError:
-        journal = None
-    if journal:
-        recovered = _recover_committed_ids(man, db_path, journal.get("files") or [])
-        if recovered:
-            print(
-                f"Recovered {recovered} committed import(s) from the "
-                "interrupted pass's journal; the manifest carries their "
-                "ids again.",
-                file=sys.stderr,
-            )
-            manifest.save(man, manifest_path)
-    # The fresh journal for THIS attempt: a fault before the commit
-    # leaves a journal whose files recover nothing, and the next attempt
-    # overwrites it; the durable save after the batch is what removes it.
-    with open(journal_path, "w", encoding="utf-8") as f:
-        json.dump(
-            {
-                "manifest": os.path.abspath(manifest_path),
-                "files": [os.path.abspath(p) for p in man["approved_for_import"]],
-            },
-            f,
-        )
+            raise ValueError("manifest records imported IDs without a verified receipt")
+        staged = acquisition.stage_approved(man, stage) if receipt is None else {}
+    except acquisition.EVIDENCE_ERRORS as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
+    if receipt is not None:
+        # A crash after database commit but before its manifest update can
+        # resume only using the durable, independently verified journal.
+        for path, row in receipt["books"].items():
+            entry = manifest.file_by_path(man, path)
+            entry["import"].update(row["outcome"])
+        if not approved_receipt.exists():
+            acquisition.save_receipt(approved_receipt, receipt)
+        manifest.save(man, manifest_path)
+        journal_path.unlink(missing_ok=True)
+
+    candidates = staged.copy()
+    flip_set = pending | (lossy_consents & approved)
+    if staged and flip_set:
+        try:
+            repaired, refused = _bindery_candidates(
+                man, staged, flip_set, stage / "repairs"
+            )
+            if refused:
+                for path, reason in refused.items():
+                    manifest.add_decision(
+                        man, "manual_repair", file=path, detail=reason
+                    )
+                    print(f"ERROR: {path}: {reason}", file=sys.stderr)
+                manifest.save(man, manifest_path)
+                return 1
+            candidates.update(repaired)
+        except acquisition.EVIDENCE_ERRORS as exc:
+            print(f"ERROR: {exc}. No files were imported.", file=sys.stderr)
+            return 1
+
+    if staged:
+        try:
+            for path in staged:
+                entry = manifest.file_by_path(man, path)
+                if acquisition.fingerprint(path) != entry["source"]:
+                    raise ValueError(
+                        f"{path}: input changed before import, review it again"
+                    )
+        except acquisition.EVIDENCE_ERRORS as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+    rc, backup = guards.preflight_write_rails(
+        db_path,
+        backup_dir=backup_dir,
+        require_backup=True,
+        check_calibre=True,
+        context_label="phase 2",
+    )
+    if rc:
+        return rc
     from cquarry.write import WritableCalibreDB
 
     imported: list[tuple[str, int]] = []
-    vanished: list[str] = []
     try:
-        with WritableCalibreDB(db_path) as wdb:
-            with wdb.batch():
-                for path in man["approved_for_import"]:
+        if staged:
+            with WritableCalibreDB(db_path) as wdb, wdb.batch():
+                if guards.calibre_running() is not False:
+                    raise ValueError("Calibre reopened before the import write")
+                before = capture_catalogue(wdb)
+                if before.library_id != target_catalogue_id:
+                    raise ValueError(
+                        "Calibre library changed between verification and import"
+                    )
+                for path, candidate in candidates.items():
                     entry = manifest.file_by_path(man, path)
-                    if entry is None or entry["import"]["imported_id"]:
-                        continue  # resumable: already imported
-                    if not os.path.exists(path):
-                        manifest.add_decision(
-                            man,
-                            "manual_repair",
-                            file=path,
-                            detail="approved file vanished since phase 1",
-                        )
-                        vanished.append(path)
-                        continue
                     stamps = entry["stamps"] or {}
                     # The GUI add door catalogues a declared EPUB cover on
                     # import; the verb door owns the same extraction now
@@ -476,7 +404,7 @@ def run_phase2(
                     # linter's EVERY_BOOK_COVER check is the surfacing
                     # mechanism), and the extractor never raises.
                     cover = (
-                        run.declared_epub_cover(path)
+                        run.declared_epub_cover(str(candidate))
                         if entry["format"] == "EPUB"
                         else None
                     )
@@ -485,7 +413,7 @@ def run_phase2(
                     book_id = wdb.add_book(
                         stamps.get("title") or "Unknown",
                         stamps.get("authors") or [],
-                        formats=[path],
+                        formats=[str(candidate)],
                         cover=cover,
                         identifiers=(
                             {"isbn": stamps["isbn"]} if stamps.get("isbn") else None
@@ -522,6 +450,54 @@ def run_phase2(
                             )
                     wdb.add_custom_column_values(book_id, "#audience", [audience])
                     entry["import"]["fixes"].append("filename-derived stamps applied")
+                ids = [book_id for _, book_id in imported]
+                after = capture_catalogue(wdb, detail_book_ids=ids)
+                changes = acquisition.catalogue_change(before, after, added=ids)
+                uuids = {
+                    row.book_id: next(
+                        json.loads(f.detail_json)
+                        for f in row.fields
+                        if f.field == "book.uuid"
+                    )
+                    for row in after.books
+                    if row.book_id in ids
+                }
+                receipt = {
+                    "schema": acquisition.RECEIPT_SCHEMA,
+                    "approval": manifest.review_identity(man),
+                    "library": target_library,
+                    "catalogue": changes,
+                    "books": {},
+                    "history": [],
+                }
+                for path, book_id in imported:
+                    entry = manifest.file_by_path(man, path)
+                    fmt = entry["format"]
+                    candidate = acquisition.content(candidates[path])
+                    installed = acquisition.content(
+                        wdb.catalogued_format_path(book_id, fmt)
+                    )
+                    if installed != candidate or not uuids.get(book_id):
+                        raise ValueError(
+                            f"{path}: installed format or UUID did not verify"
+                        )
+                    artifacts = {fmt: installed}
+                    cover_path = Path(wdb.book_dir_path(book_id)) / "cover.jpg"
+                    if cover_path.is_file():
+                        artifacts["@cover"] = acquisition.content(cover_path)
+                    receipt["books"][path] = {
+                        "book_id": book_id,
+                        "uuid": uuids[book_id],
+                        "reviewed": entry["source"],
+                        "candidate": candidate,
+                        "artifacts": artifacts,
+                        "outcome": entry["import"],
+                        "repair_applied": path in flip_set,
+                    }
+                # Persist exact identities before the DB commit. If the
+                # process stops after commit, the next run verifies them
+                # before promoting this journal to a committed receipt.
+                acquisition.save_receipt(journal_path, receipt)
     except Exception as e:
         # The batch rolled back, so the library was never modified (and
         # since cquarry 1.15 no orphaned book directories survive it
@@ -533,24 +509,31 @@ def run_phase2(
         )
         return 1
 
-    # The resume record goes to disk BEFORE the download segment: the
-    # downloads are unguarded subprocess work, and a crash there must not
-    # cost the imported ids (a rerun would re-import or refuse on the
-    # byte-identity floor).
-    manifest.save(man, manifest_path)
-    # The batch is durable in the manifest now; the #91 journal's job is
-    # done. A crash before this line left it in place for the retry's
-    # recovery pass.
+    if receipt is None:
+        print("No approved files to import.")
+        return 0
     try:
-        os.unlink(journal_path)
-    except OSError:
-        pass
-
-    # The download segment: per-book, Calibre-open-safe, never a guess.
-    # Include journal-recovered imports and any earlier imports whose
-    # metadata outcome was never saved. If Calibre opened since commit,
-    # defer the downloads to phase 3.
-    from cquarry.db import CalibreDB
+        with CalibreDB(db_path) as db:
+            acquisition.check_receipt(man, db, receipt)
+        for path, row in receipt["books"].items():
+            if row["repair_applied"]:
+                entry = manifest.file_by_path(man, path)
+                for repair in entry["lossy"]["repairs"]:
+                    repair["applied"] = True
+        man["decisions_needed"] = [
+            decision
+            for decision in man["decisions_needed"]
+            if decision["kind"] != "lossy_consent"
+        ]
+        acquisition.save_receipt(approved_receipt, receipt)
+        manifest.save(man, manifest_path)
+        journal_path.unlink(missing_ok=True)
+    except acquisition.EVIDENCE_ERRORS as exc:
+        print(
+            f"ERROR: could not verify or preserve the import receipt: {exc}",
+            file=sys.stderr,
+        )
+        return 1
 
     deferrals = {
         decision.get("file"): decision
@@ -559,7 +542,7 @@ def run_phase2(
         and decision.get("detail") == "deferred_to_phase3"
         and isinstance(decision.get("file"), str)
     }
-    downloads_allowed = not no_download and not guards.calibre_running()
+    downloads_allowed = not no_download and guards.calibre_running() is False
     for path in man["approved_for_import"]:
         entry = manifest.file_by_path(man, path)
         if entry is None or entry["import"]["download_outcome"] is not None:
@@ -575,8 +558,13 @@ def run_phase2(
             os.makedirs(opf_dir, exist_ok=True)
             opf_path = os.path.join(opf_dir, f"_download_{book_id}.opf")
             outcome = run._fetch_metadata(isbn, opf_path)
-            if outcome == "ok" and not run._apply_opf(book_id, opf_path, db_path):
-                outcome = "failed"
+            if outcome == "ok":
+                with CalibreDB(db_path) as db:
+                    acquisition.check_receipt(man, db, receipt)
+                if guards.calibre_running() is not False or not run._apply_opf(
+                    book_id, opf_path, db_path
+                ):
+                    outcome = "failed"
             Path(opf_path).unlink(missing_ok=True)
         entry["import"]["download_outcome"] = outcome
         if deferral is not None:
@@ -602,8 +590,16 @@ def run_phase2(
                     }
             finally:
                 db.close()
+        receipt["books"][path]["outcome"] = entry["import"]
+        acquisition.save_receipt(approved_receipt, receipt)
         manifest.save(man, manifest_path)
 
+    if receipt["catalogue"]["unknown_coverage"]:
+        print(
+            "Catalogue coverage unavailable: "
+            + ", ".join(receipt["catalogue"]["unknown_coverage"]),
+            file=sys.stderr,
+        )
     if not quiet:
         # #299: read the backup back from disk and print the on-disk
         # name (with its size as the proof of the read), so a caller
@@ -617,24 +613,9 @@ def run_phase2(
         print(f"Phase 2: imported {len(imported)} book(s); {backup_note}.")
         for path, book_id in imported:
             print(f"  {os.path.basename(path)} -> book {book_id}")
-        for path in vanished:
-            print(
-                f"  APPROVED FILE MISSING: {os.path.basename(path)} "
-                "(manual_repair decision queued; see phase 3)."
-            )
         pending = len(man["decisions_needed"])
         if pending:
             print(f"{pending} decision(s) queued for phase 3.")
-    if vanished:
-        # #320: an approved file vanishing between phase 1 and phase 2 is
-        # a partial import, not a clean pass; exit 1 so the lane stops
-        # instead of reading the summary as success.
-        print(
-            f"ERROR: {len(vanished)} approved file(s) vanished since phase 1; "
-            "imported the rest, queued manual_repair decision(s).",
-            file=sys.stderr,
-        )
-        return 1
     return 0
 
 
