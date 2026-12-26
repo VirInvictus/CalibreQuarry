@@ -1599,6 +1599,23 @@ class TestEntityScopingVerbs(_TempDBCase):
         self.assertIn("2 book(s) affected", out)
         self.assertEqual(self._tag_books("renamed"), [1, 2])
 
+    def test_blank_scope_is_refused_before_the_writer(self):
+        for verb in (
+            ("--rename-entity", "tags", "old-name", "renamed"),
+            ("--remove-entity", "tags", "old-name"),
+        ):
+            for scope in ("--entity-ids", "--entity-search"):
+                for value in ("", "  "):
+                    with (
+                        self.subTest(verb=verb[0], scope=scope, value=value),
+                        mock.patch("cquarry_cli.writeops.run_write") as writer,
+                    ):
+                        code, _, err = self._run(*verb, scope, value)
+                        self.assertEqual(code, 2, err)
+                        self.assertIn(scope, err)
+                        writer.assert_not_called()
+        self.assertEqual(self._tag_books("old-name"), [1, 2])
+
     def test_unknown_scope_id_aborts(self):
         code, _out, err = self._run(
             "--rename-entity", "tags", "a", "b", "--entity-ids", "99"

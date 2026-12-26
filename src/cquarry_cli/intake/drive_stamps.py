@@ -52,7 +52,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 from cquarry_cli.intake import stamp_epub, stamp_pdf
-from cquarry_cli.intake.common import capture, file_operand, report_db_path
+from cquarry_cli.intake.common import (
+    capture,
+    check_backup_arg,
+    file_operand,
+    report_db_path,
+)
 from cquarry_cli.output import OutputRefusedError, open_output
 
 
@@ -217,7 +222,6 @@ def build_parser(*, add_help=True, prog="cquarry stamp drive"):
     )
     parser.add_argument(
         "--backup-dir",
-        default="",
         help="REQUIRED with --apply: copy each file here before writing; must "
         "be OUTSIDE the target directory (the stamp tools' rule)",
     )
@@ -250,6 +254,8 @@ def main(argv=None) -> int:
 
 
 def execute(args) -> int:
+    if rc := check_backup_arg(args.backup_dir):
+        return rc
 
     stamps_path = Path(args.stamps).expanduser()
     target = Path(args.target).expanduser()

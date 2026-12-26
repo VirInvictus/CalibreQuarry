@@ -141,7 +141,12 @@ from cquarry_cli.modes.common import series_index_value
 from cquarry_cli.backups import make_backup, validate_backup_dir
 from cquarry_cli.guards import calibre_running, preflight_write_rails
 from cquarry_cli.intake.stamp_pdf import _rebuild_in_place
-from cquarry_cli.intake.common import file_operand, parse_ebook_meta, resolve_db_path
+from cquarry_cli.intake.common import (
+    check_backup_arg,
+    file_operand,
+    parse_ebook_meta,
+    resolve_db_path,
+)
 
 
 from vir_tui import core as ui
@@ -840,7 +845,6 @@ def build_parser(*, add_help=True, prog="cquarry reconcile"):
     )
     parser.add_argument(
         "--backup-dir",
-        type=Path,
         help="out-of-library database backups (default: XDG state directory)",
     )
     parser.add_argument(
@@ -875,6 +879,8 @@ def main(argv=None) -> int:
 
 
 def execute(args) -> int:
+    if rc := check_backup_arg(args.backup_dir):
+        return rc
     if getattr(args, "force", False):
         print(
             "WARNING: reconcile --force is deprecated and has no effect.",

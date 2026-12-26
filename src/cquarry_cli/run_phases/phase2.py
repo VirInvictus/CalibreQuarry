@@ -274,7 +274,8 @@ def run_phase2(
         staged: dict[str, str] = {}
         copy_failed: set[str] = set()
         flip_set = pending | (lossy_consents & approved)
-        with tempfile.TemporaryDirectory(prefix="cquarry-redrive-") as stage:
+        with tempfile.TemporaryDirectory(prefix="cquarry-redrive-") as staging_dir:
+            stage = os.path.realpath(staging_dir)
             for i, path in enumerate(sorted(flip_set)):
                 sub = os.path.join(stage, str(i))
                 os.makedirs(sub, exist_ok=True)

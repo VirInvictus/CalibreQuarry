@@ -79,7 +79,12 @@ from cquarry_cli.intake.common import (
 )
 from cquarry_cli.intake.common import stamp_check_isbn as _check_isbn
 from cquarry_cli.intake.common import stamp_validate_backup_dir as _validate_backup_dir
-from cquarry_cli.intake.common import backup_original, file_operand, parse_ebook_meta
+from cquarry_cli.intake.common import (
+    backup_original,
+    check_backup_arg,
+    file_operand,
+    parse_ebook_meta,
+)
 from vir_tui import core as ui
 
 YELLOW = ui.BOLD + ui.YELLOW
@@ -484,7 +489,6 @@ def build_parser(*, add_help=True, prog="cquarry stamp pdf"):
     )
     parser.add_argument(
         "--backup-dir",
-        default="",
         help="REQUIRED with --apply: copy each file here before writing; must be "
         "OUTSIDE every target file's directory",
     )
@@ -604,6 +608,8 @@ def _stamp_one(f: Path, backup: Path, args) -> bool:
 
 
 def execute(args) -> int:
+    if rc := check_backup_arg(args.backup_dir):
+        return rc
 
     files = [Path(f).expanduser() for f in args.files]
     if rc := _check_files(files):

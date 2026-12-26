@@ -3442,6 +3442,31 @@ class TestRunPhase2(RunCase):
             manifest.file_by_path(man, path)["lossy"]["repairs"][0]["applied"]
         )
 
+    def test_redrive_imports_reported_candidate_under_a_symlinked_tmpdir(self):
+        path = self._make_file("fixture.epub")
+        man_path = self._lossy_manifest(path, resolved=True)
+        tmp_root = Path(self.temp_dir) / "real-temp"
+        tmp_root.mkdir()
+        tmp_link = Path(self.temp_dir) / "linked-temp"
+        tmp_link.symlink_to(tmp_root)
+
+        def bindery(stage, *, apply_lossy):
+            self.assertTrue(apply_lossy)
+            (candidate,) = Path(stage).glob("*/*.epub")
+            candidate.write_bytes(b"Repaired EPUB fixture")
+            return self._apply_shape(str(candidate.resolve()))
+
+        with (
+            mock.patch.object(tempfile, "tempdir", str(tmp_link)),
+            mock.patch("cquarry_cli.run._bindery_phase1", side_effect=bindery),
+        ):
+            rc, _ = self._import(man_path, no_download=True)
+        self.assertEqual(rc, 0)
+        entry = manifest.file_by_path(manifest.load(man_path), path)
+        self.assertIsNotNone(entry["import"]["imported_id"])
+        self.assertTrue(entry["lossy"]["repairs"][0]["applied"])
+        self.assertEqual(Path(path).read_bytes(), b"Repaired EPUB fixture")
+
     def test_pending_structural_repairs_trigger_the_re_drive(self):
         # Issue #97: bindery 1.3.0's gate-accepted NON-lossy repairs need
         # no consent, but phase 1 is read-only, so phase 2 owns the
