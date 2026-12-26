@@ -211,6 +211,7 @@ class TestModifierRulesParity(unittest.TestCase):
                 "--fail-on-findings",
                 "--suggest",
                 "--ignore-names",
+            "--check",
                 "--counts",
                 "--pick-field",
                 "--as-opf",
