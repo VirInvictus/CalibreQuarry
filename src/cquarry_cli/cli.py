@@ -987,12 +987,7 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     # silently ignored on non-owning modes. Each row names its owner(s);
     # the check uses parsed-VALUE presence (is-not-None), not truthiness,
     # so a negative or empty value still counts as supplied.
-    (
-        "--sort-by",
-        "sort_by",
-        "--search/--recent",
-        lambda a, m: m in ("search", "recent"),
-    ),
+    ("--sort-by", "sort_by", "--search", lambda a, m: m == "search"),
     ("--desc", "desc", "--search", lambda a, m: m == "search"),
     ("--limit", "limit", "--search", lambda a, m: m == "search"),
     ("--offset", "offset", "--search", lambda a, m: m == "search"),
@@ -1308,15 +1303,17 @@ def _main(argv: list[str] | None = None) -> int:
             return 2
         # #329: argv presence for the modifiers whose parser defaults
         # are truthy (a default month/1/0 must not read as supplied);
-        # value truthiness for the rest.
+        # parsed-value presence for the rest, so a falsy supplied value
+    # such as --limit 0 or --fields "" still counts (#346). For a
+    # subcommand only the prefix before it is walked.
         supplied_mods = {
-            option for _, action, option, _ in _walk_options(parser, argv or [])
+            option for _, action, option, _ in _walk_options(parser, prefix if command else argv or [])
         }
         for flag, dest, owner, valid in _MODIFIER_RULES:
             supplied = (
                 flag in supplied_mods
                 if dest in _DEFAULT_VALUED_MODS
-                else bool(getattr(root_args, dest, None))
+                else _supplied(root_args, dest)
             )
             if supplied and not valid(root_args, read_mode):
                 print(f"ERROR: {flag} is a modifier of {owner}.", file=sys.stderr)
