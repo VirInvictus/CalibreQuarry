@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from cquarry_cli import manifest, run
+from cquarry_cli.acquisition import fingerprint, json_digest
 from cquarry_cli.intake import (
     audit_drm,
     check_pdf,
@@ -567,7 +568,11 @@ def _remap_bindery_report(value: Any, stage: str, downloads: str) -> Any:
 
 
 def _vet_bindery_inventory(
-    downloads_dir: str, files: list[str], *, apply_lossy: bool
+    downloads_dir: str,
+    files: list[str],
+    *,
+    apply_lossy: bool,
+    reviewed_sources: dict | None = None,
 ) -> dict[str, Any]:
     epubs = [Path(path) for path in files if Path(path).suffix.lower() == ".epub"]
     if not epubs:
@@ -582,7 +587,13 @@ def _vet_bindery_inventory(
             if apply_lossy:
                 destination = path.resolve(strict=True)
                 original = destination.stat()
-                shutil.copy2(destination, staged_path)
+                if reviewed_sources is None:
+                    shutil.copy2(destination, staged_path)
+                elif (
+                    fingerprint(path, copy_to=staged_path)
+                    != reviewed_sources[str(path)]
+                ):
+                    raise ValueError(f"input changed before Bindery review: {path}")
                 # realpath on both sides (#320): bindery reports resolved
                 # paths, and a symlinked TMPDIR ancestor otherwise makes
                 # the staged.get lookup miss and silently skip the
@@ -611,6 +622,8 @@ def _vet_bindery_inventory(
                 ):
                     raise RuntimeError(f"input EPUB changed during vetting: {path}")
                 _replace_repaired_epub(Path(book["path"]), destination)
+                if reviewed_sources is not None:
+                    reviewed_sources[str(path)] = fingerprint(path)
         return _remap_bindery_report(shape, stage, downloads_dir)
 
 
@@ -675,6 +688,7 @@ def _mirror_lossy(man: dict[str, Any], bindery_shape: dict[str, Any]) -> None:
         entry = by_path.get(os.path.abspath(str(book.get("path") or "")))
         if entry is None:
             continue
+        entry["checks"]["bindery_operation"] = json_digest(fixes)
         # The class comes from the data; the summary rides along as the
         # human-readable audit line the decision detail quotes.
         lossy = _repair_is_lossy(fixes)
@@ -975,6 +989,14 @@ def run_phase1(
     )
     stamped_files = run._drive_stamp(files, stamp_backups) if stamp else []
 
+    reviewed_sources = {}
+    try:
+        for path in files:
+            reviewed_sources[path] = fingerprint(path)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: could not record input bytes: {exc}", file=sys.stderr)
+        return 2
+
     drm = run._drm_verdicts(downloads_dir)
     battery = run._pdf_battery(files)
     # The advisories (related containment candidates, multi-volume set
@@ -999,8 +1021,7 @@ def run_phase1(
             file=sys.stderr,
         )
     for path in files:
-        entry = manifest.new_file_entry(path)
-        entry["size"] = os.path.getsize(path)
+        entry = manifest.new_file_entry(path, source=reviewed_sources[path])
         entry["stamps"] = _stamps_from_filename(path)
         if ebook_meta is not None:
             embedded = run._stamps_from_embedded(path)
@@ -1097,15 +1118,20 @@ def run_phase1(
         entry["verdict"] = "needs_decision"
         manifest.add_file(man, entry)
 
-    bindery_shape = _vet_bindery_inventory(
-        downloads_dir,
-        [
-            entry["path"]
-            for entry in man["files"]
-            if not (quarantine and entry["verdict"] == "quarantined")
-        ],
-        apply_lossy=apply_lossy,
-    )
+    try:
+        bindery_shape = _vet_bindery_inventory(
+            downloads_dir,
+            [
+                entry["path"]
+                for entry in man["files"]
+                if not (quarantine and entry["verdict"] == "quarantined")
+            ],
+            apply_lossy=apply_lossy,
+            reviewed_sources=reviewed_sources,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: could not verify Bindery's input files: {exc}", file=sys.stderr)
+        return 2
     if bindery_report:
         with open_output(bindery_report, db_path) as (stream, _):
             json.dump(bindery_shape, stream, indent=1)
@@ -1119,7 +1145,10 @@ def run_phase1(
     # loop approved every needs_decision entry on a bare "see report"
     # check, silently green-lighting corrupt and still-fatal EPUBs).
     trouble: dict[str, dict] = {}
+    evidence: dict[str, dict] = {}
     for book in bindery_shape.get("books", []):
+        if isinstance(book, dict):
+            evidence[str(book.get("path"))] = book
         if isinstance(book, dict) and book.get("status") in ("problem", "error"):
             trouble[os.path.abspath(str(book.get("path") or ""))] = book
     for entry in man["files"]:
@@ -1147,8 +1176,23 @@ def run_phase1(
             entry["checks"]["bindery"] = "trouble (see decisions)"
             continue
         entry["checks"]["bindery"] = "see report" if bindery_shape else "unavailable"
+        if book_evidence := evidence.get(entry["path"]):
+            entry["checks"]["bindery_evidence"] = json_digest(book_evidence)
         if entry["verdict"] == "needs_decision":
             entry["verdict"] = "approved_for_import"
+    try:
+        for entry in man["files"]:
+            if entry["verdict"] != "approved_for_import":
+                continue
+            path = entry["path"]
+            recorded = reviewed_sources[path]
+            if fingerprint(path) != recorded:
+                raise ValueError(f"input changed while it was being reviewed: {path}")
+            entry["source"] = recorded
+            entry["size"] = recorded["size"]
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     _mirror_lossy(man, bindery_shape)
     _mirror_bindery_decisions(man, bindery_shape, apply_lossy=apply_lossy)
     # The order-dependence note (issue #19): a same-day repair sweep's

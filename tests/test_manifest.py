@@ -38,7 +38,7 @@ class TestManifestSchema(unittest.TestCase):
 
     def test_new_manifest_is_valid_and_typed(self):
         self.assertEqual(manifest.validate(self.manifest), [])
-        self.assertEqual(self.manifest["schema"], "acquisition-manifest/1")
+        self.assertEqual(self.manifest["schema"], "acquisition-manifest/2")
         self.assertFalse(self.manifest["signed"])
 
     def test_relative_save_and_failed_replacement(self):
@@ -58,7 +58,7 @@ class TestManifestSchema(unittest.TestCase):
         )
 
     def test_wrong_schema_name_rejected(self):
-        self.manifest["schema"] = "acquisition-manifest/2"
+        self.manifest["schema"] = "acquisition-manifest/unknown"
         problems = manifest.validate(self.manifest)
         self.assertTrue(any("schema" in p for p in problems))
 
@@ -181,6 +181,17 @@ class TestManifestSeal(unittest.TestCase):
         self.assertTrue(loaded["signature"])
         self.assertTrue(manifest.verify_seal(loaded))
         self.assertEqual(manifest.validate(loaded), [])
+
+    def test_source_and_repair_evidence_are_bound_by_the_seal(self):
+        for key, changed in (
+            ("size", 7),
+            ("checks", {"bindery_evidence": "different"}),
+            ("repairs", ["unreviewed"]),
+        ):
+            with self.subTest(key=key):
+                manifest.sign(self.manifest)
+                self.manifest["files"][0][key] = changed
+                self.assertFalse(manifest.verify_seal(self.manifest))
 
     def test_unsigned_manifest_needs_no_seal(self):
         self.assertFalse(self.manifest["signed"])

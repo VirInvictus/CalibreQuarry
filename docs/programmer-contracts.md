@@ -2,10 +2,17 @@
 
 Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. This reference keeps the detailed contracts and recorded decisions. Paths mentioned in the notes are relative to the repository root.
 
-## Current programmer contracts (4.x)
+## Current programmer contracts
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Acquisition evidence (5.0.0, #375, #376).** The v2 approval seals
+  reviewed inputs and repair evidence. Import runs on private candidate
+  files and records the committed book UUIDs and installed hashes in a
+  separate receipt. Interrupted imports recover from a journal only when
+  exact identities verify. Phase 3 checks the full scope, backs up the
+  database and artifacts, and records catalogue and file changes for
+  each mechanical pass. The seals detect drift in the local evidence.
 - **EPUB metadata preservation (4.31.4, #367, #383, #384, #385).**
   `epub_archive` validates ZIP paths, member count and sizes, and the single
   container rootfile before archive rewrites. Normalization preserves the

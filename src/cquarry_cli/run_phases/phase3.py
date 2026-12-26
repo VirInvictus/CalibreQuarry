@@ -14,10 +14,12 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from cquarry_cli import guards, manifest, run, writeops
+from cquarry_cli import acquisition, guards, manifest, run, writeops
 from cquarry_cli.intake import (
     reconcile_file_metadata,
     validate_metadata,
@@ -61,46 +63,148 @@ def _prompt_answers(db_path: str, dossiers: list[dict]) -> dict[int, dict]:
     return answers
 
 
+def _reviewed_receipt(man, manifest_path, association_path):
+    path = acquisition.receipt_path(manifest_path)
+    if path.exists():
+        return acquisition.load_receipt(path)
+    if man["schema"] != manifest.LEGACY_SCHEMA_NAME or association_path is None:
+        raise ValueError(
+            "phase 3 requires a committed receipt or reviewed legacy associations"
+        )
+    with open(association_path, encoding="utf-8") as stream:
+        associations = json.load(stream)
+    if (
+        not isinstance(associations, dict)
+        or associations.get("schema") != "acquisition-association/1"
+        or not isinstance(associations.get("books"), dict)
+    ):
+        raise ValueError("invalid reviewed legacy associations")
+    return {
+        "schema": acquisition.RECEIPT_SCHEMA,
+        "approval": manifest.review_identity(man),
+        "library": associations.get("library"),
+        "books": associations["books"],
+        "catalogue": {},
+        "history": [],
+        "legacy": True,
+    }
+
+
+def _backup_artifacts(db, book_ids, receipt, backup_dir):
+    """Keep originals of all scoped formats and covers before any curation."""
+    destination = Path(tempfile.mkdtemp(prefix="phase3-files-", dir=backup_dir))
+    expected = {row["book_id"]: row["artifacts"] for row in receipt["books"].values()}
+    for book_id in book_ids:
+        folder = destination / str(book_id)
+        folder.mkdir()
+        for fmt, original in acquisition.book_artifacts(db, book_id).items():
+            copy = folder / original.name
+            acquisition.fingerprint(original, copy_to=copy)
+            if acquisition.content(copy) != expected[book_id][fmt]:
+                raise ValueError(f"book #{book_id} changed while backing up {fmt}")
+    return destination
+
+
+def _verify_and_record_stage(man, receipt, receipt_path, db_path, name, before, rc):
+    from cquarry.catalogue import capture_catalogue
+    from cquarry.db import CalibreDB
+
+    with CalibreDB(db_path) as db:
+        ids = acquisition.check_receipt(man, db, receipt, match_files=False)
+        after = capture_catalogue(db)
+        changes = acquisition.catalogue_change(
+            before,
+            after,
+            updates=[(book_id, frozenset({"formats"})) for book_id in ids],
+        )
+        changes["files"] = {}
+        for row in receipt["books"].values():
+            book_id = row["book_id"]
+            current = acquisition.artifact_contents(db, book_id)
+            if set(current) != set(row["artifacts"]):
+                raise ValueError(
+                    f"{name} changed the format or cover set of book #{book_id}"
+                )
+            if current != row["artifacts"]:
+                changes["files"][str(book_id)] = {
+                    "before": row["artifacts"],
+                    "after": current,
+                }
+            row["artifacts"] = current
+        receipt["history"].append({"phase": name, "exit_code": rc, **changes})
+        acquisition.save_receipt(receipt_path, receipt)
+        if changes["unknown_coverage"]:
+            print(
+                f"{name} catalogue coverage unavailable: {', '.join(changes['unknown_coverage'])}",
+                file=sys.stderr,
+            )
+
+
+def _before_mechanical(man, receipt, db_path, label):
+    from cquarry.catalogue import capture_catalogue
+    from cquarry.db import CalibreDB
+
+    with CalibreDB(db_path) as db:
+        acquisition.check_receipt(man, db, receipt)
+        baseline = capture_catalogue(db)
+    rc, _ = guards.preflight_write_rails(
+        db_path, check_calibre=True, context_label=label
+    )
+    if rc:
+        raise ValueError(f"{label} stopped before writing")
+    return baseline
+
+
 def run_phase3(
     manifest_path: str,
     db_path: str,
     *,
     answer_file: str | None = None,
+    backup_dir: str | None = None,
+    reviewed_associations: str | None = None,
     quiet: bool = False,
 ) -> int:
+    try:
+        with acquisition.batch_lock(manifest_path):
+            return _run_phase3(
+                str(Path(manifest_path).resolve()),
+                db_path,
+                answer_file=answer_file,
+                backup_dir=backup_dir,
+                reviewed_associations=reviewed_associations,
+                quiet=quiet,
+            )
+    except acquisition.EVIDENCE_ERRORS as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run_phase3(
+    manifest_path, db_path, *, answer_file, backup_dir, reviewed_associations, quiet
+):
     """Curate the phase-2 imports (one batch for the decided fixes), then
     the mechanical pass: bindery phase3, file reconciliation, re-validate,
     and the prose batch record."""
-    try:
-        man = manifest.load(manifest_path)
-    except (OSError, ValueError) as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 2
-    imported_ids = [
-        f["import"]["imported_id"] for f in man["files"] if f["import"]["imported_id"]
-    ]
-    if not imported_ids:
-        print(
-            "ERROR: the manifest records no imported ids; run phase 2 first.",
-            file=sys.stderr,
-        )
-        return 2
-
+    from cquarry.catalogue import capture_catalogue, catalogue_field
     from cquarry.db import CalibreDB
     from cquarry.integrity import find_untagged
 
-    db = CalibreDB(db_path)
     try:
-        untagged = set(find_untagged(db))
-        batch_set = [i for i in imported_ids if i in untagged]
-        already = [i for i in imported_ids if i not in untagged]
-        dossiers = [
-            d
-            for d in (db.get_book_dossier(i, include_comments=True) for i in batch_set)
-            if d is not None
-        ]
-    finally:
-        db.close()
+        man = manifest.load(manifest_path)
+        if not man["signed"]:
+            raise ValueError("phase 3 requires a signed approval")
+        receipt = _reviewed_receipt(man, manifest_path, reviewed_associations)
+        with CalibreDB(db_path) as db:
+            imported_ids = acquisition.check_receipt(man, db, receipt)
+            untagged = set(find_untagged(db))
+            batch_set = [i for i in imported_ids if i in untagged]
+            already = [i for i in imported_ids if i not in untagged]
+            dossiers = [
+                db.get_book_dossier(i, include_comments=True) for i in batch_set
+            ]
+    except acquisition.EVIDENCE_ERRORS as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     if already and not quiet:
         print(f"{len(already)} imported book(s) already tagged; skipping them.")
 
@@ -108,9 +212,11 @@ def run_phase3(
     # live Calibre. It sits before the answer gates so a refused run
     # never prompts.
     rc, _ = guards.preflight_write_rails(
-        None,
-        require_backup=False,
+        db_path,
+        backup_dir=backup_dir,
+        require_backup=True,
         check_calibre=True,
+        make_backup_now=False,
         context_label="phase 3",
     )
     if rc:
@@ -155,13 +261,11 @@ def run_phase3(
         known = set(imported_ids)
         unknown = sorted(set(answers) - known)
         if unknown:
-            # Extra answers are never silently dropped: they name books
-            # this manifest did not import, which is usually a mistake.
             print(
-                f"WARNING: answer file names ids this manifest did not "
-                f"import (ignored): {unknown}",
+                f"ERROR: answer file names book IDs outside the receipt: {unknown}",
                 file=sys.stderr,
             )
+            return 2
         # The whole file is validated BEFORE the writer opens (#98): a
         # string where the tag list belongs used to commit one tag per
         # character at exit 0, and a non-object answer or fixes died
@@ -249,13 +353,16 @@ def run_phase3(
         return 2
 
     actions: list[tuple[str, Any]] = []
+    allowed: dict[int, frozenset[str]] = {}
     curated = 0
     for d in dossiers:
         book_id = d["book"]["id"]
         answer = answers.get(book_id) or {}
         if not answer:
             continue
+        fields = set()
         if answer.get("tags") is not None:
+            fields.add("tags")
             actions.append(
                 (
                     f"clear tags on book {book_id}",
@@ -272,6 +379,7 @@ def run_phase3(
                     )
                 )
         if answer.get("comments_html") is not None:
+            fields.add("comments")
             actions.append(
                 (
                     f"set comments on book {book_id}",
@@ -282,6 +390,14 @@ def run_phase3(
             )
         for field, value in (answer.get("fixes") or {}).items():
             if field == "title":
+                fields.update(
+                    (
+                        "book.title",
+                        "book.sort",
+                        "book.path",
+                        "formats",
+                    )
+                )
                 actions.append(
                     (
                         f"set title of book {book_id}",
@@ -289,6 +405,14 @@ def run_phase3(
                     )
                 )
             elif field == "authors":
+                fields.update(
+                    (
+                        "authors",
+                        "book.author_sort",
+                        "book.path",
+                        "formats",
+                    )
+                )
                 actions.append(
                     (
                         f"set authors of book {book_id}",
@@ -296,6 +420,7 @@ def run_phase3(
                     )
                 )
             elif field == "publisher":
+                fields.update(("publishers",))
                 if value:
                     actions.append(
                         (
@@ -311,6 +436,7 @@ def run_phase3(
                         )
                     )
             elif field == "pubdate":
+                fields.update(("book.pubdate",))
                 actions.append(
                     (
                         f"set pubdate of book {book_id}",
@@ -318,33 +444,108 @@ def run_phase3(
                     )
                 )
             else:
+                fields.add(catalogue_field("custom", field.lstrip("#")))
                 actions.append(
                     (
                         f"set #{str(field).lstrip('#')} on book {book_id}",
                         writeops.action_set_column(book_id, field, value, quiet=True),
                     )
                 )
+        allowed[book_id] = frozenset(fields)
         curated += 1
 
+    rc, backup = guards.preflight_write_rails(
+        db_path,
+        backup_dir=backup_dir,
+        require_backup=True,
+        check_calibre=True,
+        context_label="phase 3",
+    )
+    if rc:
+        return rc
+    backup_dir = str(Path(backup).parent)
+    committed_receipt = acquisition.receipt_path(manifest_path)
+    try:
+        with CalibreDB(db_path) as db:
+            acquisition.check_receipt(man, db, receipt)
+            originals = _backup_artifacts(db, imported_ids, receipt, backup_dir)
+        receipt["history"].append(
+            {
+                "phase": "phase3-backup",
+                "database_backup": backup,
+                "artifact_backups": str(originals),
+            }
+        )
+        acquisition.save_receipt(committed_receipt, receipt)
+    except acquisition.EVIDENCE_ERRORS as exc:
+        print(f"ERROR: could not preserve phase-3 originals: {exc}", file=sys.stderr)
+        return 1
+
     if actions:
+
+        def start_curation(wdb):
+            if guards.calibre_running() is not False:
+                raise ValueError("Calibre reopened before curation")
+            with CalibreDB(db_path) as db:
+                acquisition.check_receipt(man, db, receipt)
+            evidence["before"] = capture_catalogue(wdb)
+            return 0, ""
+
+        def finish_curation(wdb):
+            evidence["changes"] = acquisition.catalogue_change(
+                evidence["before"], capture_catalogue(wdb), updates=allowed.items()
+            )
+            return 0, ""
+
+        evidence = {}
         try:
             rc = writeops.run_write_batch(
-                db_path, actions, quiet=True, check_calibre=False
+                db_path,
+                [
+                    ("verify receipt", start_curation),
+                    *actions,
+                    ("verify catalogue", finish_curation),
+                ],
+                quiet=True,
+                check_calibre=True,
             )
-        except Exception as e:
-            print(f"ERROR: curation batch failed and rolled back: {e}", file=sys.stderr)
+            if rc:
+                return rc
+            changes = evidence["changes"]
+            receipt["history"].append({"phase": "curation", **changes})
+            acquisition.save_receipt(committed_receipt, receipt)
+            if changes["unknown_coverage"]:
+                print(
+                    "Curation catalogue coverage unavailable: "
+                    + ", ".join(changes["unknown_coverage"]),
+                    file=sys.stderr,
+                )
+        except acquisition.EVIDENCE_ERRORS as exc:
+            print(f"ERROR: could not verify phase-3 curation: {exc}", file=sys.stderr)
             return 1
-        if rc != 0:
-            return rc
 
     library_dir = os.path.dirname(db_path)
     if imported_ids:
         ids_csv = ",".join(str(i) for i in imported_ids)
-        bindery = run._run(
-            ["bindery", "run", "phase3", "--ids", ids_csv],
-            cwd=library_dir,
-            timeout=3600,
-        )
+        try:
+            before = _before_mechanical(man, receipt, db_path, "Bindery phase 3")
+            bindery = run._run(
+                ["bindery", "run", "phase3", "--ids", ids_csv],
+                cwd=library_dir,
+                timeout=3600,
+            )
+            _verify_and_record_stage(
+                man,
+                receipt,
+                committed_receipt,
+                db_path,
+                "bindery",
+                before,
+                bindery.returncode,
+            )
+        except acquisition.EVIDENCE_ERRORS as exc:
+            print(f"ERROR: Bindery phase-3 evidence: {exc}", file=sys.stderr)
+            return 1
         # Bindery's contract: 0 clean, 2 trouble, 1 an INVOCATION error
         # (epubcheck missing, bad args) -- the old "not in (0, 1)" read
         # that invocation failure as a clean pass (issue #84). Failure
@@ -361,16 +562,32 @@ def run_phase3(
                 f"bindery run phase3 {label}: {(bindery.stderr or '').strip()}",
                 file=sys.stderr,
             )
-        reconcile = run.capture(
-            reconcile_file_metadata.main,
-            [
+        try:
+            before = _before_mechanical(man, receipt, db_path, "phase-3 reconciliation")
+            reconcile = run.capture(
+                reconcile_file_metadata.main,
+                [
+                    db_path,
+                    "--apply",
+                    "--repair-pdf",
+                    "--id",
+                    ids_csv,
+                    "--backup-dir",
+                    str(backup_dir),
+                ],
+            )
+            _verify_and_record_stage(
+                man,
+                receipt,
+                committed_receipt,
                 db_path,
-                "--apply",
-                "--repair-pdf",
-                "--id",
-                ids_csv,
-            ],
-        )
+                "reconcile",
+                before,
+                reconcile.returncode,
+            )
+        except acquisition.EVIDENCE_ERRORS as exc:
+            print(f"ERROR: phase-3 reconciliation evidence: {exc}", file=sys.stderr)
+            return 1
         # Detail survives for ANY nonzero reconcile exit: a COMPLETED
         # WITH ERRORS run (its 1) fails the verb below, so its captured
         # detail must reach the console too.

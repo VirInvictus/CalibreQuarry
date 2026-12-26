@@ -80,8 +80,40 @@ the first book carrying each value and which value recovery selects.
 
 1. **Screen:** `cquarry run phase1 DIR --db "$db"` screens the downloads and writes a manifest. It checks for duplicates and file problems and suggests metadata from existing files or filenames. Suggestions aren't proof. Normally it leaves the ebook files alone; options such as `--stamp`, `--apply-lossy`, and `--quarantine` explicitly change that. Non-book content never has to enter the manifest: `--exclude-dir NAME` skips every directory of that name and `--exclude GLOB` skips matching file names, both repeatable, and the run lists what it left out unless `--quiet` is set. The values are directory names and file-name globs, never paths; an empty or path-shaped value is refused.
 2. **Review and sign:** check the manifest and its per-file decisions. If you changed a decision, use `cquarry run approve --manifest FILE` to reconcile the approved set. Then use `cquarry run sign --manifest FILE`. If you edit it after signing, sign it again before importing.
-3. **Import:** after closing Calibre, `cquarry run phase2 --manifest FILE --db "$db" --backup-dir "$backup" --no-download` imports approved files and preserves their reviewed stamps. The signed manifest authorizes the import. Phase 2 takes a database backup and imports as one batch. Without `--no-download`, books with a stamped ISBN can receive downloaded metadata after commit unless Calibre has opened or the signed manifest defers the file. Check the report for items that need manual attention.
-4. **Curate:** use `cquarry run --help phase3` for the optional follow-up. Phase 3 can apply reviewed metadata answers with `--answer-file`; keep Calibre closed.
+3. **Import:** `cquarry run phase2 --manifest FILE --db "$db" --backup-dir "$backup" --no-download` checks the entire approved set against the reviewed paths and hashes before import. If an input has changed, run phase 1 again and review the new manifest. Bindery receives copies of the reviewed files for approved repairs. Keep the resulting `FILE.receipt.json` alongside the manifest. Omit `--no-download` to allow eligible books to receive ISBN metadata after import.
+4. **Curate:** `cquarry run phase3 --manifest FILE --db "$db" --backup-dir "$backup" --answer-file ANSWERS.json` checks the receipt and takes a database backup and copies of the scoped formats and covers before making changes. Keep Calibre closed through the run. Review the receipt history and validator output if a stage stops partway through.
+
+### Migrating an existing acquisition
+
+A version 1 manifest stays readable. For an import that has yet to run, make
+a version 2 manifest in phase 1, review the sources and decisions, and sign
+that manifest. For an import that already committed, keep its signed legacy
+manifest and review the source-to-book association independently. Pass the
+reviewed JSON via `run phase3 --reviewed-associations FILE` alongside the
+legacy manifest and backup path. Use each exact approved source path as a
+key in `books`. Include every stored format and any registered cover as
+`@cover`. Read the library UUID and book UUID using the Calibre database
+reader, and use `sha256sum` and the file sizes to confirm the stored bytes.
+
+```json
+{
+  "schema": "acquisition-association/1",
+  "library": {"uuid": "<Calibre library UUID>", "path": "/library/metadata.db"},
+  "books": {
+    "/incoming/example.epub": {
+      "book_id": 123,
+      "uuid": "<Calibre book UUID>",
+      "artifacts": {"EPUB": {"sha256": "<64 lowercase hex digits>", "size": 123456}}
+    }
+  }
+}
+```
+
+For an interrupted phase-2 import, keep the receipt and any import journal.
+Re-run the same signed manifest against the same library. The command
+recovers committed IDs only after matching the library, book UUIDs, and
+installed bytes. If a file changes after the last recorded phase-3 digest,
+resolve that discrepancy against the backups before further curation.
 
 The [intake guide](companion-scripts.md) covers individual commands such as `screen`, `check pdf`, `reconcile`, and `validate`, the old-script migration map, and the optional tools needed for particular formats. For EPUB repairs outside this workflow, see [bindery-cli](https://github.com/VirInvictus/bindery-cli).
 

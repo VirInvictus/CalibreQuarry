@@ -1,4 +1,4 @@
-"""The acquisition manifest (``acquisition-manifest/1``): the
+"""The acquisition manifest (``acquisition-manifest/2``): the
 machine-readable hand-off between the three import phases and the calling
 agent (Phase 17, roadmap box 1).
 
@@ -20,7 +20,7 @@ Shape (all writers must keep this honest; :func:`validate` is the gate):
   signed manifest so a post-sign edit fails loudly instead of importing),
   ``files``, ``quarantines``, ``decisions_needed``,
   ``approved_for_import``.
-- per-file: path, format, size, ``provenance`` (the ``#source`` stamp's
+- per-file: path, format, size, reviewed source identity, ``provenance`` (the ``#source`` stamp's
   origin: seeded from the filename's site markers at phase 1, corrected
   at review, sealed at sign, stamped mechanically at import per the
   2026-09-06 decision),
@@ -50,7 +50,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_NAME = "acquisition-manifest/1"
+from cquarry_cli.acquisition import fingerprint, json_digest, valid_fingerprint
+
+SCHEMA_NAME = "acquisition-manifest/2"
+LEGACY_SCHEMA_NAME = "acquisition-manifest/1"
 
 MANIFESTS_DIRNAME = os.path.join(".claude", "manifests")
 
@@ -150,12 +153,18 @@ def new_manifest(downloads_dir: str) -> dict[str, Any]:
     }
 
 
-def new_file_entry(path: str) -> dict[str, Any]:
-    """One per-file record with every required key at its honest default."""
+def new_file_entry(path: str, *, source=...) -> dict[str, Any]:
+    """One per-file record with its byte identity, when a source exists."""
+    if source is ...:
+        try:
+            source = fingerprint(path)
+        except OSError, ValueError:
+            source = None
     return {
         "path": path,
         "format": os.path.splitext(path)[1][1:].upper(),
-        "size": None,
+        "size": source["size"] if source is not None else None,
+        "source": source,
         "provenance": None,
         "verdict": "needs_decision",
         "checks": {},
@@ -256,7 +265,7 @@ def _seal_payload(data: dict[str, Any]) -> dict[str, Any]:
     files = [
         f for f in data.get("files") or [] if isinstance(f, dict) and f.get("path")
     ]
-    return {
+    payload = {
         "schema": data.get("schema"),
         "approved_for_import": sorted(data.get("approved_for_import") or []),
         "stamps": {f["path"]: f.get("stamps") for f in files},
@@ -266,6 +275,53 @@ def _seal_payload(data: dict[str, Any]) -> dict[str, Any]:
         "formats": {f["path"]: f.get("format") for f in files},
         "decisions_needed": data.get("decisions_needed") or [],
     }
+
+    if data.get("schema") == SCHEMA_NAME:
+        payload["downloads_dir"] = data.get("downloads_dir")
+        payload["sources"] = {f["path"]: f.get("source") for f in files}
+        payload["sizes"] = {f["path"]: f.get("size") for f in files}
+        payload["checks"] = {f["path"]: f.get("checks") for f in files}
+        payload["repairs"] = {f["path"]: f.get("repairs") for f in files}
+    return payload
+
+
+def review_identity(data):
+    """Identity shared by approval and receipt across result-only updates."""
+    approved = set(data["approved_for_import"])
+    return json_digest(
+        {
+            "schema": data["schema"],
+            "created": data["created"],
+            "signing_time": data["signed_at"],
+            "downloads_dir": data["downloads_dir"],
+            "approved": {
+                entry["path"]: {
+                    key: entry.get(key)
+                    for key in (
+                        "size",
+                        "source",
+                        "format",
+                        "provenance",
+                        "stamps",
+                        "checks",
+                        "repairs",
+                    )
+                }
+                | {
+                    "repair_selection": [
+                        {
+                            key: value
+                            for key, value in record.items()
+                            if key != "applied"
+                        }
+                        for record in entry["lossy"]["repairs"]
+                    ],
+                }
+                for entry in data["files"]
+                if entry["path"] in approved
+            },
+        }
+    )
 
 
 def _compute_seal(data: dict[str, Any]) -> str:
@@ -327,8 +383,11 @@ def validate(
     for key in _REQUIRED_TOP:
         if key not in data:
             errors.append(f"missing top-level key: {key}")
-    if data.get("schema") != SCHEMA_NAME:
-        errors.append(f"schema must be {SCHEMA_NAME!r}, got {data.get('schema')!r}")
+    modern = data.get("schema") == SCHEMA_NAME
+    if not modern and data.get("schema") != LEGACY_SCHEMA_NAME:
+        errors.append(
+            f"unsupported acquisition manifest schema: {data.get('schema')!r}"
+        )
     files = data.get("files")
     if not isinstance(files, list):
         errors.append("files must be a list")
@@ -340,7 +399,7 @@ def validate(
             errors.append("every file entry must be an object")
             continue
         path = entry.get("path")
-        if not path:
+        if not isinstance(path, str) or not path:
             errors.append("file entry missing path")
             continue
         if path in known_paths:
@@ -350,10 +409,28 @@ def validate(
         for key in _REQUIRED_FILE:
             if key not in entry:
                 errors.append(f"{path}: missing file key: {key}")
+        if modern and "source" not in entry:
+            errors.append(f"{path}: missing file key: source")
+        elif (
+            modern
+            and entry["source"] is not None
+            and not valid_fingerprint(entry["source"])
+        ):
+            errors.append(f"{path}: invalid source fingerprint")
         if entry.get("verdict") not in FILE_VERDICTS:
             errors.append(f"{path}: unknown verdict {entry.get('verdict')!r}")
+        for key in ("checks", "stamps"):
+            if key in entry and not isinstance(entry[key], dict):
+                errors.append(f"{path}: {key} must be an object")
+        if "repairs" in entry and not isinstance(entry["repairs"], list):
+            errors.append(f"{path}: repairs must be a list")
         lossy = entry.get("lossy")
         if isinstance(lossy, dict):
+            if "repairs" in lossy and (
+                not isinstance(lossy["repairs"], list)
+                or any(not isinstance(record, dict) for record in lossy["repairs"])
+            ):
+                errors.append(f"{path}: lossy repairs must be a list of objects")
             for key in _REQUIRED_LOSSY:
                 if key not in lossy:
                     errors.append(f"{path}: lossy missing key: {key}")
@@ -385,7 +462,14 @@ def validate(
         elif decision["kind"] not in DECISION_KINDS:
             errors.append(f"unknown decision kind {decision['kind']!r}")
     if check_approval_pairing and isinstance(approved, list):
+        approved_paths = set()
         for path in approved:
+            if not isinstance(path, str):
+                errors.append("approved_for_import paths must be strings")
+                continue
+            if path in approved_paths:
+                errors.append(f"duplicate approved path: {path!r}")
+            approved_paths.add(path)
             if path not in known_paths:
                 errors.append(f"approved_for_import names an unlisted file: {path!r}")
             elif verdicts.get(path) != "approved_for_import":
@@ -399,7 +483,7 @@ def validate(
             errors.append(
                 "signed manifest carries no seal; sign it with `cquarry run sign`"
             )
-        elif data["signature"] != _compute_seal(data):
+        elif not errors and data["signature"] != _compute_seal(data):
             errors.append(
                 "seal mismatch: the manifest was modified after signing; "
                 "re-sign it (`cquarry run sign`) if the edit was deliberate"
