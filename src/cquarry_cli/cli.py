@@ -936,6 +936,7 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     ("--fail-on-findings", "fail_on_findings", "--health", lambda a, m: a.health),
     ("--suggest", "suggest", "--health", lambda a, m: a.health),
     ("--ignore-names", "ignore_names", "--health", lambda a, m: a.health),
+    ("--check", "check", "--health/--audit", lambda a, m: m in ("health", "audit")),
     ("--counts", "counts", "--wings", lambda a, m: a.wings),
     ("--pick-field", "pick_field", "--pick", lambda a, m: a.pick),
     ("--as-opf", "as_opf", "--book", lambda a, m: m == "book"),
@@ -987,12 +988,7 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     # silently ignored on non-owning modes. Each row names its owner(s);
     # the check uses parsed-VALUE presence (is-not-None), not truthiness,
     # so a negative or empty value still counts as supplied.
-    (
-        "--sort-by",
-        "sort_by",
-        "--search/--recent",
-        lambda a, m: m in ("search", "recent"),
-    ),
+    ("--sort-by", "sort_by", "--search", lambda a, m: m == "search"),
     ("--desc", "desc", "--search", lambda a, m: m == "search"),
     ("--limit", "limit", "--search", lambda a, m: m == "search"),
     ("--offset", "offset", "--search", lambda a, m: m == "search"),
@@ -1009,14 +1005,14 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     (
         "--pace-granularity",
         "pace_granularity",
-        "--analytics-pace/--pace-stats",
-        lambda a, m: m == "pace_stats" or getattr(a, "analytics", None) == "pace",
+        "--analytics pace",
+        lambda a, m: m == "analytics" and a.analytics == "pace",
     ),
     (
         "--genre-depth",
         "genre_depth",
-        "--analytics-genres",
-        lambda a, m: getattr(a, "analytics", None) == "genres",
+        "--analytics genres",
+        lambda a, m: m == "analytics" and a.analytics == "genres",
     ),
     (
         "--user",
@@ -1308,15 +1304,20 @@ def _main(argv: list[str] | None = None) -> int:
             return 2
         # #329: argv presence for the modifiers whose parser defaults
         # are truthy (a default month/1/0 must not read as supplied);
-        # value truthiness for the rest.
+        # parsed-value presence for the rest, so a falsy supplied value
+        # such as --limit 0 or --fields "" still counts (#346). For a
+        # subcommand only the prefix before it is walked.
         supplied_mods = {
-            option for _, action, option, _ in _walk_options(parser, argv or [])
+            option
+            for _, action, option, _ in _walk_options(
+                parser, prefix if command else argv or []
+            )
         }
         for flag, dest, owner, valid in _MODIFIER_RULES:
             supplied = (
                 flag in supplied_mods
                 if dest in _DEFAULT_VALUED_MODS
-                else bool(getattr(root_args, dest, None))
+                else _supplied(root_args, dest)
             )
             if supplied and not valid(root_args, read_mode):
                 print(f"ERROR: {flag} is a modifier of {owner}.", file=sys.stderr)
