@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.13.2.
+What's done, what's next. Updated as of v5.13.3.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Honest reports (v5.13.3, 2026-12-27)**. Refused virtual-library reports keep the old output file, audits name the checks they skipped, full-text evidence lists its matches, and `--stats` follows the library's tag separator (#430, #431, #437, #438, #440, #443).
 
 - [x] **Files and paths (v5.13.2, 2026-12-27)**. A failed PDF stamp puts the original back, stamp lists are checked whole before the first write, `run refresh-sizes` stays inside the library, and the plugin gate writes generators and refuses self-editing plugins (#432, #434, #439, #441, #442, #447).
 

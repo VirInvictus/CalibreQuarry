@@ -262,6 +262,7 @@ class TestModifierRulesParity(unittest.TestCase):
                 "--vl-group",
                 "--vl-max-pairs",
                 "--vl-summary",
+                "--outdir",
                 "--vl-mode",
                 "--vl-conflict",
                 "--vl-expect",

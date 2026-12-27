@@ -9,6 +9,7 @@ engine's regex guard, so a library Calibre accepts is never called invalid.
 import contextlib
 import csv
 import functools
+import io
 import shlex
 import sys
 
@@ -22,7 +23,7 @@ from cquarry.virtual_libraries import (
 )
 
 from cquarry_cli.modes.common import emit_json
-from cquarry_cli.output import open_output
+from cquarry_cli.output import open_output, validate_output_file
 from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
 #: Pairs compared by default: every pair of 32 virtual libraries fits.
@@ -101,9 +102,15 @@ def _text_to_file(show):
     def run(db, names, *, fmt=None, output=None, **kwargs):
         if fmt is not None or not output:
             return show(db, names, fmt=fmt, output=output, **kwargs)
-        with open_output(output, db.db_path) as (stream, _):
-            with contextlib.redirect_stdout(stream):
-                return show(db, names, **kwargs)
+        # Written at the end, so a refusal leaves the old file alone.
+        validate_output_file(output, db.db_path, create_parent=False)
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text):
+            code = show(db, names, **kwargs)
+        if code == 0 or text.getvalue():
+            with open_output(output, db.db_path) as (stream, _):
+                stream.write(text.getvalue())
+        return code
 
     return run
 

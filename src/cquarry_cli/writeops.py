@@ -1480,12 +1480,18 @@ def _collect_clear_column(args, quiet):
     ]
 
 
+def _require_tag(raw: str, flag: str) -> None:
+    if not raw.strip():
+        raise _ArgError(f"{flag}: a blank tag is refused (got {raw!r}).")
+
+
 def _collect_add_tag(args, quiet):
     if not getattr(args, "add_tag", None):
         return []
     out = []
     for pair in args.add_tag:
         book_id = _require_id(pair[0])
+        _require_tag(pair[1], "--add-tag")
         out.append(
             (
                 f"add tag {pair[1]!r} to book {book_id}",
@@ -1501,6 +1507,7 @@ def _collect_remove_tag(args, quiet):
     out = []
     for pair in args.remove_tag:
         book_id = _require_id(pair[0])
+        _require_tag(pair[1], "--remove-tag")
         out.append(
             (
                 f"remove tag {pair[1]!r} from book {book_id}",
