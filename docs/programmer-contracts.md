@@ -6,6 +6,15 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Seals, reviewed candidates, and evidence scans (5.1.0).** `run verify-seal`
+  uses the same `manifest.validate` call that phase 2 loads through, so the
+  two can't disagree; an unsigned manifest is a failure there. Phase 1
+  records Bindery's `candidate_sha256` and version in `checks`, which the
+  seal covers. Phase 2 compares the produced file's own hash and skips the
+  summary and fix-breakdown comparison, which stays only for manifests made
+  before 5.1.0. In the whole-archive evidence scan, a copyright notice or
+  edition line counts only in a document of 8000 characters or fewer; an
+  ISBN or LCCN counts at any length.
 - **Stamps change metadata only (5.0.3).** After `ebook-meta` writes the staged
   EPUB, `epubdates.restore_resources` returns every member except the package
   document to its original bytes; members the writer added stay. Covers in

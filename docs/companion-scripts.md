@@ -278,6 +278,13 @@ split-numbered fragment (a `dummy_split_NNN` conversion artifact that can
 carry the copyright page's ISBN block while sitting outside every named
 window) and lists them in the row's `split_docs`.
 
+If an EPUB still has no evidence, the scan checks the text of every unread
+spine document, then the archive's other HTML files, for a page that reads
+like a copyright page, whatever its file name. Those pages are listed in
+`copyright_scan_docs`. A PDF with no evidence reads its last six pages.
+`front_alts` lists the alt text of images in an EPUB's front documents,
+which is often the only text on a title page set as an image.
+
 ### `cquarry stamp epub` pre-stamp EPUB metadata for clean imports (writes with `--apply`)
 
 Preview title, author, publisher, and ISBN changes before importing. Add

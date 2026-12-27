@@ -1112,11 +1112,15 @@ _SEL_CHANGE_DB = _coord_for("Change Database")
 _SEL_QUIT = _coord_for("Quit")
 
 
-def _select_main() -> tuple | str | None:
+def _select_main(default: tuple[int, int] | None = None) -> tuple | str | None:
     letter_keys = {"Change Database": ("s", "self"), "Quit": ("q", None)}
     aliases = {"s": _SEL_CHANGE_DB, "q": None, "quit": None}
     return tui_select(
-        "CalibreQuarry", _menu_sections(), aliases=aliases, letter_keys=letter_keys
+        "CalibreQuarry",
+        _menu_sections(),
+        aliases=aliases,
+        letter_keys=letter_keys,
+        default=default,
     )
 
 
@@ -1166,6 +1170,7 @@ def _menu_session() -> int:
     if not db_path:
         return 1
     dispatch = _main_dispatch_table()
+    last_choice: tuple[int, int] | None = None
     while True:
         db_path = get_db_path() or db_path
         if not os.path.exists(db_path):
@@ -1182,7 +1187,9 @@ def _menu_session() -> int:
                 return 1
             continue
         reset_terminal()
-        result = _select_main()
+        result = _select_main(last_choice)
+        if isinstance(result, tuple):
+            last_choice = result
         if result == INVALID:
             if text_mode():
                 flash("Invalid selection.")

@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.1.0 (2026-12-26): Verify manifest seals and widen stamp evidence
+
+- `run verify-seal --manifest FILE` checks a signed manifest without changing it. It exits 0 when the seal is valid and 1 when it isn't, and reports the approved and decision counts, the signature's age, the covered fields and any lossy repair without consent. `--format json` prints the same report (#344).
+- Phase 2 accepts a Bindery repair only when it matches, byte for byte, the repair that phase 1 reviewed. If Bindery was upgraded in between and repairs a book differently, the error names both versions. Acquisition now needs Bindery 1.26.1 or later (#413).
+- `stamp evidence` finds copyright pages whose file names don't say so, and pages that aren't in the reading order. When every other window is empty it checks each remaining document's text, and lists the pages it used in `copyright_scan_docs` (#361).
+- `stamp evidence` reports the alt text of front-page images in `front_alts`, and reads the last six pages of a PDF whose front has no copyright evidence (#343).
+- The main menu reopens on the entry you last chose. This needs vir-tui 2.8.0 or later (#341).
+
 # 5.0.3 (2026-12-26): Preserve covers and originals when stamping
 
 - Stamping an EPUB no longer shrinks its cover. Calibre's metadata writer recompresses the embedded cover and caps it at 2200 pixels, so every stamp now puts the original bytes of all files except the package metadata back before it replaces the book (#366).

@@ -339,6 +339,11 @@ def _compute_seal(data: dict[str, Any]) -> str:
     return hmac.new(_SEAL_KEY, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def sealed_fields(data: dict[str, Any]) -> list[str]:
+    """The names of the content a seal over ``data`` binds."""
+    return sorted(_seal_payload(data))
+
+
 def verify_seal(data: Any) -> bool:
     """Recompute the seal over the current content and compare (unsigned
     manifests trivially verify; the gate is ``signed`` + a matching seal)."""

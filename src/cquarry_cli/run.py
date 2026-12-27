@@ -133,11 +133,18 @@ def dispatch_run(args) -> int:
     if args.phase == "phase1" and not args.dir:
         print("ERROR: run phase1 needs the downloads directory.", file=sys.stderr)
         return 2
-    if args.phase in ("approve", "phase2", "phase3") and not args.manifest:
+    if (
+        args.phase in ("approve", "verify-seal", "phase2", "phase3")
+        and not args.manifest
+    ):
         print(f"ERROR: run {args.phase} needs --manifest FILE.", file=sys.stderr)
         return 2
     if args.phase == "approve":
         return _THIS_MODULE.approve_manifest(args.manifest)
+    if args.phase == "verify-seal":
+        return _THIS_MODULE.verify_manifest_seal(
+            args.manifest, as_json=getattr(args, "format", None) == "json"
+        )
     if args.phase == "add":
         # The direct book-add verb (issue #186): its usage doors run
         # before the library resolves, so it takes only args.

@@ -3,7 +3,8 @@
 One JSON row per wave file (field set fixed 2026-10-14, issue #24, after
 four waves hand-rolled the same extractor and the copies diverged;
 isbn_snips widened and copyright_snips added 3.76.0, issue #41;
-labeled_isbns added 4.28.0, issue #298):
+labeled_isbns added 4.28.0, issue #298; front_alts and
+copyright_scan_docs added 5.1.0, issues #343 and #361):
 
   file, path, fmt        -- what was scanned
   seed                   -- the embedded-metadata seed via `ebook-meta`
@@ -18,6 +19,9 @@ labeled_isbns added 4.28.0, issue #298):
                             evidence (issue #70: a print-scan's copyright
                             leaf sorts at pages 5-10); the capped sample
                             can use tail text when the front is blank
+  front_alts             -- the alt text of the images in an EPUB's front
+                            documents (<= 12): a title page set as an image
+                            has no other text
   isbn_snips             -- ISBN-shaped snippets, labeled and bare,
                             from the full sampled text (<= 6), excluding
                             known placeholder ISBN-10s
@@ -26,7 +30,13 @@ labeled_isbns added 4.28.0, issue #298):
   copyright_snips        -- the copyright page's edition lines and LCCN
                             from the same full text (<= 6). Both snippet
                             fields include the last two unread pages or
-                            spine documents if the front yields no ISBN
+                            spine documents if the front yields no ISBN,
+                            and a PDF's last six when those carry no
+                            evidence either
+  copyright_scan_docs    -- the EPUB documents a last whole-archive scan
+                            recognized as copyright pages by their text,
+                            read only when every earlier window came up
+                            empty
   provenance             -- the filename marker's #source seed (the same
                             seeder phase 1 uses; since the standing
                             2026-10-12 ruling a bare name seeds Z-Lib)
@@ -111,6 +121,18 @@ _COPYRIGHT_NAME = re.compile(r"copy|crt")
 #: while sitting outside the front window, the last-two tail, and the
 #: copyright-name filter.
 _SPLIT_DOC_NAME = re.compile(r"(?:^|[_-])split[_-]?\d")
+
+_IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_ALT_ATTR = re.compile(r"""\balt\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+_ALT_CAP = 12
+
+#: The whole-archive scan's extra signals (#361). A copyright notice or an
+#: edition line also turns up in ordinary prose, so those count only in a
+#: document short enough to be a copyright page.
+_NOTICE_RE = re.compile(
+    r"(?:©|\(c\)|\bcopyright\b)[^.]{0,80}?\b(?:1[89]|20)\d\d\b", re.IGNORECASE
+)
+_COPYRIGHT_PAGE_CHARS = 8000
 
 #: The seed labels this script lifts from ebook-meta's display output
 #: (lowercased). Deliberately the raw display fields: the research pass
@@ -240,6 +262,26 @@ def _read_epub_opf(archive: zipfile.ZipFile) -> tuple[str, ET.Element]:
     return opf_name, opf
 
 
+def _is_copyright_page(text: str) -> bool:
+    if _isbn_snips(text) or _LCCN_SNIP_RE.search(unescape(text)):
+        return True
+    return len(text) <= _COPYRIGHT_PAGE_CHARS and bool(
+        _copyright_snips(text) or _NOTICE_RE.search(unescape(text))
+    )
+
+
+def _front_alts(docs: list[str]) -> list[str]:
+    """The distinct image alt texts of the raw documents, in page order."""
+    found: dict[str, None] = {}
+    for doc in docs:
+        for tag in _IMG_TAG.findall(doc):
+            if match := _ALT_ATTR.search(tag):
+                text = " ".join(unescape(match[1] or match[2] or "").split())
+                if text:
+                    found[text] = None
+    return list(found)[:_ALT_CAP]
+
+
 def _epub_front(
     path: Path,
     *,
@@ -248,6 +290,8 @@ def _epub_front(
     copyright_members: list[str] | None = None,
     split_on_empty: bool = False,
     split_members: list[str] | None = None,
+    scan_members: list[str] | None = None,
+    alts: list[str] | None = None,
 ) -> tuple[str, list[str], str]:
     """(front sample, opf identifier values, full front text). The OPF
     manifest and spine are parsed with ElementTree: id and href are read
@@ -263,7 +307,9 @@ def _epub_front(
     the copyright page joins the evidence too (issue #231: on modern
     builds the labeled ISBN block often sits in a mid-archive
     copyright.xhtml the four-document window never reaches); the members
-    read are appended to ``copyright_members``."""
+    read are appended to ``copyright_members``. When every window comes up
+    empty and ``scan_members`` is given, the unread spine documents and then
+    the rest of the archive's HTML are checked by their text (issue #361)."""
     with zipfile.ZipFile(path) as z:
         opf_name, opf = _read_epub_opf(z)
         manifest: dict[str, str] = {}
@@ -282,7 +328,7 @@ def _epub_front(
         base = posixpath.dirname(opf_name)
         seen: set[str] = set()
 
-        def read_docs(refs, *, skip_seen=False):
+        def read_docs(refs, *, skip_seen=False, raw=None):
             for ref in refs:
                 href = manifest.get(ref)
                 if not href:
@@ -308,9 +354,14 @@ def _epub_front(
                         raise
                     continue
                 seen.add(member)
+                if raw is not None:
+                    raw.append(doc)
                 yield re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", doc))
 
-        front_docs = list(read_docs(spine[:_FRONT_DOC_COUNT]))
+        raw_front: list[str] = []
+        front_docs = list(read_docs(spine[:_FRONT_DOC_COUNT], raw=raw_front))
+        if alts is not None:
+            alts.extend(_front_alts(raw_front))
         sample = " | ".join(doc[:_FRONT_DOC_CHARS] for doc in front_docs)[
             :_EPUB_FRONT_CHARS
         ]
@@ -403,6 +454,49 @@ def _epub_front(
                     sample = text[:_EPUB_FRONT_CHARS]
                 if split_members is not None:
                     split_members.append(member)
+        if (
+            scan_members is not None
+            and not _isbn_snips(evidence)
+            and not _copyright_snips(evidence)
+        ):
+            in_spine = [
+                posixpath.normpath(
+                    posixpath.join(base, urllib.parse.unquote(href.partition("#")[0]))
+                )
+                for href in map(manifest.get, spine)
+                if href
+            ]
+            off_spine = [
+                name
+                for name in z.namelist()
+                if name.lower().endswith((".xhtml", ".html", ".htm"))
+            ]
+            for members in (in_spine, off_spine):
+                for member in members:
+                    if member in seen or len(scan_members) >= _SNIP_CAP:
+                        continue
+                    seen.add(member)
+                    try:
+                        doc = z.read(member).decode("utf-8", "replace")
+                    except (
+                        OSError,
+                        RuntimeError,
+                        NotImplementedError,
+                        EOFError,
+                        zlib.error,
+                        zipfile.BadZipFile,
+                        KeyError,
+                    ):
+                        continue
+                    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", doc))
+                    if not _is_copyright_page(text):
+                        continue
+                    evidence = f"{evidence} | {text}" if evidence else text
+                    if not sample.strip(" |"):
+                        sample = text[:_EPUB_FRONT_CHARS]
+                    scan_members.append(member)
+                if scan_members:
+                    break
     return sample, opf_ids[:8], evidence
 
 
@@ -441,8 +535,13 @@ def _widen_pdf_front(path: Path) -> tuple[str | None, str | None]:
     return re.sub(r"\s+", " ", proc.stdout), None
 
 
-def _pdf_tail(path: Path, first_unread_page: int) -> str:
-    """Find the last two unread pages using the installed PDF tools."""
+#: Photo-heavy books print the copyright block several pages before the end
+#: (issue #343), past the two-page tail.
+_PDF_WIDE_TAIL = 6
+
+
+def _pdf_tail(path: Path, first_unread_page: int, pages: int = 2) -> str:
+    """Read the last unread pages using the installed PDF tools."""
     pdfinfo = shutil.which("pdfinfo")
     if not pdfinfo:
         return ""
@@ -460,7 +559,9 @@ def _pdf_tail(path: Path, first_unread_page: int) -> str:
         last = int(match.group(1))
         if last < first_unread_page:
             return ""
-        proc = _run_pdftotext(path, last, first=max(first_unread_page, last - 1))
+        proc = _run_pdftotext(
+            path, last, first=max(first_unread_page, last - pages + 1)
+        )
     except OSError, subprocess.TimeoutExpired:
         return ""
     return re.sub(r"\s+", " ", proc.stdout) if proc.returncode == 0 else ""
@@ -546,6 +647,7 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
         "seed": None,
         "opf_ids": [],
         "front": "",
+        "front_alts": [],
         "isbn_snips": [],
         "copyright_snips": [],
         "provenance": _provenance_from_filename(str(path)),
@@ -557,6 +659,7 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
     full_front = ""
     copyright_members: list[str] = []
     split_members: list[str] = []
+    scan_members: list[str] = []
     try:
         if fmt == "epub":
             row["front"], row["opf_ids"], full_front = _epub_front(
@@ -566,6 +669,8 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
                 copyright_members=copyright_members,
                 split_on_empty=True,
                 split_members=split_members,
+                scan_members=scan_members,
+                alts=row["front_alts"],
             )
         elif fmt == "pdf":
             full_front = _pdf_front(path)
@@ -587,6 +692,12 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
             row["front"] = full_front[:_PDF_FRONT_CHARS]
             if not _isbn_snips(full_front):
                 tail = _pdf_tail(path, first_unread_page)
+                if not any(
+                    snips(text)
+                    for snips in (_isbn_snips, _copyright_snips)
+                    for text in (full_front, tail)
+                ):
+                    tail = _pdf_tail(path, first_unread_page, _PDF_WIDE_TAIL) or tail
                 if tail:
                     if not row["front"].strip():
                         row["front"] = tail[:_PDF_FRONT_CHARS]
@@ -600,6 +711,7 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
     # The widen arm's provenance (#280): the split-numbered fragments the
     # empty-evidence state pulled in (empty when the named arms hit).
     row["split_docs"] = split_members
+    row["copyright_scan_docs"] = scan_members
     scan = full_front
     row["isbn_snips"] = _isbn_snips(scan)
     row["labeled_isbns"] = _labeled_isbns(scan)

@@ -122,7 +122,24 @@ def _bindery_candidates(man, staged, flip_set, directory):
             if not item.get("applied")
         }
         reviewed_operation = entry["checks"].get("bindery_operation")
-        unchanged = acquisition.content(staged[path]) == acquisition.content(candidate)
+        reviewed_candidate = entry["checks"].get("bindery_candidate")
+        produced = acquisition.content(candidate)
+        unchanged = acquisition.content(staged[path]) == produced
+        if reviewed_candidate is not None:
+            # The bytes the reviewer's report described, or nothing (#413).
+            if repair.get("applied") and produced["sha256"] == reviewed_candidate:
+                results[path] = candidate
+                continue
+            before = entry["checks"].get("bindery_version") or "(version unrecorded)"
+            after = reports.get("bindery_version")
+            refused[path] = (
+                f"Bindery {before} made the reviewed repair and Bindery {after} "
+                "did not reproduce it; run phase 1 again"
+                if before != after
+                else "Bindery did not reproduce the reviewed repair byte for "
+                f"byte (book {book.get('status', 'unreported')}); run phase 1 again"
+            )
+            continue
         if (
             book.get("status") == "clean"
             and repair.get("status") in (None, "nochange")

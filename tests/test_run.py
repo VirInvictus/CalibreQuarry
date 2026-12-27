@@ -1037,7 +1037,7 @@ class TestRunPhase1(RunCase):
         self.assertIn("audit PARTIAL", decision["detail"])
 
     def test_accepted_repair_with_residual_errors_is_held(self):
-        # Issue #222: bindery 1.9.8+ rolls an accepted repair that still
+        # Issue #222: bindery 1.26.1+ rolls an accepted repair that still
         # leaves validation errors up as a ``problem`` book (bindery PR
         # #152). The vetting gate keeps it out of approved_for_import with
         # a manual_repair decision naming the repair it saw; an older
@@ -2591,7 +2591,7 @@ class TestPhase1Seams(RunCase):
     def _bindery_proc(returncode, payload=None, stderr=""):
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.9.8\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.26.1\n", stderr="")
             report = cmd[cmd.index("--json") + 1]
             if payload is not None:
                 with open(report, "w", encoding="utf-8") as f:
@@ -2629,7 +2629,7 @@ class TestPhase1Seams(RunCase):
 
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.9.8\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.26.1\n", stderr="")
             seen["report"] = cmd[cmd.index("--json") + 1]
             return real_side_effect(cmd, **kw)
 
@@ -2652,7 +2652,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.9.8"), proc],
+                side_effect=[self._version_proc("bindery 1.26.1"), proc],
             ),
         ):
             self.assertEqual(_bindery_phase1(empty, apply_lossy=False), {})
@@ -2668,7 +2668,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.9.8"), proc],
+                side_effect=[self._version_proc("bindery 1.26.1"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "epubcheck: not found"):
@@ -2682,7 +2682,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.9.8"), proc],
+                side_effect=[self._version_proc("bindery 1.26.1"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "no readable report"):
@@ -2694,7 +2694,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.9.8"), proc],
+                side_effect=[self._version_proc("bindery 1.26.1"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "bindery run phase1 failed"):
@@ -2703,12 +2703,12 @@ class TestPhase1Seams(RunCase):
     def test_bindery_phase1_refuses_a_bindery_below_the_floor(self):
         # The structured fix records, the measured-residual nochange
         # semantics, and the accepted-repair residual rollup are a
-        # versioned contract, now at bindery-cli 1.9.8 (issue #112 for
+        # versioned contract, now at bindery-cli 1.26.1 (issue #413; #112 for
         # the 1.3.2 semantics; issue #222 / bindery PR #152: pre-1.9.8
         # emitted top-level clean on an accepted repair that still left
         # validation errors). Anything below the floor is a hard error
         # naming the upgrade, never a silent downgrade.
-        for stale in ("bindery 1.9.7", "bindery 1.3.2"):
+        for stale in ("bindery 1.26.0", "bindery 1.9.8", "bindery 1.3.2"):
             with (
                 self.subTest(version=stale),
                 self._has_bindery(),
@@ -2717,7 +2717,7 @@ class TestPhase1Seams(RunCase):
                     return_value=self._version_proc(stale + "\n"),
                 ),
             ):
-                with self.assertRaisesRegex(RuntimeError, "1\\.9\\.8") as ctx:
+                with self.assertRaisesRegex(RuntimeError, "needs 1\\.26\\.1\\+") as ctx:
                     _bindery_phase1(self.downloads, apply_lossy=False)
             self.assertIn("upgrade", str(ctx.exception))
 

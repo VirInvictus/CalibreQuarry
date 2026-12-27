@@ -87,8 +87,8 @@ TOPIC_DETAILS = {
             "library operations execute at --apply (dry run by default); "
             "the apply verbs (run.apply_verbs) demand a closed Calibre and "
             "--backup-dir outside the library",
-            "the acquisition-pathway verbs (phase1/sign/approve/phase2/"
-            "phase3) have no --apply; the signed manifest is the gate",
+            "the acquisition-pathway verbs (phase1/sign/approve/"
+            "verify-seal/phase2/phase3) have no --apply; the signed manifest is the gate",
         ],
     },
     "plugin": {
@@ -206,6 +206,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("phase1", "vet a downloads dir into a review manifest"),
             ("sign", "seal the reviewed manifest for phase 2"),
             ("approve", "re-derive the approved set from the per-file verdicts"),
+            ("verify-seal", "check a manifest's seal without writing"),
             ("phase2", "import the signed manifest as one batch"),
             ("phase3", "curate the import, then the mechanical pass"),
         ),
@@ -363,6 +364,14 @@ VERB_PROSE: dict[str, str] = {
         "propagation when a reviewer flips a verdict. The derived set must\n"
         "match what the verdicts imply in both directions or the load is\n"
         "refused."
+    ),
+    "verify-seal": (
+        "Check a manifest the way phase 2 loads it, without writing anything.\n"
+        "Prints the approved and decision counts, the signature's age, the\n"
+        "fields the seal covers, and lossy repairs that still lack consent.\n"
+        "Use `run verify-seal --manifest FILE`, with --format json for a\n"
+        "machine report. Exits 0 when the seal is valid, 1 when it is not or\n"
+        "the manifest is unsigned, 2 when the file can't be read."
     ),
     "phase2": (
         "Verify every approved source before staging repairs or importing.\n"

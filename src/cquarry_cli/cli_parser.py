@@ -1660,6 +1660,13 @@ def _build_run_subparser(sub) -> None:
     )
     approve_p.add_argument("--manifest", metavar="FILE", help="the batch manifest")
 
+    verify_p = rsub.add_parser(
+        "verify-seal",
+        parents=[common_p],
+        help="check a manifest's seal without writing",
+    )
+    verify_p.add_argument("--manifest", metavar="FILE", help="the batch manifest")
+
     p2 = rsub.add_parser(
         "phase2",
         parents=[common_p, backup_p],

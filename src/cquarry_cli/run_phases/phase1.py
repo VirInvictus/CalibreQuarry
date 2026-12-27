@@ -472,7 +472,8 @@ def _bindery_version(bindery: str) -> tuple[int, ...] | None:
 #: repair that still leaves validation errors is a ``problem`` book too).
 #: Against an older PATH binary either class reads ``clean`` and is
 #: auto-approved for import, so too old is a hard error, not a downgrade.
-_BINDERY_MIN_VERSION = (1, 9, 8)
+#: v1.26.1 adds the candidate digest that phase 2 compares (issue #413).
+_BINDERY_MIN_VERSION = (1, 26, 1)
 
 
 def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
@@ -495,8 +496,8 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
         raise RuntimeError(
             f"bindery on PATH is {found}, but the lossy-consent mirror needs "
             f"{_BINDERY_MIN_VERSION[0]}.{_BINDERY_MIN_VERSION[1]}."
-            f"{_BINDERY_MIN_VERSION[2]}+ (the structured fix records and the "
-            "accepted-repair residual reporting); "
+            f"{_BINDERY_MIN_VERSION[2]}+ (the structured fix records, the "
+            "accepted-repair residual reporting and the candidate digests); "
             "upgrade it (uv tool upgrade bindery-cli)"
         )
     fd, report = tempfile.mkstemp(prefix="bindery-phase1-", suffix=".json")
@@ -533,7 +534,10 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
             raise RuntimeError(f"bindery run phase1 failed: {proc.stderr.strip()}")
         try:
             with open(report, encoding="utf-8") as f:
-                return json.load(f)
+                shape = json.load(f)
+            if isinstance(shape, dict):
+                shape["bindery_version"] = ".".join(str(part) for part in version)
+            return shape
         except (OSError, json.JSONDecodeError) as e:
             raise RuntimeError(
                 f"bindery run phase1 ended {proc.returncode} but wrote no "
@@ -642,7 +646,7 @@ def _vet_bindery_inventory(
 #: consent-free to APPLY (phase 2 drives it), consent-gated only when a
 #: marker fires. Judged against the record's structured ``fixes`` dict
 #: (bindery-cli >= 0.45.0), never against the rendered summary string,
-#: with _BINDERY_MIN_VERSION (now 1.9.8) enforcing the report shape, the
+#: with _BINDERY_MIN_VERSION (now 1.26.1) enforcing the report shape, the
 #: per-book applied field, and measured-residual nochange semantics.
 _LOSSY_REPAIR_MARKERS = (
     "stripped_pagination",
@@ -690,6 +694,9 @@ def _mirror_lossy(man: dict[str, Any], bindery_shape: dict[str, Any]) -> None:
         if entry is None:
             continue
         entry["checks"]["bindery_operation"] = json_digest(fixes)
+        if not applied and repair.get("candidate_sha256"):
+            entry["checks"]["bindery_candidate"] = repair["candidate_sha256"]
+            entry["checks"]["bindery_version"] = bindery_shape.get("bindery_version")
         # The class comes from the data; the summary rides along as the
         # human-readable audit line the decision detail quotes.
         lossy = _repair_is_lossy(fixes)
