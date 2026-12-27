@@ -31,6 +31,7 @@ from cquarry_cli.run_editplan import (
     _load,
     _preview,
 )
+from cquarry_cli.run_phases import checkpoints
 
 SCHEMA = "curation-plan/1"
 ACTIONS = ("set", "clear", "keep", "defer")
@@ -235,17 +236,7 @@ def commit(db, receipt: dict) -> None:
                 if decision["action"] in ("set", "clear"):
                     decision["observed"] = values.get(name)
     del receipt["pending"]
-    receipt["history"].append(entry)
-
-
-def recorded_decisions(receipt: dict) -> dict[str, dict[str, dict]]:
-    """The latest decision for each book and field."""
-    found: dict[str, dict[str, dict]] = {}
-    for entry in receipt["history"]:
-        if entry.get("phase") == "curation":
-            for book_id, fields in entry.get("decisions", {}).items():
-                found.setdefault(book_id, {}).update(fields)
-    return found
+    receipt["history"].append(entry | {"when": checkpoints.now()})
 
 
 # --- export --------------------------------------------------------------------------
@@ -262,7 +253,7 @@ def export_plan(manifest_path, db_path, target, *, reviewed_associations=None):
         columns = _columns(db)
         uuids = {row["book_id"]: row["uuid"] for row in receipt["books"].values()}
         sources = {row["book_id"]: path for path, row in receipt["books"].items()}
-        earlier = recorded_decisions(receipt)
+        earlier = acquisition.recorded_decisions(receipt)
         original, books = {}, {}
         for book_id in ids:
             key = str(book_id)

@@ -26,7 +26,7 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
-from cquarry_cli import manifest, run
+from cquarry_cli import VERSION, manifest, run
 from cquarry_cli.acquisition import fingerprint, json_digest
 from cquarry_cli.intake import (
     audit_drm,
@@ -1241,6 +1241,10 @@ def run_phase1(
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    man["tools"] = {
+        "calibrequarry": VERSION,
+        "bindery": (bindery_shape or {}).get("bindery_version"),
+    }
     _mirror_lossy(man, bindery_shape)
     _mirror_bindery_decisions(man, bindery_shape, apply_lossy=apply_lossy)
     # The order-dependence note (issue #19): a same-day repair sweep's

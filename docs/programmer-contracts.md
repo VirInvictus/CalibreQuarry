@@ -6,6 +6,18 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Batch status and resume (5.10.0, #379).** `run_phases/status.py` only
+  reads, and keeps no state of its own: every verdict comes from the staging
+  receipt, the manifest or the import receipt, checked against the files and the
+  library. New stages need a record in one of those first.
+  `run_phases/checkpoints.py` owns the evidence phase 3 stores per stage:
+  `when`, `tools`, and `state_before`/`state`, one digest per book over its
+  catalogue record and files. Reconcile rewrites what Bindery checked, so
+  `current_books()` carries a result forward through later recorded stages. A
+  version that can't be read never counts as unchanged. `running` in the receipt
+  marks a mechanical stage that hasn't reported back. `--resume` may skip
+  Bindery, so recovery finds the last entry with an `after` digest instead of
+  assuming that Bindery ran last.
 - **Curation plans (5.9.0, #378).** `run_phases/curation.py` checks
   `curation-plan/1` files and builds the actions; `_run_phase3` runs them in
   the same batch, with the same catalogue evidence, as answer files. The eight

@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 from datetime import datetime
@@ -25,6 +27,7 @@ from cquarry_cli.intake import (
     reconcile_file_metadata,
     validate_metadata,
 )
+from cquarry_cli.run_phases import checkpoints
 
 
 def _precedent_tags(db_path: str, authors: list[str]) -> list[str]:
@@ -107,7 +110,16 @@ def _backup_artifacts(db, book_ids, receipt, backup_dir):
 
 
 def _verify_and_record_stage(
-    man, receipt, receipt_path, db_path, name, before, rc, *, expiry=None, evidence=None
+    man,
+    receipt,
+    receipt_path,
+    db_path,
+    name,
+    before,
+    rc,
+    *,
+    expiry=None,
+    evidence=None,
 ):
     """Record one mechanical stage once the catalogue and files check out.
 
@@ -139,8 +151,17 @@ def _verify_and_record_stage(
                     "after": current,
                 }
             row["artifacts"] = current
+        started = receipt.pop("running", None) or {}
         receipt["history"].append(
-            {"phase": name, "exit_code": rc, **changes, **(evidence or {})}
+            {
+                "phase": name,
+                "exit_code": rc,
+                "when": checkpoints.now(),
+                "state_before": started.get("state"),
+                "state": checkpoints.book_state(db, receipt),
+                **changes,
+                **(evidence or {}),
+            }
         )
         acquisition.save_receipt(receipt_path, receipt)
         if changes["unknown_coverage"]:
@@ -150,7 +171,9 @@ def _verify_and_record_stage(
             )
 
 
-def _before_mechanical(man, receipt, db_path, label):
+def _before_mechanical(man, receipt, db_path, label, *, start=None):
+    """``start`` is saved as ``running``: an interrupted stage has to be
+    visible, because it may have changed files the receipt doesn't know."""
     from cquarry.catalogue import capture_catalogue
     from cquarry.db import CalibreDB
 
@@ -163,7 +186,91 @@ def _before_mechanical(man, receipt, db_path, label):
     )
     if rc:
         raise ValueError(f"{label} stopped before writing")
+    if start is not None:
+        path, details = start
+        with CalibreDB(db_path) as db:
+            receipt["running"] = {
+                "when": checkpoints.now(),
+                "state": checkpoints.book_state(db, receipt),
+                **details,
+            }
+        acquisition.save_receipt(path, receipt)
     return baseline, expiry
+
+
+def _csv(ids) -> str:
+    return ",".join(str(i) for i in ids)
+
+
+def _stage_targets(receipt, db_path, stage, resume, quiet):
+    """The books this run gives a stage, and the tool versions it runs with."""
+    from cquarry.db import CalibreDB
+
+    versions = checkpoints.tools(stage)
+    if not resume:
+        return checkpoints.concerned(receipt, stage), versions
+    with CalibreDB(db_path) as db:
+        state = checkpoints.book_state(db, receipt)
+    targets = checkpoints.unfinished(receipt, stage, state, versions)
+    if not quiet:
+        kept = len(checkpoints.concerned(receipt, stage)) - len(targets)
+        print(
+            f"{stage}: {len(targets)} book(s) to run"
+            + (f", {kept} unchanged since the last run" if kept else "")
+        )
+    return targets, versions
+
+
+def _trouble(proc) -> dict:
+    """The end of a failed tool's output, for the receipt."""
+    if proc.returncode in (0, None):
+        return {}
+    lines = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip().splitlines()
+    return {"detail": "\n".join(lines[-20:])[-2000:]}
+
+
+def _named_books(message: str) -> set[int]:
+    """The books a validator message is about; empty for library-wide ones."""
+    if found := re.match(r"#(\d+) ", message):
+        return {int(found[1])}
+    if found := re.search(r" appears on books: ([\d,]+)$", message):
+        return {int(n) for n in found[1].split(",")}
+    return set()
+
+
+def _record_validation(receipt, receipt_path, db_path, rc) -> None:
+    """Keep the validator's verdict, split into this batch and other books."""
+    from cquarry.db import CalibreDB
+
+    entry = {"phase": "validation", "exit_code": rc, "when": checkpoints.now()}
+    entry["tools"] = checkpoints.tools("validation")
+    if rc == 1:
+        report = run.capture(
+            validate_metadata.validate_library, [db_path, "--format", "json"]
+        )
+        try:
+            errors = json.loads(report.stdout)["errors"]
+        except KeyError, TypeError, ValueError:
+            errors = None
+        if errors:
+            batch = {row["book_id"] for row in receipt["books"].values()}
+            entry["errors"], entry["other_errors"] = [], 0
+            for error in errors:
+                named = _named_books(error["message"])
+                if named and not named & batch:
+                    entry["other_errors"] += 1
+                else:
+                    entry["errors"].append(
+                        {
+                            "code": error["code"],
+                            "message": error["message"],
+                            "books": sorted(named & batch),
+                        }
+                    )
+    with CalibreDB(db_path) as db:
+        entry["state_before"] = entry["state"] = checkpoints.book_state(db, receipt)
+    receipt["history"].append(entry)
+    acquisition.save_receipt(receipt_path, receipt)
 
 
 def _recovery_hint(manifest_path, db_path, reconcile) -> str:
@@ -241,12 +348,13 @@ def _recover_reconcile(manifest_path, db_path, database_backup, *, quiet):
             for row in receipt["books"].values()
         )
         covers = _covers(db, ids)
-    last = receipt["history"][-1] if receipt["history"] else {}
+    last = next((e for e in reversed(receipt["history"]) if "after" in e), {})
+    interrupted = (receipt.get("running") or {}).get("phase") == "reconcile"
     if files_match and last.get("after") == catalogue:
         if not quiet:
             print("The receipt already matches the library; nothing to recover.")
         return 0
-    if last.get("phase") != "bindery":
+    if last.get("phase") != "bindery" and not interrupted:
         raise ValueError(
             "recovery needs a receipt whose last recorded stage is Bindery; "
             f"this one ends at {last.get('phase') or 'the import'}"
@@ -306,7 +414,7 @@ def _recover_reconcile(manifest_path, db_path, database_backup, *, quiet):
                 f"  Calibre preference {item['preference']}: "
                 f"{item['before']} -> {item['after']}"
             )
-        print("Run phase 3 again to finish validation; tagged books are skipped.")
+        print("Run phase 3 with --resume to finish validation.")
     return 0
 
 
@@ -326,9 +434,12 @@ def run_phase3(
     reviewed_associations: str | None = None,
     quiet: bool = False,
     plan: tuple | None = None,
+    resume: bool = False,
 ) -> int:
     """``plan`` is ``(file, plan id, results)``: the reviewed curation plan
-    (#378) to use in place of answers. ``results`` receives its outcome."""
+    (#378) to use in place of answers. ``results`` receives its outcome.
+    ``resume`` curates nothing and runs only the stages whose recorded result
+    no longer holds (#379)."""
     try:
         with acquisition.batch_lock(manifest_path):
             return _run_phase3(
@@ -339,6 +450,7 @@ def run_phase3(
                 reviewed_associations=reviewed_associations,
                 quiet=quiet,
                 plan=plan,
+                resume=resume,
             )
     except acquisition.EVIDENCE_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -354,6 +466,7 @@ def _run_phase3(
     reviewed_associations,
     quiet,
     plan,
+    resume,
 ):
     """Curate the phase-2 imports (one batch for the decided fixes), then
     the mechanical pass: bindery phase3, file reconciliation, re-validate,
@@ -382,7 +495,7 @@ def _run_phase3(
     except acquisition.EVIDENCE_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    if already and plan is None and not quiet:
+    if already and plan is None and not resume and not quiet:
         print(f"{len(already)} imported book(s) already tagged; skipping them.")
 
     # The same rail as phase 2 and set mode: no writable open against a
@@ -424,6 +537,8 @@ def _run_phase3(
             expect=plan[1],
             reviewed=reviewed_associations,
         )
+        dossiers, answers = [], {}
+    elif resume:
         dossiers, answers = [], {}
     elif answer_file:
         try:
@@ -687,6 +802,7 @@ def _run_phase3(
                 evidence["before"], capture_catalogue(wdb), updates=allowed.items()
             )
             entry = {"phase": "curation", **changes}
+            entry["answered"] = sorted(allowed)
             if reviewed is not None:
                 entry |= {
                     "plan_id": reviewed.plan_id,
@@ -736,25 +852,35 @@ def _run_phase3(
 
     library_dir = os.path.dirname(db_path)
     if imported_ids:
-        ids_csv = ",".join(str(i) for i in imported_ids)
         try:
-            before, _expiry = _before_mechanical(
-                man, receipt, db_path, "Bindery phase 3"
+            targets, versions = _stage_targets(
+                receipt, db_path, "bindery", resume, quiet
             )
-            bindery = run._run(
-                ["bindery", "run", "phase3", "--ids", ids_csv],
-                cwd=library_dir,
-                timeout=3600,
-            )
-            _verify_and_record_stage(
-                man,
-                receipt,
-                committed_receipt,
-                db_path,
-                "bindery",
-                before,
-                bindery.returncode,
-            )
+            bindery = subprocess.CompletedProcess([], 0, "", "")
+            if targets:
+                before, _expiry = _before_mechanical(
+                    man,
+                    receipt,
+                    db_path,
+                    "Bindery phase 3",
+                    start=(committed_receipt, {"phase": "bindery"}),
+                )
+                bindery = run._run(
+                    ["bindery", "run", "phase3", "--ids", _csv(targets)],
+                    cwd=library_dir,
+                    timeout=3600,
+                )
+                _verify_and_record_stage(
+                    man,
+                    receipt,
+                    committed_receipt,
+                    db_path,
+                    "bindery",
+                    before,
+                    bindery.returncode,
+                    evidence={"tools": versions, "ran_for": targets}
+                    | _trouble(bindery),
+                )
         except acquisition.EVIDENCE_ERRORS as exc:
             print(f"ERROR: Bindery phase-3 evidence: {exc}", file=sys.stderr)
             return 1
@@ -776,31 +902,48 @@ def _run_phase3(
             )
         reconcile = None
         try:
-            before, expiry = _before_mechanical(
-                man, receipt, db_path, "phase-3 reconciliation"
+            targets, versions = _stage_targets(
+                receipt, db_path, "reconcile", resume, quiet
             )
-            reconcile = run.capture(
-                reconcile_file_metadata.main,
-                [
+            if targets:
+                before, expiry = _before_mechanical(
+                    man,
+                    receipt,
                     db_path,
-                    "--apply",
-                    "--repair-pdf",
-                    "--id",
-                    ids_csv,
-                    "--backup-dir",
-                    str(backup_dir),
-                ],
-            )
-            _verify_and_record_stage(
-                man,
-                receipt,
-                committed_receipt,
-                db_path,
-                "reconcile",
-                before,
-                reconcile.returncode,
-                expiry=expiry,
-            )
+                    "phase-3 reconciliation",
+                    start=(
+                        committed_receipt,
+                        {"phase": "reconcile", "backup_dir": str(backup_dir)},
+                    ),
+                )
+                reconcile = run.capture(
+                    reconcile_file_metadata.main,
+                    [
+                        db_path,
+                        "--apply",
+                        "--repair-pdf",
+                        "--id",
+                        _csv(targets),
+                        "--backup-dir",
+                        str(backup_dir),
+                    ],
+                )
+                limited = re.search(r"FORMAT-LIMITED \((\d+)\)", reconcile.stdout or "")
+                _verify_and_record_stage(
+                    man,
+                    receipt,
+                    committed_receipt,
+                    db_path,
+                    "reconcile",
+                    before,
+                    reconcile.returncode,
+                    expiry=expiry,
+                    evidence={"tools": versions, "ran_for": targets}
+                    | ({"format_limited": int(limited[1])} if limited else {})
+                    | _trouble(reconcile),
+                )
+            else:
+                reconcile = subprocess.CompletedProcess([], 0, "", "")
         except acquisition.EVIDENCE_ERRORS as exc:
             hint = (
                 _recovery_hint(manifest_path, db_path, reconcile) if reconcile else ""
@@ -817,6 +960,11 @@ def _run_phase3(
             print(f"reconcile reported: {reconcile.stderr.strip()}", file=sys.stderr)
         validate = run.capture(validate_metadata.validate_library, [db_path])
         validator_clean = validate.returncode == 0
+        try:
+            _record_validation(receipt, committed_receipt, db_path, validate.returncode)
+        except acquisition.EVIDENCE_ERRORS as exc:
+            print(f"ERROR: could not record the validation: {exc}", file=sys.stderr)
+            return 1
         if not validator_clean:
             print("validator NOT clean", file=sys.stderr)
             for detail in (validate.stdout, validate.stderr):

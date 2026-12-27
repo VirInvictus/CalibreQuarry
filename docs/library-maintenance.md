@@ -147,6 +147,36 @@ takes `--staged RECEIPT` instead of `DIR` and works on checked copies.
 
 If reconcile finishes its file work but phase 3 can't accept the evidence, the error prints a `run phase3 --recover-reconcile DB_BACKUP` command. It checks the library against the backup that reconcile took, reads every file back, and adds the missing stage to the receipt. Nothing else is written. Run phase 3 again afterwards to finish validation; books that already have tags are skipped.
 
+### See where a batch stands
+
+```bash
+cquarry run status --db "$db"                    # every batch in the library
+cquarry run status --manifest FILE               # one batch, stage by stage
+cquarry run status --manifest FILE --book 12     # one book at every stage
+```
+
+The report ends with the next command to run and any decision it needs from
+you. It only reads, so you can run it at any time, including after a crash.
+Before phase 1, use `--staged RECEIPT` instead of `--manifest`.
+
+| State | Meaning |
+| --- | --- |
+| `complete` | Finished, and still true for the files and library as they are now. |
+| `accepted` | Finished with a known leftover: a missing ISBN you decided on, a format that can't hold every field, or errors that are only in other books. |
+| `deferred` | You put a field off. It doesn't hold up the batch. |
+| `skipped` | Left out on purpose, such as a refused duplicate. |
+| `pending` | Not run yet, or something changed since it ran. |
+| `failed` | Needs fixing. The detail says what. |
+| `unknown` | The result can't be told, for example because a tool wasn't available. |
+
+If phase 3 stops partway or you correct something afterwards, continue with
+`cquarry run phase3 --manifest FILE --db "$db" --backup-dir "$backup" --resume`.
+It leaves the curation alone and runs Bindery and reconcile only for books whose
+last result no longer holds. The validator always runs.
+
+For a script or a second reviewer, add `--format json --output review.json`. The
+export includes the checksums of the manifest and receipts it was made from.
+
 ### Curate a batch from a plan
 
 A plan lets you review and decide everything about a batch before phase 3

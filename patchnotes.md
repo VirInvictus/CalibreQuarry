@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.10.0 (2026-12-27): Show batch status and resume
+
+- `cquarry run status --manifest FILE` shows where an intake batch stands: staging, vetting, approval, import, curation, Bindery, reconcile, validation and archiving. It names the next command and any decision you have to make, and it never writes anything (#379).
+- Each stage and each book is `complete`, `accepted` (finished with a known leftover, such as a book without an ISBN that you decided to keep that way), `deferred`, `skipped`, `pending`, `failed` or `unknown`. Results are checked against the files and the library, so a stale one shows as `pending`.
+- `cquarry run status` alone lists every batch in the library. `--staged RECEIPT` covers a folder before phase 1, `--book ID` shows one book, `--plan FILE` also checks a curation plan, and `--format json` with `--output FILE` exports the whole review.
+- `cquarry run phase3 --resume` curates nothing and runs only the stages that failed, never ran, used other tool versions, or whose books changed since. The validator always runs.
+- Phase 3 now records its validation result, the tool versions and the time of each stage in the import receipt. Errors in your other books are counted separately from errors in the batch.
+- Phase 3 gives Bindery only the books that have an EPUB. A batch of PDFs no longer ends with "Bindery could not run".
+- If reconcile is interrupted, `run status` finds the backup it took and prints the recovery command.
+
 # 5.9.0 (2026-12-27): Preview and apply a whole batch's curation
 
 - `cquarry run phase3 --manifest FILE --export-plan PLAN.json` writes the current values of every imported book to a file you fill in. Each field gets a decision: `set`, `clear`, `keep` or `defer`, with an optional note such as where you found an ISBN. Plans cover titles, authors, publisher, dates, series, tags, languages, comments, identifiers, the cover and custom columns (#378).

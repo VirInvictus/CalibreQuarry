@@ -5635,6 +5635,7 @@ class TestRunPhase3(RunCase):
         self.capture.side_effect = [
             mock.Mock(returncode=0, stderr="", stdout=""),
             mock.Mock(returncode=1, stderr="", stdout=""),
+            mock.Mock(returncode=1, stderr="", stdout=""),
         ]
         with (
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
@@ -5692,7 +5693,8 @@ class TestRunPhase3(RunCase):
             stdout="ERRORS: EVERY_BOOK_LANGUAGE",
             stderr="taxonomy warning",
         )
-        self.capture.side_effect = [ok, invalid]
+        # The second validator call reads the same errors as JSON.
+        self.capture.side_effect = [ok, invalid, invalid]
         with (
             mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
             mock.patch("cquarry_cli.run._run", return_value=ok),
@@ -5923,6 +5925,7 @@ class TestPhaseFlagWiring(RunCase):
             backup_dir=None,
             reviewed_associations=None,
             quiet=False,
+            resume=False,
         )
 
     def test_phase3_answer_file_defaults_to_none(self):
