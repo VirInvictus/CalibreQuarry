@@ -397,7 +397,12 @@ VERB_PROSE: dict[str, str] = {
         "Curate the verified books (tags, comments, fixes) from\n"
         "--answer-file JSON or TTY prompts (unattended runs always pass\n"
         "--answer-file; the prompts need a terminal), then drive the\n"
-        "mechanical pass (bindery + reconcile). Re-validates to 0 errors or\n"
+        "mechanical pass (bindery + reconcile).\n"
+        "To review a whole batch first, write a plan with --export-plan FILE,\n"
+        "decide each field in it (set, clear, keep or defer), and preview it\n"
+        "with --plan FILE. Adding --apply --expect PLAN_ID runs exactly that\n"
+        "preview and the rest of phase 3; the receipt keeps every decision.\n"
+        "Phase 3 re-validates to 0 errors or\n"
         "exits 1 (curation rolls back; a mechanical-pass failure can leave\n"
         "applied file-side work behind, reported in the batch record).\n"
         "If reconcile finished but its evidence was refused, the error names\n"
@@ -814,7 +819,7 @@ def run_overview() -> str:
         lines.append("")
     lines.append(
         "shared flags: --apply (library operations execute at --apply; the"
-        " acquisition-pathway verbs have no --apply), --db, --format json,"
+        " acquisition-pathway verbs have none, except phase3 --plan), --db, --format json,"
         " --quiet, --backup-dir (required at --apply on the mutating verbs:"
         " the out-of-tree backup rail)"
     )
@@ -839,7 +844,9 @@ def verb_page(verb: str) -> str:
         "--apply (execute; dry run without it)" if f == "apply" else f"--{f}"
         for f in shared_flags_for(verb)
     )
-    if verb not in APPLY_VERBS:
+    if verb == "phase3":
+        footer += " (--apply goes with --plan; without a plan phase 3 always writes)"
+    elif verb not in APPLY_VERBS:
         footer += " (this verb ignores --apply: it executes as documented)"
     lines.append(footer)
     return "\n".join(lines)

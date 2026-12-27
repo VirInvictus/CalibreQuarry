@@ -325,7 +325,10 @@ def run_phase3(
     backup_dir: str | None = None,
     reviewed_associations: str | None = None,
     quiet: bool = False,
+    plan: tuple | None = None,
 ) -> int:
+    """``plan`` is ``(file, plan id, results)``: the reviewed curation plan
+    (#378) to use in place of answers. ``results`` receives its outcome."""
     try:
         with acquisition.batch_lock(manifest_path):
             return _run_phase3(
@@ -335,6 +338,7 @@ def run_phase3(
                 backup_dir=backup_dir,
                 reviewed_associations=reviewed_associations,
                 quiet=quiet,
+                plan=plan,
             )
     except acquisition.EVIDENCE_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -342,7 +346,14 @@ def run_phase3(
 
 
 def _run_phase3(
-    manifest_path, db_path, *, answer_file, backup_dir, reviewed_associations, quiet
+    manifest_path,
+    db_path,
+    *,
+    answer_file,
+    backup_dir,
+    reviewed_associations,
+    quiet,
+    plan,
 ):
     """Curate the phase-2 imports (one batch for the decided fixes), then
     the mechanical pass: bindery phase3, file reconciliation, re-validate,
@@ -351,12 +362,16 @@ def _run_phase3(
     from cquarry.db import CalibreDB
     from cquarry.integrity import find_untagged
 
+    from cquarry_cli.run_phases import curation as curating
+
+    reviewed = None
     try:
         man = manifest.load(manifest_path)
         if not man["signed"]:
             raise ValueError("phase 3 requires a signed approval")
         receipt = _reviewed_receipt(man, manifest_path, reviewed_associations)
         with CalibreDB(db_path) as db:
+            settled = curating.settle(db, receipt)
             imported_ids = acquisition.check_receipt(man, db, receipt)
             untagged = set(find_untagged(db))
             batch_set = [i for i in imported_ids if i in untagged]
@@ -367,7 +382,7 @@ def _run_phase3(
     except acquisition.EVIDENCE_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    if already and not quiet:
+    if already and plan is None and not quiet:
         print(f"{len(already)} imported book(s) already tagged; skipping them.")
 
     # The same rail as phase 2 and set mode: no writable open against a
@@ -383,6 +398,8 @@ def _run_phase3(
     )
     if rc:
         return rc
+    if settled:
+        acquisition.save_receipt(acquisition.receipt_path(manifest_path), receipt)
 
     if imported_ids and shutil.which("bindery") is None:
         # The mechanical pass (bindery run phase3 + reconcile) runs later;
@@ -399,7 +416,16 @@ def _run_phase3(
         )
         return 1
 
-    if answer_file:
+    if plan is not None:
+        reviewed = curating.check_plan(
+            manifest_path,
+            db_path,
+            plan[0],
+            expect=plan[1],
+            reviewed=reviewed_associations,
+        )
+        dossiers, answers = [], {}
+    elif answer_file:
         try:
             with open(answer_file, encoding="utf-8") as f:
                 raw = json.load(f)
@@ -615,6 +641,9 @@ def _run_phase3(
                 )
         allowed[book_id] = frozenset(fields)
         curated += 1
+    if reviewed is not None:
+        actions, allowed = reviewed.batch_actions(), reviewed.allowed
+        curated = len(allowed)
 
     rc, backup = guards.preflight_write_rails(
         db_path,
@@ -643,7 +672,7 @@ def _run_phase3(
         print(f"ERROR: could not preserve phase-3 originals: {exc}", file=sys.stderr)
         return 1
 
-    if actions:
+    if actions or reviewed is not None:
 
         def start_curation(wdb):
             if guards.calibre_running() is not False:
@@ -654,9 +683,19 @@ def _run_phase3(
             return 0, ""
 
         def finish_curation(wdb):
-            evidence["changes"] = acquisition.catalogue_change(
+            changes = acquisition.catalogue_change(
                 evidence["before"], capture_catalogue(wdb), updates=allowed.items()
             )
+            entry = {"phase": "curation", **changes}
+            if reviewed is not None:
+                entry |= {
+                    "plan_id": reviewed.plan_id,
+                    "decisions": reviewed.decisions(),
+                }
+            # Saved before the commit, so a crash on either side of it can
+            # still be told apart (curation.settle).
+            curating.prepare(receipt, entry, reviewed.covers if reviewed else {})
+            acquisition.save_receipt(committed_receipt, receipt)
             return 0, ""
 
         evidence = {}
@@ -673,9 +712,18 @@ def _run_phase3(
             )
             if rc:
                 return rc
-            changes = evidence["changes"]
-            receipt["history"].append({"phase": "curation", **changes})
+            changes = receipt["pending"]["entry"]
+            with CalibreDB(db_path) as db:
+                curating.commit(db, receipt)
             acquisition.save_receipt(committed_receipt, receipt)
+            if reviewed is not None:
+                reviewed.observed = {
+                    (int(key), name): row["observed"]
+                    for key, fields in changes["decisions"].items()
+                    for name, row in fields.items()
+                    if "observed" in row
+                }
+                plan[2].append(reviewed)
             if changes["unknown_coverage"]:
                 print(
                     "Curation catalogue coverage unavailable: "
@@ -806,6 +854,12 @@ def _run_phase3(
                     f"{entry['stamps'].get('title', entry['path'])} "
                     f"(source: {entry.get('provenance') or 'unrecorded'})\n"
                 )
+    if reviewed is not None:
+        reviewed.report = {
+            "validator_clean": validator_clean,
+            "mechanical_trouble": mechanical_trouble,
+            "record": record_path,
+        }
     if not quiet:
         print(
             f"Phase 3: curated {curated} book(s); validator "

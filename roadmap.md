@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.8.0.
+What's done, what's next. Updated as of v5.9.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Curation plans for phase 3 (v5.9.0, 2026-12-27)**. `run phase3 --export-plan` and `--plan` turn a batch's curation into explicit decisions that are previewed, applied in one transaction and kept in the receipt (#378).
 
 - [x] **Staged intake folders (v5.8.0, 2026-12-27)**. `stage plan`, `apply`, `check` and `archive` turn download folders into a checked batch with a receipt, and phase 1 and the stampers take that batch with `--staged` (#377).
 

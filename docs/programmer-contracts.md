@@ -6,6 +6,16 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Curation plans (5.9.0, #378).** `run_phases/curation.py` checks
+  `curation-plan/1` files and builds the actions; `_run_phase3` runs them in
+  the same batch, with the same catalogue evidence, as answer files. The eight
+  `run edit` fields go through `run_edit`'s checks and builder. A new field
+  needs an entry in `_CATALOGUE`, or the evidence check rolls the batch back.
+  Before the commit, `prepare()` saves the outgoing entry as `pending` in the
+  receipt; `settle()` compares the catalogue digest on the next open and must
+  run before `check_receipt()`, because a new cover changes the artifacts.
+  Export, preview and apply all include tagged books: only recorded decisions
+  say that a book was curated.
 - **Staged intake (5.8.0, #377).** `intake/stage.py` owns the plan
   (`intake-plan/1`) and the receipt (`intake-receipt/1`). A receipt row's
   `original` never changes; `current` is what the staged copy should hold now.
