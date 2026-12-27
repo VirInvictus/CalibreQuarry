@@ -1687,6 +1687,12 @@ def _build_run_subparser(sub) -> None:
         help="explicit library, book UUID and format evidence for a legacy import",
     )
     p3.add_argument(
+        "--recover-reconcile",
+        metavar="DB_BACKUP",
+        help="record a finished reconcile whose evidence was refused, using the "
+        "database backup it reported (writes only the receipt)",
+    )
+    p3.add_argument(
         "--answer-file",
         dest="answer_file",
         metavar="FILE",

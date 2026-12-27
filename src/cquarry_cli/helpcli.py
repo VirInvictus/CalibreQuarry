@@ -384,7 +384,10 @@ VERB_PROSE: dict[str, str] = {
         "--answer-file; the prompts need a terminal), then drive the\n"
         "mechanical pass (bindery + reconcile). Re-validates to 0 errors or\n"
         "exits 1 (curation rolls back; a mechanical-pass failure can leave\n"
-        "applied file-side work behind, reported in the batch record)."
+        "applied file-side work behind, reported in the batch record).\n"
+        "If reconcile finished but its evidence was refused, the error names\n"
+        "a --recover-reconcile DB_BACKUP command. It checks the files and\n"
+        "catalogue against that backup and writes only the receipt."
     ),
     "edit": (
         "Edit one target set's metadata inside $EDITOR (#330): the verb\n"

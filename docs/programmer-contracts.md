@@ -6,6 +6,14 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Reconcile bookkeeping and recovery (5.0.1, #412).** `calibredb` stamps
+  `last_expired_trash_at` at most hourly when it opens a library. Phase 3
+  reads that clock before reconcile and allows one forward move, recorded
+  as `calibre_bookkeeping`. The Bindery stage gets no allowance.
+  `--recover-reconcile` anchors on the catalogue digest recorded after
+  Bindery: reconcile's own backup must reproduce it. A recovered entry
+  carries `recovered: true` and a null exit code, because the original
+  exit was never recorded.
 - **Acquisition evidence (5.0.0, #375, #376).** The v2 approval seals
   reviewed inputs and repair evidence. Import runs on private candidate
   files and records the committed book UUIDs and installed hashes in a

@@ -5,10 +5,12 @@ import fcntl
 import hashlib
 import hmac
 import json
+import math
 import os
 import sqlite3
 import stat
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -185,14 +187,51 @@ def library_identity(db) -> dict:
     return {"uuid": uuid, "path": str(Path(db.db_path).resolve(strict=True))}
 
 
-def catalogue_change(before, after, *, added=(), updates=()):
-    """Validate the known catalogue changes in the same scope on both sides."""
-    from cquarry.catalogue import CatalogueDiffPolicy, diff_catalogues
+_TRASH_EXPIRY = "last_expired_trash_at"
 
+
+def trash_expiry(db) -> float | None:
+    """The stored expiry clock, or None when it is not a plain timestamp.
+
+    Calibre defaults an absent key to 0.0."""
+    value = db.get_preference(_TRASH_EXPIRY, 0.0)
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def trash_expiry_change(before: float | None, db) -> dict | None:
+    """The one preference calibredb may move while it runs a command.
+
+    Calibre stamps the current time when it expires old trash. Accept only
+    a clock that moved forward and is not ahead of now."""
+    after = trash_expiry(db)
+    if before is None or after is None or not before < after <= time.time():
+        return None
+    return {"preference": _TRASH_EXPIRY, "before": before, "after": after}
+
+
+def catalogue_change(before, after, *, added=(), updates=(), expiry_change=None):
+    """Validate the known catalogue changes in the same scope on both sides."""
+    from cquarry.catalogue import (
+        CatalogueDiffPolicy,
+        catalogue_field,
+        diff_catalogues,
+    )
+
+    expected = (
+        frozenset({catalogue_field("preference", _TRASH_EXPIRY)})
+        if expiry_change
+        else frozenset()
+    )
     diff = diff_catalogues(
         before,
         after,
-        policy=CatalogueDiffPolicy(added=frozenset(added), updates=tuple(updates)),
+        policy=CatalogueDiffPolicy(
+            added=frozenset(added),
+            updates=tuple(updates),
+            catalogue_fields=expected,
+        ),
     )
     if (
         diff.unexpected_book_ids
@@ -206,12 +245,15 @@ def catalogue_change(before, after, *, added=(), updates=()):
             f"missing additions {list(diff.missing_add_ids)}, fields "
             f"{[item.field for item in diff.catalogue if item.disposition == 'unexpected']}"
         )
-    return {
+    changes = {
         "before": before.digest,
         "after": after.digest,
         "unknown_coverage": list(diff.unknown_coverage),
         "cascade_book_ids": list(diff.cascade_book_ids),
     }
+    if expiry_change:
+        changes["calibre_bookkeeping"] = [expiry_change]
+    return changes
 
 
 def book_artifacts(db, book_id: int) -> dict[str, Path]:

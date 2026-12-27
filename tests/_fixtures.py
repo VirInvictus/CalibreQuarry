@@ -171,7 +171,7 @@ def seed_acquisition_receipt(db_path, manifest_path, data):
     with contextlib.closing(sqlite3.connect(db_path)) as con:
         con.execute("CREATE TABLE IF NOT EXISTS library_id (uuid TEXT NOT NULL)")
         con.execute(
-            "INSERT INTO library_id SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM library_id)"
+            "INSERT INTO library_id (uuid) SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM library_id)"
         )
         for entry in data["files"]:
             book_id = entry["import"]["imported_id"]
