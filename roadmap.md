@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.13.3.
+What's done, what's next. Updated as of v5.14.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Crash recovery for every file change (v5.14.0, 2026-12-27)**. The engine floor rises to cquarry 3.5.0, every write door names `run recover`, `--quiet` is consistent across the run verbs, and `run add` opens the library once (#444, #446, #459).
 
 - [x] **Honest reports (v5.13.3, 2026-12-27)**. Refused virtual-library reports keep the old output file, audits name the checks they skipped, full-text evidence lists its matches, and `--stats` follows the library's tag separator (#430, #431, #437, #438, #440, #443).
 

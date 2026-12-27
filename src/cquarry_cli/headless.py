@@ -64,6 +64,7 @@ def run_customize(args, *, calibre_probe: Callable[[], bool] | None = None) -> i
     from cquarry_cli.db_ops_common import emit_verb_json, verb_format
 
     as_json = verb_format(args) is not None
+    quiet = bool(getattr(args, "quiet", False))
     if action == "list-plugins":
         if not shutil.which("calibre-customize"):
             print("ERROR: calibre-customize is not on PATH.", file=sys.stderr)
@@ -117,7 +118,7 @@ def run_customize(args, *, calibre_probe: Callable[[], bool] | None = None) -> i
             emit_verb_json(
                 {"plan": {"verb": f"customize-{verb}", "target": str(value)}}
             )
-        else:
+        elif not quiet:
             print(f"customize plan: {verb} {value} (calibre-customize {flag})")
             print(
                 "Dry run: nothing executed. --apply runs it (Calibre closed: a "
@@ -159,7 +160,7 @@ def run_customize(args, *, calibre_probe: Callable[[], bool] | None = None) -> i
                 "output": proc.stdout.strip(),
             }
         )
-    else:
+    elif not quiet:
         print(proc.stdout.strip() or f"{past.capitalize()}: {value}")
     return 0
 
@@ -273,9 +274,9 @@ def run_debug_tools(args, *, calibre_probe: Callable[[], bool] | None = None) ->
         return 1
     if as_json:
         emit_verb_json({"verb": f"debug-{action}", "output": proc.stdout.strip()})
-    elif proc.stdout.strip():
+    elif proc.stdout.strip() and not (quiet and mutating):
         print(proc.stdout.strip())
-    else:
+    elif not quiet:
         print(f"calibre-debug {action} completed.")
     return 0
 
@@ -336,10 +337,11 @@ def run_device(args) -> int:
     from cquarry_cli.db_ops_common import emit_verb_json, verb_format
 
     as_json = verb_format(args) is not None
+    quiet = bool(getattr(args, "quiet", False))
     if writes and not apply:
         if as_json:
             emit_verb_json({"plan": {"verb": f"device-{command}", "targets": targets}})
-        else:
+        elif not quiet:
             print(f"device plan: ebook-device {command} {' '.join(targets)}")
             print(
                 "Dry run: nothing executed. --apply runs it against the connected device."
@@ -365,11 +367,13 @@ def run_device(args) -> int:
     if as_json:
         emit_verb_json({"verb": f"device-{command}", "output": proc.stdout.strip()})
         return 0
+    if quiet and writes:
+        return 0
     if proc.stdout.strip():
         print(proc.stdout.strip())
     elif proc.stderr.strip():
         print(proc.stderr.strip())
-    else:
+    elif not quiet:
         print(f"ebook-device {command} completed.")
     return 0
 

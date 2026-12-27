@@ -334,6 +334,35 @@ class TestRunAddDryRun(AddCase):
         self.assertEqual(code, 1)
         self.assertIn("pass --title and --authors", err)
 
+    def test_one_reader_serves_the_whole_pass(self):
+        # 5.14.0 (#446): the library was opened again for every file.
+        from cquarry.db import CalibreDB
+
+        opened = []
+
+        def reader(path):
+            opened.append(CalibreDB(path))
+            return opened[-1]
+
+        seeded = {"title": "T", "authors": ["A"], "status": "planned"}
+        files = [self._make_file(f"{n}.epub", bytes([n])) for n in range(4)]
+        with (
+            mock.patch("cquarry_cli.run_add.CalibreDB", side_effect=reader),
+            mock.patch(
+                "cquarry_cli.run_add._seed_row",
+                side_effect=lambda path, *_: {**seeded, "file": path},
+            ),
+        ):
+            for policy in ("ignore", "overwrite", "new_record", "add_missing"):
+                with self.subTest(policy=policy):
+                    opened.clear()
+                    code, _out, err = self._run(*files, "--automerge", policy)
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(len(opened), 1)
+            opened.clear()
+            self._run(*files)
+            self.assertEqual(opened, [])
+
     def test_automerge_ignore_reports_the_duplicate(self):
         with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
             code, _out, _err = self._run(

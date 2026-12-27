@@ -290,7 +290,7 @@ def run_refresh_sizes(args) -> int:
 
 _RECOVERY_VERDICTS = {
     "converged_before": "unfinished: --apply puts the earlier file back",
-    "converged_after": "finished: --apply only clears the record",
+    "converged_after": "committed: --apply finishes any file work left and clears the record",
     "recovered": "settled",
     "held": "needs a decision",
 }

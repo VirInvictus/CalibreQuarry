@@ -24,6 +24,7 @@ def run_backup_metadata(db, args, *, apply: bool, before_apply=None) -> int:
     from cquarry.write import WritableCalibreDB
     from cquarry_cli.integrate import _print_plan, _print_results
 
+    quiet = bool(getattr(args, "quiet", False))
     plans = plan_backup_metadata(db, args)
     if not plans:
         if getattr(args, "format", None) == "json":
@@ -32,7 +33,8 @@ def run_backup_metadata(db, args, *, apply: bool, before_apply=None) -> int:
                 if apply
                 else _print_plan(plans, args, "backup-metadata plan")
             )
-        print("The OPF queue is empty: nothing to regenerate.")
+        if not quiet:
+            print("The OPF queue is empty: nothing to regenerate.")
         return 0
     if not apply:
         return _print_plan(plans, args, "backup-metadata plan")
@@ -54,9 +56,11 @@ def run_backup_metadata(db, args, *, apply: bool, before_apply=None) -> int:
         return _print_results(plans, args, len(written), len(failed))
     for bid, detail in failed.items():
         print(f"ERROR: backup metadata for book #{bid}: {detail}", file=sys.stderr)
-    print(
-        f"Regenerated sidecar OPFs for {len(written)} book(s); {len(outcome['skipped'])} skipped."
-    )
+    if not quiet:
+        print(
+            f"Regenerated sidecar OPFs for {len(written)} book(s); "
+            f"{len(outcome['skipped'])} skipped."
+        )
     return 1 if failed else 0
 
 
@@ -274,7 +278,7 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
                 "pre_restore_path": outcome["pre_restore_path"],
             }
         )
-    else:
+    elif not getattr(args, "quiet", False):
         print(f"Restored {outcome['restored']} book(s) under {target}.")
         if outcome["pre_restore_path"]:
             print(f"Previous database: {outcome['pre_restore_path']}")

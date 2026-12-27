@@ -39,7 +39,10 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
+
+from cquarry.db import CalibreDB
 
 from cquarry_cli import writeops
 
@@ -146,7 +149,7 @@ def _usage_doors(args) -> tuple[list[str], str | None, list[str]]:
     return files, title, authors
 
 
-def _duplicate_scan(db_path: str, row: dict, automerge: str) -> None:
+def _duplicate_scan(db, row: dict, automerge: str) -> None:
     """Fill duplicate_of/merge on a seed row when a policy is enabled.
 
     ``add_missing`` (#276) also projects the format outcome: the matched
@@ -155,18 +158,10 @@ def _duplicate_scan(db_path: str, row: dict, automerge: str) -> None:
     which before anything runs. The apply re-checks the live formats,
     which makes the projection honest across a multi-file pass (an
     earlier row's merge is visible to a later row's check)."""
-    if automerge == "disabled":
+    matches = db.find_identical_books(row["title"], row["authors"])
+    if not matches:
         return
-    from cquarry.db import CalibreDB
-
-    db = CalibreDB(db_path)
-    try:
-        matches = db.find_identical_books(row["title"], row["authors"])
-        if not matches:
-            return
-        book = db.get_book(min(matches)) if automerge == "add_missing" else None
-    finally:
-        db.close()
+    book = db.get_book(min(matches)) if automerge == "add_missing" else None
     row["duplicate_of"] = min(matches)
     row["merge"] = automerge
     if book is not None:
@@ -295,25 +290,27 @@ def dispatch_add(args) -> int:
         rows = _plan_empty(args, authors or [])
     else:
         rows = []
-        for path in files:
-            if not Path(path).is_file():
-                rows.append(
-                    {
-                        "file": path,
-                        "status": "failed",
-                        "detail": "no such file",
-                    }
-                )
-                continue
-            row = _seed_row(path, title, authors)
-            if row["status"] == "planned":
-                _duplicate_scan(db_path, row, automerge)
-            # The flag annotations ride the row for rendering and the
-            # apply kwargs; the seeds never carry them.
-            row["series"] = getattr(args, "series", None)
-            row["series_index"] = getattr(args, "series_index", None)
-            row["cover"] = bool(getattr(args, "cover", None))
-            rows.append(row)
+        # One reader for the whole pass, closed before a writer opens.
+        with nullcontext() if automerge == "disabled" else CalibreDB(db_path) as db:
+            for path in files:
+                if not Path(path).is_file():
+                    rows.append(
+                        {
+                            "file": path,
+                            "status": "failed",
+                            "detail": "no such file",
+                        }
+                    )
+                    continue
+                row = _seed_row(path, title, authors)
+                if db is not None and row["status"] == "planned":
+                    _duplicate_scan(db, row, automerge)
+                # The flag annotations ride the row for rendering and the
+                # apply kwargs; the seeds never carry them.
+                row["series"] = getattr(args, "series", None)
+                row["series_index"] = getattr(args, "series_index", None)
+                row["cover"] = bool(getattr(args, "cover", None))
+                rows.append(row)
 
     # #303: --tags/--languages are effective values at add_book time;
     # stamp them onto every planned row (file seeds and --empty alike)

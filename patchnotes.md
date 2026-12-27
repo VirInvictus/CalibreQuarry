@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.14.0 (2026-12-27): Finish what a crash interrupted
+
+Needs cquarry 3.5.0 or newer.
+
+- A crash or power cut during any file change now leaves a record that `cquarry run recover` can settle. That used to cover replaced files and path repairs. Now it also covers covers, renamed book folders, trash, added books and `metadata.opf` files. If the database had already saved the change, `--apply` finishes the file work that was left (#459).
+- Every write command that meets such a record names `cquarry run recover` and says when a record needs your decision. Some of them ended in a Python traceback (#459).
+- `--quiet` works the same on every `run` verb: no plans or summaries, only errors, JSON and data you asked for. `convert`, `polish`, `cover`, `cover-source`, `merge`, `flush`, `backfill`, `backup-metadata`, `restore-database`, the catalog verbs, `customize`, `device`, `debug-tools` and `news` ignored it in places. Failed books are listed on stderr (#444).
+- `cquarry run merge` says why a merge failed.
+- `cquarry run add --automerge` reads the library once for the whole run instead of once per file (#446).
+
 # 5.13.3 (2026-12-27): Reports that match what was checked
 
 - `--vl-compare` and `--vl-report --vl-group` no longer empty an existing `--output` file when they stop with an error (#430).

@@ -63,10 +63,20 @@ def format_lock_error(exc: Exception) -> str:
 
 def format_recovery_error(exc: Exception) -> str:
     """Name the command that resolves an interrupted write (cquarry 3.3+)."""
+    # cquarry's advice after the ";" names its Python calls.
+    what = str(exc).partition(";")[0]
     return (
-        f"an earlier write was interrupted ({exc}). Run `cquarry run recover` "
-        "to see it, then add --apply to settle it."
+        f"an earlier write was interrupted ({what}). Run `cquarry run recover` "
+        "to see it. --apply settles a clear record; one that needs your decision "
+        "is retired with --acknowledge TX."
     )
+
+
+def write_error(exc: Exception, limit: int = 200) -> str:
+    """A failed write's message, for a row that carries it."""
+    if isinstance(exc, RecoveryPendingError):
+        return format_recovery_error(exc)
+    return str(exc)[:limit]
 
 
 def preflight_write_rails(
