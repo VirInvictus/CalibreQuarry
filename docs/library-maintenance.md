@@ -147,6 +147,63 @@ takes `--staged RECEIPT` instead of `DIR` and works on checked copies.
 
 If reconcile finishes its file work but phase 3 can't accept the evidence, the error prints a `run phase3 --recover-reconcile DB_BACKUP` command. It checks the library against the backup that reconcile took, reads every file back, and adds the missing stage to the receipt. Nothing else is written. Run phase 3 again afterwards to finish validation; books that already have tags are skipped.
 
+### Curate a batch from a plan
+
+A plan lets you review and decide everything about a batch before phase 3
+writes any of it.
+
+```bash
+cquarry run phase3 --manifest FILE --db "$db" --export-plan plan.json
+# edit plan.json
+cquarry run phase3 --manifest FILE --db "$db" --plan plan.json
+cquarry run phase3 --manifest FILE --db "$db" --plan plan.json \
+  --apply --expect PLAN_ID --backup-dir "$backup"
+```
+
+`original` in the file holds each book's current values. Leave it alone and
+fill in `books`:
+
+```json
+"12": {
+  "title": "Example",
+  "decisions": {
+    "series": {"action": "set", "value": "Example Cycle"},
+    "series_index": {"action": "set", "value": 2},
+    "identifiers": {
+      "action": "set",
+      "value": {"isbn": "9780306406157"},
+      "note": "copyright page"
+    },
+    "publisher": {"action": "clear"},
+    "#audience": {"action": "defer", "note": "ask the owner"}
+  },
+  "rest": "keep"
+}
+```
+
+`rest` settles every field you didn't list. It is `keep` when you've checked
+the current values, or `defer` when you haven't. A book with undecided fields
+is refused.
+
+- `set` replaces the whole value, so list all the tags or identifiers you want.
+  `clear` empties a field; titles, authors and series numbers can't be cleared.
+- A cover needs an absolute path and a checksum:
+  `{"path": "/covers/12.jpg", "sha256": "..."}`. The preview and the write
+  both check the file.
+- A custom series takes `{"name": "Example", "index": 1}`. A rating takes stars
+  from 0.5 to 5.
+- Reading-status and read-date columns aren't in the export and are refused.
+
+The preview lists each change and ends with a plan id. `--apply` needs that id
+and refuses if the library, the plan or a cover changed since. All changes
+commit together or not at all, and then Bindery, reconcile and validation run
+as usual. The receipt keeps each decision, and the next export repeats the
+deferred ones.
+
+With `--format json`, a refusal has the same shape as
+[`run edit`](#edit-many-books-from-a-file) and adds the codes `wrong_batch`,
+`undecided`, `forbidden_field`, `cover_mismatch`, `cascade` and `evidence`.
+
 ### Migrating an existing acquisition
 
 A version 1 manifest stays readable. For an import that has yet to run, make

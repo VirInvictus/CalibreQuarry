@@ -1879,7 +1879,7 @@ def _build_run_subparser(sub) -> None:
 
     p3 = rsub.add_parser(
         "phase3",
-        parents=[common_p, backup_p],
+        parents=[common_p, apply_p, backup_p],
         help="curate the import, then the mechanical pass",
     )
     p3.add_argument("--manifest", metavar="FILE", help="the batch manifest")
@@ -1899,6 +1899,23 @@ def _build_run_subparser(sub) -> None:
         dest="answer_file",
         metavar="FILE",
         help="JSON answers {book_id: {tags, comments_html, fixes}} instead of TTY prompts",
+    )
+    p3.add_argument(
+        "--export-plan",
+        metavar="FILE",
+        help="write the imported books' current values as a curation plan to "
+        "fill in (- for stdout); changes nothing else",
+    )
+    p3.add_argument(
+        "--plan",
+        metavar="FILE",
+        help="check and preview a filled-in curation plan (- for stdin); --apply "
+        "with --expect and --backup-dir runs it and the rest of phase 3",
+    )
+    p3.add_argument(
+        "--expect",
+        metavar="PLAN_ID",
+        help="refuse unless --plan still produces this plan id",
     )
 
     # -- library operations (dry-run by default; --apply executes) ---------

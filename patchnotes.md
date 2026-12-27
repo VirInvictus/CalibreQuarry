@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.9.0 (2026-12-27): Preview and apply a whole batch's curation
+
+- `cquarry run phase3 --manifest FILE --export-plan PLAN.json` writes the current values of every imported book to a file you fill in. Each field gets a decision: `set`, `clear`, `keep` or `defer`, with an optional note such as where you found an ISBN. Plans cover titles, authors, publisher, dates, series, tags, languages, comments, identifiers, the cover and custom columns (#378).
+- `cquarry run phase3 --manifest FILE --plan PLAN.json` checks the plan and shows every change without writing anything. A plan is refused when a field has no decision, a value has the wrong type, an ISBN or a cover's SHA-256 is wrong, the library changed since the export, or the change would reach other books.
+- Adding `--apply --expect PLAN_ID --backup-dir DIR` applies exactly that preview in one transaction and then runs the rest of phase 3. The import receipt keeps every decision, with the values the library held afterwards. The next export starts from it, so a field you deferred stays visible even if the book already has tags.
+- If phase 3 stops while it is writing the curation, the next run finds out from the library whether the change was committed and corrects the receipt. This also covers `--answer-file` runs.
+- `--answer-file` and the terminal prompts work as before.
+
 # 5.8.0 (2026-12-27): Plan and stage intake folders
 
 - `cquarry stage plan DIR... --workspace DIR` lists the book files in your download folders, with their sizes and digests, and plans a checked copy of each. It reads only, and `--output PLAN.json` saves the plan. Unfinished downloads, files that are still being written, empty or cut-off files and symbolic links are held and named with the reason (#377).

@@ -237,6 +237,17 @@ def dispatch_run(args) -> int:
             return _THIS_MODULE.recover_reconcile(
                 args.manifest, db_path, args.recover_reconcile, quiet=quiet
             )
+        if (
+            getattr(args, "plan", None) is not None
+            or getattr(args, "export_plan", None) is not None
+        ):
+            from cquarry_cli.run_phases import curation
+
+            args.backup_dir = getattr(args, "backup_dir", None)
+            return curation.dispatch(args, db_path, quiet=quiet)
+        if getattr(args, "expect", None) is not None:
+            print("ERROR: run phase3 --expect goes with --plan.", file=sys.stderr)
+            return 2
         return _THIS_MODULE.run_phase3(
             args.manifest,
             db_path,
