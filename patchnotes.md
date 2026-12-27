@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 5.6.0 (2026-12-27): Compare two copies of a PDF
+
+- `cquarry check pdf-pair SOURCE CANDIDATE` shows whether a stamped, repaired or replaced PDF still holds the source's pages. It compares each page's objects (contents, resources, boxes and annotations), the bookmarks and forms, every page's text, and rendered pages. It names pages that changed, moved, repeat or are missing, and it changes neither file (#380).
+- Metadata changes are listed separately and don't fail the comparison. `--expect-changed 1` does the same for pages you replaced on purpose, such as a cover.
+- The result is `identical`, `preserved`, `changed` or `unproven`. Only the first two exit 0. `unproven` means that no difference was found but the pages couldn't be fully compared, for example because `qpdf` is missing or the file needs a password. Matching low-resolution renders never count as proof.
+- `--raster` chooses which pages to render (`none`, `sample` or `all`) and `--dpi` their resolution. `--json FILE` writes a receipt with both files' SHA-256 digests, the tool versions, and whatever wasn't covered.
+
 # 5.5.0 (2026-12-26): Adopt cquarry 3.0.0 and add an FTS coverage check
 
 - The engine floor rises to `cquarry >= 3.0.0`. Its genre distribution now maps only real tag paths, so the genre report drops its migration-window filter; a literal `untagged` tag still renders as its own node and the no-tags share keeps its own line (#421).

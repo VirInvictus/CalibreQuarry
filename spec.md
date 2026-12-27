@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.5.0
+**Version:** 5.6.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.0.0), `vir-tui` (>= 2.8.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -601,6 +601,7 @@ An omitted reconcile backup path uses its state directory default.
 |---------|----------|
 | `audit drm` | Read a library or directory and classify protection, benign encryption, residue, and unreadable files. Active Standard encryption that qpdf cannot classify and inconsistent or unverifiable EPUB encryption declarations are `UNVERIFIED`, exit 1, and exclude the file from phase-1 approval. Font obfuscation is benign only when a recognized scheme names an existing resource that the package declares as a font. Optional CSV. |
 | `check pdf` | Run the PDF/DJVU battery. Keep valid PDF page counts from qpdf warning exits and use them to sample the text layer. Optional JSON. |
+| `check pdf-pair` | Compare a source PDF with a candidate, read-only. Page objects come from `qpdf --json`; Flate streams are hashed decompressed and object numbers are ignored, so a rebuild without content changes matches. Also compares catalog entries (bookmarks, forms, page labels), text from `pdftotext`, and pages rendered by `pdftoppm`. Info and XMP metadata are reported apart. The result is `identical`, `preserved`, `changed` or `unproven`; only the first two exit 0. Without page structure for both files the result is never better than `unproven`, whatever the text and renders show. The `pdf-comparison/1` receipt holds both SHA-256 digests, tool versions, coverage limits and its own digest. |
 | `screen` | Check files for library duplicates, batch duplicates, and related-title advisories. Optional JSON. |
 | `reconcile` | Compare the database to embedded metadata. Apply rewrites actionable drift, reports format-limited AZW3/MOBI fields, normalizes EPUB dates, identifiers and NCX UIDs, verifies read-back, and updates stored format sizes in one cquarry batch. Requires Calibre closed. A database backup is taken before writes, under `$XDG_STATE_HOME/calibrequarry/backups` (default `~/.local/state/calibrequarry/backups`) or an out-of-library `--backup-dir`. |
 | `validate` | Check database integrity and flag stored placeholder ISBN-10s as `INVALID_ISBN`. Taxonomy and strict identifier checks are optional. `--format json` emits `db`, `taxonomy`, `errors`, `warnings` and `passed`. Findings have `code` and `message`, plus a `suggestion` when requested and available. `--output PATH` uses the report guard. Phase 3 looks for the taxonomy beside the target database. |

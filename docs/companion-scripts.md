@@ -87,6 +87,48 @@ surface as the `digital_scale` advisory. Small images at low DPI surface
 as `low_dpi`. Phase 1 records the findings and the measurements in the
 manifest.
 
+### `cquarry check pdf-pair` compare two copies of a PDF (read-only)
+
+`check pdf` judges one file. This command answers a different question:
+does a stamped, repaired or compressed PDF still hold the pages of the
+file it came from?
+
+```bash
+cquarry check pdf-pair original.pdf stamped.pdf
+cquarry check pdf-pair original.pdf stamped.pdf --json receipt.json
+cquarry check pdf-pair scan.pdf new-cover.pdf --expect-changed 1
+```
+
+It compares four things:
+
+- **Page objects**, through `qpdf`: contents, resources, page boxes and
+  annotations. Rebuilding the file or recompressing its Flate streams isn't
+  a difference. Any other recompression is, because the command can't show
+  that the pixels survived.
+- **Document entries**: bookmarks, forms, page labels and the rest of the
+  catalog.
+- **Text** on every page, through `pdftotext`.
+- **Rendered pages**, through `pdftoppm`. The default renders up to 12 pages
+  spread through the file, plus every changed page, at 40 dpi. Use
+  `--raster all`, `--raster none` or `--dpi` to change that.
+
+The title, author and other metadata are listed on their own line and don't
+count as a difference. Pages you replaced on purpose go in
+`--expect-changed`.
+
+| Result | Meaning | Exit |
+|--------|---------|------|
+| `identical` | The files are the same, byte for byte. | 0 |
+| `preserved` | Every page and document entry matches, apart from pages you expected to change. | 0 |
+| `changed` | Something differs. The report names the pages and what changed on them. | 1 |
+| `unproven` | Nothing differed, but the page objects couldn't be compared: `qpdf` is missing or timed out, or the file needs a password. | 1 |
+
+Exit 2 means an input can't be used: a missing file, a file that isn't a
+PDF, or one that changed during the comparison. Lines that start with
+"Not covered" name anything the comparison skipped. A low-resolution render
+that matches is supporting evidence, never proof on its own. Reading the
+page objects needs free temporary space of about 1.25 times the file's size.
+
 ### `cquarry screen` screen downloads for duplicates (read-only)
 
 The one-pass duplicate screen the acquisition pathway uses: each file's

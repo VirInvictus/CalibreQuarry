@@ -6,6 +6,15 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **PDF comparison (5.6.0, #380).** `intake/compare_pdf.compare()` is the one
+  PDF preservation check; writers that need the proof call it and accept only
+  the results in `PROVEN`. Structure decides: text and raster can turn a
+  result into `changed`, never into `preserved`. Page entries it skips
+  (`_PAGE_SKIPPED`) must appear in `limits`. Object digests number objects in
+  the order the walk meets them, so cycles end and renumbering doesn't
+  matter; a page met inside another object counts as its position. The tests
+  run every case against stand-in tools and again against the real ones,
+  because CI has no qpdf or poppler.
 - **Floors and the structural marker ruling (5.5.0, #421-#423).** The
   cquarry floor is 3.0.0: `genre_distribution()` maps only real tag
   paths, so `show_genre_distribution` no longer filters a synthetic

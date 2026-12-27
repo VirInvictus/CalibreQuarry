@@ -3,6 +3,7 @@
 from cquarry_cli.intake import (
     audit_drm,
     check_pdf,
+    compare_pdf,
     drive_stamps,
     extract_stamp_evidence,
     reconcile_file_metadata,
@@ -16,6 +17,11 @@ from cquarry_cli.intake import (
 COMMANDS = (
     ("audit drm", audit_drm, "0 clear, 1 DRM or scan errors, 2 setup error"),
     ("check pdf", check_pdf, "0 clean, 1 structural findings, 2 unreadable input"),
+    (
+        "check pdf-pair",
+        compare_pdf,
+        "0 the candidate keeps every page, 1 changed or unproven, 2 unusable input",
+    ),
     (
         "screen",
         screen_duplicate,
