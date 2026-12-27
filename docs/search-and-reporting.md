@@ -1,6 +1,6 @@
 # Search and reporting
 
-[Back to the README](../README.md) · [CLI reference](cli-reference.md) · [Library maintenance](library-maintenance.md)
+[Back to the README](../README.md) · [CLI reference](cli-reference.md) · [Automation quickstart](automation.md) · [Library maintenance](library-maintenance.md)
 
 Examples use a Unix-style shell. Point `db` at your own Calibre library before running them:
 
@@ -90,7 +90,9 @@ cquarry --db "$db" --export-annotations --id 42 --format md --output notes.md
 ascending or `-` for descending. The example lists highest-rated books
 first, with ties ordered by ascending book ID. Use `--sort-by=...` when
 the first field starts with `-`. The `--desc` flag applies to unprefixed
-fields.
+fields. Common fields are `timestamp` (date added), `pubdate`, `sort` (Calibre's
+title sort), `author_sort`, `series` and `rating`. The
+[automation quickstart](automation.md#sort-and-page) has an example of each.
 
 `--fields` narrows a search to named fields. Add `comments` to read a
 book's stored comments: JSON and CSV carry the HTML as stored, and the

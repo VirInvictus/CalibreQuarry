@@ -5,6 +5,8 @@ and examples: `cquarry --help read|write|set|run|plugin|intake|examples|all|json
 For an individual operation, use `cquarry run --help VERB`, for example
 `cquarry run --help phase2`. The `json` topic describes the CLI for scripts.
 Its `plugin.verb_details` map lists each plugin command's flags.
+Its `read_modes` map lists what each read mode accepts; the
+[automation quickstart](automation.md) explains the fields.
 
 ## Full help output
 

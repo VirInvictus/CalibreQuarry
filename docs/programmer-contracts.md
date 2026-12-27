@@ -6,6 +6,14 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **The read-mode contract in JSON help (5.2.0, #365).** `read_modes` comes
+  from `cli.read_mode_contracts`, which reads `_READ_MODE_SPECS`,
+  `_MODIFIER_RULES`, `restrict_refusal` and the attribute names each handler
+  reads from `args`. A new mode or modifier appears there without a second
+  edit. A handler must therefore read its flags as `args.<dest>`, or pass
+  `args` to a helper in `cli.py`. A default report path belongs in the row's
+  `default_output`. `tests/test_sweep_5200.py` compares the map with real
+  dispatch and runs every command in `docs/automation.md`.
 - **Seals, reviewed candidates, and evidence scans (5.1.0).** `run verify-seal`
   uses the same `manifest.validate` call that phase 2 loads through, so the
   two can't disagree; an unsigned manifest is a failure there. Phase 1

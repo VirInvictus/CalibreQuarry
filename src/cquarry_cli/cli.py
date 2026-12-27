@@ -99,6 +99,10 @@ class _ReadModeSpec(NamedTuple):
     output: bool | str  # True / False / "json" (only with --format json)
     predicate: Callable[[Any], bool] | None = None
     handler: Callable[[Any, Any], int] | None = None
+    # Where the mode writes without --output/--outdir ("{format}" is the
+    # chosen format); None prints to stdout.
+    default_output: str | None = None
+    exits: str | None = None  # only where 1 means more than a failed read
 
     def matches(self, args) -> bool:
         if self.predicate is not None:
@@ -239,7 +243,7 @@ def _mode_notes_search(db, args) -> int:
 
 
 def _mode_exportlt(db, args) -> int:
-    outdir = args.outdir or args.output or "librarything_export"
+    outdir = args.outdir or args.output or _default_output("exportlt")
     matching_ids = None
     if args.search is not None:
         try:
@@ -263,7 +267,7 @@ def _mode_exportlt(db, args) -> int:
 
 
 def _mode_catalog(db, args) -> int:
-    output = args.output or ("catalog.md" if args.format == "md" else "catalog.txt")
+    output = args.output or _default_output("catalog", args.format)
     return write_catalog(
         db,
         output,
@@ -280,7 +284,7 @@ def _mode_catalog(db, args) -> int:
 
 
 def _mode_all_wings(db, args) -> int:
-    outdir = args.outdir or "catalogs"
+    outdir = args.outdir or _default_output("all_wings")
     return write_all_wings(
         db,
         outdir,
@@ -296,7 +300,7 @@ def _mode_all_wings(db, args) -> int:
 
 
 def _mode_all_saved_searches(db, args) -> int:
-    outdir = args.outdir or "saved_search_catalogs"
+    outdir = args.outdir or _default_output("all_saved_searches")
     return run_all_saved_searches(
         db,
         outdir,
@@ -381,7 +385,7 @@ def _mode_audit(db, args) -> int:
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
-    output = args.output or "audit.csv"
+    output = args.output or _default_output("audit")
     run_audit(
         db, output, quiet=args.quiet, duplicate_keys=args.duplicate_key, checks=checks
     )
@@ -414,7 +418,7 @@ def _mode_series(db, args) -> int:
 
 def _mode_export(db, args) -> int:
     fmt = args.format or "json"
-    output = args.output or f"library.{fmt}"
+    output = args.output or _default_output("export", fmt)
     return run_export(
         db,
         output,
@@ -598,7 +602,7 @@ def _mode_info(db, args) -> int:
 
 def _mode_wing(db, args) -> int:
     # If --wing was given without a mode, default to catalog
-    output = args.output or ("catalog.md" if args.format == "md" else "catalog.txt")
+    output = args.output or _default_output("catalog", args.format)
     return write_catalog(
         db,
         output,
@@ -657,6 +661,8 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=(),
         output=True,
         handler=_mode_exportlt,
+        default_output="librarything_export",
+        exits="0 files written, or nothing matched; 1 the self-check failed or the library can't be read; 2 usage",
     ),
     _ReadModeSpec(
         key="catalog",
@@ -666,6 +672,7 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=("md",),
         output=True,
         handler=_mode_catalog,
+        default_output="catalog.{format}",
     ),
     _ReadModeSpec(
         key="all_wings",
@@ -675,6 +682,8 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=("md",),
         output=False,
         handler=_mode_all_wings,
+        default_output="catalogs",
+        exits="0 every catalog written; 1 one or more failed, or the library can't be read; 2 usage",
     ),
     _ReadModeSpec(
         key="all_saved_searches",
@@ -684,6 +693,8 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=("md",),
         output=False,
         handler=_mode_all_saved_searches,
+        default_output="saved_search_catalogs",
+        exits="0 every catalog written; 1 one or more failed, or the library can't be read; 2 usage",
     ),
     _ReadModeSpec(
         key="stats",
@@ -711,6 +722,7 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=("json",),
         output="json",
         handler=_mode_health,
+        exits="0 report produced; 1 findings with --fail-on-findings, or the library can't be read; 2 usage",
     ),
     _ReadModeSpec(
         key="pick",
@@ -729,6 +741,7 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=("csv",),
         output=True,
         handler=_mode_audit,
+        default_output="audit.csv",
     ),
     _ReadModeSpec(
         key="recent",
@@ -756,6 +769,7 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=("json", "csv", "ai"),
         output=True,
         handler=_mode_export,
+        default_output="library.{format}",
     ),
     _ReadModeSpec(
         key="search",
@@ -855,6 +869,7 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=(),
         output=True,
         handler=_mode_notes_show,
+        exits="0 note printed; 1 no note on that item, or the library can't be read; 2 usage",
     ),
     _ReadModeSpec(
         key="notes_search",
@@ -874,6 +889,7 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         output="json",
         predicate=lambda args: args.untagged or args.book is not None,
         handler=_mode_book,
+        exits="0 every book found; 1 an id isn't in the library, or the library can't be read; 2 usage",
     ),
     _ReadModeSpec(
         key="entities",
@@ -919,7 +935,14 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         formats=("md",),
         output=True,
         handler=_mode_wing,
+        default_output="catalog.{format}",
     ),
+)
+
+#: The exits every read mode shares; a row's own ``exits`` replaces it.
+_READ_EXITS = (
+    "0 report produced, including an empty one; 1 the library or an expression "
+    "can't be read; 2 usage"
 )
 
 _SPECS_BY_KEY = {spec.key: spec for spec in _READ_MODE_SPECS}
@@ -1072,6 +1095,112 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
 )
 
 
+#: The modes --search may scope instead of running on its own (#104's
+#: --exportlt --search shape, extended by issue #188 to annotations).
+_SEARCH_SCOPED_MODES = ("exportlt", "export_annotations", "search_annotations")
+
+#: --list-checks answers before the library opens, so no handler reads it.
+_LIST_CHECKS_MODES = ("health", "audit")
+
+
+def _default_output(key: str, fmt: str | None = None) -> str:
+    return (_SPECS_BY_KEY[key].default_output or "").format(format=fmt or "txt")
+
+
+def _names_read(handler) -> set[str]:
+    """Every attribute name the handler, and the helpers in this module it
+    passes ``args`` to, read."""
+    names: set[str] = set()
+    pending = [handler]
+    while pending:
+        code = pending.pop().__code__
+        for name in set(code.co_names) - names:
+            names.add(name)
+            target = globals().get(name)
+            if getattr(target, "__module__", None) == __name__ and "args" in getattr(
+                getattr(target, "__code__", None), "co_varnames", ()
+            ):
+                pending.append(target)
+        names.update(c for c in code.co_consts if isinstance(c, str))
+    return names
+
+
+def read_mode_contracts(parser) -> dict[str, dict[str, Any]]:
+    """What each read mode accepts, derived from the tables and handlers
+    that dispatch it, for ``--help json`` (issue #365). Opens nothing."""
+    from cquarry_cli.helpcli import (
+        DISPLAY_TITLE,
+        MODIFIERS_TITLE,
+        OUTPUT_TITLE,
+        SCOPING_TITLE,
+    )
+
+    defaults = vars(parser.parse_args([]))
+    actions = {
+        action.dest: action
+        for group in parser._action_groups
+        for action in group._group_actions
+        if group.title in (MODIFIERS_TITLE, DISPLAY_TITLE, OUTPUT_TITLE, SCOPING_TITLE)
+    }
+    by_flag = {
+        flag: action for action in parser._actions for flag in action.option_strings
+    }
+    contracts = {}
+    for spec in _READ_MODE_SPECS:
+        selector = by_flag[spec.flag]
+        probes = {
+            choice: argparse.Namespace(**defaults | {spec.dest: choice})
+            for choice in selector.choices or ([1] if spec.value_mode else [True])
+        }
+        rules = {}
+        for flag, dest, owner, valid in _MODIFIER_RULES:
+            allowing = [c for c, probe in probes.items() if valid(probe, spec.key)]
+            if allowing:
+                rules[dest] = None if len(allowing) == len(probes) else owner
+        ruled = {dest for _, dest, _, _ in _MODIFIER_RULES}
+        read = _names_read(spec.handler) if spec.handler else set()
+        if spec.key in _LIST_CHECKS_MODES:
+            read.add("list_checks")
+        modifiers = []
+        for dest, action in actions.items():
+            if dest in ("format", "output", "restrict", "quiet", spec.dest):
+                continue
+            if dest not in rules and (dest in ruled or dest not in read):
+                continue
+            entry = {"flag": action.option_strings[0]}
+            if rules.get(dest):
+                entry["only_with"] = rules[dest]
+            if action.nargs == 0 and spec.formats:
+                combined = argparse.Namespace(
+                    **vars(next(iter(probes.values())))
+                    | {dest: True, "format": spec.formats[0]}
+                )
+                if _validate_mode_io(combined):
+                    entry["excludes"] = ["--format"]
+            modifiers.append(entry)
+        probe = next(iter(probes.values()))
+        refusal = (
+            "is library-wide here and has no effect"
+            if spec.key == "trash"
+            else restrict_refusal(probe)
+        )
+        contracts[spec.key] = {
+            "flag": spec.flag,
+            "read_only": True,
+            "formats": list(spec.formats),
+            "output": {True: "any", False: "never", "json": "with --format json"}[
+                spec.output
+            ],
+            "default_output": spec.default_output or "stdout",
+            "modifiers": modifiers,
+            "combines_with": ["--search"] if spec.key in _SEARCH_SCOPED_MODES else [],
+            "restrict": {"accepted": refusal is None}
+            | ({"reason": f"--restrict {refusal}"} if refusal else {}),
+            "exits": spec.exits or _READ_EXITS,
+        }
+    return contracts
+
+
 #: #329: modifiers whose parser default is truthy — their gate reads
 #: argv presence (the flag token itself), not the value.
 _DEFAULT_VALUED_MODS = {"pace_granularity", "genre_depth", "offset", "category_sort"}
@@ -1217,15 +1346,11 @@ def _main(argv: list[str] | None = None) -> int:
             if _supplied(root_args, a.dest, empty_counts=(a.dest == "book"))
         ]
         picked_dests = {a.dest for a in picked}
-        # The sanctioned pairings: --search scopes exactly one export/search
-        # surface (#104's --exportlt --search shape, extended by issue #188
-        # to the annotations surfaces).
-        allowed_pair = picked_dests in (
-            {"exportlt", "search"},
-            {"export_annotations", "search"},
-            {"search_annotations", "search"},
-        )
-        if len(picked) > 1 and not allowed_pair:
+        allowed_pair = "search" in picked_dests and picked_dests <= {
+            "search",
+            *_SEARCH_SCOPED_MODES,
+        }
+        if len(picked) > 1 and not (allowed_pair and len(picked) == 2):
             print(
                 "ERROR: modes are mutually exclusive; pick one of: "
                 + ", ".join("/".join(a.option_strings) for a in picked),
@@ -1473,7 +1598,7 @@ def _main(argv: list[str] | None = None) -> int:
             # #331: the catalog answers before the library opens; the
             # flag needs --health or --audit so a stray --list-checks
             # never hijacks an unrelated mode.
-            if not (args.health or args.audit):
+            if read_mode not in _LIST_CHECKS_MODES:
                 print(
                     "ERROR: --list-checks belongs to --health/--audit.",
                     file=sys.stderr,

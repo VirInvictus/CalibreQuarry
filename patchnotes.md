@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 5.2.0 (2026-12-26): Describe read modes in JSON help and refresh the quickstart
+
+- `cquarry --help json` has a `read_modes` map. For each read mode it lists the accepted formats, where output goes, the flags that modify it, the modes it combines with, whether `--restrict` applies, and what each exit code means. Flag entries also say whether they take a value, their number type, and whether they repeat. Existing fields are unchanged (#365).
+- A new [automation quickstart](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/automation.md) covers JSON output, paging, sorting, empty results, exit codes and which commands write. The README and `--help read` show the common sorts, and the test suite runs the documented commands (#363).
+- The PyPI page describes what the tool does and links to the project page and the CLI reference. Its README links work there too (#364).
+
 # 5.1.0 (2026-12-26): Verify manifest seals and widen stamp evidence
 
 - `run verify-seal --manifest FILE` checks a signed manifest without changing it. It exits 0 when the seal is valid and 1 when it isn't, and reports the approved and decision counts, the signature's age, the covered fields and any lossy repair without consent. `--format json` prints the same report (#344).
