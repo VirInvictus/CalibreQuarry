@@ -113,7 +113,7 @@ def _annotations_import(con, db_path, args, *, as_json: bool, quiet: bool) -> in
     from cquarry.annotations import validate_annotation_collection
     from cquarry_cli import guards
 
-    if getattr(args, "annot_book_ids", None):
+    if getattr(args, "annot_book_ids", None) is not None:
         # The scope flag is the reindex door's; silence here would lie
         # (#267): the payload names its own book, so --ids can only
         # mislead. Refused before the payload is read.
@@ -231,7 +231,7 @@ def _annotations_remove(con, db_path, args, *, as_json: bool, quiet: bool) -> in
 
     from cquarry_cli import guards
 
-    if getattr(args, "annot_book_ids", None):
+    if getattr(args, "annot_book_ids", None) is not None:
         # The scope flag is the reindex door's; silence here would lie.
         print("ERROR: --ids is a modifier of --reindex.", file=sys.stderr)
         return 2
@@ -341,7 +341,7 @@ def _annotations_reindex(con, db_path, args, *, as_json: bool, quiet: bool) -> i
 
     raw_scope = getattr(args, "annot_book_ids", None)
     try:
-        book_ids = _parse_csv_ids(raw_scope, "--ids") if raw_scope else None
+        book_ids = _parse_csv_ids(raw_scope, "--ids") if raw_scope is not None else None
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2

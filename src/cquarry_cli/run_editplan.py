@@ -26,6 +26,7 @@ from cquarry_cli.run_edit import (
     parse_fields,
     resolve_ids,
 )
+from cquarry_cli.targets import selector_problem
 
 SCHEMA_VERSION = 1
 
@@ -190,6 +191,12 @@ def _check_values(changes) -> None:
                 )
         elif field == "title" and not new.strip():
             raise PlanError("invalid_value", f"book {bid}: title is empty", books=[bid])
+        elif field in ("title", "publisher", "series") and new != new.strip():
+            raise PlanError(
+                "invalid_value",
+                f"book {bid}: {field} has spaces around {new!r}",
+                books=[bid],
+            )
         if field not in _SHARED_FIELDS:
             continue
         for item in values:
@@ -243,6 +250,18 @@ def _refusal(code: str, caught, rc: int) -> PlanError:
     return error
 
 
+def _kept_indexes(db, changes, fields) -> dict[int, float]:
+    """The series numbers a plan without ``series_index`` has to keep: the
+    engine resets the number of a book whose series changes."""
+    if "series_index" in fields:
+        return {}
+    return {
+        bid: db.get_book(bid)["series_index"]
+        for bid, field, _new in changes
+        if field == "series"
+    }
+
+
 def _plan_id(rows, preview) -> str:
     cascade = {
         str(i): preview["books"].get(str(i)) for i in preview["cascade_book_ids"]
@@ -272,25 +291,26 @@ def _export(args, db, fields) -> int:
 
 
 def _usage(args) -> None:
-    selected = bool(args.ids) + bool(getattr(args, "search", None))
+    search = getattr(args, "search", None)
+    problem = selector_problem(search, args.ids)
+    if problem:
+        raise PlanError("usage", problem)
     if args.export is not None:
         if args.plan is not None:
             raise PlanError("usage", "--export and --plan can't be used together")
         for flag in ("apply", "backup_dir", "expect"):
-            if getattr(args, flag, None):
+            if getattr(args, flag, None) not in (None, False):
                 name = flag.replace("_", "-")
                 raise PlanError("usage", f"--export doesn't take --{name}")
-        if selected != 1:
+        if search is None and args.ids is None:
             raise PlanError("usage", "--export takes exactly one of --ids or --search")
-    elif selected > 1:
-        raise PlanError("usage", "--plan takes at most one of --ids or --search")
 
 
 def _resolve(args, db):
     """The fields, baseline and validated changes for ``--plan``."""
     data = _load(args.plan)
     search = getattr(args, "search", None)
-    selected = bool(args.ids or search)
+    selected = args.ids is not None or search is not None
     sealed = isinstance(data, dict) and bool(data.keys() & _PLAN_KEYS)
     if sealed:
         if selected or args.fields is not None:
@@ -372,7 +392,7 @@ def _preview(db_path, actions) -> dict:
     return payload
 
 
-def _apply(args, db_path, original, fields, actions) -> dict:
+def _apply(args, db_path, original, changes, fields, kept, actions) -> dict:
     """Commit the batch; returns each (book, field)'s status."""
     from cquarry.db import CalibreDB
 
@@ -386,6 +406,16 @@ def _apply(args, db_path, original, fields, actions) -> dict:
         with CalibreDB(db_path) as db:
             try:
                 _check_current(db, original, fields)
+                now = _kept_indexes(db, changes, fields)
+                moved = [bid for bid in kept if now[bid] != kept[bid]]
+                if moved:
+                    raise PlanError(
+                        "stale",
+                        "the series number changed while this was running: "
+                        f"book(s) {_listed(moved)}",
+                        rc=1,
+                        books=moved,
+                    )
             except PlanError as e:
                 stale.append(e)
                 raise ValueError(str(e)) from None
@@ -426,6 +456,7 @@ def _run_plan(args, db_path) -> dict:
     with CalibreDB(db_path) as db:
         fields, original, changes = _resolve(args, db)
         titles = {bid: db.get_book(bid).get("title") for bid, _f, _v in changes}
+        kept = _kept_indexes(db, changes, fields)
     rows = [
         {
             "book_id": bid,
@@ -436,7 +467,13 @@ def _run_plan(args, db_path) -> dict:
         }
         for bid, field, new in changes
     ]
-    actions = build_actions(changes, original)
+    actions = build_actions(
+        changes,
+        {
+            bid: row | ({"series_index": kept[bid]} if bid in kept else {})
+            for bid, row in original.items()
+        },
+    )
     preview = (
         _preview(db_path, actions)
         if actions
@@ -454,7 +491,7 @@ def _run_plan(args, db_path) -> dict:
         )
     status = "planned" if rows else "unchanged"
     if apply and rows:
-        done = _apply(args, db_path, original, fields, actions)
+        done = _apply(args, db_path, original, changes, fields, kept, actions)
         for row in rows:
             row["status"] = done[row["book_id"], row["field"]]
         status = "applied"

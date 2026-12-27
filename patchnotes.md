@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.13.1 (2026-12-27): Edit only the books and values you chose
+
+- **Behavior change:** a blank `--search` or `--ids` on a `run` command is now refused with exit 2. Before, `cquarry run cover --remove-cover --search "   "` worked on every book in the library, so an empty variable in a script was enough. To name every book, write `--search true`. `cquarry --search ''` still lists the whole library, because it only reads (#433).
+- `--ids " , "` is refused too, `--search` and `--ids` can no longer be combined when one of them is empty, and `cquarry run annotations --reindex --ids ""` no longer means the whole library (#433).
+- `cquarry run edit --plan` keeps a book's series number when the plan changes its series but doesn't list `series_index`. It used to reset the number to 1 without saying so (#427).
+- A blank `--vl-expect` is refused. It used to skip the check that the change is still the one you reviewed, and then write (#435).
+- `cquarry run edit --plan` refuses a title, publisher or series with spaces around it, as it already did for authors and tags. A publisher or series of only spaces used to clear the field (#445).
+- `--vl-import` reports a file that is nested too deeply instead of stopping with a traceback (#435).
+- A test no longer writes to your real plugin list (#429).
+
 # 5.13.0 (2026-12-27): Scoped reads and typed operation descriptions
 
 - `cquarry --help operations` describes every read mode, write flag, `run` command and intake command in one form: a stable name, what it can touch, a JSON Schema of its options, and what its exit codes mean. It opens no library and runs nothing (#402).

@@ -64,6 +64,7 @@ from cquarry_cli.headless import (
 
 from cquarry_cli.output import outside_library_target
 from cquarry_cli.stagedwrite import StagedWrite
+from cquarry_cli.targets import selector_problem
 
 # convert: formats ebook-convert can produce; polish/cover: EPUB only.
 POLISH_OPS = {
@@ -83,16 +84,17 @@ def resolve_targets(db, args) -> list[int]:
     abort here, read-only."""
     search = getattr(args, "search", None)
     raw = getattr(args, "ids", None)
-    if search and raw:
-        raise ValueError("--search EXPR and --ids are exclusive")
-    if search:
+    problem = selector_problem(search, raw)
+    if problem:
+        raise ValueError(problem)
+    if search is not None:
         from cquarry.search import ParseException
 
         try:
             return sorted(set(db.search(search)))
         except ParseException as e:
             raise ValueError(f"could not parse the search expression: {e}") from None
-    if not raw:
+    if raw is None:
         return []
     known = db.all_ids()
     out = []
@@ -1382,6 +1384,12 @@ def dispatch_integrate(args) -> int:
         "backup-metadata",
     }
 
+    problem = selector_problem(
+        getattr(args, "search", None), getattr(args, "ids", None)
+    )
+    if problem:
+        print(f"ERROR: run {args.phase}: {problem}.", file=sys.stderr)
+        return 2
     # Usage guards BEFORE find_db (dispatch_run's rule): a missing --ids
     # is a usage error (exit 2) however resolvable the library is, and a
     # missing library must not turn it into an environment exit 1.

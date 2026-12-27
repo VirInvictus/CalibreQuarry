@@ -6,6 +6,16 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Selectors (5.13.1, #433).** The engine reads a blank search as every book,
+  so a run verb never passes one on. `targets.selector_problem()` holds the rule
+  for `--search` and `--ids`: blank or combined is a usage error, before the
+  library opens. Test selectors with `is not None`; truthiness turns an empty
+  variable into no selector at all. The read mode `--search ''` keeps its
+  documented meaning. The same goes for guards such as `--vl-expect` (#435).
+- **Series numbers in edit plans (5.13.1, #427).** `set_series()` without an
+  index resets the number. A plan that changes `series` but doesn't list
+  `series_index` reads the stored number, passes it on, and checks it again
+  under the write lock. The plan file's format doesn't change.
 - **Scoped reads (5.13.0, #399).** `scoped.ScopedLibrary` composes a private
   `CalibreDB`; never make it inherit from, return or accept one, and never build
   it on `RestrictedView`, which narrows reports and isn't a boundary. Its whole

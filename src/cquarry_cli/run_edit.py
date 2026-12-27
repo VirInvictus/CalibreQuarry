@@ -22,6 +22,8 @@ import sys
 import tempfile
 from datetime import datetime
 
+from cquarry_cli.targets import selector_problem
+
 _EDITABLE_FIELDS = (
     "title",
     "authors",
@@ -198,10 +200,11 @@ def dispatch_edit(args) -> int:
         return 2
     ids_raw = getattr(args, "ids", None)
     search = getattr(args, "search", None)
-    if bool(ids_raw) == bool(search):
-        print(
-            "ERROR: run edit takes exactly one of --ids or --search.", file=sys.stderr
-        )
+    problem = selector_problem(search, ids_raw)
+    if (search is None) == (ids_raw is None):
+        problem = "takes exactly one of --ids or --search"
+    if problem:
+        print(f"ERROR: run edit: {problem}.", file=sys.stderr)
         return 2
     apply = bool(getattr(args, "apply", False))
     try:
@@ -350,7 +353,10 @@ def parse_fields(raw: str | None) -> list[str]:
 def resolve_ids(db, ids_raw: str | None, search: str | None) -> list[int]:
     """The target set, sorted. Raises ValueError for a bad or unknown id and
     ParseException for a search that doesn't parse."""
-    if search:
+    problem = selector_problem(search, ids_raw)
+    if problem:
+        raise ValueError(problem)
+    if search is not None:
         from cquarry_cli.restrict import evaluate_search
 
         ids = sorted(evaluate_search(db, search))
