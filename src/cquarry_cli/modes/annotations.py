@@ -290,3 +290,296 @@ def run_annotations_discovery(
     if not quiet:
         print(f"{len(rows)} {which} entr{'y' if len(rows) == 1 else 'ies'}.")
     return 0
+
+
+def _parse_annotation_style(raw: str | None) -> dict[str, str] | None:
+    """Parse ``--style`` as ``key=val[,key=val]`` or bare highlight color name."""
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if "=" not in text:
+        return {"which": text}
+    out: dict[str, str] = {}
+    for token in text.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if "=" not in token:
+            raise ValueError(
+                f"invalid --style entry {token!r}; use key=value pairs or a bare color name"
+            )
+        k, _, v = token.partition("=")
+        out[k.strip()] = v.strip()
+    return out or None
+
+
+def _render_filtered_annotations(payload: list[dict], *, as_markdown: bool) -> str:
+    """Render filtered annotation rows as Markdown or plain text."""
+    lines: list[str] = []
+    for entry in payload:
+        title = entry.get("title") or f"Book {entry['book_id']}"
+        if as_markdown:
+            lines.append(f"# {title} (ID {entry['book_id']})")
+        else:
+            lines.append(f"{title} (ID {entry['book_id']})")
+            lines.append("=" * len(lines[-1]))
+        lines.append("")
+        for row in entry["annotations"]:
+            kind = row.get("kind") or row.get("annot_type") or "annotation"
+            ts = (str(row.get("timestamp") or ""))[:10]
+            data = row.get("annot_data")
+            if isinstance(data, dict):
+                text = (
+                    data.get("highlighted_text")
+                    or data.get("text")
+                    or data.get("title")
+                    or ""
+                )
+                note = data.get("notes") or data.get("note") or ""
+            else:
+                text = (
+                    row.get("text") or row.get("title") or (str(data) if data else "")
+                )
+                note = row.get("notes") or ""
+            prefix = f"[{ts}] {kind}" if ts else kind
+            if as_markdown:
+                lines.append(f"- **{prefix}**: {text}".rstrip())
+                if note:
+                    lines.append(f"  > {note}")
+            else:
+                lines.append(f"  {prefix}: {text}".rstrip())
+                if note:
+                    lines.append(f"    Note: {note}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def run_annotations_export(
+    db: CalibreDB,
+    book_id: int | None,
+    output: str | None = None,
+    *,
+    user: str | None = None,
+    kind: str | None = None,
+    style: str | None = None,
+    sort_by_cfi: bool = False,
+    user_type: str | None = None,
+    matching_ids: set[int] | None = None,
+    collection: bool = False,
+    discovery: str | None = None,
+    fmt: str | None = None,
+    quiet: bool = False,
+) -> int:
+    """Dump e-reader highlights/bookmarks/notes as JSON, Markdown, or plain text.
+
+    Composes ``get_annotations_filtered()``, ``get_annotations(sort_by_cfi=...)``,
+    and ``export_annotations_markdown()`` (#104). Default ``fmt`` remains JSON
+    so existing callers stay byte-identical. Issue #188 adds the discovery
+    dumps (``--list-users``/``-types``/``-styles``, library-shape), the
+    collection-v1 JSON export (``--collection``, one explicit book: the
+    schema describes a single source book), the explicit ``--user-type``
+    filter, and ``--search`` book scoping through ``matching_ids``.
+    """
+    if discovery is not None:
+        return run_annotations_discovery(db, discovery, output, fmt=fmt, quiet=quiet)
+
+    out_fmt = fmt or "json"
+    if out_fmt not in ("json", "md", "text"):
+        print(
+            f"ERROR: --export-annotations supports --format json/md/text only (got {out_fmt!r}).",
+            file=sys.stderr,
+        )
+        return 2
+    if collection and out_fmt != "json":
+        print(
+            "ERROR: --collection exports the calibre_annotation_collection v1 "
+            "JSON schema; drop --format or use --format json.",
+            file=sys.stderr,
+        )
+        return 2
+    if collection and book_id is None:
+        print(
+            "ERROR: --collection describes ONE source book: give --id BOOK_ID.",
+            file=sys.stderr,
+        )
+        return 2
+
+    parsed_user_type, user_name = parse_annotation_user(user)
+    if (
+        user_type is not None
+        and parsed_user_type is not None
+        and user_type != parsed_user_type
+    ):
+        print(
+            f"ERROR: --user-type {user_type} disagrees with the type prefix "
+            f"in --user ({parsed_user_type}:{user_name}).",
+            file=sys.stderr,
+        )
+        return 2
+    effective_user_type = user_type or parsed_user_type
+    try:
+        style_dict = _parse_annotation_style(style)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
+    scope_ids = sorted(matching_ids) if matching_ids is not None else None
+    if collection and style_dict is not None:
+        # The engine's collection exporter has no style dimension; a
+        # silently-dropped --style would export more rows than asked.
+        print(
+            "ERROR: --collection does not compose with --style (the "
+            "collection exporter has no style dimension).",
+            file=sys.stderr,
+        )
+        return 2
+    if collection:
+        # The engine's exporter owns the fidelity: entries build from the
+        # stored annot_data (the ISO timestamp the schema requires, never
+        # the epoch column), tombstones never enter, and only live
+        # bookmark/highlight rows do. The host adds the one policy the
+        # exporter does not enforce: the schema's user vocabulary is
+        # local/web (or absent), so other device user types skip exactly
+        # the way the import validator would refuse them.
+        #
+        # The --search book scope intersects the explicit --id (#272):
+        # an expression that excludes the named book selects nothing, so
+        # the envelope carries an empty annotation list instead of the
+        # excluded book's rows.
+        collection_ids = [book_id] if scope_ids is None or book_id in scope_ids else []
+        payload = db.export_annotations_collection(
+            book_ids=collection_ids,
+            user_type=effective_user_type,
+            user=user_name,
+            annotation_type=kind,
+        )
+        payload["annotations"] = [
+            entry
+            for entry in payload["annotations"]
+            if entry.get("user_type") is None
+            or entry.get("user_type") in ("local", "web")
+        ]
+        out_path = emit_json(
+            payload,
+            output,
+            db.db_path,
+            quiet=True,
+            indent=2,
+            ensure_ascii=True,
+            default=str,
+        )
+        if not quiet:
+            count = len(payload["annotations"])
+            if out_path:
+                print(f"Collection exported ({count} annotations) to: {out_path}")
+            else:
+                print(f"{count} annotations in the collection.", file=sys.stderr)
+        return 0
+
+    filtered = any(
+        x is not None for x in (effective_user_type, user_name, kind, style_dict)
+    )
+    if filtered:
+        annotations = db.get_annotations_filtered(
+            book_id=book_id,
+            user_type=effective_user_type,
+            user=user_name,
+            kind=kind,
+            style=style_dict,
+            book_ids=scope_ids,
+        )
+        if sort_by_cfi:
+            # Align filtered rows with CFI reading order from get_annotations().
+            cfi_rows = db.get_annotations(book_id, sort_by_cfi=True, book_ids=scope_ids)
+            order = {
+                (r.get("book"), r.get("annot_id")): idx
+                for idx, r in enumerate(cfi_rows)
+            }
+            annotations.sort(
+                key=lambda r: order.get((r.get("book"), r.get("annot_id")), len(order))
+            )
+    else:
+        annotations = db.get_annotations(
+            book_id, sort_by_cfi=sort_by_cfi, book_ids=scope_ids
+        )
+
+    if not annotations:
+        scope = f"book {book_id}" if book_id is not None else "the library"
+        if out_fmt == "json":
+            emit_json([], output, db.db_path, quiet=quiet)
+        elif output:
+            with open_output(output, db.db_path):
+                pass
+        if not quiet:
+            print(f"No annotations found for {scope}.", file=sys.stderr)
+        return 0
+
+    by_book: dict[int, dict] = {}
+    titles = _titles_for_books(db, {row["book"] for row in annotations})
+    for row in annotations:
+        entry = by_book.setdefault(
+            row["book"],
+            {
+                "book_id": row["book"],
+                "title": (titles.get(row["book"], {}) or {}).get("title", ""),
+                "annotations": [],
+            },
+        )
+        entry["annotations"].append(row)
+
+    payload = list(by_book.values())
+
+    if out_fmt in ("md", "text"):
+        as_markdown = out_fmt == "md"
+        if kind is None and style_dict is None:
+            chunks = []
+            for entry in payload:
+                rendered = db.export_annotations_markdown(
+                    entry["book_id"],
+                    as_markdown=as_markdown,
+                    # The effective type, not the raw option (#272): a
+                    # --user TYPE:NAME filter must reach the re-read, or
+                    # the renderer re-includes rows the JSON excluded.
+                    user_type=effective_user_type,
+                    user=user_name,
+                )
+                if rendered.strip():
+                    if len(payload) > 1:
+                        heading = (
+                            f"# {entry['title']}\n\n"
+                            if as_markdown
+                            else f"=== {entry['title']} ===\n\n"
+                        )
+                        chunks.append(heading + rendered.strip())
+                    else:
+                        chunks.append(rendered.strip())
+            text = "\n\n".join(chunks) + "\n" if chunks else ""
+        else:
+            text = _render_filtered_annotations(payload, as_markdown=as_markdown)
+        with open_output(output, db.db_path) as (stream, out_path):
+            stream.write(text)
+    else:
+        out_path = emit_json(
+            payload,
+            output,
+            db.db_path,
+            quiet=True,
+            indent=2,
+            ensure_ascii=True,
+            default=str,
+        )
+
+    total = sum(len(e["annotations"]) for e in payload)
+    if not quiet:
+        if out_path:
+            print(
+                f"Exported {total} annotations across {len(payload)} books to: {out_path}"
+            )
+        else:
+            print(
+                f"{total} annotations across {len(payload)} books.",
+                file=sys.stderr,
+            )
+    return 0

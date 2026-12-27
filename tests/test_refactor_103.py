@@ -36,7 +36,7 @@ from cquarry_cli import (
     writeops,
 )
 from cquarry_cli.cli import build_parser, main
-from cquarry_cli.modes.common import emit_json, load_custom_map, load_plugin_map
+from cquarry_cli.modes.common import emit_json, load_custom_maps, load_plugin_map
 from cquarry_cli.output import OutputRefusedError
 from cquarry_cli.plugins.gates import PluginContext, _WRITE_GATE
 from cquarry_cli.plugins.manifest import _HOST_API_VERSION
@@ -249,11 +249,11 @@ class TestModeCommonAndIoValidation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = _make_library(Path(tmp))
             with CalibreDB(str(db_path)) as db:
-                self.assertEqual(load_custom_map(db, None), {})
+                self.assertEqual(load_custom_maps(db, []), {})
                 self.assertEqual(load_plugin_map(db, None), {})
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
-                    self.assertIsNone(load_custom_map(db, "#no_such_col"))
+                    self.assertIsNone(load_custom_maps(db, ["#no_such_col"]))
                 self.assertIn("ERROR:", err.getvalue())
 
     def test_unsupported_format_and_output_exit_2(self):

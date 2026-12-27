@@ -15,3 +15,61 @@ def selector_problem(search: str | None, ids: str | None) -> str | None:
     if ids is not None and not ids.replace(",", " ").strip():
         return "--ids names no book"
     return None
+
+
+def parse_ids(raw: str, flag: str = "--ids", what: str = "book") -> list[int]:
+    """The numbers in a comma-separated list, once each, in the given order."""
+    ids = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            ids.append(int(part))
+        except ValueError:
+            raise ValueError(
+                f"invalid {what} id {part!r}; {flag} takes whole numbers "
+                "separated by commas"
+            ) from None
+    if not ids:
+        raise ValueError(f"{flag} names no {what}")
+    return list(dict.fromkeys(ids))
+
+
+def resolve_selection(db, search: str | None, ids: str | None) -> list[int]:
+    """The selected book ids, sorted; none when neither selector is given.
+
+    Raises ValueError for a selector that can't be used and ParseException
+    for a search that doesn't parse."""
+    problem = selector_problem(search, ids)
+    if problem:
+        raise ValueError(problem)
+    if search is not None:
+        from cquarry_cli.restrict import evaluate_search
+
+        return sorted(evaluate_search(db, search))
+    if ids is None:
+        return []
+    chosen = sorted(parse_ids(ids))
+    known = db.all_ids()
+    unknown = [str(i) for i in chosen if i not in known]
+    if unknown:
+        raise ValueError(
+            f"unknown book id{'s' if len(unknown) > 1 else ''} "
+            f"{', '.join(unknown[:8])}{', ...' if len(unknown) > 8 else ''} "
+            "(missing from the library)"
+        )
+    return chosen
+
+
+def resolve_targets(db, args) -> list[int]:
+    """:func:`resolve_selection` over parsed flags, for the verbs that treat a
+    search that doesn't parse as a usage error."""
+    from cquarry.search import ParseException
+
+    try:
+        return resolve_selection(
+            db, getattr(args, "search", None), getattr(args, "ids", None)
+        )
+    except ParseException as e:
+        raise ValueError(f"could not parse the search expression: {e}") from None

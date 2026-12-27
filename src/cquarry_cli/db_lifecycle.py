@@ -22,7 +22,7 @@ def plan_backup_metadata(db, args) -> list[dict]:
 def run_backup_metadata(db, args, *, apply: bool, before_apply=None) -> int:
     """Regenerate sidecar OPFs without embedding metadata into book formats."""
     from cquarry.write import WritableCalibreDB
-    from cquarry_cli.integrate import _print_plan, _print_results
+    from cquarry_cli.integrate_verbs.report import _print_plan, _print_results
 
     quiet = bool(getattr(args, "quiet", False))
     plans = plan_backup_metadata(db, args)

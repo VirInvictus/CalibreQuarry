@@ -8,7 +8,9 @@ Its `plugin.verb_details` map lists each plugin command's flags.
 Its `read_modes` map lists what each read mode accepts; the
 [automation quickstart](automation.md) explains the fields.
 
-## Full help output
+## Command overview
+
+This is what `cquarry --help` prints. `cquarry --help all` prints every flag.
 
 ```
 cquarry - Calibre library toolkit: catalog, stats, audit, export,

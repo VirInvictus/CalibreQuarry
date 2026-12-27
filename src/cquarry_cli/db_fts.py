@@ -16,7 +16,7 @@ def _change_fts_state(db, args, verb: str, *, apply: bool, before_apply) -> int:
 
     from cquarry.write import WritableCalibreDB
     from cquarry_cli.backups import make_backup
-    from cquarry_cli.integrate import resolve_targets
+    from cquarry_cli.targets import resolve_targets
     from cquarry_cli.modes.fts import fts_sidecar_path
 
     queue_action = verb.startswith("queue_")

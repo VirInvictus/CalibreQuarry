@@ -661,7 +661,7 @@ def plan_cover_source(db, args) -> list[dict]:
     the dry run shows the cover each book WOULD get; the url rung is
     planned only (network at --apply). Raises ValueError on usage
     problems (bad --url entries, unknown ids, a bad search expression)."""
-    from cquarry_cli.integrate import resolve_targets
+    from cquarry_cli.targets import resolve_targets
 
     url_overrides = _parse_urls(getattr(args, "url", None) or [], db)
 
@@ -983,7 +983,7 @@ def _public(row: dict) -> dict:
     return {k: v for k, v in row.items() if k != "data"}
 
 
-def run_cover_source(db, args, *, apply: bool, take_backup=None) -> int:
+def run_cover_source(db, args, *, apply: bool, before_apply=None) -> int:
     # #315: a non-positive --timeout is usage (exit 2, news.py's door);
     # 0 used to fall through to the default and a negative value failed
     # per row only after the backup existed.
@@ -999,7 +999,7 @@ def run_cover_source(db, args, *, apply: bool, take_backup=None) -> int:
     if not apply:
         _print_plan(rows, args)
         return 0
-    if take_backup and (rc := take_backup()):
+    if before_apply and (rc := before_apply()):
         return rc
     timeout = getattr(args, "timeout", None) or _DEFAULT_URL_TIMEOUT
     # The door above has already refused <= 0; None rides the default.

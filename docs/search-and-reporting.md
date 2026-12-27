@@ -122,6 +122,16 @@ calibrating against reference rewrites can run
 
 `--fts` searches book text rather than metadata. It needs the full-text index built by Calibre. `--fts-status` shows missing or stale entries and extraction errors. An empty result doesn't rule out unindexed formats.
 
+To know whether an empty result can be trusted, add `--fts-evidence`. It
+checks that every indexed file in scope is unchanged since its text was
+extracted, and answers `found`, `no_matches` or `inconclusive`, with a status
+for each format. It reads whole files, so it refuses more than 500 books. Narrow
+the search with `--restrict`, or raise the limit with `--fts-max-books N`:
+
+```bash
+cquarry --db "$db" --fts "the spice must flow" --fts-evidence --restrict 'vl:"SciFi"'
+```
+
 Whole-library export offers JSON, CSV, and compact `ai` text. Search also offers Markdown. Use `--exportlt` for LibraryThing CSVs rather than a generic CSV export. Annotation export accepts JSON, Markdown, or plain text; use `--id` to limit it to one book. Formats vary by command; check `cquarry --help read` before scripting against an output format.
 
 Use `--output search_results.md` to save a Markdown search report. Without

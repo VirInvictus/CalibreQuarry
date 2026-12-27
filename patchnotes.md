@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.14.1 (2026-12-27): One way to choose books, and corrected docs
+
+- Every `run` verb reads `--ids` and `--search` the same way. An error now names every unknown book instead of only the first, and says what a bad ID list should look like (#453).
+- **Changed output:** `--format ai` writes series number 4 as `#4`, like the other listings, instead of `#4.0` (#453).
+- The docs match the commands again. The specification covers `run edit`, `run refresh-sizes`, `--check` and JSON output on schema changes. The search guide explains `--fts-evidence`, and the companion guide covers the `check pdf-pair` options `--timeout` and `--quiet` (#428).
+- The roadmap is a short table, and notes for 4.x programmers moved to the archive (#452).
+- Internal cleanup: `integrate.py` is split by verb, annotation export sits with the other annotation code, and unused helpers and a check for cquarry versions older than 2.17 are gone (#450, #453).
+
 # 5.14.0 (2026-12-27): Finish what a crash interrupted
 
 Needs cquarry 3.5.0 or newer.
@@ -4696,7 +4704,7 @@ No behavior changes: this release is help text and the claim map only.
 - **screen_duplicate classifies title pairs instead of only comparing scrubbed equality** (roadmap 2026-09-16 and 2026-09-19 boxes, driven by the 2026-09-21 mixed wave): `classify_titles` returns a verdict per pair, and the four failing shapes now each get the right one. Differing REAL subtitles over one shared base are `distinct` ("Introduction to Computer Organization: ARM" vs "An Under-the-Hood Look at Hardware and x86-64 Assembly", two books the scrub collapsed onto each other and refused twice in one day). Differing DECLARED volume annotations (a token word plus an arabic or valid roman numeral on both sides) are `volume_sibling`: the Moral Letters vols, the roman "Vol I" vs "Vol II" pair that was a false duplicate until now, and "Monster Vault" vs "Monster Vault 2" (separated by a trailing-ordinal check over the post-colon subtitle). Containment at a colon boundary (one full title equal to the other's pre-colon base or post-colon subtitle) is `related`: the Arcana base-vs-companion shape within the batch, and the masked DUPLICATE the old equality silently passed against the library ("Mothership: Wages of Sin" vs the bare "Wages of Sin" download, caught on 09-21 only by a manual collision sweep). Related candidates surface in the report (`batch_related`, `related_hits`), count toward exit 1, and are recorded in the phase-1 manifest under `checks.related_works`; volume sets land as `batch_volumes` / `checks.volume_siblings`, informational only. Neither class ever sets a verdict: the screen advises, the reviewer judges. The regression floor is untouched: `normalize_title` keeps the Capital scrub exactly, the roman-only annotation still matches the full-subtitle edition, and the 3.25.0 arabic-signature gate stays byte-for-byte (a "Book 8" next to the bare series title remains a silent gap-fill, so the 19-candidate Wandering Inn flood stays impossible).
 - **stamp_pdf refuses an `--isbn` failing its check digit at the tool boundary** (roadmap 2026-09-19 box): `_check_isbn` runs cquarry's `isbn_check_digit_is_valid` (10- or 13-form, separators tolerated) and exits 2 before anything stamps, in dry-run and apply alike, so the guard lives where the write happens instead of in every caller's batch script. Correction found while pinning the test: the Hewitt "valid form" 1-59863-503-5 named in the roadmap box ALSO fails its checksum and is refused like every other bad number; that ISBN needs re-sourcing, not re-typing.
 - **The phase-2 metadata download writes pubdate at date-only precision** (roadmap 2026-09-16 box, recurred 2026-09-21): `_apply_opf` truncates every OPF date to `YYYY-MM-DD` before `set_pubdate`, because downloaded metadata carries no trustworthy time-of-day and the downloader was landing `2010-05-25 01:49:00.233821+00:00`-shaped values (42 of 47 books in one batch shared the same minute-band, all normalized by hand in phase 3). Bare years and exotic forms ride through unchanged, failing `set_pubdate` exactly as before; reconcile is untouched.
-- **Docs and tests**: the four roadmap boxes are ticked with fix notes; spec § 5's screen_duplicate and stamp_pdf rows name the new behavior; CLAUDE.md gains the 3.52.0 contract-notes section. New tests: the classifier case table (all three 2026-09-21 cases plus the Moral Letters, Arcana, and roman-volume shapes), the masked-duplicate and Monster Vault library fixtures, within-batch cross-reference classes, the seam's advisory notes, phase-1's advisory recording without refusal, the ISBN guard's refusals and passes, and the pubdate truncation end to end through `_apply_opf` (643 tests, one skip on ebook-meta-less machines). NOTE FOR THE LIBRARY SKILLS: the phase-1 skill's duplicate-screen prose describes the old normalizer behavior and needs one line updated (related candidates and volume sets now surface in the report and manifest instead of nothing) — left for Brandon, outside this repo.
+- **Docs and tests**: the four roadmap boxes are ticked with fix notes; spec § 5's screen_duplicate and stamp_pdf rows name the new behavior; CLAUDE.md gains the 3.52.0 contract-notes section. New tests: the classifier case table (all three 2026-09-21 cases plus the Moral Letters, Arcana, and roman-volume shapes), the masked-duplicate and Monster Vault library fixtures, within-batch cross-reference classes, the seam's advisory notes, phase-1's advisory recording without refusal, the ISBN guard's refusals and passes, and the pubdate truncation end to end through `_apply_opf` (643 tests, one skip on ebook-meta-less machines). NOTE FOR THE LIBRARY SKILLS: the phase-1 skill's duplicate-screen prose describes the old normalizer behavior and needs one line updated (related candidates and volume sets now surface in the report and manifest instead of nothing); left for Brandon, outside this repo.
 
 > Erratum (2026-11-24, the docs audit): this release shipped without its
 > tag; no v3.52.0 exists locally or on the remote (the lone untagged release
@@ -5435,7 +5443,7 @@ No behavior changes: this release is help text and the claim map only.
 - **`--book` batch forms.** `--book` takes a comma-separated id list
   (`--book 8884,8885,8886`) and composes the dossier renderer in a loop; a
   bare `--book --untagged` (no ids) selects every untagged book through
-  cquarry's `find_untagged()` — the phase-3 curation entry state, which used
+  cquarry's `find_untagged()`, the phase-3 curation entry state, which used
   to mean a hand-rolled `get_book()` loop per batch. An unknown id inside a
   list renders the books that exist and exits 1, matching the single-id
   behavior; conflicting or empty forms are usage errors (exit 2).
@@ -5443,7 +5451,7 @@ No behavior changes: this release is help text and the claim map only.
   straight through `load_custom_column`, so `--show-custom` now accepts the
   display name (`Status`), the bare label, or the `#label`
   (`#reading_status`); the docs' old "asymmetry" warnings are rewritten. No
-  code change was needed beyond the cquarry bump — the flag routed through
+  code change was needed beyond the cquarry bump; the flag routed through
   `load_custom_column` all along.
 - **`--clear-identifier BOOK_ID TYPE`** existed since 3.19.0 but reached the
   deletion as `set_identifier(..., "")`; it now calls cquarry 1.9's explicit
@@ -5460,13 +5468,13 @@ No behavior changes: this release is help text and the claim map only.
   - The writer is no longer a raw `INSERT OR REPLACE`: it goes through
     `cquarry.write.WritableCalibreDB.set_identifier` in one `batch()`
     transaction, so touched books land in `metadata_dirtied` (Calibre
-    regenerates their sidecar .opfs) and `last_modified` moves — neither
+    regenerates their sidecar .opfs) and `last_modified` moves; neither
     happened before. Retry/backoff over `database is locked` rides on top of
     the module's 30s busy timeout; identical values are honest no-ops, so a
     `--refresh` re-run reports the real change count.
   - Every book ending the pass with no LCC is written to a misses worklist
     (`--misses-file`, default `fetch_library_codes_misses.txt`) as
-    `id<TAB>isbn<TAB>ddc<TAB>title` — the manual-research pass starts from a
+    `id<TAB>isbn<TAB>ddc<TAB>title`. The manual-research pass starts from a
     file instead of terminal scrollback (2026-08-27: three misses tracked by
     hand). The worklist is a report artifact and is written in dry runs too.
 - **Version/docs re-sync.** This roadmap's header catches up (was "as of
@@ -5480,16 +5488,16 @@ No behavior changes: this release is help text and the claim map only.
 
 # 3.25.0 (2026-08-30)
 
-- **Feature**: `scripts/screen_duplicate.py` — the phase-1 duplicate screen as a tool. Reads each download's embedded title/authors/ISBN with `ebook-meta` (filenames are display hints only; they lie), matches exact ISBN first, then normalized title + first author over cquarry's tight `=` search with Python-side normalization (accent/case fold, leading-article strip, subtitle/edition scrub — "Capital: Volume I" screens against "Capital: A Critique of Political Economy"), and screens within the batch too. Prints the comparison columns (existing id/title/authors/formats/size/pages) the skill says to report before judging keep/upgrade/re-source; `--format json` for the batch report; report-only, exit 0/1/2.
-- **Feature**: `scripts/stamp_pdf.py` — the phase-1 pre-stamp as a tool. Fixed exiftool field set (Title/XMP-dc:Title, Author/XMP-dc:Creator, XMP-dc:Publisher, ISBN via `-Keywords=isbn:...` — never `-XMP-dc:Identifier`, which Calibre maps to a bogus doi); multi-`--author` joins with " & " (documented opposite of `--set-authors`' `;`); dry-run by default with the filename-derivation preview beside the requested stamp; `--apply` requires `--backup-dir`, refused if it resolves inside any target's directory (a backup beside the file gets imported); verifies with `ebook-meta` and prints STAMP_FAILED on read-back disagreement instead of re-fighting a stubborn XMP store. Mechanics only — value choice stays the agent's research step (stated in the docstring).
+- **Feature**: `scripts/screen_duplicate.py`, the phase-1 duplicate screen as a tool. Reads each download's embedded title/authors/ISBN with `ebook-meta` (filenames are display hints only; they lie), matches exact ISBN first, then normalized title + first author over cquarry's tight `=` search with Python-side normalization (accent/case fold, leading-article strip, subtitle/edition scrub; "Capital: Volume I" screens against "Capital: A Critique of Political Economy"), and screens within the batch too. Prints the comparison columns (existing id/title/authors/formats/size/pages) the skill says to report before judging keep/upgrade/re-source; `--format json` for the batch report; report-only, exit 0/1/2.
+- **Feature**: `scripts/stamp_pdf.py`, the phase-1 pre-stamp as a tool. Fixed exiftool field set (Title/XMP-dc:Title, Author/XMP-dc:Creator, XMP-dc:Publisher, ISBN via `-Keywords=isbn:...`, never `-XMP-dc:Identifier`, which Calibre maps to a bogus doi); multi-`--author` joins with " & " (documented opposite of `--set-authors`' `;`); dry-run by default with the filename-derivation preview beside the requested stamp; `--apply` requires `--backup-dir`, refused if it resolves inside any target's directory (a backup beside the file gets imported); verifies with `ebook-meta` and prints STAMP_FAILED on read-back disagreement instead of re-fighting a stubborn XMP store. Mechanics only: value choice stays the agent's research step (stated in the docstring).
 - **Docs**: spec §5's companion table gained both scripts; README gained a companion-scripts section; the phase-1 skill names both tools in its duplicate-screen and pre-stamp steps.
 - **Dependency**: Requires the latest cquarry (1.8.x).
 
 # 3.24.0 (2026-08-30)
-- **Upgrade**: `--book` renders over cquarry 1.8's `get_book_dossier()` — the composed deep fetch lives in the library now, and the dossier gains a publication date in the facts line (`published YYYY-MM-DD`, skipped while the `0101` undefined-date sentinel stands). Output is otherwise byte-identical to 3.23.x.
-- **Upgrade**: `--audit`'s per-book predicates (untagged, unrated, authorless, formatless, deprecated-format-only, coverless, missing cover file, low-res cover) are `cquarry.integrity` calls — one shared definition of "incomplete" across the ecosystem. Verified byte-identical CSV against 3.23.1 on the real library (7,641 rows). Duplicate grouping stays inline on purpose: the CSV joins ids in scan order and `find_duplicate_books()` sorts numerically.
+- **Upgrade**: `--book` renders over cquarry 1.8's `get_book_dossier()`: the composed deep fetch lives in the library now, and the dossier gains a publication date in the facts line (`published YYYY-MM-DD`, skipped while the `0101` undefined-date sentinel stands). Output is otherwise byte-identical to 3.23.x.
+- **Upgrade**: `--audit`'s per-book predicates (untagged, unrated, authorless, formatless, deprecated-format-only, coverless, missing cover file, low-res cover) are `cquarry.integrity` calls, one shared definition of "incomplete" across the ecosystem. Verified byte-identical CSV against 3.23.1 on the real library (7,641 rows). Duplicate grouping stays inline on purpose: the CSV joins ids in scan order and `find_duplicate_books()` sorts numerically.
 - **Upgrade**: `--analytics` and `--stats` render over `cquarry.analytics` (`author_stats`, `addition_timeline`, `rating_distribution`, and `--analytics overlap` over `vl_overlap`, unparseable wings still skipped); output verified identical on the real library for every subcommand. `author_stats` gained an additive `rated_count` key so the "(N rated)" rendering survives the move.
-- **Upgrade**: The LibraryThing exporter and `scripts/audit_isbns.py` use `cquarry.helpers`' ISBN family (`isbn_normalize` / `isbn_check_digit_is_valid` / `to_isbn13`) instead of two divergent local copies. The exporter maps `None` back to `""` so its CSV stays byte-identical; `audit_isbns.py` now reports `null` for a stored identifier that is not a 10/13-digit number (the old copy passed normalized junk through — junk matched nothing anyway). Requires cquarry 1.8.
+- **Upgrade**: The LibraryThing exporter and `scripts/audit_isbns.py` use `cquarry.helpers`' ISBN family (`isbn_normalize` / `isbn_check_digit_is_valid` / `to_isbn13`) instead of two divergent local copies. The exporter maps `None` back to `""` so its CSV stays byte-identical; `audit_isbns.py` now reports `null` for a stored identifier that is not a 10/13-digit number (the old copy passed normalized junk through; junk matched nothing anyway). Requires cquarry 1.8.
 - **Docs**: README's `--book` row notes the publication date; CLAUDE.md records the rendering-over-cquarry-modules contract.
 
 # 3.23.1 (2026-08-30)
@@ -5500,34 +5508,34 @@ No behavior changes: this release is help text and the claim map only.
 - **Dependency**: Requires the latest cquarry (1.7.x).
 
 # 3.23.0 (2026-08-28)
-- **Feature**: `--set-pubdate BOOK_ID DATE` and `--clear-pubdate BOOK_ID` — publication-date writes through cquarry 1.7's `set_pubdate`, which stores Calibre's exact TEXT convention (`'YYYY-MM-DD 00:00:00+00:00'`, naive input taken as UTC) and clears via the `0101-01-01` undefined-date sentinel. No-op honest: re-setting the same instant doesn't bump `last_modified` or queue OPF resync. The TUI *Edit Book* menu gains the matching *Set Pubdate* / *Clear Pubdate* pair. Retires the raw-SQL pubdate workaround that cost 8 linter errors on 2026-08-27.
-- **Upgrade**: Multi-verb batch mode, on top of cquarry 1.7's `batch()` transaction context — several write flags in one invocation (`cquarry --set-title 42 "New" --set-pubdate 42 1991-10-01 --add-tag 42 Curated`) now run in ONE `WritableCalibreDB` inside one `batch()` transaction: all-or-nothing (a failure anywhere rolls back every verb, `metadata_dirtied` included), committed exactly once, with a per-verb `ok:` summary printed after the commit. Repeated `--add-tag`/`--remove-tag` flags join the same transaction instead of opening one per flag. `--remove-book` refuses batch combinations (exit 2). Single-verb invocations behave exactly as before.
-- **Upgrade**: `writeops.py` internals — each verb's mutation now lives in an `action_*` builder so the CLI dispatcher and the TUI executors share one implementation; argument validation (ids, rating range, cover yes/no, format size) happens up front for the whole invocation before the database opens.
+- **Feature**: `--set-pubdate BOOK_ID DATE` and `--clear-pubdate BOOK_ID`: publication-date writes through cquarry 1.7's `set_pubdate`, which stores Calibre's exact TEXT convention (`'YYYY-MM-DD 00:00:00+00:00'`, naive input taken as UTC) and clears via the `0101-01-01` undefined-date sentinel. No-op honest: re-setting the same instant doesn't bump `last_modified` or queue OPF resync. The TUI *Edit Book* menu gains the matching *Set Pubdate* / *Clear Pubdate* pair. Retires the raw-SQL pubdate workaround that cost 8 linter errors on 2026-08-27.
+- **Upgrade**: Multi-verb batch mode, on top of cquarry 1.7's `batch()` transaction context: several write flags in one invocation (`cquarry --set-title 42 "New" --set-pubdate 42 1991-10-01 --add-tag 42 Curated`) now run in ONE `WritableCalibreDB` inside one `batch()` transaction: all-or-nothing (a failure anywhere rolls back every verb, `metadata_dirtied` included), committed exactly once, with a per-verb `ok:` summary printed after the commit. Repeated `--add-tag`/`--remove-tag` flags join the same transaction instead of opening one per flag. `--remove-book` refuses batch combinations (exit 2). Single-verb invocations behave exactly as before.
+- **Upgrade**: `writeops.py` internals: each verb's mutation now lives in an `action_*` builder so the CLI dispatcher and the TUI executors share one implementation; argument validation (ids, rating range, cover yes/no, format size) happens up front for the whole invocation before the database opens.
 - **Upgrade**: Requires the latest cquarry (1.7.x).
 
 # 3.22.0 (2026-08-28)
-- **Upgrade**: The TUI now delegates to vir-tui 2.2.0's Phase-3 primitives — `interactive_session()` owns the curses session lifecycle (open, degrade-to-text, close, KeyboardInterrupt → exit 130), `prompt_float()` replaces the hand-rolled rating loop (blank now means 0/clear rather than cancel), `prompt_path()` powers the first-run and change-database flows (existence loop with a notice built in; the change-database cancel path keeps the "database unchanged" behavior), `confirm(danger=True)` gates the Remove Book flow, and report footers use the public `out_note()`.
+- **Upgrade**: The TUI now delegates to vir-tui 2.2.0's Phase-3 primitives: `interactive_session()` owns the curses session lifecycle (open, degrade-to-text, close, KeyboardInterrupt → exit 130), `prompt_float()` replaces the hand-rolled rating loop (blank now means 0/clear rather than cancel), `prompt_path()` powers the first-run and change-database flows (existence loop with a notice built in; the change-database cancel path keeps the "database unchanged" behavior), `confirm(danger=True)` gates the Remove Book flow, and report footers use the public `out_note()`.
 - **Chore**: Dropped the private `_USE_CURSES`/`_SCREEN` module globals in favor of vir-tui's public `text_mode()`.
 - **Dependency**: `vir-tui` tracks `@main`; requires 2.2.0.
 
 # 3.21.0 (2026-08-27)
-- **Feature**: `--book BOOK_ID` — full single-book dossier composing cquarry's read APIs: identifiers, per-format files with catalogued sizes and on-disk paths (missing files flagged), cover resolution, comments rendered through `strip_html`, custom columns (via the search-engine `field()` hook), e-reader annotations, per-device reading positions, plugin data, and conversion overrides. Unknown ids exit 1 cleanly.
-- **Feature**: `--entities {authors,series,publishers,tags,languages,ratings}` — cquarry's `get_entities()` listing with per-entity book counts and the sort/link secondary columns for authors/series/publishers (ratings render as stars).
-- **Feature**: `--reading-progress` — every `last_read_positions` row across devices with progress-fraction bars, newest first.
-- **Feature**: `--columns` — the custom-column schema (label, datatype, editability, normalized flag, enum values, composite templates) via `get_custom_columns()`.
-- **Feature**: `--info` — library dossier: identity UUID, virtual libraries with their defining expressions, saved searches, `@Name` user categories, grouped search terms, news feeds, conversion overrides, `metadata_dirtied`/`annotations_dirtied` queue depth, and tag-browser layout state.
-- **Feature**: Write-verb expansion completing cquarry ≥1.5's write module — `--add-tag` / `--remove-tag` (repeatable; orphaned entity rows pruned), `--set-identifier` / `--clear-identifier` (EAV upsert, empty VALUE deletes), `--set-series` + `--series-index` / `--clear-series` (clear nulls `books.series_index` and prunes), `--set-publisher` / `--clear-publisher`, `--set-languages` / `--clear-languages` (canonicalized through Calibre's language map), `--add-format` / `--remove-format` (metadata-only `data` rows), and `--set-cover` (has-cover flag). All funnel through the shared dispatcher: argument problems exit 2 before the DB opens, lock/validation errors exit 1.
+- **Feature**: `--book BOOK_ID`: full single-book dossier composing cquarry's read APIs: identifiers, per-format files with catalogued sizes and on-disk paths (missing files flagged), cover resolution, comments rendered through `strip_html`, custom columns (via the search-engine `field()` hook), e-reader annotations, per-device reading positions, plugin data, and conversion overrides. Unknown ids exit 1 cleanly.
+- **Feature**: `--entities {authors,series,publishers,tags,languages,ratings}`: cquarry's `get_entities()` listing with per-entity book counts and the sort/link secondary columns for authors/series/publishers (ratings render as stars).
+- **Feature**: `--reading-progress`: every `last_read_positions` row across devices with progress-fraction bars, newest first.
+- **Feature**: `--columns`: the custom-column schema (label, datatype, editability, normalized flag, enum values, composite templates) via `get_custom_columns()`.
+- **Feature**: `--info`: library dossier: identity UUID, virtual libraries with their defining expressions, saved searches, `@Name` user categories, grouped search terms, news feeds, conversion overrides, `metadata_dirtied`/`annotations_dirtied` queue depth, and tag-browser layout state.
+- **Feature**: Write-verb expansion completing cquarry ≥1.5's write module: `--add-tag` / `--remove-tag` (repeatable; orphaned entity rows pruned), `--set-identifier` / `--clear-identifier` (EAV upsert, empty VALUE deletes), `--set-series` + `--series-index` / `--clear-series` (clear nulls `books.series_index` and prunes), `--set-publisher` / `--clear-publisher`, `--set-languages` / `--clear-languages` (canonicalized through Calibre's language map), `--add-format` / `--remove-format` (metadata-only `data` rows), and `--set-cover` (has-cover flag). All funnel through the shared dispatcher: argument problems exit 2 before the DB opens, lock/validation errors exit 1.
 - **Upgrade**: All write plumbing (previously inline in `cli.py`) moved to `cquarry_cli/writeops.py` so the TUI reuses the exact same executors; the TUI gains Display/Info entries, Annotations + LibraryThing exports, an *Edit Book* submenu covering every write verb, and a dry-run-first *Remove Book* flow.
-- **Upgrade**: Dependency policy — cquarry (and vir-tui) now tracked explicitly at `@main`; the committed `uv.lock` (which pinned cquarry 1.0.0 at an old commit) is removed and gitignored so every `pip`/`uv`/CI install pulls the latest cquarry.
+- **Upgrade**: Dependency policy: cquarry (and vir-tui) now tracked explicitly at `@main`; the committed `uv.lock` (which pinned cquarry 1.0.0 at an old commit) is removed and gitignored so every `pip`/`uv`/CI install pulls the latest cquarry.
 - **Upgrade**: Requires the latest cquarry (1.6.x).
 
 # 3.20.0 (2026-08-26)
-- **Upgrade**: `--search` inherits cquarry 1.6's `@Name:query` user-category location — Calibre's
+- **Upgrade**: `--search` inherits cquarry 1.6's `@Name:query` user-category location, Calibre's
   `get_user_category_matches` parity (exact member matching per member location, `@Name:.query`
   for subcategories, `false` inversion, upstream's `@...:` lexer word rule so spaced category
   names work). No flags needed; unknown `@Names` match nothing instead of degrading to an
   `all:` text sweep.
-- **Upgrade**: Inherited v1.6 read-side completeness — `get_book()` rows are now
+- **Upgrade**: Inherited v1.6 read-side completeness: `get_book()` rows are now
   shape-identical to `get_all_books()` rows (both carry `uuid`, `identifiers`, `size`),
   `languages` follow `books_languages_link.item_order` like Calibre, `get_entities()` gained a
   `ratings` kind, and `get_feeds()` / `get_annotations_dirtied_books()` /
@@ -5536,34 +5544,34 @@ No behavior changes: this release is help text and the claim map only.
 - **Upgrade**: Requires `cquarry>=1.6`.
 
 # 3.19.0 (2026-08-26)
-- **Feature**: Write-verb surface completed on cquarry ≥1.5's expanded module — `--set-authors ID "A; B"` (semicolon-separated; author_sort recomputed), `--set-rating ID STARS` (0–5), `--set-comments` / `--clear-comments`, `--set-column ID #LABEL VALUE` / `--clear-column` (layout auto-detected, enumerations validated against configured values, non-editable columns refused), and `--remove-book ID [--confirm-remove]` (dry-run by default printing title+formats; irreversible with the flag). All verbs queue OPF regeneration via `metadata_dirtied`.
+- **Feature**: Write-verb surface completed on cquarry ≥1.5's expanded module: `--set-authors ID "A; B"` (semicolon-separated; author_sort recomputed), `--set-rating ID STARS` (0–5), `--set-comments` / `--clear-comments`, `--set-column ID #LABEL VALUE` / `--clear-column` (layout auto-detected, enumerations validated against configured values, non-editable columns refused), and `--remove-book ID [--confirm-remove]` (dry-run by default printing title+formats; irreversible with the flag). All verbs queue OPF regeneration via `metadata_dirtied`.
 - **Feature**: `--format-stats` prints per-format book counts and total bytes (`get_format_stats()`).
 - **Upgrade**: All write verbs funnel through a shared `_run_write` dispatcher with uniform lock/validation error handling (exit 1) and argument validation (exit 2).
 - **Upgrade**: Requires `cquarry>=1.5`.
 
 # 3.18.0 (2026-08-26)
-- **Feature**: `--show-author-details` — opt-in enrichment for `--catalog`, `--all-wings`, `--export`, and structured `--search` output. Catalog lines gain a `{sort; link}` segment and JSON/CSV exports gain `author_sorts`/`author_links` fields, sourced from cquarry ≥1.4's entity secondary columns (each author's true sort key and author-page URL).
-- **Upgrade**: `--search` now resolves custom grouped-search terms (`GroupName:query`, from Calibre's `grouped_search_terms` preference, with upstream union/false-inversion semantics) and the new `annotations:` location (full-text over e-reader highlights) — both inherited automatically via cquarry 1.4's engine; no flags needed.
+- **Feature**: `--show-author-details`: opt-in enrichment for `--catalog`, `--all-wings`, `--export`, and structured `--search` output. Catalog lines gain a `{sort; link}` segment and JSON/CSV exports gain `author_sorts`/`author_links` fields, sourced from cquarry ≥1.4's entity secondary columns (each author's true sort key and author-page URL).
+- **Upgrade**: `--search` now resolves custom grouped-search terms (`GroupName:query`, from Calibre's `grouped_search_terms` preference, with upstream union/false-inversion semantics) and the new `annotations:` location (full-text over e-reader highlights), both inherited automatically via cquarry 1.4's engine; no flags needed.
 - **Upgrade**: Requires `cquarry>=1.4`.
 
 # 3.17.0 (2026-08-26)
-- **Feature**: Page counts flow through exports — `--export` JSON gains a `pages` key per book, CSV a `pages` column, and the AI format a `<N>p` segment — sourced from Calibre's native `books_pages_link` table via cquarry ≥1.3.
-- **Feature**: Library provenance stamping — text catalogs (`--catalog`, `--all-wings`) carry the library's identity UUID in their header line, and `--audit`'s summary names it, so any output can be traced back to its source library after moves/restores (cquarry `get_library_uuid()`).
+- **Feature**: Page counts flow through exports: `--export` JSON gains a `pages` key per book, CSV a `pages` column, and the AI format a `<N>p` segment, sourced from Calibre's native `books_pages_link` table via cquarry ≥1.3.
+- **Feature**: Library provenance stamping: text catalogs (`--catalog`, `--all-wings`) carry the library's identity UUID in their header line, and `--audit`'s summary names it, so any output can be traced back to its source library after moves/restores (cquarry `get_library_uuid()`).
 - **Upgrade**: The audit's cover checks now resolve through cquarry's `get_cover_path()` (canonical `cover.jpg`/`cover.png` layout logic) instead of hand-built paths.
 - **Upgrade**: Requires `cquarry>=1.3`.
 
 # 3.16.0 (2026-08-26)
-- **Feature**: First write flow — `--set-title BOOK_ID TITLE` renames a book through cquarry's separate `WritableCalibreDB` module (trigger-safe: registers Calibre's `title_sort`/`uuid4` SQL functions, refreshes the sort key, bumps `last_modified`). Every mutation also records the book id in Calibre's `metadata_dirtied` queue (requires cquarry 1.2), which is what upstream consumes to regenerate the book's sidecar `.opf` and re-push metadata to wireless readers on its next startup — external edits finally propagate. Requires closing Calibre first; lock contention fails cleanly with exit code 1.
+- **Feature**: First write flow: `--set-title BOOK_ID TITLE` renames a book through cquarry's separate `WritableCalibreDB` module (trigger-safe: registers Calibre's `title_sort`/`uuid4` SQL functions, refreshes the sort key, bumps `last_modified`). Every mutation also records the book id in Calibre's `metadata_dirtied` queue (requires cquarry 1.2), which is what upstream consumes to regenerate the book's sidecar `.opf` and re-push metadata to wireless readers on its next startup, so external edits finally propagate. Requires closing Calibre first; lock contention fails cleanly with exit code 1.
 - **Feature**: `--audit` output now includes a "Pending OPF sync" section listing the books queued in `metadata_dirtied` (via cquarry's read-only `get_dirtied_books()`), so you can see exactly what Calibre will resync next time it starts. Absent when the queue is empty.
 - **Upgrade**: Requires `cquarry>=1.2`.
 
 # 3.15.0 (2026-08-25)
 - **Feature**: New `--export-annotations` command dumps e-reader highlights, bookmarks, and notes as JSON (via cquarry's `annotations` reader), optionally scoped to one book with `--id <BOOK_ID>`.
-- **Feature**: New `--plugin-data NAME` flag (works with `--catalog`, `--all-wings`, and `--search`) appends third-party plugin values — e.g. `goodreads_id` or `wordcount` from `books_plugin_data` — as `<name: value>` segments on each book line.
+- **Feature**: New `--plugin-data NAME` flag (works with `--catalog`, `--all-wings`, and `--search`) appends third-party plugin values, e.g. `goodreads_id` or `wordcount` from `books_plugin_data`, as `<name: value>` segments on each book line.
 - **Upgrade**: Migrated every mode off the retired string-typed `get_all_books()` fields. `authors`, `tags`, `formats`, and `languages` are consumed as the native `list[str]` arrays cquarry 1.1+ exposes; author names containing literal commas no longer risk splitting.
-- **Upgrade**: Requires `cquarry>=1.1`. Search gains saved-search interpolation (`--search 'search:"Name"'`), multi-valued count operators (`tags:#>2`), language canonicalization (`languages:English`), slash date separators, tristate boolean keywords (`checked`/`blank`/...), strict errors on unknown virtual libraries, and new `size:`/`pages:` locations — all available through the existing `--search` flag with no CLI changes.
+- **Upgrade**: Requires `cquarry>=1.1`. Search gains saved-search interpolation (`--search 'search:"Name"'`), multi-valued count operators (`tags:#>2`), language canonicalization (`languages:English`), slash date separators, tristate boolean keywords (`checked`/`blank`/...), strict errors on unknown virtual libraries, and new `size:`/`pages:` locations, all available through the existing `--search` flag with no CLI changes.
 - **Note**: `scripts/reconcile_file_metadata.py` already fetches per-book records without a full-library scan, so the roadmap's single-record fast path was satisfied by design; no change was needed.
-- **Feature**: New `scripts/audit_conversion_overrides.py` lists books carrying manual conversion recipes — cquarry’s extractor, which never unpickles the blobs.
+- **Feature**: New `scripts/audit_conversion_overrides.py` lists books carrying manual conversion recipes, using cquarry’s extractor, which never unpickles the blobs.
 
 # 3.14.1 (2026-08-24)
 - **Fix**: Replaced hardcoded custom columns logic in `librarything.py` with dynamic ID resolution from the database schema.
@@ -5929,7 +5937,7 @@ Exception chaining (`raise ... from`) throughout `search.py` and `helpers.py`; u
 
 ### New Features
 
-**Tag Dump (`--tags`).** A flat, alphabetized list of every tag in the library with its book count, written to stdout. Drop-in replacement for the noisy `calibredb list_categories -r tags` shell pipeline — pipe it to a file with `cquarry --tags > tags.txt`. Also reachable as "Tag dump" under LISTS in the interactive TUI. Honors `--quiet` (suppresses header/footer, leaves the body intact for scripting). Distinct from `--analytics tags`, which renders the hierarchical tree.
+**Tag Dump (`--tags`).** A flat, alphabetized list of every tag in the library with its book count, written to stdout. Drop-in replacement for the noisy `calibredb list_categories -r tags` shell pipeline. Pipe it to a file with `cquarry --tags > tags.txt`. Also reachable as "Tag dump" under LISTS in the interactive TUI. Honors `--quiet` (suppresses header/footer, leaves the body intact for scripting). Distinct from `--analytics tags`, which renders the hierarchical tree.
 
 ---
 
@@ -6076,7 +6084,7 @@ had an opening quote with no closing quote. A single malformed VL definition
 took down the entire tool. Now consumes the rest of the string as the value.
 
 **Series index `0.0` silently dropped.** `if idx and idx == int(idx)` treated
-`0.0` as falsy — any book at series position zero lost its series display. Hit
+`0.0` as falsy: any book at series position zero lost its series display. Hit
 in both `write_catalog` and `show_recent`. Changed to explicit `is not None`
 checks.
 
@@ -6091,7 +6099,7 @@ None. Same fix propagated into `detect_series_gaps`.
 
 **`format_stars` produced garbage on corrupt ratings.** A DB value of 12 (6.0
 stars) yielded a negative `empty` count. Python silently returns `""` for
-`"☆" * -1`, so no crash — but the display was meaningless. Rating now clamped
+`"☆" * -1`, so no crash, but the display was meaningless. Rating now clamped
 to 0–5.
 
 **CSV export blanked zero-valued fields.** `stars or ''` and
@@ -6113,7 +6121,7 @@ brackets.
 ### Performance
 
 **`get_all_books()` results cached.** The 8-JOIN metadata query was called once
-per wing in `--all-wings` mode — 18 times against a 3,800-book library. Now
+per wing in `--all-wings` mode, 18 times against a 3,800-book library. Now
 fires once and returns the cached list.
 
 **`_get_all_book_ids()` cached for NOT operations.** The VL parser queried
@@ -6130,12 +6138,12 @@ reference.
 ### New Features
 
 **`--version` flag.** Uses `action="version"` so argparse handles it during
-`parse_args()` — works even when no database is present. Version also shown in
+`parse_args()`; works even when no database is present. Version also shown in
 the interactive menu banner.
 
 ### Code Hygiene
 
-**Unused imports removed.** `defaultdict` and `Path` — imported, never
+**Unused imports removed.** `defaultdict` and `Path`: imported, never
 referenced.
 
 **f-string with no placeholders.** `f"

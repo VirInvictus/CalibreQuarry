@@ -23,25 +23,12 @@ def _readonly_connect(path: str):
     return _sqlite3.connect(Path(path).absolute().as_uri() + "?mode=ro", uri=True)
 
 
-def _parse_csv_ids(raw: str, flag: str) -> list[int]:
-    ids: list[int] = []
-    for part in (raw or "").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            ids.append(int(part))
-        except ValueError:
-            raise ValueError(f"{flag} expects integer book ids, got {part!r}") from None
-    if not ids:
-        raise ValueError(f"{flag} requires at least one book id")
-    return list(dict.fromkeys(ids))
-
-
-def emit_verb_json(payload: dict, *, indent: int = 2) -> None:
+def emit_verb_json(
+    payload: dict, *, indent: int = 2, ensure_ascii: bool = False
+) -> None:
     """The run verbs' JSON emitter (#326): one place so stdout never
     mixes plain text with a JSON payload (the #307 contract)."""
-    print(json.dumps(payload, indent=indent, ensure_ascii=False, default=str))
+    print(json.dumps(payload, indent=indent, ensure_ascii=ensure_ascii, default=str))
 
 
 def verb_format(args) -> str | None:
