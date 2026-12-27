@@ -48,6 +48,7 @@ read modes never import it.
 import json
 import math
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from cquarry_cli import guards, writeops
@@ -142,6 +143,17 @@ def _reject_empty(value, flag: str) -> None:
         )
 
 
+def _check_iso_date(value: str | None, flag: str) -> None:
+    """The engine's own date parse, at the door: a date it would refuse at
+    apply must not pass the dry run."""
+    if value is None:
+        return
+    try:
+        datetime.fromisoformat(value.strip())
+    except ValueError:
+        raise _UsageError(f"{flag}: {value!r} is not an ISO date.") from None
+
+
 def _check_forbidden_label(label: str, flag: str) -> None:
     if writeops.is_forbidden_column(label):
         raise _UsageError(
@@ -170,6 +182,9 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
         ("--batch-set-series", args.batch_set_series),
         ("--batch-set-cover", args.batch_set_cover),
         ("--batch-remove-format", args.batch_remove_format),
+        ("--batch-set-series-index", args.batch_set_series_index),
+        ("--batch-set-tags", args.batch_set_tags),
+        ("--batch-set-timestamp", args.batch_set_timestamp),
         ("--batch-clear-column", getattr(args, "batch_clear_column", None)),
         ("--batch-clear-identifier", getattr(args, "batch_clear_identifier", None)),
     ):
@@ -181,6 +196,19 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
     ):
         for pair in pairs or ():
             _reject_empty(pair, flag)
+    for flag, labels in (
+        ("--batch-set-column", [p[0] for p in args.batch_set_column or ()]),
+        ("--batch-add-column-value", [p[0] for p in args.batch_add_column_value or ()]),
+        ("--batch-clear-column", args.batch_clear_column or ()),
+    ):
+        # a bare "#" names no column after the prefix strips off
+        if any(not label.strip().lstrip("#").strip() for label in labels):
+            raise _UsageError(f"{flag}: the column label is blank.")
+    for flag, value in (
+        ("--batch-set-pubdate", args.batch_set_pubdate),
+        ("--batch-set-timestamp", args.batch_set_timestamp),
+    ):
+        _check_iso_date(value, flag)
 
     if args.batch_add_tag:
         for tag in args.batch_add_tag:

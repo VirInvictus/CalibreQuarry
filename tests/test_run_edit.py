@@ -336,5 +336,98 @@ class TestRunEditRefusals(RunEditCase):
         self.assertEqual(code, 0, err)
 
 
+class TestRunEditInputs(RunEditCase):
+    """#347: rails and input checks that used to run too late, or not at all."""
+
+    def edit(self, *argv, env=None):
+        return self.run_cli(
+            "--db", self.db_path, "run", "edit", "--ids", "1", *argv,
+            env=env, tty=True,
+        )  # fmt: skip
+
+    def raw_editor(self, data: bytes) -> dict:
+        helper = self.root / "_raw_editor.py"
+        helper.write_text(
+            f"import sys\nopen(sys.argv[1], 'wb').write({data!r})\n", encoding="utf-8"
+        )
+        return {"EDITOR": f"{sys.executable} {helper}"}
+
+    def test_apply_rails_refuse_before_the_editor_opens(self):
+        in_tree = str(self.root / "library" / "backups")
+        with mock.patch("cquarry_cli.run_edit.subprocess.run") as editor:
+            for argv in (("--apply",), ("--apply", "--backup-dir", in_tree)):
+                with self.subTest(argv):
+                    self.assertEqual(self.edit(*argv, env={"EDITOR": "vi"})[0], 2)
+            with mock.patch(
+                "cquarry_cli.guards.preflight_write_rails", return_value=(1, None)
+            ):
+                code, _out, _err = self.edit(
+                    "--apply", "--backup-dir", str(self.outside), env={"EDITOR": "vi"}
+                )
+            self.assertEqual(code, 1)
+        editor.assert_not_called()
+
+    def test_no_backup_when_nothing_is_committed(self):
+        script = {"EDITOR": self.fake_editor({1: {"series_index": "x"}})}
+        code, _out, _err = self.edit(
+            "--apply", "--backup-dir", str(self.outside), env=script
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_series_and_index_commit_together_in_any_field_order(self):
+        for name, index in (("Dune Saga", 3.0), ("Other Saga", 5.0)):
+            script = {
+                "EDITOR": self.fake_editor({1: {"series": name, "series_index": index}})
+            }
+            code, _out, err = self.edit(
+                "--fields", "series_index,series",
+                "--apply", "--backup-dir", str(self.outside), env=script,
+            )  # fmt: skip
+            self.assertEqual(code, 0, err)
+            con = sqlite3.connect(self.db_path)
+            row = con.execute(
+                "SELECT s.name, b.series_index FROM books b JOIN books_series_link l "
+                "ON l.book=b.id JOIN series s ON s.id=l.series WHERE b.id=1"
+            ).fetchone()
+            con.close()
+            self.assertEqual(row, (name, index))
+
+    def test_unusable_editors_and_fields_exit_two(self):
+        for argv, env in (
+            ((), {"VISUAL": "   "}),
+            ((), {"VISUAL": "vim 'unclosed"}),
+            ((), {"VISUAL": "''"}),
+            (("--fields", " , "), {"EDITOR": "vi"}),
+            (("--fields", ""), {"EDITOR": "vi"}),
+        ):
+            with (
+                self.subTest(argv=argv, env=env),
+                mock.patch("cquarry_cli.run_edit.subprocess.run") as editor,
+            ):
+                code, _out, err = self.edit(*argv, env=env)
+                self.assertEqual(code, 2)
+                self.assertTrue(err.startswith("ERROR: "))
+                editor.assert_not_called()
+
+    def test_malformed_buffers_exit_two(self):
+        buffers = [b"\xff\xfe"]
+        for entry in (
+            {"id": True, "title": "X"},
+            {"id": 1, "series_index": True},
+            {"id": 1, "tags": [None, 123]},
+            {"id": 1, "authors": "A"},
+            {"id": 1, "title": 7},
+            {"id": 1, "publisher": ["P"]},
+            {"id": 1, "pubdate": 2024},
+        ):
+            buffers.append(json.dumps([entry]).encode())
+        for data in buffers:
+            with self.subTest(data):
+                code, out, err = self.edit(env=self.raw_editor(data))
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("nothing written", err)
+
+
 if __name__ == "__main__":
     unittest.main()

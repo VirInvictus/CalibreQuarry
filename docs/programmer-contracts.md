@@ -6,6 +6,14 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Blank arguments and one-document output (5.0.2).** Test a value flag for
+  presence (`is not None`), never truthiness: `--restrict ""` and the
+  `--batch-set-*` flags both skipped their refusals that way. Set-mode dates
+  go through the engine's own ISO parse at the door. `run edit` runs its
+  write rails twice: before the editor without a backup, then with one after
+  the edits build. A verb with `--format json` prints one document per run.
+  An unrun health check reads `null`; the `books` total isn't a finding and
+  is always present.
 - **Reconcile bookkeeping and recovery (5.0.1, #412).** `calibredb` stamps
   `last_expired_trash_at` at most hourly when it opens a library. Phase 3
   reads that clock before reconcile and allows one forward move, recorded

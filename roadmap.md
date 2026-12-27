@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.0.1.
+What's done, what's next. Updated as of v5.0.2.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Blank arguments and machine output (v5.0.2, 2026-12-26)**. Refuse blank and unreadable values early, keep JSON to one document, and stop unrun checks from reading as clean (#345, #347, #348, #349, #350, #351, #353, #359).
 
 - [x] **Phase 3 reconcile evidence (v5.0.1, 2026-12-26)**. Accept Calibre's trash timestamp during reconcile, recover a stranded receipt, and test the declared cquarry minimum in CI (#408, #412).
 

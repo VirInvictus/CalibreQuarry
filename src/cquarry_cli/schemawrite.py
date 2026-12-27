@@ -245,13 +245,13 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         )
         if combos:
             raise _UsageError(
-                "saved-search writes refuse company: they change "
+                "schema writes refuse company: they change "
                 "library-wide state, not books; drop the book verb(s) "
                 f"(--{'/--'.join(c.replace('_', '-') for c in combos)})."
             )
         if len(present) > 1:
             raise _UsageError(
-                "run one saved-search write per invocation, got: "
+                "run one schema write per invocation, got: "
                 + ", ".join("--" + d.replace("_", "-") for d in present)
             )
         verb = present[0]
@@ -262,9 +262,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         if fmt not in (None, "", "json"):
             # #326: setwrite's refusal shape; json is the only structured
             # form the schema doors render.
-            raise _UsageError(
-                f"saved-search writes support --format json only, got {fmt!r}"
-            )
+            raise _UsageError(f"schema writes support --format json only, got {fmt!r}")
         as_json = fmt == "json"
         if preview and apply:
             raise _UsageError(
@@ -559,7 +557,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 _using_now, _seps_now = _hierarchy_state(rdb)
 
             def action(wdb):
-                using, _separators = _using_now, _seps_now
+                using = _pref_state(wdb, "categories_using_hierarchy", _using_now) or []
                 if category in using:
                     return False
                 return wdb.set_preference(
@@ -692,12 +690,14 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                         # dry run passes. A self-referencing vl: operand
                         # is validated against the candidate table at
                         # apply/preview (the engine's own check).
+                        # --preview reports it as the typed failed row.
                         try:
                             db.compile_search(vl_expr)
                         except ParseException as e:
-                            raise ValueError(
-                                f"--vl-add: the expression does not compile: {e}"
-                            ) from None
+                            if not preview:
+                                raise ValueError(
+                                    f"--vl-add: the expression does not compile: {e}"
+                                ) from None
                         # #318: plain dry-run parity -- the same
                         # collisions the engine refuses at apply refuse
                         # here, so a clean dry run is a truthful plan.
@@ -870,7 +870,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             context_label="--apply",
             missing_backup_message=(
                 "ERROR: --apply requires --backup-dir (outside the library): "
-                "the saved searches live in one preferences row."
+                "schema writes change library-wide settings."
             ),
         )
         if rc:

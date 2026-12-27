@@ -1464,7 +1464,7 @@ def _main(argv: list[str] | None = None) -> int:
         # with every read mode through the RestrictedView; the combinations
         # where scoping is meaningless or dangerous are refused here,
         # before anything opens.
-        if args.restrict:
+        if args.restrict is not None:
             refusal = restrict_refusal(args)
             if refusal:
                 print(f"ERROR: --restrict {refusal}.", file=sys.stderr)
