@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from cquarry_cli.intake import stamp_epub, stamp_pdf
+from cquarry_cli.intake.stage import staged_target
 from cquarry_cli.intake.common import (
     capture,
     check_backup_arg,
@@ -203,6 +204,15 @@ def _outside(child: Path, parent: Path) -> bool:
     )
 
 
+def add_staged_argument(parser) -> None:
+    parser.add_argument(
+        "--staged",
+        metavar="RECEIPT",
+        help="stamp the batch that `cquarry stage apply` made, instead of a "
+        "directory; refused if its files no longer match the receipt",
+    )
+
+
 def build_parser(*, add_help=True, prog="cquarry stamp drive"):
     parser = argparse.ArgumentParser(
         add_help=add_help,
@@ -214,7 +224,10 @@ def build_parser(*, add_help=True, prog="cquarry stamp drive"):
         "per the phase-1 skill.",
     )
     parser.add_argument("stamps", help="the stamps JSON map (filename -> stamp row)")
-    parser.add_argument("target", help="the directory holding the files it names")
+    parser.add_argument(
+        "target", nargs="?", help="the directory holding the files it names"
+    )
+    add_staged_argument(parser)
     parser.add_argument(
         "--apply",
         action="store_true",
@@ -257,8 +270,16 @@ def execute(args) -> int:
     if rc := check_backup_arg(args.backup_dir):
         return rc
 
+    try:
+        with staged_target(args) as (target, record):
+            return _execute(args, target, record)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+def _execute(args, target: Path, record) -> int:
     stamps_path = Path(args.stamps).expanduser()
-    target = Path(args.target).expanduser()
     if not target.is_dir():
         print(f"ERROR: target directory not found: {target}", file=sys.stderr)
         return 2
@@ -283,7 +304,12 @@ def execute(args) -> int:
         name: StampRow(row) for name, row in stamps.items() if name not in discards
     }
     return drive_plan(
-        args, target, planned, stamps_path=stamps_path, discarded=len(discards)
+        args,
+        target,
+        planned,
+        stamps_path=stamps_path,
+        discarded=len(discards),
+        record=record,
     )
 
 
@@ -347,6 +373,7 @@ def drive_plan(
     *,
     stamps_path: Path | None = None,
     discarded: int = 0,
+    record=None,
 ) -> int:
     """Check coverage, run the file stampers, and save the shared result ledger."""
     on_disk = _on_disk(target)
@@ -461,6 +488,8 @@ def drive_plan(
                 flush=True,
             )
 
+    if record is not None:
+        record(done)
     report = {
         "stamps_file": str(stamps_path) if stamps_path is not None else None,
         "target_dir": str(target),

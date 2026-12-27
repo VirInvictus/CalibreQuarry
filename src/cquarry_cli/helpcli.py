@@ -118,6 +118,8 @@ TOPIC_DETAILS = {
     "intake": {
         "exits": "0 complete, 1 findings or failed apply, 2 usage or setup.",
         "gates": [
+            "stage apply copies files into a new batch folder; stage archive "
+            "moves originals there at --apply; neither deletes or overwrites",
             "stamping writes at --apply and needs an out-of-tree --backup-dir",
             "reconcile writes at --apply, with Calibre closed and a database backup",
             "PDF, EPUB and DJVU operations use the external tools named in the intake guide",
@@ -777,7 +779,7 @@ def overview(parser) -> str:
         "   (see: --help run)"
     )
     lines.append(
-        "  intake       audit, check, screen, reconcile, validate, stamp   (see: --help intake)"
+        "  intake       audit, check, screen, stage, reconcile, validate, stamp   (see: --help intake)"
     )
     lines.append("  cquarry (no arguments)        the interactive TUI")
     lines.append("")

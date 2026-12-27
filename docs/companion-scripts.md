@@ -129,6 +129,53 @@ PDF, or one that changed during the comparison. Lines that start with
 that matches is supporting evidence, never proof on its own. Reading the
 page objects needs free temporary space of about 1.25 times the file's size.
 
+### Stage download folders
+
+`cquarry stage` turns one or more download folders into a dated batch of
+checked copies, so later steps never work on a half-finished or changed file.
+Your downloads stay where they are until you archive them.
+
+```bash
+cquarry stage plan ~/Downloads ~/Desktop --workspace ~/intake --output plan.json
+cquarry stage apply plan.json
+cquarry run phase1 --staged ~/intake/2026-12-27-intake/receipt.json --db "$db"
+cquarry stage archive ~/intake/2026-12-27-intake/receipt.json --apply
+```
+
+`stage plan` reads only. It searches the folders and their subfolders for
+EPUB, PDF, MOBI, AZW3 and DjVu files and lists each one with its size and
+SHA-256. It skips folders named `_quarantine`, `_stamp_backups` or
+`completed`, and takes the same `--exclude-dir` and `--exclude` as phase 1.
+The workspace must be outside the folders it searches. The command exits 1
+when it holds a file, for one of these reasons:
+
+| Reason | Meaning |
+| --- | --- |
+| `partial` | It has a download program's temporary name, such as `.part` or `.crdownload`, or sits beside one. |
+| `active` | A program has it open for writing, or it changed in the last 30 seconds (`--settle`). Open files are only detected on Linux. |
+| `empty`, `incomplete` | It has no content, or it is an EPUB whose ZIP directory is missing. |
+| `symlink` | It is a symbolic link. Links aren't followed. |
+| `unreadable`, `name` | It can't be read, or its name isn't valid UTF-8. |
+
+A file that is staged but looks odd, such as a PDF without an end marker, gets
+a warning. Files with the same name are numbered: `Book.epub`,
+`Book (2).epub`. Files with the same content are all staged and pointed out,
+unless you add `--skip-identical`.
+
+`stage apply` copies the files in the plan, and only if their content still
+matches it. It exits 1 if a file failed. Run it again to continue after an
+interruption. `--relocate` also moves the originals, as `stage archive` does.
+
+The batch folder holds `files/` with the copies and `receipt.json`, which maps
+each copy to its original. `run phase1`, `stamp intake` and `stamp drive`
+accept that receipt with `--staged` and record the files they change. If you
+edit a file yourself, run `cquarry stage check RECEIPT --accept` afterwards.
+Use it too when a stamping or lossy-repair run failed partway.
+
+`stage archive` previews by default. With `--apply` it moves each original to
+`originals/` in the batch after checking that it hasn't changed. Add
+`--manifest FILE` to move only the books that phase 2 imported.
+
 ### `cquarry screen` screen downloads for duplicates (read-only)
 
 The one-pass duplicate screen the acquisition pathway uses: each file's
@@ -409,6 +456,9 @@ Count each list with jq: `.done | length`, `.failed | length`, and
 `.skipped | length`. There is no status object to look a file up in.
 
 ### `cquarry stamp intake`
+
+Pass `--staged RECEIPT` instead of `DIR` to stamp a
+[staged batch](#stage-download-folders). `stamp drive` accepts it too.
 
 Use this before screening new arrivals. It previews embedded title and
 author stamps for EPUBs and PDFs in the top level of `DIR`. It uses

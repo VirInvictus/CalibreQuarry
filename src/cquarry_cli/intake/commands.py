@@ -8,6 +8,7 @@ from cquarry_cli.intake import (
     extract_stamp_evidence,
     reconcile_file_metadata,
     screen_duplicate,
+    stage,
     stamp_epub,
     stamp_intake,
     stamp_pdf,
@@ -37,6 +38,14 @@ COMMANDS = (
         validate_metadata,
         "0 clean or warnings, 1 integrity errors, 2 setup error",
     ),
+    (
+        "stage plan",
+        stage.PLAN,
+        "0 every book file is ready, 1 some are held, 2 setup error",
+    ),
+    ("stage apply", stage.APPLY, "0 complete, 1 a file failed, 2 setup error"),
+    ("stage check", stage.CHECK, "0 matches, 1 differences, 2 setup error"),
+    ("stage archive", stage.ARCHIVE, "0 complete, 1 a file failed, 2 setup error"),
     (
         "stamp evidence",
         extract_stamp_evidence,

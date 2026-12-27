@@ -130,9 +130,21 @@ def dispatch_run(args) -> int:
             print("ERROR: run sign needs --manifest FILE.", file=sys.stderr)
             return 2
         return _THIS_MODULE.sign_manifest(args.manifest)
-    if args.phase == "phase1" and not args.dir:
-        print("ERROR: run phase1 needs the downloads directory.", file=sys.stderr)
-        return 2
+    if args.phase == "phase1":
+        staged = getattr(args, "staged", None)
+        if staged is None and not args.dir:
+            print("ERROR: run phase1 needs the downloads directory.", file=sys.stderr)
+            return 2
+        if staged is not None and (
+            args.dir or args.quarantine or args.exclude_dirs or args.exclude_globs
+        ):
+            print(
+                "ERROR: --staged takes exactly the files in its receipt, so it "
+                "can't be combined with a directory, --quarantine, --exclude-dir "
+                "or --exclude.",
+                file=sys.stderr,
+            )
+            return 2
     if (
         args.phase in ("approve", "verify-seal", "phase2", "phase3")
         and not args.manifest
@@ -179,6 +191,15 @@ def dispatch_run(args) -> int:
         return run_notes_verbs(args)
     db_path = find_db(getattr(args, "db", None))
     try:
+        if args.phase == "phase1" and getattr(args, "staged", None) is not None:
+            return _THIS_MODULE.run_staged(
+                args.staged,
+                db_path,
+                bindery_report=args.bindery_report,
+                stamp=args.stamp,
+                apply_lossy=args.apply_lossy,
+                quiet=quiet,
+            )
         if args.phase == "phase1":
             return _THIS_MODULE.run_phase1(
                 args.dir,

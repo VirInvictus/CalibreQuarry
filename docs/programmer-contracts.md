@@ -6,6 +6,16 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Staged intake (5.8.0, #377).** `intake/stage.py` owns the plan
+  (`intake-plan/1`) and the receipt (`intake-receipt/1`). A receipt row's
+  `original` never changes; `current` is what the staged copy should hold now.
+  Any command that edits staged files must hold the receipt's `batch_lock`,
+  call `Batch.require_exact()` first and `Batch.advance()` afterwards, or the
+  next consumer refuses the batch. The digest in both files catches edits, not
+  forgery. Copies are installed with `os.link`, so an existing name always
+  wins. An interrupted step is recognized by comparing content, never by the
+  receipt alone. Phase 1 stores each file's `origin` in the manifest; the seal
+  covers it only when present, so older seals still verify.
 - **Staged file writes (5.7.0, #386).** `stagedwrite.StagedWrite` is the only
   way an external metadata writer may touch a library format. It gives the
   writer a stand-in library (a catalogue snapshot, the wanted files and

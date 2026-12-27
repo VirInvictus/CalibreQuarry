@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.8.0 (2026-12-27): Plan and stage intake folders
+
+- `cquarry stage plan DIR... --workspace DIR` lists the book files in your download folders, with their sizes and digests, and plans a checked copy of each. It reads only, and `--output PLAN.json` saves the plan. Unfinished downloads, files that are still being written, empty or cut-off files and symbolic links are held and named with the reason (#377).
+- `cquarry stage apply PLAN.json` copies exactly the planned files into a new dated folder and writes a `receipt.json` that maps each copy to its original. Files with the same name get their own names, and files with the same content are pointed out. A file that changed since the plan isn't copied. Run the command again to continue after an interruption.
+- `cquarry run phase1 --staged RECEIPT`, `cquarry stamp intake --staged RECEIPT` and `cquarry stamp drive STAMPS --staged RECEIPT` work on that batch. They refuse to start if a file was changed, added or removed since. The manifest records which download each book came from.
+- `cquarry stage check RECEIPT` compares a batch with its receipt, and `--accept` records edits you made on purpose.
+- `cquarry stage archive RECEIPT --apply` moves the originals out of the download folders into the batch, checking each one first. `--manifest FILE` limits it to books that were imported. `stage apply --relocate` does both steps at once. Nothing is deleted or overwritten.
+
 # 5.7.0 (2026-12-27): Stage and verify reconcile and flush writes
 
 - `cquarry reconcile --apply` and `cquarry run flush --apply` no longer let Calibre, exiftool or djvused edit files in the library. The tools edit copies in `--backup-dir`. Each copy is compared with its original, and the library file is replaced only when nothing but metadata or the cover changed. If a tool fails, times out or damages a copy, the library file stays as it was (#386).
