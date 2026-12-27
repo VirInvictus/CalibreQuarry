@@ -500,6 +500,27 @@ class TestManagement(_VLCase):
             self.assertEqual(self.snapshot(), before)
         self.apply(*argv, "--vl-expect", self.changes(*argv)["plan_id"])
 
+    def test_a_blank_plan_id_is_refused(self):
+        # 5.13.1 (#435): it used to skip the comparison and write.
+        before = self.snapshot()
+        for blank in ("", "  "):
+            for argv in (
+                ("--vl-edit", "Fiction", "tags:=Odd"),
+                ("--vl-rename", "Space", "Cosmos"),
+            ):
+                with self.subTest(blank=blank, argv=argv):
+                    self.assertEqual(self.cli(*argv, "--vl-expect", blank)[0], 2)
+                    out = self.apply(*argv, "--vl-expect", blank, code=2)
+                    self.assertIn("--vl-expect is blank", out)
+                    self.assertEqual(self.snapshot(), before)
+
+    def test_a_deeply_nested_import_is_a_usage_error(self):
+        path = self.root / "deep.json"
+        path.write_text("[" * 200_000, encoding="utf-8")
+        code, _out, err = self.cli("--vl-import", path)
+        self.assertEqual(code, 2)
+        self.assertIn("nested too deeply", err)
+
     def test_the_receipt_carries_the_change_and_backup(self):
         rc, out, err = self.cli(
             "--vl-hide", "Space", "--apply", "--backup-dir", self.root / "bak",

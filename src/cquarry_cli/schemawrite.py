@@ -407,6 +407,8 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 "run one schema write per invocation, got: "
                 + ", ".join("--" + d.replace("_", "-") for d in present)
             )
+        if args.vl_expect is not None and not args.vl_expect.strip():
+            raise _UsageError("--vl-expect is blank; give the dry run's plan id.")
         verb = present[0]
         change = None
         apply = bool(getattr(args, "apply", False))

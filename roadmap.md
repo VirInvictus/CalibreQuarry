@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.13.0.
+What's done, what's next. Updated as of v5.13.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Exact selections (v5.13.1, 2026-12-27)**. Blank selectors and plan ids are refused, and an edit plan keeps series numbers it doesn't mention (#427, #429, #433, #435, #445).
 
 - [x] **Scoped reads and typed operations (v5.13.0, 2026-12-27)**. `ScopedLibrary` answers typed reads for a fixed set of books, `--help operations` describes every command in one form, and plugin verbs can declare their output and are held to their effects (#399, #402, #404).
 

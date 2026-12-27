@@ -2500,6 +2500,10 @@ class TestCatalogVerbs(_IntegrateCase):
                             "--db",
                             str(self.db_path),
                         )
+                        if selector[0] == "--ids":  # 5.13.1 (#433)
+                            self.assertEqual((code, out), (2, ""))
+                            self.assertIn("names no book", err)
+                            continue
                         self.assertEqual(code, 0, err)
                         self.assertIn("0 book(s) matched", out)
             spawn.assert_not_called()

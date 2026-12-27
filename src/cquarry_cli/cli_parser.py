@@ -1775,7 +1775,7 @@ def _build_run_subparser(sub) -> None:
     targets_p.add_argument(
         "--search",
         default=argparse.SUPPRESS,
-        help="target set: books matching a search expression",
+        help="target set: books matching a search expression (true for every book)",
     )
     targets_p.add_argument(
         "--ids",

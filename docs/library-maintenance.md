@@ -45,7 +45,7 @@ cquarry run edit --db "$db" --plan plan.json --apply --backup-dir "$backup" --ex
 
 Change the values under `books` between the first two commands, and leave `original` alone. The second command shows every change without writing anything. It ends with the plan id to pass to `--expect`, so that only what you reviewed can run. Use `-` in place of the file name for a pipe.
 
-The fields are `title`, `authors`, `publisher`, `pubdate`, `series`, `series_index`, `tags` and `languages`. A list you give replaces the whole list. A field you leave out of a book stays as it is, but every exported book must still be in the file.
+The fields are `title`, `authors`, `publisher`, `pubdate`, `series`, `series_index`, `tags` and `languages`. A list you give replaces the whole list. If you change `series` in a plan without `series_index`, the book keeps its number. A field you leave out of a book stays as it is, but every exported book must still be in the file.
 
 All of the plan is written, or none of it. It is refused when:
 

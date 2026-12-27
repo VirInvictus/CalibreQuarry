@@ -185,11 +185,14 @@ def print_changes(payload: dict) -> None:
 def read_change_file(path: str) -> tuple[VirtualLibraryDefinitions | None, dict, list]:
     """``--vl-import``'s file: an exported definition set, optionally with
     ``rename`` (old to new) and ``delete`` (names) for a batch edit."""
-    if path == "-":
-        data = json.load(sys.stdin)
-    else:
-        with open(path, encoding="utf-8") as stream:
-            data = json.load(stream)
+    try:
+        if path == "-":
+            data = json.load(sys.stdin)
+        else:
+            with open(path, encoding="utf-8") as stream:
+                data = json.load(stream)
+    except RecursionError:
+        raise ValueError("the JSON is nested too deeply") from None
     if not isinstance(data, dict):
         raise ValueError("expected a JSON object")
     data = dict(data)
@@ -280,7 +283,7 @@ class VLChange:
         return self.payload
 
     def _check_expected(self) -> None:
-        if self.expect and self.payload["plan_id"] != self.expect:
+        if self.expect is not None and self.payload["plan_id"] != self.expect:
             raise StaleVirtualLibraryPlan(
                 f"the library or the request changed since plan {self.expect} "
                 f"(now {self.payload['plan_id']}); review the dry run again"

@@ -25,6 +25,7 @@ from cquarry_cli.epubdates import EpubNormalization
 from cquarry_cli.intake import stamp_epub, stamp_intake, stamp_pdf
 from cquarry_cli.intake.common import parse_ebook_meta
 from cquarry_cli.plugins import gates
+from cquarry_cli.plugins.store import registry_path
 from cquarry_cli.run_phases import phase1, phase2
 
 
@@ -165,10 +166,17 @@ class TestPluginRunLibrary(_TempCase):
 
     def setUp(self):
         super().setUp()
-        for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "HOME"):
+        for name in (
+            "CQUARRY_PLUGIN_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "HOME",
+        ):
             self.enterContext(
                 mock.patch.dict("os.environ", {name: str(self.root / name)})
             )
+        self.assertTrue(registry_path().is_relative_to(self.root))
         example = Path(__file__).parent / "example_echo"
         self.assertEqual(self.cli("plugin", "add", example)[0], 0)
         self.library = self.root / "library"

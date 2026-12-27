@@ -367,6 +367,11 @@ class TestPlanRefusals(PlanCase):
             ("--export", "-", "--ids", "1", "--fields", "status"),
             ("--export", "-", "--ids", "99"),
             ("--export", self.db, "--ids", "1"),
+            ("--export", "-", "--ids", "1", "--expect", ""),
+            ("--export", "-", "--search", "   "),
+            ("--export", "-", "--search", ""),
+            ("--export", "-", "--ids", " , "),
+            ("--export", "-", "--ids", "1", "--search", ""),
             ("--ids", "1", "--expect", "x"),
             ("--plan", self.root / "missing.json"),
         ):
@@ -374,6 +379,84 @@ class TestPlanRefusals(PlanCase):
                 code, out, err = self.cli(*argv)
                 self.assertEqual((code, out), (2, ""))
                 self.assertTrue(err.startswith("ERROR: "), err)
+
+
+class TestSeriesNumberKept(PlanCase):
+    """5.13.1 (#427): a renamed series keeps the book's number."""
+
+    books = [
+        {"book_id": 1, "title": "Alpha", "series": "Old Saga", "series_index": 5.0},
+        {"book_id": 2, "title": "Beta", "series": "Old Saga", "series_index": 6.5},
+    ]
+
+    def series(self, bid):
+        book = self.book(bid)
+        return book["series"], book["series_index"]
+
+    def test_an_exported_plan(self):
+        plan = self.export("--ids", "1,2", "--fields", "series")
+        self.assertEqual(plan["original"][0], {"id": 1, "series": "Old Saga"})
+        plan["books"][0]["series"] = "New Saga"
+        report = self.run_plan(plan)
+        self.assertNotIn("series_index", json.dumps(report["preview"]))
+        self.apply(plan)
+        self.assertEqual(self.series(1), ("New Saga", 5.0))
+        self.assertEqual(self.series(2), ("Old Saga", 6.5))
+
+    def test_a_plan_without_a_baseline(self):
+        plan = {"2": {"series": "New Saga"}}
+        argv = ("--ids", "2", "--fields", "series")
+        plan_id = self.run_plan(plan, *argv)["plan_id"]
+        self.apply(plan, *argv, "--expect", plan_id)
+        self.assertEqual(self.series(2), ("New Saga", 6.5))
+
+    def test_clearing_the_series_still_resets_the_number(self):
+        plan = self.export("--ids", "1", "--fields", "series")
+        plan["books"][0]["series"] = ""
+        self.apply(plan)
+        self.assertEqual(self.series(1), (None, 1.0))
+
+    def test_a_number_changed_during_the_apply_is_stale(self):
+        plan = self.export("--ids", "1", "--fields", "series")
+        plan["books"][0]["series"] = "New Saga"
+        real = writeops.run_write_batch
+
+        def renumber_first(*args, **kwargs):
+            with contextlib.closing(sqlite3.connect(self.db)) as con, con:
+                con.execute("UPDATE books SET series_index = 9 WHERE id = 1")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(writeops, "run_write_batch", renumber_first):
+            report = self.apply(plan, code=1)
+        self.assertEqual(report["error"]["code"], "stale")
+        self.assertEqual(report["error"]["books"], [1])
+        self.assertEqual(self.series(1), ("Old Saga", 9.0))
+
+
+class TestTrimmedValues(PlanCase):
+    """5.13.1 (#445): text the engine would trim is refused."""
+
+    def test_spaces_around_text(self):
+        for field, value in (
+            ("title", " Alpha two "),
+            ("title", "   "),
+            ("publisher", "   "),
+            ("publisher", " Tor"),
+            ("series", "Saga "),
+        ):
+            with self.subTest(field=field, value=value):
+                plan = self.export("--ids", "1", "--fields", field)
+                plan["books"][0][field] = value
+                self.refused(plan, "invalid_value", books=[1])
+
+    def test_an_empty_string_still_clears(self):
+        plan = self.export("--ids", "1", "--fields", "publisher")
+        plan["books"][0]["publisher"] = "Tor"
+        self.apply(plan)
+        plan = self.export("--ids", "1", "--fields", "publisher")
+        plan["books"][0]["publisher"] = ""
+        self.apply(plan)
+        self.assertIsNone(self.book(1)["publisher"])
 
 
 if __name__ == "__main__":
