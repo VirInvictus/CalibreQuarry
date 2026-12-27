@@ -1,5 +1,16 @@
 # CalibreQuarry Patch Notes
 
+# 5.0.2 (2026-12-26): Reject blank arguments and keep machine output valid
+
+- `--restrict ""` is refused wherever `--restrict` is, including write commands, `--book` and `--notes`. An empty value used to skip that check and let the write run (#349).
+- `--batch-set-tags`, `--batch-set-timestamp` and `--batch-set-series-index` refuse blank values instead of doing nothing and exiting 0. Unreadable dates and a bare `#` column label are refused before the dry run (#351).
+- `run edit --apply` checks the backup folder and Calibre before it opens the editor, so a refusal no longer throws away your edits. Changing a series and its index together keeps the edited index. Unusable `$VISUAL` or `$EDITOR` values, blank `--fields`, files that aren't UTF-8 and wrongly typed values exit 2 (#347).
+- `run restore-database --apply --format json` prints one JSON document. `run fts-index` prints JSON when no book matches, and reports a missing index on stderr. `run notes --apply` honors `--quiet` (#350).
+- `--health --check` keeps the total book count and shows checks that didn't run as `null` in JSON or `not checked` in text. A partial check no longer reads stored format sizes it doesn't need (#345).
+- In the menus, custom column prompts accept several columns, and a blank or separator-only answer cancels instead of clearing the field. Refused values show an error, not a traceback (#353).
+- `--hierarchy-add` keeps categories that changed after the command started. An invalid `--vl-add` expression under `--preview --format json` reports a failed row (#359).
+- Help lists `--apply` for `run edit` and names every help topic (#348).
+
 # 5.0.1 (2026-12-26): Finish phase 3 when Calibre updates its trash timestamp
 
 - Phase 3 records Calibre's `last_expired_trash_at` update when `calibredb` runs during reconciliation, instead of stopping after the files are already written. Only a timestamp that moved forward and isn't ahead of the current time is accepted, and only in that stage. Any other preference, book, format or cover change still stops the run (#412).

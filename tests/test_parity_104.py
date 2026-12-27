@@ -2080,7 +2080,7 @@ class TestSelectiveChecks331(unittest.TestCase):
             self.assertEqual(health["checks_run"], ["duplicate"])
             # the unrequested families read as checked-nothing (None),
             # never as zero-findings
-            self.assertIsNone(health["books"])
+            self.assertEqual(health["books"], 3)  # a total, not a finding (#345)
             self.assertIsNone(health["opf_drift"])
 
     def test_full_run_lists_every_family(self):

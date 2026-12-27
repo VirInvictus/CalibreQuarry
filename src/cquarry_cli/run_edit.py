@@ -12,11 +12,15 @@ failures are clean exit 2s naming the field; the verb never half-writes
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 
 _EDITABLE_FIELDS = (
     "title",
@@ -31,14 +35,21 @@ _EDITABLE_FIELDS = (
 
 
 def _editor_argv() -> list[str] | None:
-    import shlex
-
+    """The editor command, or None when neither variable names one.
+    Raises ValueError for a value the shell grammar cannot split."""
     # $VISUAL/$EDITOR only (#330's shape): guessing an editor would
     # launch an interactive program a script cannot drive.
     for key in ("VISUAL", "EDITOR"):
-        value = os.environ.get(key)
-        if value:
-            return shlex.split(value)
+        value = os.environ.get(key, "")
+        if not value.strip():
+            continue
+        try:
+            argv = shlex.split(value)
+        except ValueError as e:
+            raise ValueError(f"${key} is not a usable command ({e})") from None
+        if not argv[0]:
+            raise ValueError(f"${key} is not a usable command (empty program name)")
+        return argv
     return None
 
 
@@ -69,6 +80,8 @@ def _validate(edited: list, original: dict[int, dict], fields: list[str]):
         raw_id = entry.get("id")
         if raw_id is None:
             raise ValueError("every buffer entry needs an id")
+        if isinstance(raw_id, bool):
+            raise ValueError(f"book id {raw_id!r} is not an integer")
         try:
             bid = int(raw_id)
         except TypeError, ValueError:
@@ -90,6 +103,9 @@ def _validate(edited: list, original: dict[int, dict], fields: list[str]):
             if field not in entry:
                 continue
             new = entry[field]
+            if field == "series_index" and isinstance(new, bool):
+                # True == 1.0, so this has to precede the equality test
+                raise ValueError(f"book {bid}: series_index must be a number")
             old = original[bid].get(field)
             old_norm = list(old) if isinstance(old, (list, tuple)) else old
             new_norm = list(new) if isinstance(new, (list, tuple)) else new
@@ -102,16 +118,18 @@ def _validate(edited: list, original: dict[int, dict], fields: list[str]):
                     f"book {bid}: {field} is null; clear it with the "
                     "clear verbs (--batch-clear-*, --remove-*) instead"
                 )
-            if field in ("authors", "tags", "languages") and not isinstance(new, list):
-                raise ValueError(
-                    f"book {bid}: {field} must be a JSON array of strings"
-                    " (a bare string would commit one tag per character)"
-                )
-            if field == "pubdate" and str(new):
-                from datetime import datetime
-
+            if field in ("authors", "tags", "languages"):
+                if not isinstance(new, list) or not all(
+                    isinstance(item, str) for item in new
+                ):
+                    raise ValueError(
+                        f"book {bid}: {field} must be a JSON array of strings"
+                    )
+            elif field != "series_index" and not isinstance(new, str):
+                raise ValueError(f"book {bid}: {field} must be a JSON string")
+            if field == "pubdate" and new:
                 try:
-                    datetime.fromisoformat(str(new))
+                    datetime.fromisoformat(new)
                 except ValueError:
                     raise ValueError(
                         f"book {bid}: pubdate {new!r} is not an ISO date"
@@ -125,8 +143,6 @@ def _validate(edited: list, original: dict[int, dict], fields: list[str]):
                     raise ValueError(
                         f"book {bid}: series_index must be a number"
                     ) from None
-                import math
-
                 if not math.isfinite(new):
                     raise ValueError(
                         f"book {bid}: series_index must be a finite number"
@@ -151,6 +167,22 @@ def _diff_lines(changes, original) -> list[str]:
     return lines
 
 
+def _preflight(db_path: str, args, *, backup: bool) -> int:
+    from cquarry_cli import guards
+
+    rc, _backup = guards.preflight_write_rails(
+        db_path,
+        backup_dir=getattr(args, "backup_dir", None),
+        require_backup=True,
+        make_backup_now=backup,
+        context_label="--apply",
+        missing_backup_message=(
+            "ERROR: run edit --apply requires --backup-dir (outside the library)."
+        ),
+    )
+    return rc
+
+
 def dispatch_edit(args) -> int:
     """The ``run edit`` door: usage checks (exit 2 before anything
     opens), the read-only buffer, the editor, validation, the diff, and
@@ -166,7 +198,7 @@ def dispatch_edit(args) -> int:
         return 2
     apply = bool(getattr(args, "apply", False))
     fields_opt = getattr(args, "fields", None)
-    if fields_opt:
+    if fields_opt is not None:
         requested = [f.strip() for f in fields_opt.split(",") if f.strip()]
         requested = list(dict.fromkeys(requested))  # a duplicate edits twice
         unknown = [f for f in requested if f not in _EDITABLE_FIELDS]
@@ -177,6 +209,9 @@ def dispatch_edit(args) -> int:
                 + f"; editable: {', '.join(_EDITABLE_FIELDS)}.",
                 file=sys.stderr,
             )
+            return 2
+        if not requested:
+            print("ERROR: --fields names no fields.", file=sys.stderr)
             return 2
         fields = requested
     else:
@@ -189,7 +224,11 @@ def dispatch_edit(args) -> int:
             file=sys.stderr,
         )
         return 2
-    editor = _editor_argv()
+    try:
+        editor = _editor_argv()
+    except ValueError as e:
+        print(f"ERROR: {e}.", file=sys.stderr)
+        return 2
     if editor is None:
         print(
             "ERROR: no editor to launch; set $VISUAL or $EDITOR.",
@@ -202,6 +241,12 @@ def dispatch_edit(args) -> int:
 
     try:
         db_path = find_db(getattr(args, "db", None))
+        if apply:
+            # Every rail that can refuse does so before the editor opens;
+            # a refusal afterwards would throw the session's edits away.
+            rc = _preflight(db_path, args, backup=False)
+            if rc:
+                return rc
         with CalibreDB(db_path) as db:
             if search:
                 from cquarry_cli.restrict import evaluate_search
@@ -258,14 +303,15 @@ def dispatch_edit(args) -> int:
         try:
             with open(buffer_path, encoding="utf-8") as f:
                 edited = json.load(f)
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
             print(
                 f"ERROR: the edited buffer is not valid JSON ({e}); nothing written.",
                 file=sys.stderr,
             )
             return 2
     finally:
-        os.unlink(buffer_path)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(buffer_path)
 
     try:
         changes, _notes = _validate(edited, original, fields)
@@ -288,19 +334,12 @@ def dispatch_edit(args) -> int:
         )
         return 0
 
-    from cquarry_cli import guards
-
-    rc, _backup = guards.preflight_write_rails(
-        find_db(getattr(args, "db", None)),
-        backup_dir=getattr(args, "backup_dir", None),
-        require_backup=True,
-        context_label="--apply",
-        missing_backup_message=(
-            "ERROR: run edit --apply requires --backup-dir (outside the library)."
-        ),
-    )
-    if rc:
-        return rc
+    # A renamed series and its new index are one engine call. Separately,
+    # their order decided which value survived.
+    edited_index = {
+        bid: value for bid, field, value in changes if field == "series_index"
+    }
+    renamed = {bid for bid, field, _value in changes if field == "series"}
 
     def build(book_id: int, field: str, value):
         if field == "title":
@@ -314,7 +353,7 @@ def dispatch_edit(args) -> int:
         if field == "pubdate":
             return writeops.action_set_pubdate(book_id, str(value), quiet=True)
         if field == "series":
-            index = original[book_id].get("series_index")
+            index = edited_index.get(book_id, original[book_id].get("series_index"))
             return writeops.action_set_series(book_id, str(value), index, quiet=True)
         if field == "series_index":
             return writeops.action_set_series_index(book_id, float(value), quiet=True)
@@ -330,13 +369,18 @@ def dispatch_edit(args) -> int:
 
     collected = []
     for bid, field, value in changes:
+        if field == "series_index" and bid in renamed:
+            continue
         try:
             collected.append((f"edit book {bid} {field}", build(bid, field, value)))
         except ValueError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2
+    rc = _preflight(db_path, args, backup=True)
+    if rc:
+        return rc
     rc = writeops.run_write_batch(
-        find_db(getattr(args, "db", None)),
+        db_path,
         collected,
         quiet=bool(getattr(args, "quiet", False)),
     )

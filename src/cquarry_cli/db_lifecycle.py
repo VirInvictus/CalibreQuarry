@@ -201,7 +201,7 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
         )
         return 2
 
-    if as_json:
+    if as_json and not apply:
         emit_verb_json(
             {
                 "plan": {
@@ -215,7 +215,7 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
                 }
             }
         )
-    else:
+    elif not as_json:
         print(
             f"restore plan: {plan['recoverable']} recoverable book(s) under {target}; "
             f"existing metadata.db: {'YES' if db_present else 'none'}"
@@ -269,6 +269,8 @@ def run_restore_database(db, args, *, apply: bool, before_apply=None) -> int:
                 "restored": outcome["restored"],
                 "failed": outcome["failed"],
                 "errors": list(outcome["errors"]),
+                "conflicts": list(outcome.get("conflicts") or []),
+                "unrecognized_meta": outcome.get("unrecognized_meta") or {},
                 "pre_restore_path": outcome["pre_restore_path"],
             }
         )

@@ -275,6 +275,7 @@ APPLY_VERBS = frozenset(
     {
         "add",
         "convert",
+        "edit",
         "polish",
         "cover",
         "cover-source",
@@ -841,9 +842,7 @@ def topic_read(parser) -> str:
         "                             --untagged (the export-annotations --list-*\n"
         "                             discovery dumps stay library-wide)\n"
         "  two modes in one invocation  a usage error (exit 2); the error\n"
-        "                             names the flags involved (a bare --book\n"
-        "                             alongside another mode is the one silent\n"
-        "                             case: it contributes no id list)\n"
+        "                             names the flags involved\n"
         f"exit codes: {TOPIC_DETAILS['read']['exits']}",
     )
     return "\n".join(lines)

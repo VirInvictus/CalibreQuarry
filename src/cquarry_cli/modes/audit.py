@@ -67,6 +67,10 @@ CHECK_CATALOG: dict[str, str] = {
 }
 
 
+#: The --duplicate-key grouping rules, shared by the CLI and the menu.
+DUPLICATE_RULES = ("title_author", "fuzzy_title_author", "isbn", "format_hash")
+
+
 def _validate_checks(checks: Sequence[str] | None) -> list[str]:
     """Unknown --check names are usage (exit 2 at the door); returns the
     requested keys in catalog order ([] when everything runs)."""
@@ -377,7 +381,11 @@ def collect_issues(
     # its formats in every view. Either only comes from a damaged or
     # hostile metadata.db, so the book is named here rather than skipped.
     lib_root = os.path.dirname(os.path.abspath(db.db_path))
-    stored_formats = db.get_formats_bulk()
+    stored_formats = (
+        db.get_formats_bulk()
+        if wanted("catalogue_integrity") or wanted("format_size_drift")
+        else {}
+    )
     catalogue_rows: list[dict[str, str]] = []
     for b in books if wanted("catalogue_integrity") else ():
         bid = b["id"]
@@ -823,7 +831,7 @@ def show_health(
         # #331: a skipped family's keys read as null, never as
         # zero-findings; checks_run names what ran.
         skipped_keys = {
-            "books": ("books", "book_issues", "problem_counts"),
+            "books": ("book_issues", "problem_counts"),
             "duplicate": ("duplicate_groups",),
             "series_gap": ("series_gaps",),
             "conversion_override": ("conversion_overrides",),
@@ -847,6 +855,14 @@ def show_health(
             all_family_keys = {key for keys in skipped_keys.values() for key in keys}
             for key in all_family_keys - touched - {"library_uuid", "checks_run"}:
                 payload[key] = None
+            quality = payload["metadata_quality"]
+            for family, key in (
+                ("invalid_uuid", "invalid_uuids"),
+                ("sentinel_pubdate", "sentinel_pubdates"),
+                ("bad_language", "bad_language_values"),
+            ):
+                if quality is not None and family not in requested:
+                    quality[key] = None
         if suggest:
             payload["suggestions"] = suggestions
         # --output works on the JSON path (#102); stdout stays
@@ -864,32 +880,51 @@ def show_health(
     if lib_uuid:
         print(f"library {lib_uuid}")
 
-    if book_rows:
+    checked = set(requested or CHECK_CATALOG)
+
+    def count(family: str) -> str:
+        return str(by_type[family]) if family in checked else "not checked"
+
+    if "books" not in checked:
+        print("  book issues          : not checked")
+    elif book_rows:
         top = ", ".join(f"{p} {n}" for p, n in problem_counts.most_common(5))
         print(f"  book issues          : {len(book_rows)} book(s) ({top})")
     else:
         print("  book issues          : none")
-    print(f"  duplicate groups     : {by_type['duplicate']}")
-    print(f"  series gaps          : {by_type['series_gap']}")
-    print(f"  conversion overrides : {by_type['conversion_override']}")
-    print(f"  OPF drift            : {by_type['opf_drift']}")
-    print(f"  Format size drift    : {by_type['format_size_drift']}")
-    print(f"  Catalogue integrity  : {by_type['catalogue_integrity']}")
-    print(
-        f"  metadata quality     : {len(extras['uuid_rows'])}"
-        f" invalid uuid(s), {len(extras['sentinel_rows'])} sentinel pubdate(s), "
-        f"{len(extras['language_rows'])} bad language value(s)"
-    )
+    print(f"  duplicate groups     : {count('duplicate')}")
+    print(f"  series gaps          : {count('series_gap')}")
+    print(f"  conversion overrides : {count('conversion_override')}")
+    print(f"  OPF drift            : {count('opf_drift')}")
+    print(f"  Format size drift    : {count('format_size_drift')}")
+    print(f"  Catalogue integrity  : {count('catalogue_integrity')}")
+    quality = [
+        f"{len(extras[rows])} {label}" if family in checked else f"{label} not checked"
+        for family, rows, label in (
+            ("invalid_uuid", "uuid_rows", "invalid uuid(s)"),
+            ("sentinel_pubdate", "sentinel_rows", "sentinel pubdate(s)"),
+            ("bad_language", "language_rows", "bad language value(s)"),
+        )
+    ]
+    if checked.isdisjoint({"invalid_uuid", "sentinel_pubdate", "bad_language"}):
+        quality = ["not checked"]
+    print(f"  metadata quality     : {', '.join(quality)}")
     tree_count = by_type["tree"]
-    print(
-        f"  filesystem tree      : {tree_count} finding(s)"
-        if tree_count
-        else "  filesystem tree      : no discrepancies"
-    )
-    print("  Calibre filesystem checks")
-    for category, count in filesystem_checks.items():
-        print(f"    {category}: {count}")
-    if staleness["sidecar_present"]:
+    if not fs_wanted:
+        print("  filesystem tree      : not checked")
+        print("  Calibre filesystem checks: not checked")
+    else:
+        print(
+            f"  filesystem tree      : {tree_count} finding(s)"
+            if tree_count
+            else "  filesystem tree      : no discrepancies"
+        )
+        print("  Calibre filesystem checks")
+        for category, found in filesystem_checks.items():
+            print(f"    {category}: {found}")
+    if "fts_coverage" not in checked:
+        print("  FTS coverage         : not checked")
+    elif staleness["sidecar_present"]:
         print(f"  FTS coverage         : {by_type['fts_coverage']} finding(s)")
     else:
         never = len(staleness["never_indexed"])

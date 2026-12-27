@@ -37,12 +37,17 @@ def _change_fts_state(db, args, verb: str, *, apply: bool, before_apply) -> int:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
         if not ids:
-            print("No books matched the FTS queue selection.")
+            if as_json:
+                emit_verb_json({"verb": f"fts_{verb}", "matched": 0})
+            elif not getattr(args, "quiet", False):
+                print("No books matched the FTS queue selection.")
             return 0
     sidecar = fts_sidecar_path(db.db_path)
     if queue_action and not os.path.isfile(sidecar):
         print(
-            "No FTS sidecar is present. Start Calibre with indexing enabled to initialize the queue."
+            "ERROR: No FTS sidecar is present. Start Calibre with indexing enabled "
+            "to initialize the queue.",
+            file=sys.stderr,
         )
         return 1
     if not apply:

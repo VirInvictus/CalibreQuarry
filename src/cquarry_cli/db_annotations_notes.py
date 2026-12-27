@@ -607,4 +607,6 @@ def run_notes_verbs(args) -> int:
             )
         return rc
 
-    return run_notes_write(db_path, op, backup_dir=getattr(args, "backup_dir", None))
+    return run_notes_write(
+        db_path, op, backup_dir=getattr(args, "backup_dir", None), quiet=quiet
+    )

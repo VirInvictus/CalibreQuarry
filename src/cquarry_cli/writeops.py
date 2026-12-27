@@ -20,6 +20,7 @@ The write path is reached on purpose only from ``cli.py`` and ``tui.py``;
 read modes never import this module (nor ``cquarry.write``).
 """
 
+import functools
 import math
 import sys
 from collections.abc import Callable
@@ -1091,6 +1092,21 @@ def action_remove_book(book_id, *, delete_files=None, quiet=False):
 # ---------------------------------------------------------------------------
 
 
+def _refusals_exit_2(op):
+    """The TUI calls the ops directly; an argument-level refusal prints and
+    returns 2 instead of a traceback through the pager."""
+
+    @functools.wraps(op)
+    def wrapped(*args, **kwargs):
+        try:
+            return op(*args, **kwargs)
+        except _ArgError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+
+    return wrapped
+
+
 def op_set_title(db_path, book_id, title, *, quiet=False) -> int:
     return run_write(db_path, action_set_title(book_id, title, quiet=quiet))
 
@@ -1212,12 +1228,14 @@ def op_set_timestamp(db_path, book_id, value, *, quiet=False) -> int:
     return run_write(db_path, action_set_timestamp(book_id, value, quiet=quiet))
 
 
+@_refusals_exit_2
 def op_set_series_index(db_path, book_id, index, *, quiet=False) -> int:
     if not isinstance(index, float) or not math.isfinite(index):
         raise _ArgError(f"series index must be a finite float, got {index!r}")
     return run_write(db_path, action_set_series_index(book_id, index, quiet=quiet))
 
 
+@_refusals_exit_2
 def op_set_custom_series_index(db_path, book_id, label, index, *, quiet=False) -> int:
     _refuse_forbidden_column(label)
     if not isinstance(index, float) or not math.isfinite(index):
@@ -1227,6 +1245,7 @@ def op_set_custom_series_index(db_path, book_id, label, index, *, quiet=False) -
     )
 
 
+@_refusals_exit_2
 def op_add_format_file(
     db_path, book_id, fmt, source, *, replace=False, quiet=False
 ) -> int:
@@ -1258,6 +1277,7 @@ def parse_link_pairs(pairs_raw: str) -> dict:
     return mapping
 
 
+@_refusals_exit_2
 def op_set_link_map(db_path, kind, pairs_raw, *, quiet=False) -> int:
     return run_write(
         db_path, action_set_link_map(kind, parse_link_pairs(pairs_raw), quiet=quiet)

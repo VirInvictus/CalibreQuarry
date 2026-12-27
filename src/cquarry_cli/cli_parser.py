@@ -24,6 +24,7 @@ from cquarry_cli.helpcli import (
     WRITE_TITLE,
 )
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
+from cquarry_cli.modes.audit import DUPLICATE_RULES
 from vir_tui import available_themes
 
 
@@ -118,7 +119,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-h",
         "--help",
         action=_OverviewHelp,
-        help="compact overview (deep dives: --help read|write|set|run|examples|all)",
+        help="compact overview (deep dives: --help "
+        "read|write|set|run|plugin|intake|examples|all|json)",
     )
 
     # The modes group is a TITLED section, not an argparse mutually
@@ -172,7 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
     mods.add_argument(
         "--duplicate-key",
         action="append",
-        choices=("title_author", "fuzzy_title_author", "isbn", "format_hash"),
+        choices=DUPLICATE_RULES,
         help="With --audit: select duplicate grouping rules and show ranked "
         "canonical IDs (repeatable; format_hash reads candidate files)",
     )

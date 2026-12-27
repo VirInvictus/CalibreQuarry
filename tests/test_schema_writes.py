@@ -242,7 +242,7 @@ class TestSavedSearchWrites(_SchemaWriteCase):
             self.db_path,
         )
         self.assertEqual(code, 2)
-        self.assertIn("one saved-search write per invocation", err)
+        self.assertIn("one schema write per invocation", err)
 
     def test_apply_demands_backup_dir(self):
         code, _, err = self.run_cli(
@@ -817,7 +817,7 @@ class TestHierarchyWrites(_SchemaWriteCase):
             (["--hierarchy-remove", "tags"], "no hierarchical category named 'tags'"),
             (
                 ["--hierarchy-add", "tags", "--hierarchy-remove", "tags"],
-                "one saved-search write per invocation",
+                "one schema write per invocation",
             ),
             (["--hierarchy-add", "tags", "--set-title", "1", "X"], "refuse company"),
         ]:

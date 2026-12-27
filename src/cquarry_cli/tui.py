@@ -47,7 +47,7 @@ from cquarry_cli.modes.analytics import (
     show_tag_tree,
     show_wing_overlap,
 )
-from cquarry_cli.modes.audit import run_audit, show_health
+from cquarry_cli.modes.audit import DUPLICATE_RULES, run_audit, show_health
 from cquarry_cli.modes.catalog import (
     run_all_saved_searches,
     write_all_wings,
@@ -142,8 +142,19 @@ def _restricted(db: CalibreDB) -> CalibreDB:
 # ---------------------------------------------------------------------------
 
 
+def _ask_text(prompt: str) -> str:
+    """One text prompt where blank input, spaces included, cancels."""
+    raw = ask(prompt, "")
+    return raw if raw.strip() else ""
+
+
+def _ask_list(prompt: str, separator: str = ",") -> list[str]:
+    """A separated list; input that names nothing reads as no answer."""
+    return [part.strip() for part in ask(prompt, "").split(separator) if part.strip()]
+
+
 def _edit_set_title(db_path: str, bid: int) -> None:
-    title = ask("New title", "")
+    title = _ask_text("New title")
     if title:
         run_with_capture(
             "Set Title", lambda t=title: writeops.op_set_title(db_path, bid, t)
@@ -151,9 +162,8 @@ def _edit_set_title(db_path: str, bid: int) -> None:
 
 
 def _edit_set_authors(db_path: str, bid: int) -> None:
-    names = ask("Authors ('; '-separated)", "")
-    if names:
-        parsed = [n.strip() for n in names.split(";") if n.strip()]
+    parsed = _ask_list("Authors ('; '-separated)", ";")
+    if parsed:
         run_with_capture(
             "Set Authors", lambda p=parsed: writeops.op_set_authors(db_path, bid, p)
         )
@@ -213,7 +223,7 @@ def _edit_remove_tag(db_path: str, bid: int) -> None:
 
 
 def _edit_set_series(db_path: str, bid: int) -> None:
-    name = ask("Series name", "")
+    name = _ask_text("Series name")
     if not name:
         return
     raw = ask("Series index", "1")
@@ -238,7 +248,7 @@ def _edit_clear_series(db_path: str, bid: int) -> None:
 
 
 def _edit_set_publisher(db_path: str, bid: int) -> None:
-    name = ask("Publisher (blank cancels)", "")
+    name = _ask_text("Publisher (blank cancels)")
     if name:
         run_with_capture(
             "Set Publisher", lambda n=name: writeops.op_set_publisher(db_path, bid, n)
@@ -252,7 +262,7 @@ def _edit_clear_publisher(db_path: str, bid: int) -> None:
 
 
 def _edit_set_languages(db_path: str, bid: int) -> None:
-    langs = ask("Languages (comma-separated, blank cancels)", "")
+    langs = ",".join(_ask_list("Languages (comma-separated, blank cancels)"))
     if langs:
         run_with_capture(
             "Set Languages",
@@ -287,7 +297,7 @@ def _edit_clear_identifier(db_path: str, bid: int) -> None:
 
 
 def _edit_set_comments(db_path: str, bid: int) -> None:
-    text = ask("Comments (HTML, blank cancels)", "")
+    text = _ask_text("Comments (HTML, blank cancels)")
     if text:
         run_with_capture(
             "Set Comments", lambda t=text: writeops.op_set_comments(db_path, bid, t)
@@ -384,10 +394,9 @@ def _edit_remove_cover_image(db_path: str, bid: int) -> None:
 
 
 def _edit_set_tags(db_path: str, bid: int) -> None:
-    raw = ask("Tags (', '-separated; blank cancels)", "")
-    if not raw:
+    tags = _ask_list("Tags (', '-separated; blank cancels)")
+    if not tags:
         return
-    tags = [t.strip() for t in raw.split(",") if t.strip()]
     run_with_capture("Set Tags", lambda t=tags: writeops.op_set_tags(db_path, bid, t))
 
 
@@ -444,9 +453,7 @@ def _edit_add_format_file(db_path: str, bid: int) -> None:
     fmt = ask("Format name (e.g. EPUB)", "")
     if not fmt:
         return
-    source = ask("Source file path", "")
-    if not source:
-        return
+    source = prompt_path("Source file path")
     replace = ask_yn("Replace the existing format? (y/N)")
     run_with_capture(
         "Add Format File",
@@ -633,7 +640,7 @@ def _action_catalog(db: CalibreDB, _db_path: str) -> None:
     primary = ask_yn("Primary author only? (y/N)")
     tags = ask_yn("Show tags instead of ratings? (y/N)")
     ids = ask_yn("Show book IDs? (y/N)")
-    show_custom = ask("Custom columns (', '-separated, blank = none)", "") or None
+    show_custom = _ask_list("Custom columns (', '-separated, blank = none)") or None
     plugin_data = ask("Plugin data key to show (blank = none)", "") or None
     md = ask_yn("Markdown format? (y/N)")
     output = ask("Output file (blank for pager)", "").strip() or None
@@ -678,12 +685,14 @@ def _action_stats(db: CalibreDB, _db_path: str) -> None:
 
 def _action_audit(db: CalibreDB, _db_path: str) -> None:
     output = prompt_out("Output CSV", "audit.csv")
-    keys_raw = ask("Duplicate rules (', '-separated, blank = default)", "")
-    keys = (
-        [k.strip() for k in keys_raw.split(",") if k.strip()] or None
-        if keys_raw
-        else None
-    )
+    keys = _ask_list("Duplicate rules (', '-separated, blank = default)") or None
+    unknown = [key for key in keys or () if key not in DUPLICATE_RULES]
+    if unknown:
+        _notify(
+            f"Unknown duplicate rule(s): {', '.join(unknown)}. "
+            f"Choose from {', '.join(DUPLICATE_RULES)}."
+        )
+        return
     reset_terminal()
     _capture_report(
         "Audit", lambda o=output, k=keys: run_audit(db, o, duplicate_keys=k)
@@ -694,7 +703,7 @@ def _action_search(db: CalibreDB, _db_path: str) -> None:
     query = ask("Search query (Calibre format)", "")
     if not query:
         return
-    show_custom = ask("Custom columns (', '-separated, blank = none)", "") or None
+    show_custom = _ask_list("Custom columns (', '-separated, blank = none)") or None
     plugin_data = ask("Plugin data key to show (blank = none)", "") or None
     output = ask("Output file (blank for pager)", "").strip() or None
     reset_terminal()
@@ -762,7 +771,8 @@ def _action_author_stats(db: CalibreDB, _db_path: str) -> None:
 
 
 def _action_pace_stats(db: CalibreDB, _db_path: str) -> None:
-    granularity = ask("Granularity (month/year, blank = month)", "") or "month"
+    raw = ask("Granularity (month/year, blank = month)", "")
+    granularity = raw.strip().lower() or "month"
     if granularity not in ("month", "year"):
         # the CLI door enforces the choices; the prompt pre-validates so
         # a typo pages a notice, not a traceback
@@ -812,7 +822,7 @@ def _action_recent(db: CalibreDB, _db_path: str) -> None:
         return
     ids = ask_yn("Show book IDs? (y/N)")
     tags = ask_yn("Show tags? (y/N)")
-    show_custom = ask("Custom columns (', '-separated, blank = none)", "") or None
+    show_custom = _ask_list("Custom columns (', '-separated, blank = none)") or None
     reset_terminal()
     run_with_capture(
         "Recently Added",
