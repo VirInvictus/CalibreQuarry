@@ -30,7 +30,12 @@ from cquarry.virtual_libraries import VirtualLibraryError
 from vir_tui import available_themes, configure_theme
 
 from cquarry_cli.cli_parser import build_parser
-from cquarry_cli.dests import SCHEMA_WRITE_DESTS, WRITE_FLAG_DESTS
+from cquarry_cli.dests import (
+    BATCH_BOOL_DESTS,
+    BATCH_VALUE_DESTS,
+    SCHEMA_WRITE_DESTS,
+    WRITE_FLAG_DESTS,
+)
 from cquarry_cli.helpcli import MODES_TITLE, overview, paint
 from cquarry_cli.modes.analytics import (
     show_author_stats,
@@ -68,6 +73,7 @@ from cquarry_cli.modes.librarything import run_librarything_export
 from cquarry_cli.modes.notes import run_notes_list, run_notes_search, run_notes_show
 from cquarry_cli.modes.stats import show_format_stats, show_stats
 from cquarry_cli.modes.tags import show_tag_dump
+from cquarry_cli.modes.template import TemplateError, from_args as template_from_args
 from cquarry_cli.modes.trash import show_trash
 from cquarry_cli.modes.virtual import (
     export_vls,
@@ -414,6 +420,7 @@ def _mode_recent(db, args) -> int:
         show_id=args.show_id,
         show_tags=args.show_tags,
         show_custom=args.show_custom,
+        template=args.template,
     )
 
 
@@ -456,6 +463,7 @@ def _mode_search(db, args) -> int:
         ids_only=args.ids_only,
         quiet=args.quiet,
         show_id=args.show_id,
+        template=args.template,
     )
 
 
@@ -612,6 +620,14 @@ def _mode_book(db, args) -> int:
             file=sys.stderr,
         )
         return 2
+    elif args.book == "-":
+        from cquarry_cli.targets import parse_ids
+
+        try:
+            ids = parse_ids(args.book, "--book")
+        except ValueError as e:
+            print(f"ERROR: {e}.", file=sys.stderr)
+            return 2
     else:
         ids = args.book
     if args.as_opf:
@@ -665,7 +681,13 @@ def _mode_reading_progress(db, args) -> int:
 
 
 def _mode_columns(db, args) -> int:
-    show_columns(db, quiet=args.quiet, fmt=args.format, output=args.output)
+    show_columns(
+        db,
+        quiet=args.quiet,
+        fmt=args.format,
+        output=args.output,
+        all_fields=args.all_fields,
+    )
     return 0
 
 
@@ -1085,6 +1107,21 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     ("--check", "check", "--health/--audit", lambda a, m: m in ("health", "audit")),
     ("--counts", "counts", "--wings", lambda a, m: a.wings),
     ("--pick-field", "pick_field", "--pick", lambda a, m: a.pick),
+    (
+        "--template",
+        "template",
+        "--search/--recent/--pick",
+        lambda a, m: m in ("search", "recent", "pick"),
+    ),
+    ("--all-fields", "all_fields", "--columns", lambda a, m: m == "columns"),
+    (
+        "--select",
+        "select",
+        "the --batch-* verbs",
+        lambda a, m: any(
+            _supplied(a, dest) for dest in (*BATCH_VALUE_DESTS, *BATCH_BOOL_DESTS)
+        ),
+    ),
     ("--as-opf", "as_opf", "--book", lambda a, m: m == "book"),
     ("--card-fields", "card_fields", "--show-card", lambda a, m: m == "show_card"),
     ("--card-full", "card_full", "--show-card", lambda a, m: m == "show_card"),
@@ -1410,7 +1447,7 @@ def _validate_mode_io(args) -> str | None:
     if out is not None:
         if allows_output is False:
             return f"{flag} does not support --output."
-        if allows_output == "json" and fmt != "json":
+        if allows_output == "json" and fmt != "json" and not args.template:
             return f"{flag} supports --output with --format json only."
     return None
 
@@ -1811,6 +1848,12 @@ def _main(argv: list[str] | None = None) -> int:
         ):
             # The set dispatcher reports dangling modifiers without opening a DB.
             return dispatch_set_write(args, None)
+        if args.template is not None:
+            try:
+                args.template = template_from_args(args)
+            except TemplateError as e:
+                print(f"ERROR: --template: {e}.", file=sys.stderr)
+                return 2
         if read_mode is None and not writes:
             print(paint(overview(parser)))
             return 2
@@ -1820,7 +1863,9 @@ def _main(argv: list[str] | None = None) -> int:
             if io_error := _validate_mode_io(args):
                 print(f"ERROR: {io_error}", file=sys.stderr)
                 return 2
-            return run_picker(args.db, args.restrict, args.pick_field or "id")
+            return run_picker(
+                args.db, args.restrict, args.pick_field or "id", args.template
+            )
 
         db_path = find_db(args.db)
         # Set writes dispatch FIRST so a single-book/set combination is
@@ -1877,6 +1922,10 @@ def _main(argv: list[str] | None = None) -> int:
             print(paint(overview(parser)))
             return 2
 
+    except TemplateError as e:
+        # A custom column this library doesn't have shows up once it is open.
+        print(f"ERROR: --template: {e}.", file=sys.stderr)
+        return 2
     except OutputRefusedError as e:
         # The read surface's output guard: a report aimed at the database
         # (or its sidecars, or, for directory exporters, the library root)

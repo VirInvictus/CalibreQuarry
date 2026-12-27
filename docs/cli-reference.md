@@ -92,10 +92,11 @@ modes (pick exactly one):
                             section of the configuration file or --card-fields; --book
                             has the full record
   --book [BOOK_ID[,BOOK_ID...]]
-      Show the full record for one book or a comma-separated list: identifiers, format
-      files, cover, comments, custom columns, annotations, reading progress. --format
-      json emits the machine-readable dossier. With --untagged, give no ids to select
-      every untagged book (also a standalone mode)
+      Show the full record for one book or a comma-separated list (- reads the ids from
+      standard input): identifiers, format files, cover, comments, custom columns,
+      annotations, reading progress. --format json emits the machine-readable dossier.
+      With --untagged, give no ids to select every untagged book (also a standalone
+      mode)
   --entities KIND           List an entity class with book counts
                             (authors/series/publishers include sort and link columns)
   --reading-progress        Show per-device reading positions with progress bars, newest

@@ -7,6 +7,21 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Standard input as ids (5.15.0, #454).** `parse_ids()` reads it, so a verb
+  resolves its targets once. The parser never reads it, because `main()` can
+  parse the arguments twice. A door that asks questions refuses `--ids -`.
+- **`--select` (5.15.0, #448).** `setreview.choose_books()` runs two previews:
+  one for the questions, one for the books that were kept. Keep the second. It
+  catches a re-spelled name that also changes a left-out book, and a library
+  that changed while the user was reading.
+- **Templates (5.15.0, #449).** `modes/template.py` parses with
+  `string.Formatter` but never calls `format()` on a book. Every value is text
+  before a width applies. Add a field to `FIELDS`, not to the parser.
+- **`run config` (5.15.0, #451).** It must not call `find_db()` without a path:
+  that saves the library it finds, and can ask for one.
+- **`BUILTIN_FIELDS` (5.15.0, #451).** The engine has no public list of its
+  fields. `modes/info.py` keeps one, and `tests/test_sweep_5150.py` fails when
+  the engine gains a field or a row is wrong.
 - **Choosing books (5.14.1, #453).** `targets.resolve_selection()` is the only
   code that turns `--search` and `--ids` into book ids. It lets a search that
   doesn't parse raise `ParseException`, which `run edit` reports as exit 1.

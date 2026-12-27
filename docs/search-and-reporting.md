@@ -35,7 +35,7 @@ Normal text matching is case- and accent-insensitive. `=` means exact; `~` means
 
 ### Custom columns
 
-`--search` uses the lookup name shown in Calibre's **Add your own columns** settings, prefixed with `#`. `--show-custom` accepts a display name or lookup name, and repeats: each flag adds a column, so one search can project several. Use `cquarry --db "$db" --columns` to see what your library calls each column.
+`--search` uses the lookup name shown in Calibre's **Add your own columns** settings, prefixed with `#`. `--show-custom` accepts a display name or lookup name, and repeats: each flag adds a column, so one search can project several. Use `cquarry --db "$db" --columns` to see what your library calls each column. Add `--all-fields` to list the built-in fields too, with what each one works with.
 
 ```bash
 cquarry --db "$db" --search '#reading_status:=Read'
@@ -120,6 +120,11 @@ default text listing carries one line of plain text. A drafting agent
 calibrating against reference rewrites can run
 `cquarry --db "$db" --search 'id:42' --format json --fields id,title,comments`.
 
+To lay out each line yourself, use `--template`, for example
+`--template '{title} by {authors}, {pages} pages'`. The
+[automation quickstart](automation.md#print-your-own-line-for-each-book) lists
+the fields.
+
 `--fts` searches book text rather than metadata. It needs the full-text index built by Calibre. `--fts-status` shows missing or stale entries and extraction errors. An empty result doesn't rule out unindexed formats.
 
 To know whether an empty result can be trusted, add `--fts-evidence`. It
@@ -180,7 +185,7 @@ ITEM`; both preview by default, and `--apply` demands the same
 
 ## When a report doesn't work
 
-- **Wrong library:** give the exact path with `--db`. On a terminal you can also change the library from the interactive menu.
+- **Wrong library:** `cquarry run config` shows which library is used and why. Give the exact path with `--db`. On a terminal you can also change the library from the interactive menu.
 - **Empty virtual library or saved search:** check its spelling and capitalization and quote names that contain spaces. `--wings` lists the virtual libraries CalibreQuarry can see.
 - **Database locked:** read commands open the database read-only and can attempt a temporary SQLite snapshot when the library is locked. If that also fails, close Calibre and retry.
 - **Unreadable terminal symbols:** use a terminal font with Unicode glyphs. Set `NO_COLOR=1` to disable ANSI colors. For plain automation output, choose an output format supported by the command.

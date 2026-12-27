@@ -23,9 +23,11 @@ from cquarry_cli.run_edit import (
     _preflight,
     _validate,
     build_actions,
+    has_selection,
     parse_fields,
+    selected_ids,
+    selection_problem,
 )
-from cquarry_cli.targets import resolve_selection, selector_problem
 
 SCHEMA_VERSION = 1
 
@@ -272,7 +274,11 @@ def _plan_id(rows, preview) -> str:
 def _export(args, db, fields) -> int:
     from cquarry_cli.output import open_output
 
-    ids = resolve_selection(db, getattr(args, "search", None), args.ids)
+    ids = selected_ids(args, db)
+    if args.from_pick and not ids:
+        if not getattr(args, "quiet", False):
+            print("Nothing chosen. Nothing written.", file=sys.stderr)
+        return 0
     rows = [{"id": bid} | row for bid, row in _snapshot(db, ids, fields).items()]
     plan = {
         "schema_version": SCHEMA_VERSION,
@@ -290,10 +296,15 @@ def _export(args, db, fields) -> int:
 
 
 def _usage(args) -> None:
-    search = getattr(args, "search", None)
-    problem = selector_problem(search, args.ids)
+    problem = selection_problem(args)
     if problem:
         raise PlanError("usage", problem)
+    if args.plan is not None and args.from_pick:
+        raise PlanError(
+            "usage", "--plan doesn't take --from-pick; name its books with --ids"
+        )
+    if args.plan == "-" and (args.ids or "").strip() == "-":
+        raise PlanError("usage", "--plan - and --ids - can't both read standard input")
     if args.export is not None:
         if not args.export.strip():
             raise PlanError(
@@ -305,15 +316,16 @@ def _usage(args) -> None:
             if getattr(args, flag, None) not in (None, False):
                 name = flag.replace("_", "-")
                 raise PlanError("usage", f"--export doesn't take --{name}")
-        if search is None and args.ids is None:
-            raise PlanError("usage", "--export takes exactly one of --ids or --search")
+        if not has_selection(args):
+            raise PlanError(
+                "usage", "--export takes exactly one of --ids, --search, or --from-pick"
+            )
 
 
 def _resolve(args, db):
     """The fields, baseline and validated changes for ``--plan``."""
     data = _load(args.plan)
-    search = getattr(args, "search", None)
-    selected = args.ids is not None or search is not None
+    selected = has_selection(args)
     sealed = isinstance(data, dict) and bool(data.keys() & _PLAN_KEYS)
     if sealed:
         if selected or args.fields is not None:
@@ -340,7 +352,7 @@ def _resolve(args, db):
             fields = parse_fields(args.fields)
         except ValueError as e:
             raise PlanError("unknown_field", str(e)) from None
-        ids = resolve_selection(db, search, args.ids)
+        ids = selected_ids(args, db)
         original = _snapshot(db, ids, fields)
         books = _rows_from_map(data) if isinstance(data, dict) else data
     entries = _entries(books, "books")

@@ -66,6 +66,7 @@ SET_MODE_SOURCES: tuple[str, ...] = (
     "from_search",
     "from_untagged",
     "from_manifest",
+    "from_pick",
 )
 
 # Value-bearing --batch-* verbs: an empty string is a real argument whose

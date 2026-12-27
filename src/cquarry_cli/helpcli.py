@@ -84,7 +84,7 @@ TOPIC_DETAILS = {
         "live-Calibre refusal, 2 usage.",
         "gates": [
             "one target source (--ids, --from-search, --from-untagged, "
-            "--from-manifest), then any number of --batch-* verbs",
+            "--from-manifest, --from-pick), then any number of --batch-* verbs",
             "dry run by default; --apply demands --backup-dir (outside the "
             "library) and Calibre closed",
             "one transaction by default: any per-(book, verb) failure rolls "
@@ -276,6 +276,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("customize", "manage Calibre plugins without the GUI"),
             ("debug-tools", "explode / implode / diff / kepubify / inspect-mobi"),
             ("device", "list, read, and (at --apply) change files on a reader"),
+            ("config", "show which library, settings and plugin folder are in use"),
             ("news", "fetch news editions via Calibre's recipes (network at --apply)"),
         ),
     ),
@@ -396,6 +397,13 @@ VERB_PROSE: dict[str, str] = {
         "--output FILE export the whole review. Exit 1 means a stage failed\n"
         "or its result can't be told; exit 2 means the batch can't be read."
     ),
+    "config": (
+        "Show which library, settings file, plugin folder, theme and editor\n"
+        "cquarry uses here, and what decided each one (a flag, a variable,\n"
+        "the saved settings or the default). It opens no library, uses no\n"
+        "network and writes nothing. --format json prints the same as data.\n"
+        "Exits 0 even when no library is found; the report says so."
+    ),
     "verify-seal": (
         "Check a manifest the way phase 2 loads it, without writing anything.\n"
         "Prints the approved and decision counts, the signature's age, the\n"
@@ -446,6 +454,9 @@ VERB_PROSE: dict[str, str] = {
         "diff. Dry run by default; --apply with --backup-dir commits every\n"
         "change as ONE batch with the closed-Calibre guard. The editor needs\n"
         "a terminal.\n\n"
+        "If the edited text has a mistake, the error is shown and the editor\n"
+        "can open again with your text. --from-pick chooses the books on\n"
+        "screen instead of with --ids or --search.\n\n"
         "Without a terminal (#373): --export FILE writes the selected books\n"
         "as a plan, with their current values under `original` and a copy to\n"
         "edit under `books`. --plan FILE previews the edited plan, --apply\n"
@@ -960,12 +971,15 @@ def topic_set(parser) -> str:
         "cquarry set writes - one target set, id-less --batch-* verbs",
         "",
         "Pick exactly one target source (--ids, --from-search,",
-        "--from-untagged, --from-manifest), then any number of --batch-*",
-        "verbs. Dry run by default: the plan prints per book and verb.",
+        "--from-untagged, --from-manifest, --from-pick), then any number of",
+        "--batch-* verbs. --ids - reads the ids from standard input.",
+        "Dry run by default: the plan prints per book and verb.",
         "--apply demands --backup-dir (outside the library) and Calibre",
         "closed, then commits ONE transaction: any per-(book, verb) failure",
         "rolls the whole pass back (exit 1, committed: false).",
         "--commit-per-book relaxes that to one transaction per book.",
+        "--select shows each book's changes first and asks whether to make",
+        "them; its questions go to standard error.",
         "",
         group.title + ":",
     ]

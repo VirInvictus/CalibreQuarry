@@ -490,7 +490,7 @@ class TestJsonTopic(unittest.TestCase):
 
         self.assertEqual(data["version"], VERSION)
         self.assertEqual(data["tool"], "cquarry")
-        self.assertEqual(len(data["run"]["verbs"]), 35)
+        self.assertEqual(len(data["run"]["verbs"]), 36)
 
     def test_json_covers_every_top_level_flag(self):
         import json as jsonlib

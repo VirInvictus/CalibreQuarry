@@ -155,15 +155,105 @@ def show_info(
         print(color(f"    hidden: {', '.join(str(h) for h in hidden)}", C_DIM))
 
 
+#: Every built-in field: its type, whether ``--sort-by`` takes it, its name in
+#: ``--fields`` when it has one there, and the other names a search accepts.
+#: tests/test_fields.py runs each row against the engine.
+BUILTIN_FIELDS: tuple[tuple[str, str, bool, str | None, tuple[str, ...]], ...] = (
+    ("id", "int", True, "id", ()),
+    ("title", "text", True, "title", ()),
+    ("title_sort", "text", True, None, ()),
+    ("authors", "names", True, "authors", ("author",)),
+    ("author_sort", "text", True, "author_sort", ()),
+    ("series", "text", True, "series", ()),
+    ("series_index", "float", True, "series_index", ()),
+    ("series_sort", "text", False, None, ()),
+    ("tags", "names", True, "tags", ("tag",)),
+    ("formats", "names", True, "formats", ("format",)),
+    ("languages", "names", True, "languages", ("language", "lang")),
+    ("publisher", "text", True, "publisher", ()),
+    ("pubdate", "date", True, None, ()),
+    ("timestamp", "date", True, "added", ("date",)),
+    ("last_modified", "date", True, None, ()),
+    ("rating", "rating", True, "rating", ()),
+    ("size", "bytes", True, None, ()),
+    ("pages", "int", True, "pages", ()),
+    ("cover", "bool", True, "has_cover", ()),
+    ("comments", "html", True, "comments", ("comment",)),
+    ("identifiers", "identifiers", True, None, ("identifier", "isbn")),
+    ("uuid", "text", True, None, ()),
+    ("annotations", "text", False, None, ()),
+    ("vl", "library name", False, None, ()),
+    ("all", "text", False, None, ()),
+)
+
+
+def _show_all_fields(db: CalibreDB, cols: dict, *, quiet, fmt, output) -> None:
+    rows = [
+        {
+            "name": name,
+            "datatype": kind,
+            "builtin": True,
+            "searchable": True,
+            "sortable": sortable,
+            "fields_name": shown,
+            "search_aliases": list(aliases),
+        }
+        for name, kind, sortable, shown, aliases in BUILTIN_FIELDS
+    ]
+    for name in sorted(cols, key=str.lower):
+        label = f"#{cols[name]['label']}"
+        rows.append(
+            {
+                "name": label,
+                "datatype": cols[name]["datatype"],
+                "builtin": False,
+                "searchable": True,
+                "sortable": True,
+                "fields_name": label,
+                "search_aliases": [],
+                "column": {"name": name, **cols[name]},
+            }
+        )
+    if fmt == "json":
+        emit_json(rows, output, db.db_path, quiet=quiet, indent=2)
+        return
+    if not quiet:
+        print(color(f"=== Fields ({len(rows)}) ===", C_HEADER))
+        print()
+    head = ("search", "type", "--sort-by", "--fields", "also searched as")
+    table = [
+        (
+            f"{row['name']}:",
+            row["datatype"],
+            "yes" if row["sortable"] else "-",
+            row["fields_name"] or "-",
+            ", ".join(f"{alias}:" for alias in row["search_aliases"]),
+        )
+        for row in rows
+    ]
+    widths = [max(len(line[i]) for line in (head, *table)) for i in range(4)]
+    for line in (head, *table):
+        cells = [f"{cell:<{width}}" for cell, width in zip(line, widths, strict=False)]
+        print("  " + "  ".join([*cells, line[4]]).rstrip())
+    if not quiet:
+        print()
+        print("  A #column in --fields also needs --show-custom with its name.")
+
+
 def show_columns(
     db: CalibreDB,
     *,
     quiet: bool = False,
     fmt: str | None = None,
     output: str | None = None,
+    all_fields: bool = False,
 ) -> None:
-    """List the custom-column schema with editability and enum values."""
+    """List the custom-column schema with editability and enum values;
+    ``all_fields`` puts the built-in fields first."""
     cols = db.get_custom_columns()
+    if all_fields:
+        _show_all_fields(db, cols, quiet=quiet, fmt=fmt, output=output)
+        return
     if fmt == "json":
         payload = [{"name": name, **cols[name]} for name in sorted(cols, key=str.lower)]
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2)

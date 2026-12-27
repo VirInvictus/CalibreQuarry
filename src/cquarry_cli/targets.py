@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 
 def selector_problem(search: str | None, ids: str | None) -> str | None:
     """Why the selectors can't be used as given, or None.
@@ -18,8 +20,18 @@ def selector_problem(search: str | None, ids: str | None) -> str | None:
 
 
 def parse_ids(raw: str, flag: str = "--ids", what: str = "book") -> list[int]:
-    """The numbers in a comma-separated list, once each, in the given order."""
+    """The numbers in a comma-separated list, once each, in the given order.
+
+    ``-`` reads them from standard input, where ``--pick`` and ``--ids-only``
+    put one on each line (#454). It can be read once."""
     ids = []
+    if raw.strip() == "-":
+        try:
+            raw = sys.stdin.read()
+        except UnicodeDecodeError:
+            raise ValueError(f"{flag} -: standard input isn't text") from None
+        raw = ",".join(raw.split())
+        flag = f"{flag} - (standard input)"
     for part in raw.split(","):
         part = part.strip()
         if not part:
@@ -34,6 +46,18 @@ def parse_ids(raw: str, flag: str = "--ids", what: str = "book") -> list[int]:
     if not ids:
         raise ValueError(f"{flag} names no {what}")
     return list(dict.fromkeys(ids))
+
+
+def pick_targets(db) -> list[int]:
+    """The books chosen in the picker, sorted; none when Esc cancels it.
+
+    Raises ValueError where the picker can't open."""
+    from cquarry_cli.picker import PickerError, choose_ids
+
+    try:
+        return sorted(choose_ids(db))
+    except PickerError as e:
+        raise ValueError(f"--from-pick {e}") from None
 
 
 def resolve_selection(db, search: str | None, ids: str | None) -> list[int]:

@@ -599,7 +599,9 @@ class TestRecovery(Library):
     )
 
     def crash(self, point="journal_installed"):
-        candidate = epub(self.root / "new.epub", title="New")
+        # Another size than the original: after a same-size swap the row can't show
+        # which file was committed, and cquarry 3.6 asks for a decision.
+        candidate = epub(self.root / "new.epub", title="A newer title")
         done = subprocess.run(
             [sys.executable, "-c", self.CRASH, str(self.db_path), str(candidate)],
             env={**os.environ, "CQUARRY_TEST_CRASH_AFTER": point},

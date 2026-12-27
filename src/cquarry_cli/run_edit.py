@@ -22,7 +22,9 @@ import sys
 import tempfile
 from datetime import datetime
 
-from cquarry_cli.targets import resolve_selection, selector_problem
+from cquarry_cli.setreview import ask
+from cquarry_cli.targets import pick_targets, resolve_selection, selector_problem
+from cquarry_cli.textdiff import change
 
 _EDITABLE_FIELDS = (
     "title",
@@ -153,19 +155,48 @@ def _validate(edited: list, original: dict[int, dict], fields: list[str]):
     return changes, notes
 
 
+def _check_names(changes) -> None:
+    """The engine refuses a book without a title or author; say so while the
+    editor can still open again."""
+    for bid, field, new in changes:
+        named = [new] if field == "title" else new
+        if field in ("title", "authors") and not any(n.strip() for n in named):
+            raise ValueError(f"book {bid}: {field} is empty")
+
+
+def selection_problem(args) -> str | None:
+    """Why the target selectors can't be used as given, or None."""
+    search = getattr(args, "search", None)
+    if args.from_pick and (search is not None or args.ids is not None):
+        return "--from-pick can't be combined with --ids or --search"
+    return selector_problem(search, args.ids)
+
+
+def has_selection(args) -> bool:
+    return (
+        args.from_pick
+        or args.ids is not None
+        or getattr(args, "search", None) is not None
+    )
+
+
+def selected_ids(args, db) -> list[int]:
+    """The target books, from whichever selector was used."""
+    if args.from_pick:
+        return pick_targets(db)
+    return resolve_selection(db, getattr(args, "search", None), args.ids)
+
+
 def _diff_lines(changes, original) -> list[str]:
     lines = []
     for bid, field, new in changes:
         old = original[bid].get(field)
         title = original[bid].get("title") or f"book {bid}"
-        old_disp = (
-            " & ".join(old) if field == "authors" and isinstance(old, list) else old
-        )
-        new_disp = (
-            " & ".join(new) if field == "authors" and isinstance(new, list) else new
-        )
+        if field == "authors" and isinstance(old, list) and isinstance(new, list):
+            # The order matters: the first author names the book's folder.
+            old, new = " & ".join(old), " & ".join(new)
         lines.append(f"  book {bid} ({title}):")
-        lines.append(f"    {field}: {old_disp!r} -> {new_disp!r}")
+        lines.append(f"    {field}: {change(old, new)}")
     return lines
 
 
@@ -198,11 +229,16 @@ def dispatch_edit(args) -> int:
     if args.expect is not None:
         print("ERROR: run edit --expect goes with --plan.", file=sys.stderr)
         return 2
-    ids_raw = getattr(args, "ids", None)
-    search = getattr(args, "search", None)
-    problem = selector_problem(search, ids_raw)
-    if (search is None) == (ids_raw is None):
-        problem = "takes exactly one of --ids or --search"
+    problem = selection_problem(args)
+    if not has_selection(args) or (
+        args.ids is not None and getattr(args, "search", None) is not None
+    ):
+        problem = "takes exactly one of --ids, --search, or --from-pick"
+    elif problem is None and (args.ids or "").strip() == "-":
+        problem = (
+            "--ids - reads standard input, which the editor needs; "
+            "use it with --export or --plan, or choose with --from-pick"
+        )
     if problem:
         print(f"ERROR: run edit: {problem}.", file=sys.stderr)
         return 2
@@ -245,7 +281,7 @@ def dispatch_edit(args) -> int:
                 return rc
         with CalibreDB(db_path) as db:
             try:
-                ids = resolve_selection(db, search, ids_raw)
+                ids = selected_ids(args, db)
             except ParseException as e:
                 print(
                     f"ERROR: could not parse the search expression: {e}",
@@ -256,7 +292,11 @@ def dispatch_edit(args) -> int:
                 print(f"ERROR: {e}", file=sys.stderr)
                 return 2
             if not ids:
-                print("No books matched the selection: nothing to edit.")
+                print(
+                    "Nothing chosen. Nothing written."
+                    if args.from_pick
+                    else "No books matched the selection: nothing to edit."
+                )
                 return 0
             rows = {bid: db.get_book(bid) for bid in ids}
     except FileNotFoundError:
@@ -274,28 +314,30 @@ def dispatch_edit(args) -> int:
     try:
         with open(buffer_path, "w", encoding="utf-8") as f:
             f.write(_book_buffer(_BufferView(rows), ids, fields))
-        proc = subprocess.run([*editor, buffer_path])
-        if proc.returncode != 0:
-            print(f"ERROR: the editor exited {proc.returncode}.", file=sys.stderr)
-            return 1
-        try:
-            with open(buffer_path, encoding="utf-8") as f:
-                edited = json.load(f)
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
-            print(
-                f"ERROR: the edited buffer is not valid JSON ({e}); nothing written.",
-                file=sys.stderr,
-            )
-            return 2
+        while True:
+            proc = subprocess.run([*editor, buffer_path])
+            if proc.returncode != 0:
+                print(f"ERROR: the editor exited {proc.returncode}.", file=sys.stderr)
+                return 1
+            try:
+                with open(buffer_path, encoding="utf-8") as f:
+                    edited = json.load(f)
+                changes, _notes = _validate(edited, original, fields)
+                _check_names(changes)
+                break
+            except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
+                problem = f"the edited buffer is not valid JSON ({e})"
+            except (ValueError, OverflowError) as e:
+                problem = str(e)
+            print(f"ERROR: {problem}.", file=sys.stderr)
+            # A mistake in one line must not cost the whole edit (#448).
+            if ask("[E]dit it again, or [c]ancel? ", "ec", default="e") == "c":
+                print("Cancelled; nothing written.", file=sys.stderr)
+                return 2
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(buffer_path)
 
-    try:
-        changes, _notes = _validate(edited, original, fields)
-    except ValueError as e:
-        print(f"ERROR: {e}; nothing written.", file=sys.stderr)
-        return 2
     if not changes:
         print("No changes: the buffer matched the library. Nothing written.")
         return 0
