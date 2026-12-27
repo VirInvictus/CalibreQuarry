@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.6.0.
+What's done, what's next. Updated as of v5.7.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Staged reconcile and flush writes (v5.7.0, 2026-12-27)**. External metadata writers edit copies, each copy is compared with its original before the library changes, and every file gets a receipt. `run recover` settles interrupted writes, and the engine floor rises to 3.4.0 (#386).
 
 - [x] **PDF comparison (v5.6.0, 2026-12-27)**. `check pdf-pair` compares a source PDF with a rewritten copy page by page and writes a receipt bound to both files (#380).
 

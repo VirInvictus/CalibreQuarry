@@ -23,7 +23,7 @@ from unittest import mock
 
 from cquarry.db import CalibreDB
 
-from cquarry_cli import integrate
+from cquarry_cli import content_proof, integrate
 from cquarry_cli.cli import main
 from cquarry_cli.epubdates import EpubNormalization
 
@@ -887,22 +887,28 @@ class TestCalibredbSeams(unittest.TestCase):
                 "cquarry_cli.integrate.shutil.which", return_value="/usr/bin/calibredb"
             ),
             mock.patch("subprocess.run", side_effect=fake_run),
+            mock.patch.object(integrate, "inspect_metadata_edit", return_value=None),
+            mock.patch.object(
+                integrate,
+                "normalize_epub",
+                return_value=EpubNormalization(True, True, True),
+            ),
+            mock.patch.object(integrate, "_flush_read_back", return_value=[]),
         ):
             code, out, _ = self.run_cli(
                 "run",
                 "flush",
                 "--apply",
                 "--backup-dir",
-                str(self.tmpdir / ".." / "bak"),
+                self.enterContext(tempfile.TemporaryDirectory()),
                 "--db",
                 str(self.db_path),
             )
         self.assertEqual(code, 0, out)
         self.assertIn("--library", calls[-1])
-        self.assertEqual(
-            Path(calls[-1][calls[-1].index("--library") + 1]),
-            self.tmpdir,
-        )
+        # calibredb edits copies in a stand-in library, never this one.
+        library = Path(calls[-1][calls[-1].index("--library") + 1])
+        self.assertFalse(library.is_relative_to(self.tmpdir))
         self.assertIn("1", calls[-1])
 
     def test_export_flag_is_dont_write_opf(self):
@@ -1281,6 +1287,17 @@ class TestFlushIdTargets(unittest.TestCase):
             )
         )
 
+        self.enterContext(
+            mock.patch.object(
+                content_proof,
+                "prove",
+                return_value={"method": "fixture", "same": False, "cover": []},
+            )
+        )
+        self.enterContext(
+            mock.patch.object(integrate, "_flush_read_back", return_value=[])
+        )
+
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -1380,6 +1397,9 @@ class TestFlushIdTargets(unittest.TestCase):
                 "SELECT uncompressed_size FROM data WHERE book=1 AND format='EPUB'"
             ).fetchone()
         self.assertEqual(row[0], epub1.stat().st_size)
+        # The failed book's file in the library was never opened for writing.
+        epub3 = self.tmpdir / "Auth B" / "Polish Me (3)" / "Book3.epub"
+        self.assertEqual(epub3.read_bytes(), b"book bytes " * 10)
 
     def test_noncontiguous_queue_never_becomes_a_range(self):
         self._dirty(1, 3)  # book 2 sits between and must NOT be touched

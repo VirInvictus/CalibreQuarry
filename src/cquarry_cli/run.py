@@ -165,6 +165,10 @@ def dispatch_run(args) -> int:
         from cquarry_cli.db_ops import run_refresh_sizes
 
         return run_refresh_sizes(args)
+    if args.phase == "recover":
+        from cquarry_cli.db_ops import run_recover
+
+        return run_recover(args)
     if args.phase == "annotations":
         from cquarry_cli.db_ops import run_annotations_verbs
 

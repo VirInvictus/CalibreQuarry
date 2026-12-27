@@ -664,8 +664,41 @@ class TestVerifyWiring(unittest.TestCase):
             self.assertEqual(rc, 0)
             for call in (norm, scars):
                 call.assert_called_once()
-                self.assertEqual(call.call_args.args[0], epub)
+                self.assertEqual(call.call_args.args[0].name, epub.name)
+            # The cleanup edits a copy; the check reads the library's file.
+            self.assertFalse(norm.call_args.args[0].is_relative_to(root))
+            self.assertEqual(scars.call_args.args[0], epub)
             self.assertIn(mock.call(epub, "EPUB"), read.call_args_list)
+
+    def test_a_failed_embed_leaves_the_library_file_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "library"
+            root.mkdir()
+            self._library(root)
+            (book,) = root.rglob("*.epub")
+            before = book.read_bytes()
+
+            def embed(_ids, library, failures):
+                self.assertFalse(library.is_relative_to(root))
+                next(library.rglob("*.epub")).write_bytes(b"half written")
+                failures.append("calibredb timed out")
+                return False
+
+            with (
+                mock.patch.object(rfm.shutil, "which", return_value="/test/tool"),
+                mock.patch.object(rfm, "calibre_running", return_value=False),
+                mock.patch.object(rfm, "embed_calibredb", side_effect=embed),
+                mock.patch.object(
+                    rfm, "file_metadata", return_value=file_meta(title="Old")
+                ),
+                mock.patch.object(rfm, "normalize_epub") as normalize,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                argv = [str(root), "--apply", "--backup-dir", str(Path(tmp) / "b")]
+                self.assertEqual(rfm.main(argv), 1)
+            self.assertEqual(book.read_bytes(), before)
+            normalize.assert_not_called()
+            self.assertIn("failed [writer_failed]: calibredb timed out", out.getvalue())
 
     def test_apply_checks_backup_and_live_calibre_before_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1071,7 +1104,9 @@ class TestVerifyWiring(unittest.TestCase):
         text = out.getvalue()
         self.assertEqual(rc, 1, text + err.getvalue())
         self.assertIn("FAILURES (1)", text)
-        self.assertIn("#1 [PDF] The Hobbit.pdf: exiftool failed", text)
+        self.assertIn(
+            "#1 [PDF] The Hobbit.pdf: failed [writer_failed]: exiftool failed", text
+        )
         self.assertIn(
             "COMPLETED WITH ERRORS: 1 failed operation(s) (listed above).", text
         )

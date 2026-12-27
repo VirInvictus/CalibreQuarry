@@ -151,6 +151,7 @@ class _Document:
         self.catalog = self.resolve(self.trailer.get("/Root"))
         if not isinstance(self.catalog, dict):
             raise Unavailable("the document catalog is unreadable")
+        self.skipped: set[str] = set()
         self.pages: list[dict] = []
         self.page_numbers: dict[str, int] = {}
         self._walk_pages()
@@ -212,6 +213,9 @@ class _Document:
                         out.update(f"stream {self.streams[item]};".encode())
                         info = dict(entry["stream"].get("dict") or {})
                         info.pop("/Length", None)
+                        # An editor's date stamp on a form drawn by the page.
+                        if info.pop("/LastModified", None) is not None:
+                            self.skipped.add("/LastModified")
                         if self.streams[item].startswith("data:"):
                             info.pop("/Filter", None)
                         stack.append(info)
@@ -227,6 +231,10 @@ class _Document:
                 stack.extend(reversed(item))
             else:
                 kind = "key" if isinstance(item, _Key) else type(item).__name__
+                if kind in ("int", "float"):
+                    # Writers spell the same number as 1 or 1.0.
+                    kind = "number"
+                    item = int(item) if item == int(item) else item
                 text = item.name if isinstance(item, _Key) else json.dumps(item)
                 out.update(f"{kind} {len(text)} {text};".encode())
         raise Unavailable("the object graph is too large to compare")
@@ -291,6 +299,7 @@ def read_structure(path: str, timeout: int) -> dict:
             "encrypted": "/Encrypt" in document.trailer,
             "skipped": sorted(
                 {k for page in document.pages for k in page if k in _PAGE_SKIPPED}
+                | document.skipped
             ),
         }
 

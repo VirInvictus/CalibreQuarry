@@ -1,5 +1,16 @@
 # CalibreQuarry Patch Notes
 
+# 5.7.0 (2026-12-27): Stage and verify reconcile and flush writes
+
+- `cquarry reconcile --apply` and `cquarry run flush --apply` no longer let Calibre, exiftool or djvused edit files in the library. The tools edit copies in `--backup-dir`. Each copy is compared with its original, and the library file is replaced only when nothing but metadata or the cover changed. If a tool fails, times out or damages a copy, the library file stays as it was (#386).
+- Every file ends as `changed`, `unchanged`, `held` or `failed`, and the run exits 1 if any file is held or failed. The originals of replaced files and a `receipt.json` with digests stay in `--backup-dir`. Delete them once you're happy with the result; they take as much space as the files that changed (#386).
+- **Behavior change:** files that can't be compared are now held. That covers FB2, FBZ, LRF, PDB, RTF, TPZ and AZW1 in `run flush`, and PDFs when `qpdf` or poppler is missing.
+- A smaller library cover no longer replaces a better one inside an EPUB, MOBI or AZW3 file.
+- Both dry runs list every file they would touch, the covers they read and the queues they add to. `run flush` now reads EPUB, MOBI and AZW3 files back and reports fields that still differ from the database. `--format json` adds `files`, `still_differs` and `receipt`.
+- New command `cquarry run recover` lists writes that a crash or power loss interrupted, and `--apply` settles them. While such a record exists, cquarry refuses to replace, move or remove that book's files; those refusals now name this command.
+- `cquarry check pdf-pair` no longer reports a PDF as changed when a tool only rewrote `1` as `1.0` or updated the date on a drawn form.
+- The engine floor rises to `cquarry >= 3.4.0`, which records file replacements so that they can be recovered.
+
 # 5.6.0 (2026-12-27): Compare two copies of a PDF
 
 - `cquarry check pdf-pair SOURCE CANDIDATE` shows whether a stamped, repaired or replaced PDF still holds the source's pages. It compares each page's objects (contents, resources, boxes and annotations), the bookmarks and forms, every page's text, and rendered pages. It names pages that changed, moved, repeat or are missing, and it changes neither file (#380).

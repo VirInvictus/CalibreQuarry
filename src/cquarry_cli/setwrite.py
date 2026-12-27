@@ -901,6 +901,8 @@ def dispatch_set_write(args, db_path: str) -> int | None:
                             detail = (
                                 guards.format_lock_error(e).removeprefix("ERROR: ")
                                 if isinstance(e, _sqlite3.OperationalError)
+                                else guards.format_recovery_error(e)
+                                if isinstance(e, guards.RecoveryPendingError)
                                 else str(e)
                             )
                             print(f"ERROR: book {book_id}: {detail}", file=sys.stderr)
@@ -933,6 +935,9 @@ def dispatch_set_write(args, db_path: str) -> int | None:
                 committed = True
     except _RollbackNeeded:
         committed = False
+    except guards.RecoveryPendingError as e:
+        print(f"ERROR: {guards.format_recovery_error(e)}", file=sys.stderr)
+        return 1
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
         return 1

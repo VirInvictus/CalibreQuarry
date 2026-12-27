@@ -2377,6 +2377,20 @@ def _build_run_subparser(sub) -> None:
         help="re-sync every format's stored size to the on-disk truth",
     )
 
+    rcv = rsub.add_parser(
+        "recover",
+        parents=[common_p, apply_p, backup_p],
+        allow_abbrev=False,
+        help="list or settle file writes that a crash interrupted",
+    )
+    rcv.add_argument(
+        "--acknowledge",
+        dest="acknowledge",
+        default=None,
+        metavar="TX",
+        help="retire one record that needs a decision; the files stay as they are",
+    )
+
     # -- annotations and notes writes (issue #188, calibredb parity) -------
     ann = rsub.add_parser(
         "annotations",

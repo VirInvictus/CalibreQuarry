@@ -19,7 +19,7 @@ from unittest import mock
 
 from _fixtures import build_library
 
-from cquarry_cli import integrate, manifest, run
+from cquarry_cli import content_proof, integrate, manifest, run
 from cquarry_cli.cli import main
 from cquarry_cli.epubdates import EpubNormalization
 from cquarry_cli.intake import stamp_epub, stamp_intake, stamp_pdf
@@ -396,6 +396,10 @@ class TestBatchVerbs(_TempCase):
                     and EpubNormalization(True, True, True)
                 ),
             ) as normalize,
+            mock.patch.object(
+                content_proof, "prove", return_value={"same": False, "cover": []}
+            ),
+            mock.patch.object(integrate, "_flush_read_back", return_value=[]),
         ):
             code, _out, err = self._apply("flush", "--chunk", "1")
         self.assertEqual(code, 1)
