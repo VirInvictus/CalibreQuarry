@@ -13,6 +13,7 @@ from pathlib import Path
 from cquarry.helpers import isbn_check_digit_is_valid, to_isbn13
 from cquarry_cli.intake import drive_stamps, extract_stamp_evidence, stamp_pdf
 from cquarry_cli.intake.common import check_backup_arg, is_placeholder_isbn10
+from cquarry_cli.intake.stage import staged_target
 
 _TITLE_SENTINELS = {"", "none", "unknown", "unknown title", "untitled"}
 _AUTHOR_SENTINELS = {"", "none", "unknown", "unknown author"}
@@ -174,7 +175,10 @@ def build_parser(*, add_help=True, prog="cquarry stamp intake"):
         description="Preview stamps from embedded EPUB and PDF metadata. "
         "Requires ebook-meta and, for PDFs, ExifTool.",
     )
-    parser.add_argument("target", metavar="DIR", help="directory of incoming ebooks")
+    parser.add_argument(
+        "target", nargs="?", metavar="DIR", help="directory of incoming ebooks"
+    )
+    drive_stamps.add_staged_argument(parser)
     parser.add_argument(
         "--apply", action="store_true", help="write the previewed stamps"
     )
@@ -194,7 +198,15 @@ def build_parser(*, add_help=True, prog="cquarry stamp intake"):
 def execute(args) -> int:
     if rc := check_backup_arg(args.backup_dir):
         return rc
-    target = Path(args.target).expanduser().resolve()
+    try:
+        with staged_target(args) as (target, record):
+            return _execute(args, target.resolve(), record)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+def _execute(args, target: Path, record) -> int:
     if not target.is_dir():
         print(f"ERROR: target directory not found: {target}", file=sys.stderr)
         return 2
@@ -232,4 +244,4 @@ def execute(args) -> int:
             # stays the report's alone.
             print(f"[{index}/{total}] scanning {name}", file=sys.stderr, flush=True)
         planned[name] = _plan_row(target / name)
-    return drive_stamps.drive_plan(args, target, planned)
+    return drive_stamps.drive_plan(args, target, planned, record=record)

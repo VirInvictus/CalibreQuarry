@@ -1794,6 +1794,12 @@ def _build_run_subparser(sub) -> None:
         help="the downloads directory to vet",
     )
     p1.add_argument(
+        "--staged",
+        metavar="RECEIPT",
+        help="vet the batch that `cquarry stage apply` made, instead of a "
+        "directory; refused if its files no longer match the receipt",
+    )
+    p1.add_argument(
         "--bindery-report",
         dest="bindery_report",
         metavar="FILE",

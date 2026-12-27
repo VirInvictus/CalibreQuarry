@@ -26,7 +26,8 @@ Shape (all writers must keep this honest; :func:`validate` is the gate):
   2026-09-06 decision),
   ``verdict``, ``checks``, ``lossy`` (flagged repairs; applied only when
   the manifest is signed), ``repairs`` + ``backup_path``, ``stamps``
-  (the seed metadata phase 2 hands ``add_book``), ``duplicate_of``
+  (the seed metadata phase 2 hands ``add_book``), ``origin`` (the
+  download a staged copy came from; staged batches only), ``duplicate_of``
   (the matched library book's id, or the matched sibling's path for a
   within-batch refusal),
   and the phase-2 ``import`` block (imported id, download outcome,
@@ -290,6 +291,9 @@ def _seal_payload(data: dict[str, Any]) -> dict[str, Any]:
         payload["sizes"] = {f["path"]: f.get("size") for f in files}
         payload["checks"] = {f["path"]: f.get("checks") for f in files}
         payload["repairs"] = {f["path"]: f.get("repairs") for f in files}
+        # Only staged batches (#377) have these, so older seals still match.
+        if origins := {f["path"]: f["origin"] for f in files if "origin" in f}:
+            payload["origins"] = origins
     return payload
 
 

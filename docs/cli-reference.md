@@ -125,7 +125,7 @@ also:
   write verbs   --set-title, --add-tag, ... per-book edits            (see: --help write)
   set writes    --from-search/--ids + --batch-* edits          (see: --help set)
   run VERB      the acquisition pathway + headless calibre verbs   (see: --help run)
-  intake       audit, check, screen, reconcile, validate, stamp   (see: --help intake)
+  intake       audit, check, screen, stage, reconcile, validate, stamp   (see: --help intake)
   cquarry (no arguments)        the interactive TUI
 
 exit codes: 0 clean, 1 findings (mode-dependent) or a failed apply/live-Calibre refusal, 2 usage.

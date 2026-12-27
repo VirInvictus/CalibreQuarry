@@ -72,6 +72,14 @@ def _now_stamp() -> str:
 _RESERVED_DIRS = frozenset({"_quarantine", "_stamp_backups", "completed"})
 
 
+def _excluded(parts, name: str, exclude_dirs, exclude_globs) -> bool:
+    """Whether the exclusions drop this file; ``parts`` are its folders."""
+    return any(part in exclude_dirs for part in parts) or any(
+        fnmatch.fnmatchcase(name.lower(), str(pattern).lower())
+        for pattern in exclude_globs
+    )
+
+
 def _walk(
     downloads_dir: str,
     exclude_dirs: Sequence[str] = (),
@@ -87,22 +95,17 @@ def _walk(
     dropped list is what the exclusions removed, for the verb's summary."""
     files: list[str] = []
     dropped: list[str] = []
-    excluded_names = {str(name) for name in exclude_dirs}
-    patterns = [str(pattern).lower() for pattern in exclude_globs]
     for dirpath, dirnames, filenames in os.walk(downloads_dir):
         # Prune reserved children. A batch rooted in one of these
         # directories still vets its own files.
         dirnames[:] = [name for name in dirnames if name not in _RESERVED_DIRS]
         relative = os.path.relpath(dirpath, downloads_dir)
         parts = [] if relative == os.curdir else relative.split(os.sep)
-        under_excluded = any(part in excluded_names for part in parts)
         for name in sorted(filenames):
             if os.path.splitext(name)[1].lower() not in _EBOOK_EXTS:
                 continue
             path = os.path.join(dirpath, name)
-            if under_excluded or any(
-                fnmatch.fnmatchcase(name.lower(), pattern) for pattern in patterns
-            ):
+            if _excluded(parts, name, exclude_dirs, exclude_globs):
                 dropped.append(path)
             else:
                 files.append(path)
@@ -954,6 +957,25 @@ def _drive_stamp(files: list[str], backups: str) -> list[str]:
     return stamped
 
 
+def run_staged(receipt: str, db_path: str, **options) -> int:
+    """Phase 1 over a staged batch: exactly the files its receipt lists.
+
+    The manifest records each file's original, and the receipt records the
+    changes that ``--stamp`` and ``--apply-lossy`` make."""
+    from cquarry_cli.intake.stage import Batch, StageError
+
+    try:
+        with Batch.locked(receipt) as batch:
+            batch.require_exact()
+            rc = run.run_phase1(str(batch.directory), db_path, staged=batch, **options)
+            if rc == 0 and (options.get("stamp") or options.get("apply_lossy")):
+                batch.advance("phase1", batch.rows)
+            return rc
+    except StageError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
 def run_phase1(
     downloads_dir: str,
     db_path: str,
@@ -965,6 +987,7 @@ def run_phase1(
     quiet: bool = False,
     exclude_dirs: Sequence[str] = (),
     exclude_globs: Sequence[str] = (),
+    staged=None,
 ) -> int:
     """Vet a downloads directory and emit the batch manifest. Read-only
     against metadata.db; file-side writes only under --stamp (PDF
@@ -1031,6 +1054,11 @@ def run_phase1(
     )
 
     man = manifest.new_manifest(downloads_dir)
+    if staged is not None:
+        man["intake"] = {
+            "receipt": str(staged.receipt),
+            "plan": staged.data["plan"],
+        }
     ebook_meta = shutil.which("ebook-meta")
     if ebook_meta is None:
         print(
@@ -1040,6 +1068,8 @@ def run_phase1(
         )
     for path in files:
         entry = manifest.new_file_entry(path, source=reviewed_sources[path])
+        if staged is not None:
+            entry["origin"] = staged.rows[os.path.basename(path)]["original"]
         entry["stamps"] = _stamps_from_filename(path)
         if ebook_meta is not None:
             embedded = run._stamps_from_embedded(path)

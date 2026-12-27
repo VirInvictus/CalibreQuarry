@@ -100,6 +100,11 @@ A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag an
 
 ## Intake tools
 
+Run `cquarry stage plan ~/Downloads --workspace ~/intake --output plan.json`
+to see which downloads are ready, and `cquarry stage apply plan.json` to copy
+them into a dated folder. Unfinished files are held back, and a receipt maps
+each copy to its original.
+
 Run `cquarry stamp intake DIR` to preview title and author stamps from
 incoming EPUBs and PDFs, plus a single valid ISBN edition from each EPUB's
 package metadata. Use `--apply --backup-dir DIR` to stamp the previewed files.
