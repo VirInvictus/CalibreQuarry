@@ -173,7 +173,7 @@ Cancelling changes nothing.
 | Series | `--series` | All series with completeness and gap detection (`--format json` and `--output`) |
 | Analytics | `--analytics {author,pace,tags,genres,overlap,reading}` | Per-author stats, reading-pace trend (`--pace-granularity {month,year}`), tag tree (split on the library's configured tag hierarchy separator), genre share breakdown (`--genre-depth N` for deeper hierarchy levels), Wing overlap, reading analytics (`#reading_status` funnel in enum order, `#date_read` recent finishes, days-from-added-to-finished with the era split; read-only); all six accept `--format json` and `--output` |
 | Export | `--export` | Full library to JSON, CSV, or AI-readable format |
-| Search | `--search QUERY` | Books matching a search expression; prints to stdout, or a file with `--output`; supports `--sort-by`/`--desc`/`--limit`/`--offset`, `--fields`, `--count`, and `--ids-only`. Sort keys include cquarry's built-in book fields and `#custom` columns, with series index as the series tie-breaker. `--fields` accepts `comments` as an opt-in entry: the stored HTML in JSON and CSV, one line of plain text in the default listing. |
+| Search | `--search QUERY` | Books matching a search expression; prints to stdout, or a file with `--output`; supports `--sort-by`/`--desc`/`--limit`/`--offset`, `--fields`, `--count`, and `--ids-only`. Sort keys include cquarry's built-in book fields and `#custom` columns, with series index as the series tie-breaker. `--fields` accepts `comments` as an opt-in entry: the stored HTML in JSON and CSV, one line of plain text in the default listing. A CSV search with no matches still validates `--show-custom` and writes the header to stdout or `--output`. |
 | Facets | `--facets [QUERY]` | Per-field facet counts over `QUERY` (or the whole library) via `facet_counts_for_ids()`; composes with `--restrict`, `--facet-fields`, `--format json\|csv`, and `--output` |
 | Categories | `--categories` | Tag-browser categories via `get_categories()`; composes with `--restrict`, `--category-sort {name,popularity,rating}`, `--format json\|csv`, and `--output`. An empty `search_expression` in cquarry 2.19 and later means the category has no exact reproducing query. Skip empty expressions because evaluating one matches the whole scope. JSON includes the exact book IDs as `id_set`. |
 | Annotations | `--export-annotations` | E-reader highlights/bookmarks/notes as JSON, Markdown (`--format md`), or plain text (`--format text`); filterable with `--id`, `--user`, `--user-type {local,web}`, `--kind`, `--style`, `--sort-by-cfi`, and `--collection`; `--list-users`/`--list-types`/`--list-styles` dump the discovery surfaces (library-wide, unscoped by --restrict) |
@@ -216,7 +216,7 @@ Cancelling changes nothing.
 | Flag | Effect |
 |------|--------|
 | `--show-tags` | Show tags instead of ratings in catalogs and `--recent` listings |
-| `--show-id` | Prefix books with Calibre ID in catalogs and `--recent` listings (for scripting) |
+| `--show-id` | Prefix books with the Calibre ID in catalogs, `--recent` listings, and text or Markdown search results |
 | `--show-custom COL` | Load and display a Calibre custom column (repeatable: each flag adds a column, in flag order) |
 | `--primary-only` | Collapse multi-author entries to first author |
 | `--show-author-details` | Append author sort keys and link URLs in catalog, all-wing, export, and search output |

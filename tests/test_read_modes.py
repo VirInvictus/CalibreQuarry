@@ -1200,6 +1200,65 @@ class TestSearchCommentsField(_TempDBCase):
             self.assertEqual(bulk.call_count, 1)
 
 
+class TestSearchOutput(_TempDBCase):
+    """Search modifiers still apply to Markdown and to empty results (#443)."""
+
+    def _search(self, query, *args):
+        return self._capture(main, ["--db", self.db_path, "--search", query, *args])
+
+    def test_markdown_id_prefix_is_opt_in(self):
+        for flags, prefix in (([], ""), (["--show-id"], "[1] ")):
+            with self.subTest(flags=flags):
+                rc, out, err = self._search("id:1", "--format", "md", *flags)
+                self.assertEqual(rc, 0, err)
+                self.assertIn(f"- {prefix}**Dune**", out)
+
+    def test_empty_csv_has_the_same_header_on_stdout_and_disk(self):
+        for fields in ([], ["--fields", "id,title"]):
+            with (
+                self.subTest(fields=fields),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                target = Path(directory) / "empty.csv"
+                args = ["title:zzznomatch", "--format", "csv", *fields]
+                rc, out, err = self._search(*args)
+                self.assertEqual(rc, 0, err)
+                rc, _, err = self._search(*args, "--output", str(target))
+                self.assertEqual(rc, 0, err)
+                rows = list(csv.reader(io.StringIO(out)))
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(
+                    rows, list(csv.reader(target.read_text().splitlines()))
+                )
+                if fields:
+                    self.assertEqual(rows, [["id", "title"]])
+
+    def test_empty_search_rejects_unknown_column_before_opening_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "empty.csv"
+            rc, _, err = self._search(
+                "title:zzznomatch",
+                "--format",
+                "csv",
+                "--show-custom",
+                "nonexistent",
+                "--output",
+                str(target),
+            )
+            self.assertEqual(rc, 1, err)
+            self.assertIn("nonexistent", err)
+            self.assertFalse(target.exists())
+
+    def test_empty_json_and_text_keep_their_output(self):
+        rc, out, err = self._search("title:zzznomatch", "--format", "json")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), [])
+        rc, out, err = self._search("title:zzznomatch")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "")
+        self.assertIn("No books matched", err)
+
+
 class TestRecentShowId(_TempDBCase):
     """Issue #234: --show-id is a listing modifier the --recent dispatch
     dropped, so a top-id confirmation needed a --search fallback."""

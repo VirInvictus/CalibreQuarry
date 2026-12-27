@@ -87,7 +87,8 @@ No match is a successful search. These all exit 0:
 | `--count` | `0` |
 | `--ids-only` | no output |
 | `--ids-only --format json`, `--format json` | `[]` |
-| text, CSV, Markdown | no output on stdout, and a message on stderr |
+| `--format csv` | the header row on stdout or in the output file, and a message on stderr |
+| text, Markdown | no output on stdout, and a message on stderr |
 
 Exit 1 means the library or the search expression couldn't be read. Exit 2 means the flags were wrong. Some modes give 1 another meaning: `--health --fail-on-findings` exits 1 when it finds problems, and `--book ID` exits 1 when that book doesn't exist. Read data from stdout and messages from stderr.
 
