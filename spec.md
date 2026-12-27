@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.1.0
+**Version:** 5.2.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.23.0), `vir-tui` (>= 2.8.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -144,7 +144,7 @@ display the command's own result, including failures and empty exports.
 
 | Mode | Flag | Description |
 |------|------|-------------|
-| Help | `--help`, `--help TOPIC` | Two-level: the bare flag prints the compact overview (mode table, scoping, topic pointers); `--help read|write|set|run|plugin|examples|all` prints the focused deep dives with flag tables generated from the live parser's groups (the plugin page carries the verb family, its gates, and every plugin verb's flags in `--help all`); `run --help VERB` (or `run VERB --help`) prints a per-verb page. The pre-parse intercept answers before argparse; the grammar is untouched. Modes stay mutually exclusive (one per invocation, exit 2 otherwise). On a terminal the pages are ANSI-colored through `vir_tui.core` (honoring `--theme`/`VIR_TUI_THEME`, `NO_COLOR`, `PYTHON_COLORS=0`, `FORCE_COLOR`, and `tui_active()`), laid out on plain text and painted on the finished lines (plain when piped); stripped of codes the painted page is byte-identical to the plain one; `--help json` emits the whole surface (groups, flags, run verbs with claimed flags, apply-verb table, the plugin verb family and its flag groups) as valid-JSON-under-any-env machine output, generated from the live parser |
+| Help | `--help`, `--help TOPIC` | Two-level: the bare flag prints the compact overview (mode table, scoping, topic pointers); `--help read|write|set|run|plugin|examples|all` prints the focused deep dives with flag tables generated from the live parser's groups (the plugin page carries the verb family, its gates, and every plugin verb's flags in `--help all`); `run --help VERB` (or `run VERB --help`) prints a per-verb page. The pre-parse intercept answers before argparse; the grammar is untouched. Modes stay mutually exclusive (one per invocation, exit 2 otherwise). On a terminal the pages are ANSI-colored through `vir_tui.core` (honoring `--theme`/`VIR_TUI_THEME`, `NO_COLOR`, `PYTHON_COLORS=0`, `FORCE_COLOR`, and `tui_active()`), laid out on plain text and painted on the finished lines (plain when piped); stripped of codes the painted page is byte-identical to the plain one; `--help json` emits the whole surface (groups, flags, run verbs with claimed flags, apply-verb table, the plugin verb family and its flag groups) as valid-JSON-under-any-env machine output, generated from the live parser. Its `read_modes` map gives each read mode's formats, output rule, default destination, modifiers, allowed pairings, restriction support and exits, derived from the dispatch tables and handlers without opening a library |
 | Catalog | `--catalog` | Formatted text grouped by author with ratings and series; `--format md` renders the Markdown shape (headings per author, bulleted books, bold totals) |
 | All wings | `--all-wings` | Separate catalog per virtual library (`--format md` names the files `.md`); a per-file failure drops the stale file and fails the sweep |
 | All saved searches | `--all-saved-searches` | Separate catalog per saved search (`--outdir`), each headed with the search's expression |

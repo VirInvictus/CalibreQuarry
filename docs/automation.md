@@ -1,0 +1,99 @@
+# Automation quickstart
+
+[Back to the README](../README.md) · [Search and reporting](search-and-reporting.md) · [CLI reference](cli-reference.md) · [Library maintenance](library-maintenance.md)
+
+Install the package `calibrequarry`; the command is `cquarry`. Pass the library explicitly in scripts, so a saved default can't change which one you read. `--db` takes the library folder or its `metadata.db`.
+
+```bash
+db="$HOME/Calibre Library"
+cquarry --db "$db" --health --format json
+cquarry --db "$db" --search '' --sort-by=-timestamp --limit 20 --fields id,title,authors --format json
+```
+
+## Find out what's supported
+
+```bash
+cquarry --help json
+cquarry --help read
+cquarry run --help phase2
+```
+
+`--help json` opens no library and changes nothing. Its `read_modes` map has one entry per read mode:
+
+| Key | Meaning |
+| --- | --- |
+| `flag` | The flag that selects the mode. Look it up in `groups` for its value type and choices. |
+| `formats` | The `--format` values it accepts. Empty means it takes none. |
+| `output` | Whether `--output` works: `any`, `with --format json`, or `never`. |
+| `default_output` | Where the report goes without `--output`: `stdout`, a file, or a folder. `{format}` stands for the chosen format, or `txt`. |
+| `modifiers` | The flags that change this mode. `only_with` names the variant that takes the flag, and `excludes` names flags it can't be used with. |
+| `combines_with` | Other modes it can be used with. Any other pair is a usage error. |
+| `restrict` | Whether `--restrict` narrows it, with the reason when it doesn't. |
+| `exits` | What each exit code means. |
+
+`run.verbs`, `plugin` and `intake` describe the other commands.
+
+## Count, list and page
+
+```bash
+cquarry --db "$db" --search 'rating:false' --count
+cquarry --db "$db" --search 'rating:false' --ids-only
+cquarry --db "$db" --search 'rating:false' --ids-only --format json
+cquarry --db "$db" --search 'rating:false' --sort-by=id --limit 100 --offset 100 --fields id,title --format json
+```
+
+`--count` ignores the page and prints the full total. When you page with `--offset`, sort by something unique such as `id`, or end the sort with it. A page past the end is empty.
+
+## Sort and page
+
+| Order | Flag |
+| --- | --- |
+| Date added, newest first | `--sort-by=-timestamp` |
+| Publication date, newest first | `--sort-by=-pubdate` |
+| Calibre's title sort | `--sort-by=sort` |
+| Author sort | `--sort-by=author_sort` |
+| Series, then position in the series | `--sort-by=series` |
+| Author, then newest publication, then ID | `--sort-by=author_sort,-pubdate,id` |
+
+Use the `=` form so a leading `-` isn't read as another flag.
+
+## Empty results and exit codes
+
+No match is a successful search. These all exit 0:
+
+| Search output | When nothing matches |
+| --- | --- |
+| `--count` | `0` |
+| `--ids-only` | no output |
+| `--ids-only --format json`, `--format json` | `[]` |
+| text, CSV, Markdown | no output on stdout, and a message on stderr |
+
+Exit 1 means the library or the search expression couldn't be read. Exit 2 means the flags were wrong. Some modes give 1 another meaning: `--health --fail-on-findings` exits 1 when it finds problems, and `--book ID` exits 1 when that book doesn't exist. Read data from stdout and messages from stderr.
+
+## Know what writes
+
+| Commands | What they do |
+| --- | --- |
+| Read modes (`--search`, `--health`, `--stats`, `--export` and the rest) | Never change the library. |
+| Single-book flags (`--set-title`, `--add-tag` and similar) | **Write immediately.** There's no preview. |
+| Bulk and schema changes (`--batch-*`, `--vl-add` and similar) and most `run` commands | Preview unless you add `--apply`. Library writes also need `--backup-dir` outside the library, and Calibre closed. |
+| `run phase2` and `run phase3` | Import and curate from a manifest you reviewed and signed. There's no `--apply`. |
+
+Review the preview before you add `--apply`; don't add it to every command.
+
+Titles and tags can contain quotes, `$` and backticks. Pass them as separate arguments from your program rather than building a shell command:
+
+```python
+import json
+import subprocess
+
+result = subprocess.run(
+    ["cquarry", "--db", library, "--search", f'authors:"={author}"', "--format", "json"],
+    capture_output=True,
+    text=True,
+    check=True,
+)
+books = json.loads(result.stdout)
+```
+
+An author name that contains a double quote needs it escaped as `\"` inside the search expression.

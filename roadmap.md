@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.1.0.
+What's done, what's next. Updated as of v5.2.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Read modes in JSON help and an automation quickstart (v5.2.0, 2026-12-26)**. Describe each read mode for programs, document scripting with tested commands, and refresh the PyPI page (#363, #364, #365).
 
 - [x] **Seal checks and wider stamp evidence (v5.1.0, 2026-12-26)**. Check a manifest's seal, hold Bindery to the reviewed repair bytes, and find copyright pages by their text (#341, #343, #344, #361, #413).
 

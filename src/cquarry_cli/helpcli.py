@@ -821,6 +821,7 @@ def topic_read(parser) -> str:
         "",
         "Modes are mutually exclusive: pick exactly one per invocation.",
         "Everything reads metadata.db read-only; nothing here writes.",
+        "`cquarry --help json` lists each mode's formats, modifiers and exits.",
         "",
     ]
     for title in (
@@ -837,6 +838,11 @@ def topic_read(parser) -> str:
         lines.extend(_wrapped_flag_block(group._group_actions))
         lines.append("")
     lines.append(
+        "common sorts (with --search):\n"
+        "  --sort-by=-timestamp       newest additions first\n"
+        "  --sort-by=sort             Calibre's title sort\n"
+        "  --sort-by=author_sort,-pubdate  by author, newest publication first\n"
+        "  --sort-by=series           series, then position in the series\n"
         "composition notes:\n"
         "  --book --untagged          select every untagged book\n"
         "  --recent                   sorts by added timestamp. For the highest book ID,\n"
@@ -917,6 +923,17 @@ def topic_examples() -> str:
             "# Search + export JSON",
             '  cquarry --search "tags:Fic.SciFi and rating:>=4" --format json \\',
             "      --output scifi.json --db ~/Calibre/metadata.db",
+            "",
+            "# The 20 newest books, as JSON",
+            "  cquarry --search '' --sort-by=-timestamp --limit 20 \\",
+            "      --fields id,title,authors --format json --db ~/Calibre",
+            "",
+            "# Sort by author, newest publication first; page with --offset",
+            "  cquarry --search '' --sort-by=author_sort,-pubdate \\",
+            "      --limit 20 --offset 20 --db ~/Calibre",
+            "",
+            "# Every flag, read mode and run verb, for programs",
+            "  cquarry --help json",
             "",
             "# Health digest as a gate",
             "  cquarry --health --fail-on-findings --db ~/Calibre/metadata.db",
@@ -1052,9 +1069,11 @@ def topic_json() -> str:
     the live parser (the same anti-rot principle as the flag tables: a new
     flag lands here by construction). Painted NEVER: the output must stay
     valid JSON even under FORCE_COLOR. Shape: groups (every top-level
-    argument group with its flags), run.verbs (per verb: stage, summary,
+    argument group with its flags), read_modes (per mode: formats, output,
+    modifiers, restriction and exits), run.verbs (per verb: stage, summary,
     prose, the flags it consumes, the shared flags, and whether it takes
     --apply), run.apply_verbs, topics, usage."""
+    from cquarry_cli.cli import read_mode_contracts
     from cquarry_cli.intake.commands import COMMANDS
 
     parser = _parser()
@@ -1074,6 +1093,11 @@ def topic_json() -> str:
             entry["choices"] = [str(c) for c in action.choices]
         if action.nargs not in (None, 0):
             entry["nargs"] = str(action.nargs)
+        entry["takes_value"] = action.nargs != 0
+        if action.type in (int, float):
+            entry["type"] = action.type.__name__
+        if isinstance(action, argparse._AppendAction):
+            entry["repeatable"] = True
         return entry
 
     groups = []
@@ -1126,6 +1150,7 @@ def topic_json() -> str:
         ),
         "topics": list(TOPICS),
         "groups": groups,
+        "read_modes": read_mode_contracts(parser),
         "run": {
             "verbs": verbs,
             "apply_verbs": sorted(APPLY_VERBS),

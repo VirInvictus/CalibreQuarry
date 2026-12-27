@@ -4,10 +4,23 @@ build-backend = "hatchling.build"
 
 [project]
 name = "calibrequarry"
-version = "5.1.0"
-description = "Calibre library toolkit: catalog, stats, audit, export"
+version = "5.2.0"
+description = "Search, audit, export and edit a Calibre ebook library from the command line or an interactive terminal menu"
 readme = "README.md"
-keywords = ["calibre", "ebooks", "library", "tui", "cli"]
+keywords = [
+    "calibre",
+    "ebooks",
+    "ebook-management",
+    "metadata",
+    "search",
+    "audit",
+    "virtual-libraries",
+    "annotations",
+    "epub",
+    "automation",
+    "cli",
+    "tui",
+]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console :: Curses",
@@ -33,7 +46,8 @@ dependencies = [
 cquarry = "cquarry_cli.cli:main"
 
 [project.urls]
-Homepage = "https://pypi.org/project/calibrequarry/"
+Homepage = "https://virinvictus.github.io/codex/calibrequarry/"
+Documentation = "https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/cli-reference.md"
 Repository = "https://github.com/VirInvictus/CalibreQuarry"
 Changelog = "https://github.com/VirInvictus/CalibreQuarry/blob/main/patchnotes.md"
 Issues = "https://github.com/VirInvictus/CalibreQuarry/issues"

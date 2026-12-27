@@ -8,7 +8,7 @@ CalibreQuarry is a terminal toolkit for your [Calibre](https://calibre-ebook.com
 
 The search, audit, and reporting commands open your library database read-only. Editing and importing are separate commands.
 
-[Install](#install) · [Get started](#get-started) · [Search](#search-and-export) · [Make changes](#make-changes) · [More help](#more-help) · [Project overview](https://virinvictus.github.io/codex/calibrequarry/) · [Tool chooser](https://virinvictus.github.io/calibre-tools/)
+[Install](#install) · [Get started](#get-started) · [Scripting](#use-it-from-a-script) · [Search](#search-and-export) · [Make changes](#make-changes) · [More help](#more-help) · [Project overview](https://virinvictus.github.io/codex/calibrequarry/) · [Tool chooser](https://virinvictus.github.io/calibre-tools/)
 
 ## Install
 
@@ -30,9 +30,10 @@ Replace the path below with your library folder or its `metadata.db` file.
 db="$HOME/Calibre Library"
 cquarry --db "$db" --stats
 cquarry --db "$db" --health
+cquarry --db "$db" --search 'date:30daysago' --sort-by=-timestamp --limit 20
 ```
 
-`--stats` includes a total book count. To find the highest book ID, use `--search '' --sort-by=-id --limit 1 --format json --fields id`. `--recent` sorts by the date added. `--health` summarizes problems and Calibre's filesystem checks. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
+None of these commands change your library. `--stats` includes a total book count. `--health` summarizes problems and Calibre's filesystem checks. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
 
 Run `cquarry` with no arguments to open the interactive menu. Its Display menu includes Facets, Categories, and Data Files alongside the read modes, and the Edit Book menu covers the single-book writes including author and title sort keys. If the CLI picks the wrong library, pass `--db` on the command you run.
 
@@ -43,6 +44,18 @@ Run `cquarry` with no arguments to open the interactive menu. Its Display menu i
 
 </details>
 
+## Use it from a script
+
+Ask for JSON, name the fields you want, and set a limit:
+
+```bash
+cquarry --db "$db" --search '' --sort-by=-timestamp --limit 20 --fields id,title,authors --format json
+cquarry --db "$db" --search 'tags:Fic.Fantasy' --count
+cquarry --help json
+```
+
+`cquarry --help json` describes every flag, read mode and `run` command, so a program can check what's supported without opening a library. The [automation quickstart](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/automation.md) covers paging, sorting, empty results, exit codes and which commands write.
+
 ## Search and export
 
 Wrap the whole query in single quotes and use double quotes inside it for values with spaces.
@@ -52,6 +65,13 @@ cquarry --db "$db" --search 'rating:false'
 cquarry --db "$db" --search 'author:"Ursula K. Le Guin" AND rating:>=4'
 cquarry --db "$db" --search 'rating:false' --format json --output unrated.json
 cquarry --db "$db" --export --format csv --output library.csv
+```
+
+Sort with `--sort-by`, and put `-` in front of a field for descending order:
+
+```bash
+cquarry --db "$db" --search '' --sort-by=author_sort,-pubdate --limit 20
+cquarry --db "$db" --search 'series:true' --sort-by=series --limit 20
 ```
 
 | I want to… | Use |
@@ -99,7 +119,7 @@ CalibreQuarry separates library inspection from explicit mutation, with database
 
 - [Specification](https://github.com/VirInvictus/CalibreQuarry/blob/main/spec.md) and [programmer contracts](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/programmer-contracts.md) document current behavior and compatibility. [Earlier contract notes](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/contract-notes.md) record the release history.
 - [CLI reference](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/cli-reference.md) and [maintenance guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/library-maintenance.md): operational interfaces.
-- [Regression tests](tests/) cover search, reporting, schema writes, and command behavior. Run `./run_tests.sh` with the package dependencies installed. Pass a database path, or set `CQUARRY_SMOKE_DB`, to add a few read-only CLI smoke checks. The suite runs without a Calibre library configured.
+- [Regression tests](https://github.com/VirInvictus/CalibreQuarry/tree/main/tests) cover search, reporting, schema writes, and command behavior. Run `./run_tests.sh` with the package dependencies installed. Pass a database path, or set `CQUARRY_SMOKE_DB`, to add a few read-only CLI smoke checks. The suite runs without a Calibre library configured.
 
 ## Interactive book picker
 
@@ -122,6 +142,7 @@ cquarry --help examples
 cquarry run --help phase2
 ```
 
+- [Automation quickstart](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/automation.md): JSON output, paging, exit codes, and what each kind of command writes.
 - [Search and reporting](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/search-and-reporting.md): query syntax, catalogs, exports, and sample output.
 - [Library maintenance](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/library-maintenance.md): edits, backups, conversion, and reviewed imports.
 - [CLI reference](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/cli-reference.md) and [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md)
