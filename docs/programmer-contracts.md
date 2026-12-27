@@ -6,6 +6,20 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **A failed stamp restores the original (5.13.2, #442).** Every `return False`
+  after a write in `stamp_pdf._stamp_one()` first copies the backup back. Stamp
+  maps are checked whole, check digits included, before the first tool runs.
+- **Library paths (5.13.2, #432).** Never join `books.path` or `data.name` by
+  hand. `get_formats_bulk()` drops rows that leave the library or run through a
+  link, which is also what the engine's writes do.
+- **Unset dates (5.13.2, #439).** Compare with `SENTINEL_DATE_PREFIXES`; there
+  are two sentinels.
+- **Plugin gate (5.13.2, #434).** `WriteGate.apply()` turns the actions into a
+  list before looking at them. No backup folder is a `PermissionError`, a blank
+  one a `ValueError`. `plugin verify` hashes the payload again after running it.
+- **Report destinations (5.13.2, #441).** `validate_output_file(...,
+  create_parent=False)` checks a destination without creating its folder, for
+  commands that can still refuse their inputs.
 - **Selectors (5.13.1, #433).** The engine reads a blank search as every book,
   so a run verb never passes one on. `targets.selector_problem()` holds the rule
   for `--search` and `--ids`: blank or combined is a usage error, before the

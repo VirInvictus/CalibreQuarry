@@ -2,11 +2,12 @@
 
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 
 class _WebRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        newurl = urljoin(req.full_url, newurl)
         scheme = urlsplit(newurl).scheme
         if scheme not in ("http", "https"):
             raise urllib.error.URLError(

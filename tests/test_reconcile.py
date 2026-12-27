@@ -69,6 +69,10 @@ class TestNormalisation(unittest.TestCase):
         self.assertEqual(rfm.norm_date("2017-05-25T00:00:00+00:00"), "2017-05-25")
         self.assertEqual(rfm.norm_date("2017-05-25 00:00:00+00:00"), "2017-05-25")
         self.assertEqual(rfm.norm_date("0101-01-01 00:00:00+00:00"), "")
+        # 5.13.2 (#439): the older sentinel is unset too.
+        self.assertEqual(rfm.norm_date("0100-01-01 00:00:00+00:00"), "")
+        self.assertEqual(rfm.canonical_date_target("0100-01-01 00:00:00+00:00"), "")
+        self.assertEqual(rfm.norm_date("0100-01-02"), "0100-01-02")
         self.assertEqual(rfm.norm_date(None), "")
         self.assertEqual(rfm.norm_date("not a date"), "")
 

@@ -82,6 +82,8 @@ from typing import NamedTuple
 from urllib.parse import unquote
 from xml.sax.saxutils import escape as xml_escape
 
+from cquarry.helpers import SENTINEL_DATE_PREFIXES
+
 from cquarry_cli.epub_archive import (
     archive_members,
     open_archive,
@@ -192,7 +194,7 @@ def norm_date(value: str | None) -> str:
     if not m:
         return ""
     d = m.group(1)
-    return "" if d.startswith("0101-01-01") else d
+    return "" if d.startswith(SENTINEL_DATE_PREFIXES) else d
 
 
 def canonical_date_target(pubdate: str | None) -> str:

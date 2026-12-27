@@ -236,6 +236,34 @@ class TestStampInputs(_TempCase):
             )
             self.assertIn("--title=-T", args)
 
+    def test_a_blank_option_is_a_usage_error(self):
+        # 5.13.2 (#442)
+        for tool, name in (("pdf", "a.pdf"), ("epub", "a.epub")):
+            target = self.root / name
+            target.write_bytes(b"original")
+            for flag in ("--title", "--author", "--publisher", "--isbn"):
+                with self.subTest(tool=tool, flag=flag):
+                    code, _out, err = self.cli(
+                        *("stamp", tool, target, flag, "   ", "--apply"),
+                        *("--backup-dir", self.root / "backup"),
+                    )
+                    self.assertEqual(code, 2)
+                    self.assertIn(f"{flag} is blank", err)
+                    self.assertFalse((self.root / "backup").exists())
+                    self.assertEqual(target.read_bytes(), b"original")
+
+    def test_a_failed_check_restores_the_original(self):
+        # 5.13.2 (#442): both tools exit 0, but the stamp didn't hold.
+        with (
+            mock.patch.object(stamp_pdf, "_read_ebook_meta", return_value={}),
+            mock.patch.object(stamp_pdf, "_verify", return_value=["title"]),
+            mock.patch.object(
+                stamp_pdf, "_arbitrate_with_exiftool", return_value=["title"]
+            ),
+        ):
+            self._failed_stamp([_done(0)])
+        self.assertEqual((self.root / "backup.pdf").read_bytes(), b"original")
+
     def _failed_stamp(self, exiftool, erase=None, sort=False):
         pdf, backup = self.root / "a.pdf", self.root / "backup.pdf"
         backup.write_bytes(b"original")

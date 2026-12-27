@@ -5044,6 +5044,13 @@ class TestValidatorCoreChecks(unittest.TestCase):
         INSERT INTO books VALUES (4, 'Null', NULL);
     """
 
+    def test_the_older_sentinel_is_a_warning_too(self):
+        # 5.13.2 (#439)
+        cur = self._cur(self._PUBDATE_DDL.replace("0101-01-01", "0100-01-01"))
+        report = validate_metadata.Reporter()
+        validate_metadata.check_no_sentinel_pubdate(cur, report)
+        self.assertEqual([c for c, _ in report.warnings], ["NO_SENTINEL_PUBDATE"])
+
     def test_unparseable_pubdate_is_an_error(self):
         cur = self._cur(self._PUBDATE_DDL)
         report = validate_metadata.Reporter()
@@ -6596,6 +6603,22 @@ class TestDriveStamps(unittest.TestCase):
     def _spawned_cmds(self, spawn):
         return [(call.args[0], *call.args[1]) for call in spawn.call_args_list]
 
+    def test_blank_values_and_bad_isbns_stop_the_run_before_any_stamp(self):
+        # 5.13.2 (#442)
+        good = {"title": "Fine", "isbn": "978-0-306-40615-7"}
+        for bad, message in (
+            ({"title": "   ", "publisher": " none "}, "no stampable field"),
+            ({"title": "T", "isbn": "9780306406158"}, "fails its check digit"),
+        ):
+            with self.subTest(bad=bad):
+                self._write_map({self._file("a.epub"): good, self._file("b.epub"): bad})
+                rc, spawn, _out, err = self._run_main(
+                    "--apply", "--backup-dir", str(self.backup)
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn(message, err)
+                spawn.assert_not_called()
+
     def test_stamp_failed_reason_takes_precedence_over_filename_and_other_prose(self):
         name = self._file("Title.epub")
         self._write_map({name: {"title": "Updated title"}})
@@ -6622,7 +6645,7 @@ class TestDriveStamps(unittest.TestCase):
                     "title": "-Title",
                     "authors": ["-Author"],
                     "publisher": "-Press",
-                    "isbn": "-ISBN",
+                    "isbn": "9780306406157",
                 }
                 for name in names
             }
@@ -6644,7 +6667,8 @@ class TestDriveStamps(unittest.TestCase):
                     "--title=-Title",
                     "--author=-Author",
                     "--publisher=-Press",
-                    "--isbn=-ISBN",
+                    "--isbn",
+                    "9780306406157",
                 ),
             )
         self.assertEqual(json.loads(report.read_text())["done"], names)

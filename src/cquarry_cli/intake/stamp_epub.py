@@ -81,6 +81,7 @@ from cquarry_cli.epubdates import restore_resources
 from cquarry_cli.intake.common import (
     stamp_derive_from_filename as _derive_from_filename,
 )
+from cquarry_cli.intake.common import blank_stamp_option
 from cquarry_cli.intake.common import stamp_check_isbn as _check_isbn
 from cquarry_cli.intake.common import stamp_validate_backup_dir as _validate_backup_dir
 from cquarry_cli.intake.common import (
@@ -349,6 +350,8 @@ def execute(args) -> int:
         return rc
     files = [Path(f).expanduser() for f in args.files]
     if rc := _check_files(files):
+        return rc
+    if rc := blank_stamp_option(args):
         return rc
     if rc := _check_isbn(args.isbn):
         return rc

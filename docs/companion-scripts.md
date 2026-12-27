@@ -124,7 +124,8 @@ count as a difference. Pages you replaced on purpose go in
 | `unproven` | Nothing differed, but the page objects couldn't be compared: `qpdf` is missing or timed out, or the file needs a password. | 1 |
 
 Exit 2 means an input can't be used: a missing file, a file that isn't a
-PDF, or one that changed during the comparison. Lines that start with
+PDF, or one that changed during the comparison. A symbolic link stands for
+the file it points to. Lines that start with
 "Not covered" name anything the comparison skipped. A low-resolution render
 that matches is supporting evidence, never proof on its own. Reading the
 page objects needs free temporary space of about 1.25 times the file's size.
@@ -426,12 +427,14 @@ cquarry stamp pdf ./incoming/book.pdf --title 'Example Title' \
 ```
 
 Apply backs up the originals outside the input directory first. The tool
-verifies the write and reports `STAMP_FAILED` when verification fails.
+verifies the write. If that fails, it reports `STAMP_FAILED` and puts the
+original back.
 
 ### `cquarry stamp drive`
 
 Pass the researched stamps JSON map and the target directory. The driver
-checks that the map covers the directory before stamping. It previews by
+checks that the map covers the directory, and that no value is blank or an
+invalid ISBN, before it stamps anything. It previews by
 default, calls the EPUB or PDF stamp command for each file, and writes the
 results beside the map unless you give `--results`. Apply requires
 `--backup-dir` outside the target directory.

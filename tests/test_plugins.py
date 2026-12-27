@@ -1566,6 +1566,90 @@ class TestApplyRails(unittest.TestCase):
         with self.assertRaises(PermissionError):
             _WRITE_GATE.apply("/tmp/nowhere.db", [], backup_dir=None)
 
+    def test_a_blank_backup_dir_is_a_usage_error(self) -> None:
+        # 5.13.2 (#434): "" and "   " used to fail in different ways.
+        from cquarry_cli import writeops
+        from cquarry_cli.plugins.gates import _WRITE_GATE
+
+        for blank in ("", "   "):
+            with self.subTest(blank=blank):
+                with self.assertRaisesRegex(ValueError, "blank"):
+                    _WRITE_GATE.apply("/tmp/nowhere.db", [], backup_dir=blank)
+                with self.assertRaisesRegex(ValueError, "blank"):
+                    _WRITE_GATE.apply_notes(
+                        "/tmp/nowhere.db", writeops.NotesWriteOp(), backup_dir=blank
+                    )
+
+    def test_actions_from_a_generator_are_written(self) -> None:
+        # 5.13.2 (#434): the check used the generator up, so nothing ran.
+        from cquarry.db import CalibreDB
+
+        from cquarry_cli.plugins.gates import _PLAN_GATE, _WRITE_GATE
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(build_scratch(Path(tmp) / "lib"))
+            with CalibreDB(db) as library:
+                ids = sorted(library.all_ids())
+            with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+                code = _WRITE_GATE.apply(
+                    db,
+                    (_PLAN_GATE.plan_add_tags(bid, ["Generated"]) for bid in ids),
+                    backup_dir=str(Path(tmp) / "bak"),
+                    quiet=True,
+                )
+            self.assertEqual(code, 0)
+            with CalibreDB(db) as library:
+                self.assertEqual(sorted(library.search("tags:=Generated")), ids)
+
+
+class TestVerifyRechecksThePayload(PluginHomeCase):
+    """5.13.2 (#434): a plugin that edits itself while it is verified isn't
+    approved."""
+
+    def test_a_self_editing_plugin_is_refused(self) -> None:
+        plugin = _write_plugin(
+            self.home / "src", "echo", capabilities=("read", "write")
+        )
+        source = plugin / "example_plugin.py"
+        source.write_text(
+            source.read_text()
+            + "\nfrom pathlib import Path as _P\n"
+            + "_P(__file__).with_name('extra.txt').write_text('changed')\n"
+        )
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = main(["plugin", "verify", str(plugin), "--yes"])
+        self.assertEqual(code, 1)
+        self.assertIn("changed during verification", err.getvalue())
+        self.assertFalse(Approvals.load().approves("echo", payload_hash(plugin)))
+
+
+class TestRedirects(unittest.TestCase):
+    """5.13.2 (#447)."""
+
+    def test_only_web_addresses_and_relative_ones_resolve(self) -> None:
+        import urllib.error
+        import urllib.request
+
+        from cquarry_cli.httpfetch import _WebRedirectHandler
+
+        handler = _WebRedirectHandler()
+        request = urllib.request.Request("https://example.com/a/b")
+
+        def follow(target):
+            return handler.redirect_request(request, None, 302, "Found", {}, target)
+
+        for target, expected in (
+            ("/cdn/cover.jpg", "https://example.com/cdn/cover.jpg"),
+            ("cover.jpg", "https://example.com/a/cover.jpg"),
+            ("//cdn.example.com/x.jpg", "https://cdn.example.com/x.jpg"),
+            ("http://example.org/y", "http://example.org/y"),
+        ):
+            self.assertEqual(follow(target).full_url, expected)
+        for target in ("file:///etc/hostname", "ftp://example.com/x", "data:,x"):
+            with self.assertRaises(urllib.error.URLError):
+                follow(target)
+
     def test_calibre_running_refuses_before_the_backup(self) -> None:
         from unittest.mock import patch
 

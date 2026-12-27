@@ -51,10 +51,12 @@ def resolve_db_path(path: str | None) -> Path | None:
         return None
 
 
-def report_db_path(output: str, database: Path | None) -> str | None:
+def report_db_path(
+    output: str, database: Path | None, *, create_parent: bool = True
+) -> str | None:
     """Preflight an intake report against the selected and destination libraries."""
     selected = str(database) if database else None
-    validate_output_file(output, selected)
+    validate_output_file(output, selected, create_parent=create_parent)
     neighbour = Path(output).expanduser().resolve().with_name("metadata.db")
     if neighbour.is_file() and (reason := refused_target(output, str(neighbour))):
         raise OutputRefusedError(f"refusing to write the output: {reason}")
@@ -194,6 +196,19 @@ def stamp_check_isbn(isbn: str) -> int | None:
             "ISBN pulls in the wrong book's metadata on import).",
             file=sys.stderr,
         )
+        return 2
+    return None
+
+
+def blank_stamp_option(args) -> int | None:
+    """Refuse a stamp option that is given but blank (#442)."""
+    for flag in ("title", "publisher", "isbn"):
+        value = getattr(args, flag)
+        if value and not value.strip():
+            print(f"ERROR: --{flag} is blank.", file=sys.stderr)
+            return 2
+    if any(not name.strip() for name in args.author or ()):
+        print("ERROR: --author is blank.", file=sys.stderr)
         return 2
     return None
 
