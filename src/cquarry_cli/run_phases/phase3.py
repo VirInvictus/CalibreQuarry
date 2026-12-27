@@ -786,8 +786,7 @@ def _run_phase3(
         mechanical_trouble = False
 
     record_path = os.path.join(
-        library_dir,
-        ".claude",
+        os.path.dirname(manifest.manifests_dir(library_dir)),
         f"project_import_{datetime.now().strftime('%Y%m%d-%H%M%S')}.md",
     )
     os.makedirs(os.path.dirname(record_path), exist_ok=True)

@@ -244,17 +244,17 @@ def _has_calibre_authorsort(path: Path) -> bool:
 def _erase_ebook_meta_args(title: str, authors: list[str], publisher: str) -> list[str]:
     """Value-preserving ebook-meta invocation for the author_sort erase: it
     re-carries the stamped values (fields the stamp leaves alone are not
-    touched by Calibre's PDF writer either) and passes `--author-sort ""` so
+    touched by Calibre's PDF writer either) and passes an empty `--author-sort=` so
     Calibre writes no sort of its own — its PDF writer drops every
     calibre-namespaced XMP element from the existing packet, stale sorts
     included."""
     args = ["ebook-meta"]
     if title:
-        args += ["--title", title]
+        args.append(f"--title={title}")
     if authors:
-        args += ["--authors", " & ".join(authors), "--author-sort", ""]
+        args += [f"--authors={' & '.join(authors)}", "--author-sort="]
     if publisher:
-        args += ["--publisher", publisher]
+        args.append(f"--publisher={publisher}")
     return args
 
 
@@ -391,7 +391,9 @@ def _exiftool_arbitration_readback(
             )
         return {}
     try:
-        records = json.loads(proc.stdout or "[]")
+        # exiftool prints an all-digit tag ("1984") as a bare number; keep
+        # its own spelling (#357).
+        records = json.loads(proc.stdout or "[]", parse_int=str, parse_float=str)
     except ValueError:
         if raise_on_error:
             raise RuntimeError("exiftool produced unparseable JSON") from None
@@ -552,6 +554,8 @@ def _stamp_one(f: Path, backup: Path, args) -> bool:
                 RED,
             )
         )
+        # A failed write may follow a rebuild of the file (#357).
+        shutil.copy2(backup, f)
         return False
 
     if need_sort_erase:
@@ -566,6 +570,7 @@ def _stamp_one(f: Path, backup: Path, args) -> bool:
                     RED,
                 )
             )
+            shutil.copy2(backup, f)
             return False
         print("  " + ui.color("cleared a stale calibre author_sort (XMP rewrite)", DIM))
 

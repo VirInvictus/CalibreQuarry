@@ -338,7 +338,7 @@ class TestRunPhase1(RunCase):
                 for _ in range(2)
             ]
             self.assertEqual([task.result(timeout=15) for task in tasks], [0, 0])
-        paths = Path(self.library, ".claude", "manifests").glob("*.json")
+        paths = Path(self.library, ".agents", "manifests").glob("*.json")
         self.assertEqual(
             sorted(path.name for path in paths),
             ["2026-12-16-batch-2.json", "2026-12-16-batch.json"],
@@ -373,7 +373,7 @@ class TestRunPhase1(RunCase):
             mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
         ):
             self.assertEqual(run_phase1(self.downloads, self.db_path, quiet=True), 0)
-        (saved,) = Path(self.library, ".claude", "manifests").glob("*.json")
+        (saved,) = Path(self.library, ".agents", "manifests").glob("*.json")
         man = manifest.load(str(saved))
         self.assertEqual(man["approved_for_import"], [])
         self.assertEqual(man["files"][0]["verdict"], "quarantined")
@@ -452,7 +452,7 @@ class TestRunPhase1(RunCase):
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(bad))  # quarantined away
         self.assertTrue(os.path.isdir(os.path.join(self.downloads, "_quarantine")))
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         paths = {f["path"]: f["verdict"] for f in man["files"]}
@@ -501,7 +501,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, pdf)
@@ -538,7 +538,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, dup)
@@ -567,7 +567,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, dup)
@@ -588,7 +588,7 @@ class TestRunPhase1(RunCase):
             with redirect_stdout(out):
                 rc = run_phase1(self.downloads, self.db_path)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_name,) = os.listdir(manifests)
         self.assertIn(
             f"cquarry run sign --manifest {os.path.join(manifests, manifest_name)}",
@@ -615,7 +615,7 @@ class TestRunPhase1(RunCase):
             with redirect_stdout(out):
                 rc = run_phase1(self.downloads, db_path)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(spaced_lib, ".claude", "manifests")
+        manifests = os.path.join(spaced_lib, ".agents", "manifests")
         (manifest_name,) = os.listdir(manifests)
         self.assertIn(
             "cquarry run sign --manifest "
@@ -640,7 +640,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertEqual(
@@ -669,7 +669,7 @@ class TestRunPhase1(RunCase):
         self.assertFalse(os.path.exists(os.path.join(self.downloads, "_quarantine")))
         self.assertTrue(os.path.exists(epub))
         self.assertTrue(os.path.exists(djvu))
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertEqual(man["decisions_needed"], [])
@@ -686,7 +686,7 @@ class TestRunPhase1(RunCase):
             rc = run_phase1(self.downloads, self.db_path)
         self.assertEqual(rc, 0)
         self.assertTrue(os.path.exists(path))  # dry: nothing moved
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertEqual(man["quarantines"][0]["moved_to"], None)
@@ -713,7 +713,7 @@ class TestRunPhase1(RunCase):
             rc = run_phase1(self.downloads, self.db_path)
         self.assertEqual(rc, 0)
         self.assertTrue(os.path.exists(path))
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertEqual(man["quarantines"], [])
@@ -734,7 +734,7 @@ class TestRunPhase1(RunCase):
             rc = run_phase1(self.downloads, self.db_path, quarantine=True)
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(path))
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertNotEqual(man["quarantines"][0]["moved_to"], None)
@@ -759,7 +759,7 @@ class TestRunPhase1(RunCase):
             rc = run_phase1(self.downloads, self.db_path, quarantine=True)
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(path))
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         reason = "UNREADABLE: bad zip: File is not a zip file"
@@ -785,7 +785,7 @@ class TestRunPhase1(RunCase):
 
         first = self._make_file("Ann Leckie - First Book.epub")
         self.assertEqual(vet(), 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (first_manifest,) = os.listdir(manifests)
         with open(os.path.join(manifests, first_manifest), encoding="utf-8") as f:
             first_record = json.load(f)
@@ -871,7 +871,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         lossy = manifest.file_by_path(man, pending)["lossy"]
@@ -920,7 +920,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, structural)
@@ -980,7 +980,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, path)
@@ -1024,7 +1024,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         approved = [
@@ -1084,7 +1084,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         approved = [
@@ -1126,7 +1126,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, mixed)
@@ -1172,7 +1172,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, terse)
@@ -1206,7 +1206,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, path)
@@ -1230,7 +1230,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, path)
@@ -1258,7 +1258,7 @@ class TestRunPhase1(RunCase):
                 rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
         self.assertIn("ebook-meta not found", buffer.getvalue())
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, path)
@@ -1293,7 +1293,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         lossy = manifest.file_by_path(man, path)["lossy"]
@@ -1331,7 +1331,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         consents = [d for d in man["decisions_needed"] if d["kind"] == "lossy_consent"]
@@ -1364,7 +1364,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, apply_lossy=True, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertEqual(
@@ -1395,7 +1395,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         mirrored = [d for d in man["decisions_needed"] if d["kind"] == "manual_repair"]
@@ -1537,7 +1537,7 @@ class TestRunPhase1(RunCase):
             + ", ".join(os.path.relpath(p, self.downloads) for p in sorted(left_out)),
             err,
         )
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertEqual([f["path"] for f in man["files"]], [kept])
@@ -1568,7 +1568,7 @@ class TestRunPhase1(RunCase):
         self.assertIn("No ebook files under", out.getvalue())
         bindery.assert_not_called()
         self.assertFalse(
-            os.path.exists(os.path.join(self.library, ".claude", "manifests"))
+            os.path.exists(os.path.join(self.library, ".agents", "manifests"))
         )
 
     def test_exclusion_values_that_can_never_match_are_refused(self):
@@ -1602,7 +1602,7 @@ class TestRunPhase1(RunCase):
             self.assertNotIn("Excluded", err.getvalue())
             walk.assert_not_called()
         self.assertFalse(
-            os.path.exists(os.path.join(self.library, ".claude", "manifests"))
+            os.path.exists(os.path.join(self.library, ".agents", "manifests"))
         )
 
     def test_manifest_after_staging_covers_top_level_only(self):
@@ -1619,7 +1619,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertEqual(man["approved_for_import"], [live])
@@ -1700,7 +1700,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         entry = manifest.file_by_path(man, epub)
@@ -1737,7 +1737,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         (decision,) = [d for d in man["decisions_needed"] if d["kind"] == "duplicate"]
@@ -1767,7 +1767,7 @@ class TestRunPhase1(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path, quiet=True)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         (decision,) = [d for d in man["decisions_needed"] if d["kind"] == "duplicate"]
@@ -1818,7 +1818,7 @@ class TestRunPhase1(RunCase):
 
         self.assertEqual(vet(pending_shape), 0)
         self.assertEqual(vet(clean_shape), 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         names = os.listdir(manifests)
         # Lexical order lies here ("-batch-2.json" < "-batch.json"); the
         # unsuffixed name is the first run.
@@ -1937,7 +1937,7 @@ class TestRunPhase1(RunCase):
                 return run_phase1(self.downloads, self.db_path, quiet=True)
 
         self.assertEqual(vet(pending_shape), 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         names = os.listdir(manifests)
         first = next(n for n in names if n.endswith("-batch.json"))
         # The consent drive's own save: the record flips to applied.
@@ -1983,7 +1983,7 @@ class TestRunPhase1(RunCase):
 
         self.assertEqual(vet(pending_shape), 0)
         self.assertEqual(vet(pending_shape), 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         names = os.listdir(manifests)
         first = next(n for n in names if n.endswith("-batch.json"))
         second = next(n for n in names if n != first)
@@ -2028,7 +2028,7 @@ class TestRunPhase1(RunCase):
 
         self.assertEqual(vet(pending_shape), 0)
         self.assertEqual(vet({}), 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         names = os.listdir(manifests)
         first = next(n for n in names if n.endswith("-batch.json"))
         second = next(n for n in names if n != first)
@@ -2082,7 +2082,7 @@ class TestRunPhase1(RunCase):
         # mint; the fresh battery reads it clean at the new path.
         os.rename(flagged, staged)
         self.assertEqual(vet(completed_dir, clean_shape), 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         names = os.listdir(manifests)
         # Lexical order lies here ("-batch-2.json" < "-batch.json"); the
         # unsuffixed name is the first run.
@@ -2155,7 +2155,7 @@ class TestRunPhase1(RunCase):
         self.assertEqual(vet(self.downloads, pending_shape), 0)
         os.rename(one, staged)
         self.assertEqual(vet(completed_dir, clean_shape), 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         names = os.listdir(manifests)
         second = next(n for n in names if not n.endswith("-batch.json"))
         fresh = manifest.load(os.path.join(manifests, second))
@@ -2226,7 +2226,7 @@ class TestRunPhase1(RunCase):
         self.assertEqual(vet(self.downloads, consented_shape, apply_lossy=True), 0)
         os.rename(pending_one, staged)
         self.assertEqual(vet(completed_dir, clean_shape), 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         names = os.listdir(manifests)
         # This test minted three manifests; the completed pass is the
         # third ("-batch-3.json"), the one whose entry the fallback judged.
@@ -2580,7 +2580,7 @@ class TestPhase1Seams(RunCase):
         ):
             rc = run_phase1(self.downloads, self.db_path)
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (manifest_path,) = os.listdir(manifests)
         man = manifest.load(os.path.join(manifests, manifest_path))
         self.assertEqual(
@@ -5338,7 +5338,7 @@ class TestRunPhase3(RunCase):
             validate.args[0].__module__, "cquarry_cli.intake.validate_metadata"
         )
         self.assertEqual(validate.args[1], [self.db_path])
-        records = os.listdir(os.path.join(self.library, ".claude"))
+        records = os.listdir(os.path.join(self.library, ".agents"))
         self.assertTrue(any(n.startswith("project_import_") for n in records))
 
     def test_already_tagged_books_are_skipped(self):
@@ -5545,10 +5545,10 @@ class TestRunPhase3(RunCase):
         self.assertEqual(rc, 1)
         records = sorted(
             n
-            for n in os.listdir(os.path.join(self.library, ".claude"))
+            for n in os.listdir(os.path.join(self.library, ".agents"))
             if n.startswith("project_import_")
         )
-        with open(os.path.join(self.library, ".claude", records[-1])) as f:
+        with open(os.path.join(self.library, ".agents", records[-1])) as f:
             record = f.read()
         self.assertIn("bindery/reconcile trouble: yes", record)
 
@@ -5602,10 +5602,10 @@ class TestRunPhase3(RunCase):
         self.assertEqual(rc, 1)
         records = sorted(
             n
-            for n in os.listdir(os.path.join(self.library, ".claude"))
+            for n in os.listdir(os.path.join(self.library, ".agents"))
             if n.startswith("project_import_")
         )
-        with open(os.path.join(self.library, ".claude", records[-1])) as f:
+        with open(os.path.join(self.library, ".agents", records[-1])) as f:
             record = f.read()
         self.assertIn("bindery/reconcile trouble: yes", record)
 

@@ -137,7 +137,7 @@ class TestManifestSchema(unittest.TestCase):
         # none of a unit test's business.
         lib = os.path.join(self.temp_dir, "Some Library")
         self.assertEqual(
-            manifest.manifests_dir(lib), os.path.join(lib, ".claude", "manifests")
+            manifest.manifests_dir(lib), os.path.join(lib, ".agents", "manifests")
         )
 
 

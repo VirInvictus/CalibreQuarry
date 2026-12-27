@@ -51,6 +51,9 @@ that fails STOPS the run with every not-yet-stamped remainder named (no
 staged file is ever left unstamped silently). Originals are copied to the
 backup directory. The writer operates on a temporary copy, which replaces
 the input only after archive inspection and metadata read-back pass.
+Calibre's writer also recompresses the embedded cover, capping it at 2200
+pixels, so every file except the OPF gets its original bytes back first
+(issue #366).
 
 Dry-run by default; `--apply` writes and REQUIRES `--backup-dir`, which is
 refused when it resolves inside the directory holding any target file (a
@@ -74,6 +77,7 @@ from pathlib import Path
 
 
 from cquarry_cli.epub_archive import inspect_metadata_edit
+from cquarry_cli.epubdates import restore_resources
 from cquarry_cli.intake.common import (
     stamp_derive_from_filename as _derive_from_filename,
 )
@@ -199,13 +203,13 @@ def _build_ebook_meta_args(
     not passed at all, so the writer leaves it alone."""
     args = ["ebook-meta"]
     if title:
-        args += ["--title", title]
+        args.append(f"--title={title}")
     if authors:
-        args += ["--authors", " & ".join(authors)]
+        args.append(f"--authors={' & '.join(authors)}")
     if publisher:
-        args += ["--publisher", publisher]
+        args.append(f"--publisher={publisher}")
     if isbn:
-        args += ["--isbn", isbn]
+        args.append(f"--isbn={isbn}")
     return args
 
 
@@ -306,6 +310,11 @@ def _stage_and_verify(
         if proc.returncode != 0:
             error = proc.stderr.strip()
             print(f"  STAMP_FAILED (ebook-meta exited {proc.returncode}): {error}")
+            report.update(status="stamp_failed", error=error)
+            return False
+        if not restore_resources(candidate, backup):
+            error = "could not restore the EPUB's own files after the metadata write"
+            print(f"  STAMP_FAILED: {error}", file=sys.stderr)
             report.update(status="stamp_failed", error=error)
             return False
         if refusal := inspect_metadata_edit(candidate):

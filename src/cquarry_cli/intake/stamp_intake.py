@@ -70,8 +70,7 @@ def _embedded_opf_fields(path: Path) -> tuple[dict[str, list[str]], list[str]]:
 def _isbn_stamp(identifiers: list[str]) -> tuple[str | None, str]:
     editions: dict[str, str] = {}
     for raw in identifiers:
-        if raw.lower().startswith("urn:isbn:"):
-            raw = raw[len("urn:isbn:") :]
+        raw = re.sub(r"^\s*(?:urn:)?isbn:", "", raw, flags=re.IGNORECASE)
         digits = re.sub(r"[-\s]", "", raw).upper()
         if (
             not _ISBN_SHAPE.fullmatch(digits)

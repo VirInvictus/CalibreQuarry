@@ -2638,20 +2638,16 @@ class TestStampPdfGuards(unittest.TestCase):
             args,
             [
                 "ebook-meta",
-                "--title",
-                "T",
-                "--authors",
-                "A One & A Two",
-                "--author-sort",
-                "",
-                "--publisher",
-                "P",
+                "--title=T",
+                "--authors=A One & A Two",
+                "--author-sort=",
+                "--publisher=P",
             ],
         )
         # a field the stamp leaves alone is not re-carried either (Calibre's
         # writer leaves it alone too)
         self.assertNotIn(
-            "--publisher", stamp_pdf._erase_ebook_meta_args("T", ["A"], "")
+            "--publisher", " ".join(stamp_pdf._erase_ebook_meta_args("T", ["A"], ""))
         )
 
     def _write_calls(self, run_mock):
@@ -2704,7 +2700,7 @@ class TestStampPdfGuards(unittest.TestCase):
         self.assertIn("author_sort", out)
         erase_args = erase.call_args.args[0]
         self.assertEqual(erase_args[0], "ebook-meta")
-        self.assertEqual(erase_args[erase_args.index("--author-sort") + 1], "")
+        self.assertIn("--author-sort=", erase_args)
         self.assertEqual(erase_args[-1], str(self.pdf))
         writes = self._write_calls(run)
         self.assertEqual(len(writes), 1, "exiftool writes exactly once")
@@ -3785,18 +3781,15 @@ class TestStampEpubMain(unittest.TestCase):
         # field the caller leaves off is not passed at all.
         self.assertEqual(
             stamp_epub._build_ebook_meta_args("T", ["A One", "A Two"], "", ""),
-            ["ebook-meta", "--title", "T", "--authors", "A One & A Two"],
+            ["ebook-meta", "--title=T", "--authors=A One & A Two"],
         )
         self.assertEqual(
             stamp_epub._build_ebook_meta_args("T", [], "P", "9780786970063"),
             [
                 "ebook-meta",
-                "--title",
-                "T",
-                "--publisher",
-                "P",
-                "--isbn",
-                "9780786970063",
+                "--title=T",
+                "--publisher=P",
+                "--isbn=9780786970063",
             ],
         )
 
@@ -3860,7 +3853,7 @@ class TestStampEpubMain(unittest.TestCase):
         self.assertEqual(staged.name, self.epub.name)
         self.assertEqual(staged.parent.parent, self.epub.parent)
         self.assertFalse(staged.exists())
-        self.assertIn("--authors", called)
+        self.assertIn("--authors=Real Author", called)
 
     def test_write_failure_stops_the_list(self):
         second = self.dir / "second.epub"

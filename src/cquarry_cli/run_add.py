@@ -329,17 +329,23 @@ def dispatch_add(args) -> int:
 
     if not apply:
         # The engine's own dry plan per planned row: predicted id and the
-        # catalogued path. Duplicate-ignore rows are skipped (they never
-        # create a book). The engine predicts each id from sqlite_sequence,
-        # which a dry run does not advance, so row k of N new books shows
-        # base+k and the id inside the predicted path is shifted the same
-        # way -- the sequence a real pass would produce.
+        # catalogued path. Duplicate rows under ignore and add_missing are
+        # skipped (they never create a book); overwrite and new_record rows
+        # reach add_book at apply, so they are planned here too (#358). The
+        # engine predicts each id from sqlite_sequence, which a dry run does
+        # not advance, so the k-th book actually created shows base+k and
+        # the id inside the predicted path is shifted the same way -- the
+        # sequence a real pass would produce.
         from cquarry_cli import guards
 
         planned = [
             r
             for r in rows
-            if r["status"] == "planned" and r.get("duplicate_of") is None
+            if r["status"] == "planned"
+            and (
+                r.get("duplicate_of") is None
+                or r.get("merge") in ("overwrite", "new_record")
+            )
         ]
         if planned:
             import sqlite3 as _sqlite3
@@ -348,7 +354,8 @@ def dispatch_add(args) -> int:
                 from cquarry.write import WritableCalibreDB
 
                 with WritableCalibreDB(db_path) as wdb:
-                    for offset, row in enumerate(planned):
+                    offset = 0
+                    for row in planned:
                         kwargs = _add_kwargs(row, args, for_apply=True)
                         kwargs["dry_run"] = True
                         try:
@@ -360,11 +367,16 @@ def dispatch_add(args) -> int:
                             row["status"] = "failed"
                             row["detail"] = str(e)
                             continue
+                        if "predicted_id" not in plan:
+                            # The files join the matched book; no new id.
+                            row["format_plan"] = plan["formats"]
+                            continue
                         base = plan["predicted_id"]
                         row["predicted_id"] = base + offset
                         row["path"] = plan["books_row"]["path"].replace(
                             f"({base})", f"({base + offset})"
                         )
+                        offset += 1
             except _sqlite3.OperationalError as e:
                 print(guards.format_lock_error(e), file=sys.stderr)
                 return 1
@@ -389,6 +401,8 @@ def dispatch_add(args) -> int:
                             verdict = f"would add its {incoming or 'formats'}"
                     elif policy == "ignore":
                         verdict = "would be ignored"
+                    elif row.get("predicted_id") is not None:
+                        verdict = "would be added as a new book"
                     else:
                         verdict = f"would merge with policy {policy!r}"
                     print(f"    duplicate of book {row['duplicate_of']}: {verdict}")

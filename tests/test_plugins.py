@@ -1575,7 +1575,11 @@ class TestApplyRails(unittest.TestCase):
             bak = Path(tmp) / "bak"
             with patch("cquarry_cli.guards.calibre_running", return_value=True):
                 with self.assertRaises(PermissionError):
-                    _WRITE_GATE.apply("/tmp/nowhere.db", [], backup_dir=str(bak))
+                    _WRITE_GATE.apply(
+                        str(Path(tmp) / "library" / "metadata.db"),
+                        [],
+                        backup_dir=str(bak),
+                    )
             # The refusal precedes the backup: no restore point was made.
             self.assertFalse(bak.exists())
 
@@ -2192,6 +2196,7 @@ class TestPluginRunBackupRail(PluginHomeCase):
             "    return {'check': check}\n"
         )
         self.assertEqual(main(["plugin", "add", str(plugin)]), 0)
+        scratch = build_scratch(self.home / "scratch")
         for failure in ("floor", "io", "db"):
             with (
                 self.subTest(failure=failure),
@@ -2202,7 +2207,7 @@ class TestPluginRunBackupRail(PluginHomeCase):
                         "plugin",
                         "run",
                         "--library",
-                        "scratch.db",
+                        str(scratch),
                         "fixture",
                         "check",
                         failure,

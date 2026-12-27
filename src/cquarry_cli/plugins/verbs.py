@@ -713,20 +713,24 @@ def cmd_run(args) -> int:
             "cquarry plugin verify <name> re-gates it"
         )
         return 1
-    db_path = getattr(args, "library", None) or args.db
-    if db_path is None:
-        from cquarry.helpers import find_db
+    from cquarry.helpers import find_db
 
-        try:
-            db_path = find_db(None)
-        except FileNotFoundError:
-            # #317: find_db raises rather than returning None, so the
-            # None fallback below was dead and dispatch_plugin's OSError
-            # mapping turned a missing library into exit 1.
-            db_path = None
-    if db_path is None:
-        _err("no calibre library found (cquarry --db PATH to name one)")
-        return 2
+    named = getattr(args, "library", None) or args.db
+    try:
+        # A library directory resolves to its metadata.db (#356).
+        db_path = find_db(named)
+    except FileNotFoundError as e:
+        # #317: a missing library is a usage problem, not the exit 1 that
+        # dispatch_plugin gives other OSErrors. A bare run only lists the
+        # plugin's verbs, so it doesn't need the named library to exist.
+        if not named or args.plugin_args:
+            _err(
+                str(e)
+                if named
+                else "no calibre library found (cquarry --db PATH to name one)"
+            )
+            return 2
+        db_path = named
     backup_dir = getattr(args, "backup_dir", None)
     if getattr(args, "apply", False) and manifest.writes and not backup_dir:
         # Argument validation before any probe, the setwrite order.
