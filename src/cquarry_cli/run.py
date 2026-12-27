@@ -230,6 +230,7 @@ def dispatch_run(args) -> int:
                 audience=args.audience or DEFAULT_AUDIENCE,
                 no_download=args.no_download,
                 quiet=quiet,
+                preservation_store=getattr(args, "preservation_store", None),
             )
         resume = bool(getattr(args, "resume", False))
         if resume and any(

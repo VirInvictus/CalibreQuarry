@@ -1956,6 +1956,14 @@ def _build_run_subparser(sub) -> None:
         default=None,
         help=f"the cc9 #audience value (default: {DEFAULT_AUDIENCE})",
     )
+    p2.add_argument(
+        "--preservation-store",
+        dest="preservation_store",
+        default=None,
+        metavar="PATH",
+        help="append a preservation-event receipt for each imported book "
+        "to this JSONL ledger (created on first receipt)",
+    )
 
     p3 = rsub.add_parser(
         "phase3",
@@ -2190,6 +2198,14 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="N",
         help="embed_metadata chunk size (default 50)",
+    )
+    fls.add_argument(
+        "--preservation-store",
+        dest="preservation_store",
+        default=None,
+        metavar="PATH",
+        help="append a preservation-event receipt for each changed, held "
+        "or failed file to this JSONL ledger (created on first receipt)",
     )
 
     bkf = rsub.add_parser(
@@ -2511,6 +2527,14 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="TX",
         help="retire one record that needs a decision; the files stay as they are",
+    )
+    rcv.add_argument(
+        "--preservation-store",
+        dest="preservation_store",
+        default=None,
+        metavar="PATH",
+        help="with --apply, append a restoration receipt for each settled "
+        "book to this JSONL ledger (created on first receipt)",
     )
 
     # -- annotations and notes writes (issue #188, calibredb parity) -------

@@ -15,8 +15,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
-# cquarry documents this refusal but no public module exports it yet.
-from cquarry._write_recovery import RecoveryPendingError as RecoveryPendingError
+from cquarry.write import RecoveryPendingError as RecoveryPendingError
 
 from cquarry_cli.backups import make_backup, validate_backup_dir
 

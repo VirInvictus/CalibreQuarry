@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 5.16.0 (2026-12-27): Record preservation receipts from write workflows
+
+Needs cquarry 3.6.0 or newer.
+
+- `run phase2`, `run flush` and `run recover --apply` take `--preservation-store PATH`: the verb appends preservation-event receipts for its completed work to a JSONL ledger you point it at (cquarry's `cquarry.preservation` contract, #460). Phase 2 records one `import` receipt per imported book from the byte identity it already verified before committing. Flush records one `metadata_only` receipt per changed, held or failed file. Recover records one `restoration` receipt per settled book at `--apply`, carrying the journal transaction id as the recovery reference and the journal's own recorded digests as byte identity. Nothing is recorded without the flag, unchanged flush files record nothing, and a receipt failure is a loud `ERROR` line that never changes the verb's exit code.
+- The recovery error type comes from cquarry's public export instead of a private module, and the stale comment saying no public export exists is gone (#469). No behavior change.
+
 # 5.15.0 (2026-12-27): Pick, review and format books in one command
 
 - `--ids -` reads book IDs from standard input, so `cquarry --pick | cquarry --ids - --batch-add-tag X` needs no shell glue. It works for batch edits, every `run` verb with `--ids`, and `run edit --export` and `--plan`. `--book -` does the same. Empty or invalid input exits 2 and writes nothing (#454).

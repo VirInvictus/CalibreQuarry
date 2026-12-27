@@ -10,6 +10,7 @@ from pathlib import Path
 from cquarry_cli import content_proof, integrate
 from cquarry_cli.db_ops_common import emit_verb_json
 from cquarry_cli.epubdates import canonical_date_target
+from cquarry_cli.preserve import flush_receipts, preservation_line
 from cquarry_cli.stagedwrite import StagedWrite
 from cquarry_cli.targets import resolve_targets
 
@@ -130,6 +131,15 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
             f"from the database in {', '.join(row['fields'])}",
             file=sys.stderr,
         )
+    store_path = getattr(args, "preservation_store", None)
+    preservation_count = 0
+    if store_path and outcomes:
+        preservation_count = flush_receipts(
+            store_path,
+            db,
+            outcomes,
+            library_root=str(Path(db.db_path).parent),
+        )
     troubled = {o.book_id for o in outcomes if not o.clean}
     done = len({o.book_id for o in outcomes} - troubled)
     # An EPUB finishes only when all three cleanup steps did.
@@ -191,6 +201,9 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
         )
         if outcomes:
             print(f"File receipt: {staged.receipt}")
+        preserve_line = preservation_line(preservation_count, store_path)
+        if preserve_line is not None:
+            print(preserve_line)
         if remaining:
             print(
                 f"Queue after flush: {len(remaining)} book(s) still queued "
