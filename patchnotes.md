@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 5.11.0 (2026-12-27): Show a book as a card
+
+- `cquarry --show-card ID` shows one book in a framed card made for deciding what to read: title, series, authors and the description. In a terminal the description keeps its bold, italic, underlined and struck text; lists, headings, quotes and paragraphs keep their shape everywhere (#362).
+- Publisher, dates, tags, rating, languages, pages, formats, size, identifiers, reading progress, the book ID and custom columns are off by default. Turn them on for one run with `--card-fields tags,pages,#audience`, or for good in the `book_card` section of `~/.config/cquarry/config.json`. [The book card guide](docs/book-card.md) has an example with every setting.
+- A long description is cut after 20 lines, and the card says how much is left. `--card-full` shows all of it.
+- The card fits narrow terminals and wide characters, follows `--theme` and `NO_COLOR`, and has no colors in pipes or `--output` files. Control characters in a book's metadata are shown, never run.
+- Covers aren't shown yet. `--book` works as before.
+- The interface floor rises to `vir-tui >= 2.10.0`.
+
 # 5.10.0 (2026-12-27): Show batch status and resume
 
 - `cquarry run status --manifest FILE` shows where an intake batch stands: staging, vetting, approval, import, curation, Bindery, reconcile, validation and archiving. It names the next command and any decision you have to make, and it never writes anything (#379).

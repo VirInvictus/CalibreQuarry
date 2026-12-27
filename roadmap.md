@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.10.0.
+What's done, what's next. Updated as of v5.11.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Book card (v5.11.0, 2026-12-27)**. `--show-card` shows one book with its formatted description, and the `book_card` settings choose its other fields. Covers wait for image support in vir-tui (#362 stays open).
 
 - [x] **Batch status and resume (v5.10.0, 2026-12-27)**. `run status` reports every stage of an intake batch and the next step without writing. `run phase3 --resume` repeats only results that no longer hold (#379).
 

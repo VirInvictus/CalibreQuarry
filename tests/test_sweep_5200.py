@@ -31,6 +31,7 @@ _VALUES = {
     "--notes-search": "x",
     "--search-annotations": "x",
     "--book": "1",
+    "--show-card": "1",
     "--entities": "authors",
     "--wing": "Shelf",
     "--vl-info": "Shelf",

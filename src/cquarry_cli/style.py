@@ -15,6 +15,7 @@ from typing import Iterator
 
 import vir_tui
 from vir_tui import core as ui
+from vir_tui import menu
 
 # Semantic presentation roles (drop-in replacements for cquarry.helpers.C_*).
 C_HEADER = "header"
@@ -58,6 +59,21 @@ _HACKER_ROLES: dict[str, str] = {
     C_SHORT_OPT: ui.GREEN,
     C_LABEL: ui.BOLD + ui.YELLOW_BRIGHT,
 }
+
+
+def use_color() -> bool:
+    """Whether stdout takes color now (terminal, ``NO_COLOR``, curses)."""
+    return ui._use_color()
+
+
+def cell_width(text: str) -> int:
+    """How many terminal cells ``text`` takes; wide characters take two."""
+    return ui._cell_width(text)
+
+
+def glyph(name: str) -> str:
+    """A frame character of the active theme, ASCII where Unicode can't show."""
+    return menu._glyph(name)
 
 
 def active_theme() -> str:

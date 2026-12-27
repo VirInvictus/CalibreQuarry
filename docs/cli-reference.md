@@ -85,6 +85,10 @@ modes (pick exactly one):
   --trash                   List the library's .caltrash entries (what run merge moved
                             aside): category, book id, age, files; library-shape, so
                             --restrict does not scope it
+  --show-card BOOK_ID       Show one book as a card: title, series, authors and the
+                            formatted description. More fields come from the book_card
+                            section of the configuration file or --card-fields; --book
+                            has the full record
   --book [BOOK_ID[,BOOK_ID...]]
       Show the full record for one book or a comma-separated list: identifiers, format
       files, cover, comments, custom columns, annotations, reading progress. --format

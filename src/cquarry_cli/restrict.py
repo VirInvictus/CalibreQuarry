@@ -42,6 +42,8 @@ def restrict_refusal(args: argparse.Namespace) -> str | None:
             "does not scope --book: an explicit id list is not a set to "
             "narrow (a scoped untagged sweep would also hide ids)"
         )
+    if getattr(args, "show_card", None) is not None:
+        return "does not scope --show-card: it names one explicit book"
     if getattr(args, "book_id", None) is not None:
         return "does not scope --id: it names one explicit book"
     if (
