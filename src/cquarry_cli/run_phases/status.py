@@ -138,24 +138,9 @@ def _intake(report, receipt, plan, *, imported, verify) -> Batch | None:
     return batch
 
 
-def _open_decisions(man: dict) -> list[dict]:
-    """What stops phase 2, by the rules phase 2 applies."""
-    verdicts = {f["path"]: f["verdict"] for f in man["files"]}
-    return [
-        d
-        for d in man["decisions_needed"]
-        if d["kind"] != "metadata_download"
-        and not (d["kind"] == "lossy_consent" and d.get("resolution") == "apply")
-        and not (
-            d["kind"] == "duplicate"
-            and verdicts.get(d.get("file")) == "duplicate_refused"
-        )
-    ]
-
-
 def _vetting(report, man, manifest_path, mints) -> None:
     books = {}
-    open_files = {d.get("file") for d in _open_decisions(man)}
+    open_files = {d.get("file") for d in manifest.open_decisions(man)}
     for row in man["files"]:
         path, verdict = row["path"], row["verdict"]
         if row["checks"].get("bindery") == "unavailable" and row["format"] == "EPUB":
@@ -168,7 +153,7 @@ def _vetting(report, man, manifest_path, mints) -> None:
             books[path] = ("complete", "approved")
     decisions = [
         {k: d[k] for k in ("kind", "file", "detail") if k in d}
-        for d in _open_decisions(man)
+        for d in manifest.open_decisions(man)
     ]
     imported = [m["manifest"] for m in mints if m["imported"]]
     facts: dict = {"decisions": decisions, "other_manifests": mints}
@@ -199,7 +184,7 @@ def _vetting(report, man, manifest_path, mints) -> None:
 def _approval(report, man, manifest_path, *, imported, verify) -> bool:
     problems = manifest.validate(man)
     if not man["signed"]:
-        blocked = _open_decisions(man)
+        blocked = manifest.open_decisions(man)
         report.add(
             "approval",
             "pending",

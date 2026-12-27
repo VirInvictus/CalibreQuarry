@@ -177,6 +177,28 @@ last result no longer holds. The validator always runs.
 For a script or a second reviewer, add `--format json --output review.json`. The
 export includes the checksums of the manifest and receipts it was made from.
 
+### Work through a batch in the menu
+
+Run `cquarry` and choose **Intake Batches** under Workflows. It lists the
+library's batches; to start a new one, open a folder of books or a staging
+receipt. A batch offers only the steps that are possible now:
+
+- **Status** and **Books** show what `run status` knows, and each file's checks.
+- **Review the files** puts open questions first. Accept imports a file as it
+  is, reject leaves it out, and a file you skip stays open. You see your choices
+  before they are saved, and the manifest has to be signed again.
+- **Sign the manifest** and **Import the books** list exactly what they cover.
+- **Decide the metadata** fills in a [curation plan](#curate-a-batch-from-a-plan)
+  field by field. The plan file is saved after every choice, so you can stop and
+  open it again later, or finish it in an editor. **Preview and apply** shows
+  every change first.
+- **Run the remaining stages** and **Archive the original downloads** finish the
+  batch.
+
+Every step runs a `cquarry` command and shows it. Steps that write ask for a
+yes, and Enter alone means no. The menu doesn't write metadata into downloaded
+files or change an imported book's review; use the commands for that.
+
 ### Curate a batch from a plan
 
 A plan lets you review and decide everything about a batch before phase 3

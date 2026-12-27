@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.11.0
+**Version:** 5.12.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.4.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -91,6 +91,7 @@ the IDs in that view.
 | `run_add.py` / `run_edit.py` / `run_editplan.py` | The direct book-add verb (#186), the `$EDITOR` metadata-curation verb (#330), and its file form: `--export` writes a baseline and an editable copy, `--plan` previews on the engine's snapshot and applies one batch that re-reads the baseline under the write lock (#373). |
 | `content_proof.py` / `stagedwrite.py` | The staged file-write boundary (#386): `stagedwrite` runs external writers on copies and installs proven ones; `content_proof` decides whether a copy still holds its original's reading content. |
 | `picker.py` | The interactive book picker (reads, never writes). |
+| `tui_batches.py`, `tui_plugins.py`, `tui_common.py` | The menu's Workflows section: intake batches and plugins, run as `cquarry` commands. |
 | `bibtex.py` | The BibTeX catalog writer behind `run catalog-bibtex`. |
 | `manifest.py`, `acquisition.py` | Acquisition manifest and receipt schemas, content evidence, validation, and recovery. |
 | `coverfind.py` | Declared-cover extraction from EPUB/PDF (the import doors' cover seam). |
@@ -150,6 +151,10 @@ The path is saved to config on first successful resolution.
 Recent in the interactive menu requires a positive count. Esc cancels
 the active book edit and returns to the Edit Book menu. Report actions
 display the command's own result, including failures and empty exports.
+Workflows holds Intake Batches and Plugins. Both offer only the steps that are
+possible now, show the command line of each step with its output and exit code,
+and ask for an explicit yes, no by default, before a step that writes.
+Cancelling changes nothing.
 
 | Mode | Flag | Description |
 |------|------|-------------|
@@ -189,7 +194,7 @@ display the command's own result, including failures and empty exports.
 | Library info | `--info` | Library dossier: identity UUID, wings + expressions, saved searches, `@Name` categories, grouped search terms, feeds, sync queues, conversion overrides (`--format json` and `--output`) |
 | LibraryThing | `--exportlt` | LibraryThing import CSVs (fixed eleven-column template), batched, self-checked; failures exit 1 ("do not upload") |
 | Format stats | `--format-stats` | Per-format book counts and total catalogued bytes (`--format json` and `--output`) |
-| Run: phase1 | `run phase1 DIR` or `run phase1 --staged RECEIPT` | Vet a downloads directory into an `acquisition-manifest/2` batch with reviewed input digests (duplicate screen, temporary DRM audit, PDF/DJVU battery, Bindery's EPUB slice over the intake inventory); embedded-metadata stamp seeds (via `ebook-meta`, filename parse as fallback; ISBN never seeded) and provenance seeds land in the manifest for the review step to verify (since 3.66.0 the seeder has no None case: marker files seed their site, including WeLib.gl and WeLib.org as `Z-Lib`; bare names seed `Z-Lib` per the standing ruling); read-only against `metadata.db`; each same-day batch gets a distinct manifest, unsigned until `run sign` seals it. Repeatable `--exclude-dir NAME` prunes directories by name at any depth and `--exclude GLOB` drops files by name, so non-book content never enters the manifest; the run lists what it left out (silenced by `--quiet`); a path-shaped, empty, or whitespace-padded value is a usage error (exit 2). `--staged` takes a batch from `stage apply` instead of a directory, refuses it (exit 2) if its files differ from the receipt, and records each file's `origin` in the manifest; it excludes `DIR`, `--quarantine` and the exclusion flags |
+| Run: phase1 | `run phase1 DIR` or `run phase1 --staged RECEIPT` | Vet a downloads directory into an `acquisition-manifest/2` batch with reviewed input digests (duplicate screen, temporary DRM audit, PDF/DJVU battery, Bindery's EPUB slice over the intake inventory); embedded-metadata stamp seeds (via `ebook-meta`, filename parse as fallback; ISBN never seeded) and provenance seeds land in the manifest for the review step to verify (since 3.66.0 the seeder has no None case: marker files seed their site, including WeLib.gl and WeLib.org as `Z-Lib`; bare names seed `Z-Lib` per the standing ruling); read-only against `metadata.db`; each same-day batch gets a distinct manifest, unsigned until `run sign` seals it. Repeatable `--exclude-dir NAME` prunes directories by name at any depth and `--exclude GLOB` drops files by name, so non-book content never enters the manifest; the run lists what it left out (silenced by `--quiet`); a path-shaped, empty, or whitespace-padded value is a usage error (exit 2). `--staged` takes a batch from `stage apply` instead of a directory, refuses it (exit 2) if its files differ from the receipt, and records each file's `origin` in the manifest; the menu's review moves decisions it settled from `decisions_needed` to the optional `settled` list, which the signature covers; it excludes `DIR`, `--quarantine` and the exclusion flags |
 | Run: approve | `run approve --manifest FILE` | Rebuild `approved_for_import` from the per-file verdicts. Saves the new list and refreshes the seal if the manifest was already signed. |
 | Run: sign | `run sign --manifest FILE` | Seal the reviewed manifest for phase 2: structure checks (no seal check, so re-signing after a deliberate edit works), then an HMAC seal over the approved set, the per-file stamps, provenance, and lossy flags, and the decisions list. The approved set must equal what the per-file verdicts imply (both divergence directions refused); `run approve --manifest FILE` re-derives the list from the verdicts, the sanctioned propagation for a reviewer flip. The seal also refuses what phase 2 would refuse: pending lossy-flagged files whose consent decisions were removed instead of resolved (the all-or-nothing lossy-consent coverage gate, checked before the signature act) |
 | Run: verify-seal | `run verify-seal --manifest FILE` | Check a manifest the way phase 2 loads it and write nothing. Reports the approved and decision counts, the signature's age, the covered fields, and lossy repairs without consent, as text or `--format json`. Exits 0 for a valid seal, 1 for an invalid or unsigned manifest, 2 when the file can't be read. |
@@ -669,6 +674,17 @@ manifest at its root is a single-plugin source; several manifests one level
 deep make a multi-plugin source. Classification is by discovery, never by
 configuration.
 
+- A manifest may describe its verbs (host 5.12.0). `[verbs.NAME]` needs a
+  `summary` and `effects`, a list from `library_read`, `library_write`,
+  `network`, `file_write` and `config_write`; the first three need the matching
+  capability. `scope` is `none` (default), `optional` or `required`.
+  `[verbs.NAME.input]` is an object schema with `properties` and `required`.
+  A property has a `type` (`string`, `integer`, `number`, `boolean` or
+  `array`), and may have `description`, `default`, `enum`, `minimum`,
+  `maximum`, `items`, `flag` (default: the name with `--`), `separator` (one
+  joined value instead of a repeated flag) and `selects` (`ids` or `search`,
+  the option that chooses the books). Unknown keys and values that don't fit are
+  refused with the manifest. Reading a declaration never loads the plugin.
 - The registry (`~/.config/cquarry/plugins.json`) and the approvals ledger
   (`~/.config/cquarry/plugin-approvals.json`) are the durable records; the
   clone cache lives under `~/.config/cquarry/cache/`. Invalid stores and

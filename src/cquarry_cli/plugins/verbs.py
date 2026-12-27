@@ -15,6 +15,7 @@ import sqlite3
 import sys
 from contextlib import ExitStack
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 
 from cquarry_cli.plugins import gitops
@@ -296,9 +297,57 @@ def _discard_clone(root: Path) -> None:
         pass
 
 
+@dataclass
+class Installed:
+    """One installed plugin as it is on disk now."""
+
+    name: str
+    entry: dict
+    approval: dict | None
+    manifest: Manifest | None = None
+    payload: str | None = None
+    re_gated: bool = False
+    floor_error: str | None = None
+    error: str | None = None
+
+    @property
+    def state(self) -> str:
+        """Why it can't run or write, or that it can."""
+        if self.error is not None:
+            return "unreadable"
+        if self.floor_error is not None:
+            return "blocked"
+        if self.re_gated:
+            return "needs approval"
+        return "approved" if self.manifest.writes or self.approval else "ready"
+
+
+def installed_plugins(registry: Registry | None = None) -> list[Installed]:
+    """Every installed plugin with its approval and floor state. Reads the
+    manifests; loads no plugin code."""
+    registry = registry or Registry.load()
+    approvals = Approvals.load()
+    found = []
+    for name, entry in sorted(registry.plugins.items()):
+        row = Installed(name, entry, approvals.active(name))
+        found.append(row)
+        try:
+            plugin_dir = Path(entry["dir"])
+            row.manifest = load_manifest(plugin_dir / MANIFEST_NAME)
+            row.payload = payload_hash(plugin_dir)
+        except (KeyError, TypeError, ManifestError, OSError) as e:
+            row.error = str(e)
+            continue
+        row.re_gated = row.manifest.writes and not approvals.approves(name, row.payload)
+        try:
+            check_floors(row.manifest)
+        except FloorError as exc:
+            row.floor_error = str(exc)
+    return found
+
+
 def cmd_list(args) -> int:
     registry = Registry.load()
-    approvals = Approvals.load()
     if args.format not in (None, "json"):
         return _usage("plugin list supports --format json only")
     as_json = args.format == "json"
@@ -312,53 +361,55 @@ def cmd_list(args) -> int:
             state = f"{source['kind']} source, last synced {commit}"
             print(f"source {source['slug']}: {source['url']} ({state})")
     failed = False
-    for name, entry in sorted(registry.plugins.items()):
-        active = approvals.active(name)
-        try:
-            plugin_dir = Path(entry["dir"])
-            manifest = load_manifest(plugin_dir / MANIFEST_NAME)
-            live = payload_hash(plugin_dir)
-        except (KeyError, TypeError, ManifestError, OSError) as e:
-            _err(f"{name}: could not read installed plugin: {e}")
+    for row in installed_plugins(registry):
+        name = row.name
+        if row.error is not None:
+            _err(f"{name}: could not read installed plugin: {row.error}")
             if as_json:
                 payload["plugins"][name] = {
-                    **entry,
-                    "approval": active,
-                    "error": str(e),
+                    **row.entry,
+                    "approval": row.approval,
+                    "error": row.error,
                 }
             failed = True
             continue
-        re_gated = manifest.writes and not approvals.approves(name, live)
-        floor_error = None
-        try:
-            check_floors(manifest)
-        except FloorError as exc:
-            floor_error = str(exc)
         if as_json:
             payload["plugins"][name] = {
-                **entry,
-                "approval": active,
-                "live_payload_sha256": live,
-                "re_gated": re_gated,
-                "floor_error": floor_error,
+                **row.entry,
+                "approval": row.approval,
+                "live_payload_sha256": row.payload,
+                "re_gated": row.re_gated,
+                "floor_error": row.floor_error,
             }
             continue
+        manifest = row.manifest
         bits = [
             f"plugin {name} {manifest.version} [{'/'.join(manifest.capabilities)}]",
-            f"from {entry['source']}",
-            f"payload {live[:12]}",
+            f"from {row.entry['source']}",
+            f"payload {row.payload[:12]}",
         ]
-        if re_gated:
+        if row.re_gated:
             bits.append(
                 "RE-GATED (payload changed; cquarry plugin verify " + name + ")"
             )
-        elif manifest.writes or active:
+        elif manifest.writes or row.approval:
             bits.append("approved")
-        bits.append("floors ok" if floor_error is None else f"BLOCKED: {floor_error}")
+        bits.append(
+            "floors ok" if row.floor_error is None else f"BLOCKED: {row.floor_error}"
+        )
         print("  " + " | ".join(bits))
     if as_json:
         print(json.dumps(payload, indent=2, sort_keys=True))
     return 1 if failed else 0
+
+
+def record_approval(manifest: Manifest, digest: str) -> None:
+    """Approve exactly this payload for writing."""
+    approvals = Approvals.load()
+    approvals.record(
+        manifest.name, manifest.version, list(manifest.capabilities), digest
+    )
+    approvals.save()
 
 
 def _find_source_plugin(registry: Registry, name: str) -> tuple[str, Manifest] | None:
@@ -662,11 +713,7 @@ def cmd_verify(args) -> int:
         if not ok:
             print(f"not approved ({reason})")
             return 1
-        approvals = Approvals.load()
-        approvals.record(
-            manifest.name, manifest.version, list(manifest.capabilities), digest
-        )
-        approvals.save()
+        record_approval(manifest, digest)
         print(f"approved {manifest.name} (payload {digest[:12]})")
     return 0
 

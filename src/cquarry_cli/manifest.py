@@ -32,6 +32,8 @@ Shape (all writers must keep this honest; :func:`validate` is the gate):
   within-batch refusal),
   and the phase-2 ``import`` block (imported id, download outcome,
   clears, mechanical fixes, clobber watch).
+- ``settled`` (optional): the decisions a reviewer closed in the menu, each
+  with the ``choice`` and when it was made; sealed with the rest.
 - ``decisions_needed`` entries carry a ``kind`` from a fixed taxonomy.
   The runner never guesses: refused duplicates (kind ``duplicate``),
   failed/ambiguous metadata downloads (``metadata_download``; the
@@ -261,6 +263,27 @@ def add_decision(manifest: dict[str, Any], kind: str, **detail: Any) -> dict[str
     return entry
 
 
+def open_decisions(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    """The decisions that stop an import.
+
+    ``metadata_download`` is phase 2's own product. A lossy repair with
+    ``"resolution": "apply"`` carries its consent, and a duplicate that phase 1
+    refused is settled by its verdict (#60); a duplicate decision on any other
+    verdict still blocks."""
+    refused = {
+        f.get("path")
+        for f in manifest["files"]
+        if f.get("verdict") == "duplicate_refused"
+    }
+    return [
+        d
+        for d in manifest["decisions_needed"]
+        if d["kind"] != "metadata_download"
+        and not (d["kind"] == "lossy_consent" and d.get("resolution") == "apply")
+        and not (d["kind"] == "duplicate" and d.get("file") in refused)
+    ]
+
+
 def _seal_payload(data: dict[str, Any]) -> dict[str, Any]:
     """The manifest content the seal binds: the approved set, the per-file
     stamps, provenance, and lossy flags, and the decisions list. Stamps and
@@ -294,6 +317,8 @@ def _seal_payload(data: dict[str, Any]) -> dict[str, Any]:
         # Only staged batches (#377) have these, so older seals still match.
         if origins := {f["path"]: f["origin"] for f in files if "origin" in f}:
             payload["origins"] = origins
+        if data.get("settled"):
+            payload["settled"] = data["settled"]
     return payload
 
 
@@ -475,6 +500,9 @@ def validate(
     if not isinstance(decisions, list):
         errors.append("decisions_needed must be a list")
         decisions = []
+    settled = data.get("settled", [])
+    if not isinstance(settled, list) or any(not isinstance(s, dict) for s in settled):
+        errors.append("settled must be a list of objects")
     for decision in decisions:
         if not isinstance(decision, dict) or "kind" not in decision:
             errors.append("every decisions_needed entry needs a kind")

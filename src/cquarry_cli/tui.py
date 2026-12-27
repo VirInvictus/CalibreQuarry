@@ -37,7 +37,7 @@ from vir_tui import (
     tui_select,
 )
 
-from cquarry_cli import writeops
+from cquarry_cli import tui_batches, tui_plugins, writeops
 from cquarry_cli.output import OutputRefusedError
 from cquarry_cli.picker import pick_books
 from cquarry_cli.modes.analytics import (
@@ -1208,6 +1208,13 @@ _MAIN_MENU_SPECS: list[tuple[str, list[tuple[str, _MenuHandler | None]]]] = [
             ("Remove Entity", _action_remove_entity),
             ("Set Author Sort (entity)", _action_set_author_sort_name),
             ("Set Link Map", _action_set_link_map),
+        ],
+    ),
+    (
+        "Workflows",
+        [
+            ("Intake Batches", tui_batches.browse),
+            ("Plugins", tui_plugins.browse),
         ],
     ),
     (

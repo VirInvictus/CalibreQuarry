@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import re
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from cquarry_cli.plugins.schema import Verb, parse_verbs
 
 MANIFEST_NAME = "cquarry-plugin.toml"
 SCHEMA = 1
@@ -61,6 +64,7 @@ class Manifest:
     upstream: dict
     path: Path
     probes: tuple[str, ...] = ()
+    verbs: Mapping[str, Verb] = field(default_factory=dict)
 
     @property
     def dir(self) -> Path:
@@ -258,6 +262,10 @@ def load_manifest(path: Path) -> Manifest:
         not isinstance(probe, str) for probe in probes
     ):
         raise ManifestError(f"{path}: verify.probes must be a list of argv strings")
+    try:
+        verbs = parse_verbs(data.get("verbs", {}), capabilities)
+    except ValueError as e:
+        raise ManifestError(f"{path}: {e}") from None
     return Manifest(
         name=name,
         version=version,
@@ -271,4 +279,5 @@ def load_manifest(path: Path) -> Manifest:
         upstream=upstream,
         path=path,
         probes=tuple(probes),
+        verbs=verbs,
     )
