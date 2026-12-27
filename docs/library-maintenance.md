@@ -33,6 +33,32 @@ cquarry --db "$db" --hierarchy-separator tags " / "
 cquarry --db "$db" --hierarchy-separator tags " / " --apply --backup-dir "$backup"
 ```
 
+## Edit many books from a file
+
+A bulk edit gives every selected book the same change. To give each book its own values, export the books as a plan, edit the file, and apply it. No terminal or editor is needed.
+
+```bash
+cquarry run edit --db "$db" --search 'tags:=Cooking' --fields tags --export plan.json
+cquarry run edit --db "$db" --plan plan.json
+cquarry run edit --db "$db" --plan plan.json --apply --backup-dir "$backup" --expect PLAN_ID
+```
+
+Change the values under `books` between the first two commands, and leave `original` alone. The second command shows every change without writing anything. It ends with the plan id to pass to `--expect`, so that only what you reviewed can run. Use `-` in place of the file name for a pipe.
+
+The fields are `title`, `authors`, `publisher`, `pubdate`, `series`, `series_index`, `tags` and `languages`. A list you give replaces the whole list. A field you leave out of a book stays as it is, but every exported book must still be in the file.
+
+All of the plan is written, or none of it. It is refused when:
+
+- a book is missing, added or listed twice
+- a field isn't in the plan, or a value is invalid, such as a tag with a comma
+- any exported value has changed in the library since the export
+
+Calibre keeps one spelling of each tag, author, series and publisher. If a plan changes `food` to `Food`, other books with that tag change too, and the preview lists them. Changing a title or author also moves the book's folder, as it does in Calibre. The preview needs Calibre closed.
+
+For tags alone you can skip the export. Write `{"42": ["Food", "Baking"], "43": ["Travel"]}` and name the same books with `--ids` or `--search`. A file like this doesn't record the old values, so `--apply` requires `--expect`.
+
+With `--format json`, a refusal is `{"status": "error", "error": {"code": ..., "message": ..., "books": [...]}}`. The codes are `usage`, `no_library`, `unreadable`, `invalid_json`, `invalid_plan`, `unknown_field`, `invalid_value`, `duplicate_ids`, `missing_ids`, `extra_ids`, `stale`, `plan_id_mismatch`, `refused` (Calibre is open, or the backup folder isn't usable) and `write_failed`.
+
 ## Virtual libraries
 
 A virtual library is a saved view. Deleting one never removes a book.

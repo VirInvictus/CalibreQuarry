@@ -2200,13 +2200,33 @@ def _build_run_subparser(sub) -> None:
         "edit",
         parents=[common_p, apply_p, backup_p, targets_p],
         allow_abbrev=False,
-        help="edit one target set's metadata in $EDITOR (JSON buffer, "
-        "per-field diff, one batch on --apply)",
+        help="edit one target set's metadata in $EDITOR or from a plan file "
+        "(JSON, per-field diff, one batch on --apply)",
     )
     editp.add_argument(
         "--fields",
         default=None,
         help="comma-separated subset of the editable fields (default: all)",
+    )
+    editp.add_argument(
+        "--export",
+        metavar="FILE",
+        default=None,
+        help="write the selected books and fields as a plan file and stop "
+        "(- for stdout); no editor, no terminal",
+    )
+    editp.add_argument(
+        "--plan",
+        metavar="FILE",
+        default=None,
+        help="preview or --apply an edited plan file (- for stdin); no "
+        "editor, no terminal",
+    )
+    editp.add_argument(
+        "--expect",
+        metavar="PLAN_ID",
+        default=None,
+        help="with --plan: refuse unless the plan id matches the dry run's",
     )
 
     # -- direct library writes (issue #186: calibredb parity) --------------

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.3.0.
+What's done, what's next. Updated as of v5.4.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Edit many books from a plan file (v5.4.0, 2026-12-26)**. Export books as JSON, preview per-book edits on the engine's snapshot, and apply them in one transaction without an editor (#373).
 
 - [x] **Inspect, compare and manage virtual libraries (v5.3.0, 2026-12-26)**. List and inspect definitions, report coverage and overlap, manage definitions and layout under the write rails, and work inside one library in the TUI (#369, #370, #371, #372).
 

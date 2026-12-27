@@ -81,6 +81,8 @@ Exit 1 means the library or the search expression couldn't be read. Exit 2 means
 
 Review the preview before you add `--apply`; don't add it to every command.
 
+To give many books their own values in one transaction, export a plan, edit it and apply it. See [Edit many books from a file](library-maintenance.md#edit-many-books-from-a-file).
+
 Titles and tags can contain quotes, `$` and backticks. Pass them as separate arguments from your program rather than building a shell command:
 
 ```python

@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.3.0
+**Version:** 5.4.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.23.0), `vir-tui` (>= 2.8.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -81,7 +81,7 @@ the IDs in that view.
 | `tui.py` | Curses-based interactive terminal UI with declarative menu dispatch. |
 | `guards.py` | Consolidated closed-Calibre probe (`pgrep ^calibre`), preflight write rails, and SQLite lock-error formatting. |
 | `headless.py` / `db_ops.py` / `opf_apply.py` | Split headless Calibre verbs, DB/trash lifecycle verbs (a compatibility facade over the `db_lifecycle`/`db_fts`/`db_files`/`db_maintain`/`db_annotations_notes` domain modules since 4.31.0), and shared OPF metadata applier. |
-| `run_add.py` / `run_edit.py` | The direct book-add verb (#186) and the `$EDITOR` metadata-curation verb (#330). |
+| `run_add.py` / `run_edit.py` / `run_editplan.py` | The direct book-add verb (#186), the `$EDITOR` metadata-curation verb (#330), and its file form: `--export` writes a baseline and an editable copy, `--plan` previews on the engine's snapshot and applies one batch that re-reads the baseline under the write lock (#373). |
 | `picker.py` | The interactive book picker (reads, never writes). |
 | `bibtex.py` | The BibTeX catalog writer behind `run catalog-bibtex`. |
 | `manifest.py`, `acquisition.py` | Acquisition manifest and receipt schemas, content evidence, validation, and recovery. |
