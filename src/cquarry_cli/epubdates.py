@@ -830,6 +830,31 @@ def _read_archive(path: Path):
         return infos, payloads, opf, opf_text, archive.comment
 
 
+def restore_resources(path: Path, original: Path) -> bool:
+    """Give every member except the package document its bytes from
+    ``original`` back. Calibre's metadata writer recompresses the cover
+    even when only the title changes (issue #366). False when either
+    archive can't be read; members the writer added are kept."""
+    try:
+        with open_archive(original) as archive:
+            source = {info.filename: archive.read(info) for info in archive.infolist()}
+        infos, payloads, opf, _text, comment = _read_archive(path)
+        changed = [
+            info
+            for info in infos
+            if info is not opf
+            and info.filename in source
+            and payloads[info] != source[info.filename]
+        ]
+        if not changed:
+            return True
+        for info in changed:
+            payloads[info] = source[info.filename]
+        return _rewrite_archive(path, infos, payloads, comment)
+    except Exception:
+        return False
+
+
 def _rewrite_opf(path: Path, surgery) -> bool:
     """Run one OPF surgery over an EPUB and rewrite the archive when it
     changes anything. True when the file ends canonical (including when it

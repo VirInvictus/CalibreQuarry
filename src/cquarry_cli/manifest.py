@@ -2,9 +2,9 @@
 machine-readable hand-off between the three import phases and the calling
 agent (Phase 17, roadmap box 1).
 
-One JSON file per batch lives in the library-local ``.claude/manifests/``
+One JSON file per batch lives in the library-local ``.agents/manifests/``
 directory and is RETAINED after phase 3 (Brandon's 2026-09-06 decision):
-the prose ``.claude/project_*.md`` records stay the human summary, while
+the prose ``project_*.md`` records beside it stay the human summary, while
 the manifest remains the durable structured record of which batch imported
 which book from which file. ``cquarry run phase1`` creates it, phase 2
 appends import outcomes, phase 3 consumes it and emits the batch record.
@@ -55,7 +55,8 @@ from cquarry_cli.acquisition import fingerprint, json_digest, valid_fingerprint
 SCHEMA_NAME = "acquisition-manifest/2"
 LEGACY_SCHEMA_NAME = "acquisition-manifest/1"
 
-MANIFESTS_DIRNAME = os.path.join(".claude", "manifests")
+MANIFESTS_DIRNAME = os.path.join(".agents", "manifests")
+LEGACY_MANIFESTS_DIRNAME = os.path.join(".claude", "manifests")
 
 #: cc9 `#audience` appended to every imported book (2026-09-06 decision:
 #: unconditional, no per-file override in the schema).
@@ -131,7 +132,14 @@ _REQUIRED_LOSSY = ("flagged", "repairs")
 
 
 def manifests_dir(library_dir: str) -> str:
-    """The library-local manifests directory (``<library>/.claude/manifests``)."""
+    """The library's manifests directory: ``.agents/manifests``, unless the
+    library has no ``.agents`` tree and already keeps its manifests under
+    ``.claude`` (issue #342)."""
+    legacy = os.path.join(library_dir, LEGACY_MANIFESTS_DIRNAME)
+    if not os.path.isdir(os.path.join(library_dir, ".agents")) and os.path.isdir(
+        legacy
+    ):
+        return legacy
     return os.path.join(library_dir, MANIFESTS_DIRNAME)
 
 
@@ -452,6 +460,8 @@ def validate(
     approved = data.get("approved_for_import", [])
     if not isinstance(approved, list):
         errors.append(f"approved_for_import must be a list, got {approved!r}")
+    elif any(not isinstance(path, str) for path in approved):
+        errors.append("approved_for_import paths must be strings")
     decisions = data.get("decisions_needed", [])
     if not isinstance(decisions, list):
         errors.append("decisions_needed must be a list")
@@ -465,7 +475,6 @@ def validate(
         approved_paths = set()
         for path in approved:
             if not isinstance(path, str):
-                errors.append("approved_for_import paths must be strings")
                 continue
             if path in approved_paths:
                 errors.append(f"duplicate approved path: {path!r}")

@@ -156,7 +156,7 @@ class TestDispatchRunWiring(unittest.TestCase):
         ):
             rc = main(["--db", self.db_path, "run", "phase1", self.downloads])
         self.assertEqual(rc, 0)
-        manifests = os.path.join(self.library, ".claude", "manifests")
+        manifests = os.path.join(self.library, ".agents", "manifests")
         (name,) = os.listdir(manifests)
         self.assertTrue(name.endswith("-batch.json"))
 

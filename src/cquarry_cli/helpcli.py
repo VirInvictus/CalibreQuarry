@@ -341,7 +341,8 @@ def __getattr__(name: str):
 VERB_PROSE: dict[str, str] = {
     "phase1": (
         "Vet a downloads directory into a review manifest ({date}-batch.json,\n"
-        "written under the library's .claude/manifests/ directory; the run\n"
+        "written under the library's .agents/manifests/ directory, or an\n"
+        "existing .claude/manifests/ when there is no .agents/; the run\n"
         "prints the path): bindery repairs (consent-gated when lossy), the\n"
         "DRM audit, the duplicate screen, filename stamps, source digests.\n"
         "metadata.db is only read. Sign that printed path with `run sign`.\n"
@@ -927,7 +928,7 @@ def topic_examples() -> str:
             "",
             "# The acquisition pathway (phase1 prints its manifest path; sign THAT)",
             "  cquarry run phase1 ~/Downloads",
-            "  cquarry run sign --manifest <library>/.claude/manifests/2026-10-06-batch.json",
+            "  cquarry run sign --manifest <library>/.agents/manifests/2026-10-06-batch.json",
             "  cquarry run phase2 --manifest <same-path> --backup-dir ~/bak --no-download",
             "  cquarry run phase3 --manifest <same-path> --backup-dir ~/bak --answer-file a.json",
             "",

@@ -202,14 +202,23 @@ class PluginContext:
         return _NetworkLog(self)
 
 
+#: The default size limit of one ``context.network.fetch`` response.
+MAX_FETCH_BYTES = 10 * 1024 * 1024
+
+
 class _NetworkLog:
     """The declared-network log: every fetch a plugin makes lands here."""
 
     def __init__(self, context: PluginContext) -> None:
         self._context = context
 
-    def fetch(self, url: str, *, method: str = "GET") -> str:
-        return self._fetch(url, method=method, timeout=60, max_bytes=None).decode(
+    def fetch(
+        self, url: str, *, method: str = "GET", max_bytes: int = MAX_FETCH_BYTES
+    ) -> str:
+        """Fetch a text response, refusing one over ``max_bytes``."""
+        if max_bytes <= 0:
+            raise ValueError("max_bytes must be positive")
+        return self._fetch(url, method=method, timeout=60, max_bytes=max_bytes).decode(
             "utf-8", errors="replace"
         )
 
@@ -219,9 +228,7 @@ class _NetworkLog:
             raise ValueError("timeout and max_bytes must be positive")
         return self._fetch(url, method="GET", timeout=timeout, max_bytes=max_bytes)
 
-    def _fetch(
-        self, url: str, *, method: str, timeout: float, max_bytes: int | None
-    ) -> bytes:
+    def _fetch(self, url: str, *, method: str, timeout: float, max_bytes: int) -> bytes:
         scheme = urlsplit(url).scheme.lower()
         if scheme not in ("http", "https"):
             raise PermissionError(
@@ -239,8 +246,6 @@ class _NetworkLog:
 
         request = url if method == "GET" else urllib.request.Request(url, method=method)
         with httpfetch.open_http(request, timeout=timeout) as resp:
-            if max_bytes is None:
-                return resp.read()
             data = resp.read(max_bytes + 1)
             if len(data) > max_bytes:
                 raise ValueError(f"response exceeded {max_bytes} bytes")
@@ -698,7 +703,7 @@ class WriteGate(PlanGate):
     def apply(
         self, db_path: str, actions: list, *, backup_dir, quiet: bool = False
     ) -> int:
-        from cquarry_cli.backups import make_backup
+        from cquarry_cli.backups import make_backup, validate_backup_dir
 
         if any(
             isinstance(item, writeops.NotesWriteOp)
@@ -725,6 +730,7 @@ class WriteGate(PlanGate):
                 "out-of-tree backup rail (pass --backup-dir; the context "
                 "carries it)"
             )
+        validate_backup_dir(db_path, str(backup_dir))
         status = guards.calibre_running()
         if isinstance(status, guards.CalibreProbeFailure):
             raise PermissionError(

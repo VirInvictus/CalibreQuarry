@@ -404,6 +404,11 @@ def run_polish(db, args, *, apply: bool, before_apply=None) -> int:
             print(p["detail"], file=sys.stderr)
             failed += 1
             continue
+        except (ValueError, OSError) as e:
+            p["result"] = "failed"
+            p["detail"] = str(e)[:200]
+            failed += 1
+            continue
         finally:
             tmp.unlink(missing_ok=True)
         p["result"] = "applied"
@@ -444,12 +449,21 @@ def run_cover(db, args, *, apply: bool, before_apply=None) -> int:
         return rc
     applied = failed = 0
     for p in plans:
-        with WritableCalibreDB(db.db_path) as wdb:
-            with wdb.batch():
-                if p["action"] == "set_cover":
-                    changed = wdb.set_cover(p["book"], p["cover"])
-                else:
-                    changed = wdb.remove_cover(p["book"])
+        try:
+            with WritableCalibreDB(db.db_path) as wdb:
+                with wdb.batch():
+                    if p["action"] == "set_cover":
+                        changed = wdb.set_cover(p["book"], p["cover"])
+                    else:
+                        changed = wdb.remove_cover(p["book"])
+        except (ValueError, OSError, sqlite3.OperationalError) as e:
+            p["result"] = "failed"
+            p["detail"] = str(e)[:200]
+            if isinstance(e, sqlite3.OperationalError):
+                p["detail"] = guards.format_lock_error(e)
+                print(p["detail"], file=sys.stderr)
+            failed += 1
+            continue
         p["result"] = "applied" if changed else "already-so"
         # An already-so row is not an application (run_convert's
         # counting, not the old blanket +1).
@@ -811,13 +825,20 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
     embed_error: str | None = None
     for c in chunks:
         targets = [str(i) for i in c]
-        proc = subprocess.run(
-            ["calibredb", "embed_metadata", "--library", library, *targets],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=1800,
-        )
+        try:
+            proc = subprocess.run(
+                ["calibredb", "embed_metadata", "--library", library, *targets],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=1800,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            # The same partial-failure path as a nonzero exit (#358).
+            reason = "timed out" if isinstance(e, subprocess.TimeoutExpired) else str(e)
+            embed_error = f"embed_metadata {targets} failed: {reason}"
+            print(f"ERROR: {embed_error}", file=sys.stderr)
+            break
         if proc.returncode != 0:
             print(
                 f"ERROR: embed_metadata {targets} failed: {proc.stderr[:200]}",

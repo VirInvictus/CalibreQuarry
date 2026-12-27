@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.0.3 (2026-12-26): Preserve covers and originals when stamping
+
+- Stamping an EPUB no longer shrinks its cover. Calibre's metadata writer recompresses the embedded cover and caps it at 2200 pixels, so every stamp now puts the original bytes of all files except the package metadata back before it replaces the book (#366).
+- `stamp pdf` puts the original file back when a retry or the author-sort rewrite fails. All-digit titles such as `1984` verify, `isbn:` identifiers are read from EPUB 3 books, and values that start with `-` are passed safely (#357).
+- `run phase1` and `run phase3` write their records under the library's `.agents/` folder. A library without `.agents/` that already has `.claude/manifests/` keeps using it (#342).
+- `run flush` still normalizes the books it finished when a later group times out. In `run polish` and `run cover`, one failing book is reported as failed and the rest continue. The `run add` dry run plans `--automerge overwrite` and `new_record`, and a failed file no longer shifts later book IDs (#358).
+- Reconcile no longer reports a comment as different because a paragraph contains a colon (#368).
+- `plugin run` accepts a library folder in `--db` and `--library`. Plugin writes check the backup folder before looking for a running Calibre, and `context.network.fetch` refuses responses over 10 MiB unless the plugin passes a different `max_bytes` (#356).
+- Manifests with wrongly typed approved paths are reported instead of crashing. A missing `fetch-ebook-metadata` leaves a download decision for phase 3, and `run phase1 --stamp` accepts titles, authors and files that start with `-` (#360).
+
 # 5.0.2 (2026-12-26): Reject blank arguments and keep machine output valid
 
 - `--restrict ""` is refused wherever `--restrict` is, including write commands, `--book` and `--notes`. An empty value used to skip that check and let the write run (#349).

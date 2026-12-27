@@ -1,9 +1,10 @@
 """Shared invocation and database resolution for the intake commands."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from itertools import count, takewhile
+from html.parser import HTMLParser
+from itertools import count
 import re
 import shutil
 from pathlib import Path
@@ -66,18 +67,63 @@ def file_operand(path: str | Path) -> str:
     return str(Path(name).absolute()) if name.startswith("-") else name
 
 
-def _is_ebook_meta_label(line: str) -> bool:
+def _is_ebook_meta_label(line: str, *, in_markup: bool = False) -> bool:
     """True for one of ``ebook-meta``'s field lines: the label left-justified
     to 20 columns, then ``": "`` and the value (a longer label is followed
     directly). Calibre 9.21 prints the embedded custom columns AFTER the
-    Comments section (issue #237), so this is where a comment's prose ends."""
+    Comments section (issue #237), so this is where a comment's prose ends.
+
+    Only a padded label is unmistakable. A label of 20 columns or more looks
+    like prose with a colon in it, so it needs the line's first colon, no
+    markup before it, and ``in_markup`` false: a comment whose HTML elements
+    are still open hasn't ended (issue #368)."""
     if not line or line[0].isspace():
         return False
-    for match in re.finditer(r":(?= |$)", line):
-        pos = match.start()
-        if pos == 20 or (pos > 20 and not line[pos - 1].isspace()):
-            return True
-    return False
+    colons = [match.start() for match in re.finditer(r":(?= |$)", line)]
+    if 20 in colons and line[19].isspace():
+        return True
+    return (
+        not in_markup
+        and bool(colons)
+        and colons[0] >= 20
+        and not line[colons[0] - 1].isspace()
+        and not re.search(r"[<>]", line[: colons[0]])
+    )
+
+
+class _OpenElements(HTMLParser):
+    """Which HTML elements the comment read so far has left open."""
+
+    _VOID = frozenset({"br", "hr", "img", "input", "link", "meta", "wbr"})
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[str] = []
+
+    def handle_starttag(self, tag, attrs) -> None:
+        if tag not in self._VOID:
+            self.stack.append(tag)
+
+    def handle_startendtag(self, tag, attrs) -> None:
+        pass
+
+    def handle_endtag(self, tag) -> None:
+        if tag in self.stack:
+            while self.stack.pop() != tag:
+                pass
+
+
+def _comment_text(first: str, lines: Iterator[str]) -> str:
+    """The Comments value: ``first`` and every line up to the next field."""
+    markup = _OpenElements()
+    markup.feed(first + "\n")
+    parts = [first.strip()]
+    for line in lines:
+        if _is_ebook_meta_label(line, in_markup=bool(markup.stack)):
+            break
+        markup.feed(line + "\n")
+        parts.append(line.strip())
+    return " ".join(parts).strip()
 
 
 def parse_ebook_meta(text: str, *, include_comments: bool = False) -> dict[str, str]:
@@ -92,19 +138,7 @@ def parse_ebook_meta(text: str, *, include_comments: bool = False) -> dict[str, 
             continue
         if key == "comments":
             if include_comments:
-                # takewhile, not a filter: the first field line ENDS the
-                # comment; a filter would skip it and keep swallowing.
-                fields[key] = " ".join(
-                    [
-                        value.strip(),
-                        *(
-                            line.strip()
-                            for line in takewhile(
-                                lambda line: not _is_ebook_meta_label(line), lines
-                            )
-                        ),
-                    ]
-                ).strip()
+                fields[key] = _comment_text(value, lines)
             break
         if value.strip():
             fields[key] = value.strip()

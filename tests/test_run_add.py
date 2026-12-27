@@ -273,6 +273,56 @@ class TestRunAddDryRun(AddCase):
         self.assertIn("tags: alpha, beta", out)
         self.assertEqual(self._count("books"), 0)
 
+    def test_failed_row_does_not_shift_later_ids(self):
+        # Issue #358: only a book that gets created takes the next id.
+        from cquarry.write import WritableCalibreDB
+
+        paths = [self._make_file(f"{n}.epub", n.encode()) for n in "abc"]
+        seeds = [
+            {"file": p, "title": f"T{i}", "authors": ["A"], "status": "planned"}
+            for i, p in enumerate(paths)
+        ]
+        real = WritableCalibreDB.add_book
+
+        def add_book(wdb, **kwargs):
+            if kwargs["title"] == "T0":
+                raise ValueError("already catalogued")
+            return real(wdb, **kwargs)
+
+        with (
+            mock.patch("cquarry_cli.run_add._seed_row", side_effect=seeds),
+            mock.patch.object(WritableCalibreDB, "add_book", add_book),
+        ):
+            code, out, _err = self._run(*paths, "--format", "json")
+        self.assertEqual(code, 1)
+        rows = json.loads(out)["plan"]
+        self.assertEqual([r.get("predicted_id") for r in rows], [None, 1, 2])
+        self.assertTrue(rows[1]["path"].endswith("(1)"))
+
+    def test_overwrite_and_new_record_rows_are_planned(self):
+        first = self._make_file("one.epub", b"one")
+        with mock.patch("cquarry_cli.guards.calibre_running", return_value=False):
+            code, _out, err = self._run(
+                first, "--title", "T", "--authors", "A",
+                "--apply", "--backup-dir", self.backup,
+            )  # fmt: skip
+        self.assertEqual(code, 0, err)
+        second = self._make_file("two.epub", b"two")
+        named = (second, "--title", "T", "--authors", "A", "--automerge")
+        code, out, err = self._run(*named, "overwrite", "--format", "json")
+        self.assertEqual(code, 0, err)
+        row = json.loads(out)["plan"][0]
+        self.assertNotIn("predicted_id", row)
+        self.assertEqual(
+            [(f["format"], f["replaces"]) for f in row["format_plan"]],
+            [("EPUB", True)],
+        )
+        code, out, err = self._run(*named, "new_record", "--format", "json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["plan"][0]["predicted_id"], 2)
+        _code, out, _err = self._run(*named, "new_record")
+        self.assertIn("would be added as a new book", out)
+
     def test_missing_file_fails_its_row(self):
         code, _out, err = self._run("/no/such/book.epub")
         self.assertEqual(code, 1)

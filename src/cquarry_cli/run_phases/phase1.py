@@ -34,6 +34,7 @@ from cquarry_cli.intake import (
     screen_duplicate,
     stamp_pdf,
 )
+from cquarry_cli.intake.common import file_operand
 from cquarry_cli.output import OutputRefusedError, open_output, validate_output_file
 
 _EBOOK_EXTS = (".epub", ".pdf", ".mobi", ".azw3", ".djvu")
@@ -909,19 +910,18 @@ def _drive_stamp(files: list[str], backups: str) -> list[str]:
     for path in files:
         if os.path.splitext(path)[1].lower() != ".pdf":
             continue
-        stamps = _stamps_from_filename(path)
+        stamps = run._stamps_from_filename(path)
         if not stamps.get("authors"):
             continue
         argv = [
-            path,
-            "--title",
-            stamps["title"],
+            file_operand(path),
+            f"--title={stamps['title']}",
             "--apply",
             "--backup-dir",
             backups,
         ]
         for author in stamps["authors"]:
-            argv += ["--author", author]
+            argv.append(f"--author={author}")
         proc = run.capture(stamp_pdf.main, argv)
         if proc.returncode == 0:
             stamped.append(path)

@@ -6,6 +6,15 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Stamps change metadata only (5.0.3).** After `ebook-meta` writes the staged
+  EPUB, `epubdates.restore_resources` returns every member except the package
+  document to its original bytes; members the writer added stay. Covers in
+  library files still come from the database, so `embed_metadata` isn't
+  covered by this rule. A failed PDF stamp restores its backup, except when
+  only the read-back disagrees. `manifest.manifests_dir` is the one place that
+  picks `.agents/manifests` or an existing `.claude/manifests`; the phase 3
+  record goes beside it. An unpadded `ebook-meta` label ends a comment only
+  when the comment's HTML elements are closed.
 - **Blank arguments and one-document output (5.0.2).** Test a value flag for
   presence (`is not None`), never truthiness: `--restrict ""` and the
   `--batch-set-*` flags both skipped their refusals that way. Set-mode dates
@@ -468,7 +477,7 @@ one-line pointer.
   report IS standing consent for `--apply-lossy`, scoped to the files the report
   listed; duplicate-refusal files are refused and flagged `decisions_needed` while
   the batch continues; failed/ambiguous metadata downloads push to phase 3 (phase 2
-  stays non-interactive); manifests are KEPT in `.claude/manifests/` as the durable
+  stays non-interactive); manifests are KEPT in `.agents/manifests/` as the durable
   machine-readable record.
 - **The lossy classification record** (cited by tests/test_run.py): bindery's
   gate-accepted repairs are classed lossy via five marker keys

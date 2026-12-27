@@ -38,9 +38,9 @@ def _fetch_metadata(isbn: str, opf_path: str) -> str:
             ["fetch-ebook-metadata", "--identifier", f"isbn:{isbn}", "-o"],
             timeout=120,
         )
-    except subprocess.TimeoutExpired:
-        # A hung lookup is a failure, not an ambiguity: there is nothing
-        # to disambiguate.
+    except OSError, subprocess.TimeoutExpired:
+        # A hung or missing lookup is a failure, not an ambiguity: there
+        # is nothing to disambiguate.
         return "failed"
     if proc.returncode != 0 or not proc.stdout.strip():
         # "multiple" only: the no-result output also says "No matches
