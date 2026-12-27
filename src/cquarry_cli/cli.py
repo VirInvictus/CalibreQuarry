@@ -637,6 +637,18 @@ def _mode_book(db, args) -> int:
     return 0 if ok else 1
 
 
+def _mode_show_card(db, args) -> int:
+    from cquarry_cli.modes.card import show_card
+
+    return show_card(
+        db,
+        args.show_card,
+        fields=args.card_fields,
+        full=args.card_full,
+        output=args.output,
+    )
+
+
 def _mode_entities(db, args) -> int:
     show_entities(
         db,
@@ -994,6 +1006,16 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         exits="0 every book found; 1 an id isn't in the library, or the library can't be read; 2 usage",
     ),
     _ReadModeSpec(
+        key="show_card",
+        dest="show_card",
+        flag="--show-card",
+        value_mode=True,
+        formats=(),
+        output=True,
+        handler=_mode_show_card,
+        exits="0 shown; 1 the book isn't in the library, or the library can't be read; 2 usage or an invalid card setting",
+    ),
+    _ReadModeSpec(
         key="entities",
         dest="entities",
         flag="--entities",
@@ -1065,6 +1087,8 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     ("--counts", "counts", "--wings", lambda a, m: a.wings),
     ("--pick-field", "pick_field", "--pick", lambda a, m: a.pick),
     ("--as-opf", "as_opf", "--book", lambda a, m: m == "book"),
+    ("--card-fields", "card_fields", "--show-card", lambda a, m: m == "show_card"),
+    ("--card-full", "card_full", "--show-card", lambda a, m: m == "show_card"),
     (
         "--column-is-multiple",
         "column_is_multiple",

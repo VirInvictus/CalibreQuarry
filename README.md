@@ -76,6 +76,7 @@ cquarry --db "$db" --search 'series:true' --sort-by=series --limit 20
 
 | I want to… | Use |
 | --- | --- |
+| See one book at a glance | `--show-card ID` |
 | Find gaps in series | `--series` |
 | List virtual libraries or make a catalog for each | `--list-all-vls` or `--all-wings --outdir ./catalogs` |
 | Inspect, compare, or check coverage of virtual libraries | `--vl-info "Wing Name"`, `--vl-compare A B`, or `--vl-report` |
@@ -151,6 +152,7 @@ cquarry run --help phase2
 
 - [Automation quickstart](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/automation.md): JSON output, paging, exit codes, and what each kind of command writes.
 - [Search and reporting](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/search-and-reporting.md): query syntax, catalogs, exports, and sample output.
+- [Book card](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/book-card.md): `--show-card` and its settings.
 - [Library maintenance](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/library-maintenance.md): edits, backups, conversion, and reviewed imports.
 - [CLI reference](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/cli-reference.md) and [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md)
 - [Release notes](https://github.com/VirInvictus/CalibreQuarry/blob/main/patchnotes.md) and [issue tracker](https://github.com/VirInvictus/CalibreQuarry/issues)

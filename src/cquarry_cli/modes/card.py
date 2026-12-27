@@ -1,0 +1,395 @@
+"""The book card (``--show-card ID``): one book at a glance (#362).
+
+``--book`` is the full record. The card shows what you would look at when
+picking something to read: title, series, authors and the description, with
+its formatting. Everything else is off until the ``book_card`` section of the
+configuration file, or ``--card-fields``, asks for it.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from cquarry.config import CONFIG_FILE, load_config
+from cquarry.db import CalibreDB
+from cquarry.helpers import (
+    format_stars,
+    normalize_author_display,
+    normalize_rating,
+    strip_html,
+)
+from vir_tui import Document, Heading, ListItem, Paragraph, Quote, Span
+from vir_tui import html_to_document, render_document
+
+from cquarry_cli import style
+from cquarry_cli.modes.common import series_index_value
+from cquarry_cli.modes.detail import _fmt_custom, _human_size
+from cquarry_cli.output import open_output
+
+CONFIG_KEY = "book_card"
+_MIN_WIDTH, _DEFAULT_WIDTH, _MAX_WIDTH = 24, 78, 200
+_DEFAULT_LINES = 20
+# Stands in for a line break while vir-tui parses the description.
+_BREAK = "\ue000"
+
+
+class CardError(ValueError):
+    """A card setting that can't be used."""
+
+
+# --- fields --------------------------------------------------------------------------
+
+
+def _date(value) -> str:
+    text = str(value or "")
+    return "" if text.startswith(("0101", "0100")) else text[:10]
+
+
+def _progress(dossier) -> str:
+    shown = []
+    for row in dossier["reading_positions"]:
+        if isinstance(row.get("pos_frac"), (int, float)):
+            where = row.get("device") or row.get("format") or ""
+            shown.append(f"{row['pos_frac'] * 100:.0f}% {where}".strip())
+    return ", ".join(shown)
+
+
+#: Every optional field: its label on the card and how to read it.
+FIELDS: dict[str, tuple[str, Callable[[dict], Any]]] = {
+    "publisher": ("Publisher", lambda d: d["book"]["publisher"]),
+    "published": ("Published", lambda d: _date(d["book"].get("pubdate"))),
+    "tags": ("Tags", lambda d: ", ".join(d["book"]["tags"] or ())),
+    "rating": (
+        "Rating",
+        lambda d: (
+            format_stars(stars)
+            if (stars := normalize_rating(d["book"]["rating"])) is not None
+            else ""
+        ),
+    ),
+    "languages": ("Languages", lambda d: ", ".join(d["book"]["languages"] or ())),
+    "pages": ("Pages", lambda d: d["book"].get("pages") or ""),
+    "formats": ("Formats", lambda d: ", ".join(sorted(d["formats"]))),
+    "size": (
+        "Size",
+        lambda d: _human_size(d["book"]["size"]) if d["book"].get("size") else "",
+    ),
+    "identifiers": (
+        "Identifiers",
+        lambda d: ", ".join(
+            f"{kind}:{value}"
+            for kind, value in sorted((d["book"].get("identifiers") or {}).items())
+        ),
+    ),
+    "progress": ("Progress", _progress),
+    "added": ("Added", lambda d: _date(d["book"].get("timestamp"))),
+    "id": ("Book ID", lambda d: d["book"]["id"]),
+}
+
+
+@dataclass(frozen=True)
+class Settings:
+    fields: tuple[str, ...] = ()
+    columns: tuple[str, ...] = ()
+    width: int = _DEFAULT_WIDTH
+    description_lines: int = _DEFAULT_LINES
+
+
+def _names(values: Sequence[Any], where: str) -> list[str]:
+    """Known field names, in the card's own order, or a refusal."""
+    unknown = [str(v) for v in values if v not in FIELDS]
+    if unknown:
+        raise CardError(
+            f"{where}: unknown field {', '.join(unknown)}; the fields are "
+            f"{', '.join(FIELDS)}"
+        )
+    return [name for name in FIELDS if name in values]
+
+
+def _column(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"#[a-z][a-z0-9_]*", value):
+        raise CardError(f"{where}: {value!r} is not a column name such as #audience")
+    return value
+
+
+def read_settings(config: Mapping[str, Any]) -> Settings:
+    """The ``book_card`` section, checked; anything unknown is refused."""
+    section = config.get(CONFIG_KEY)
+    if section is None:
+        return Settings()
+    where = f"{CONFIG_KEY} in {CONFIG_FILE}"
+    if not isinstance(section, dict):
+        raise CardError(f"{where} must be a JSON object")
+    known = {"fields", "columns", "width", "description_lines"}
+    if unknown := sorted(set(section) - known):
+        raise CardError(
+            f"{where}: unknown setting {', '.join(unknown)}; the settings are "
+            f"{', '.join(sorted(known))}"
+        )
+    fields = section.get("fields", {})
+    if not isinstance(fields, dict) or not all(
+        isinstance(on, bool) for on in fields.values()
+    ):
+        raise CardError(f"{where}: fields must map each name to true or false")
+    _names(list(fields), where)
+    columns = section.get("columns", [])
+    if not isinstance(columns, list):
+        raise CardError(f'{where}: columns must be a list such as ["#audience"]')
+    numbers = {}
+    for name, default, low, high in (
+        ("width", _DEFAULT_WIDTH, _MIN_WIDTH, _MAX_WIDTH),
+        ("description_lines", _DEFAULT_LINES, 0, 10_000),
+    ):
+        value = section.get(name, default)
+        if type(value) is not int or not low <= value <= high:
+            raise CardError(f"{where}: {name} must be a number from {low} to {high}")
+        numbers[name] = value
+    return Settings(
+        fields=tuple(_names([n for n, on in fields.items() if on], where)),
+        columns=tuple(_column(value, where) for value in columns),
+        **numbers,
+    )
+
+
+def choose_fields(settings: Settings, text: str) -> Settings:
+    """``--card-fields``: this list instead of the configured one."""
+    names = [part.strip() for part in text.split(",")]
+    if not all(names):
+        raise CardError("--card-fields has a blank name")
+    if names == ["none"]:
+        names = []
+    columns = [_column(name, "--card-fields") for name in names if name[0] == "#"]
+    plain = [name for name in names if name[0] != "#"]
+    fields = FIELDS if plain == ["all"] else _names(plain, "--card-fields")
+    return Settings(
+        tuple(fields), tuple(columns), settings.width, settings.description_lines
+    )
+
+
+# --- the description -----------------------------------------------------------------
+
+
+def _join_paragraphs(found: re.Match) -> str:
+    """One quote or list item, its paragraphs turned into line breaks."""
+    text = re.sub(r"(?i)</p>\s*<p\b[^>]*>", _BREAK, found[0])
+    return re.sub(r"(?i)</?p\b[^>]*>", "", text)
+
+
+def _description(html: str) -> list[tuple[Any, list[Any]]]:
+    """The stored comments as blocks; each block's lines are kept apart.
+
+    vir-tui reads a small set of tags and treats the rest as plain text, so
+    adjoining ``<div>`` blocks and table cells would run together, and a quote
+    made of paragraphs would lose its marker."""
+    text = html.replace("\r\n", "\n").replace(_BREAK, "")
+    if not re.search(r"<[A-Za-z!/][^<>]*>", text):
+        text = text.replace("<", "&lt;")
+        text = re.sub(r"\n[ \t]*\n\s*", "</p><p>", text.strip()).replace("\n", _BREAK)
+        text = f"<p>{text}</p>"
+    text = re.sub(r"(?i)<br\b[^>]*>", _BREAK, text)
+    text = re.sub(r"(?i)</?(td|th)\b[^>]*>", " ", text)
+    text = re.sub(
+        r"(?i)</?(div|section|article|table|tbody|thead|tr|hr|dl|dt|dd)\b[^>]*>",
+        "</p><p>",
+        text,
+    )
+    for tag in ("blockquote", "li"):
+        text = re.sub(rf"(?is)<{tag}\b(?:(?!</?{tag}\b).)*", _join_paragraphs, text)
+    text = re.sub(r"(?i)(</(blockquote|h[1-6])>)", r"\1<p>", text)
+    blocks = []
+    for block in html_to_document(text).blocks:
+        lines: list[list[Span]] = [[]]
+        for span in block.spans:
+            first, *rest = span.text.split(_BREAK)
+            lines[-1].append(Span(first, span.style))
+            lines.extend([Span(part, span.style)] for part in rest)
+        while lines and not "".join(s.text for s in lines[-1]).strip():
+            lines.pop()
+        while lines and not "".join(s.text for s in lines[0]).strip():
+            lines.pop(0)
+        if lines:
+            blocks.append((block, lines))
+    return blocks
+
+
+def _with_spans(block, spans, *, first: bool):
+    """``block`` again, holding one of its lines."""
+    if isinstance(block, Heading):
+        return Heading(block.level, spans)
+    if isinstance(block, ListItem):
+        marker = block.marker if first else " " * style.cell_width(block.marker)
+        return ListItem(marker, block.depth, spans)
+    if isinstance(block, Quote):
+        return Quote(spans)
+    return Paragraph(spans, preformatted=block.preformatted)
+
+
+# --- drawing -------------------------------------------------------------------------
+
+
+class _Card:
+    """Framed rows. Each row is measured without its colors, so styling never
+    moves the border."""
+
+    def __init__(self, width: int, ansi: bool) -> None:
+        self.inner = width - 4
+        self.ansi = ansi
+        self.rows: list[tuple[str, int]] = []
+
+    def blank(self) -> None:
+        if self.rows and self.rows[-1][1]:
+            self.rows.append(("", 0))
+
+    def text(self, text: str, role: str | None = None, *, indent: int = 0) -> None:
+        """Wrapped plain text in one color."""
+        line = Paragraph([Span(" ".join(str(text).split()))])
+        for row in render_document(
+            Document([line]), max(self.inner - indent, 1), ansi=False
+        ):
+            shown = style.color(row, role, force=True) if self.ansi and role else row
+            self.rows.append((" " * indent + shown, indent + style.cell_width(row)))
+
+    def block(self, block) -> None:
+        document = Document([block])
+        plain = render_document(document, self.inner, ansi=False)
+        shown = render_document(document, self.inner, ansi=self.ansi)
+        self.rows.extend(
+            (row, style.cell_width(bare))
+            for row, bare in zip(shown, plain, strict=True)
+        )
+
+    def pair(self, label: str, value: str, label_width: int) -> None:
+        if self.inner - label_width < 16:
+            self.text(label, style.C_DIM)
+            self.text(value, indent=2)
+            return
+        start = len(self.rows)
+        self.text(value, indent=label_width)
+        row, cells = self.rows[start]
+        name = label + " " * (label_width - style.cell_width(label))
+        shown = style.color(name, style.C_DIM, force=True) if self.ansi else name
+        self.rows[start] = (shown + row[label_width:], cells)
+
+    def lines(self) -> list[str]:
+        while self.rows and not self.rows[-1][1]:
+            self.rows.pop()
+        side, rule = style.glyph("vline"), style.glyph("hline") * (self.inner + 2)
+        return [
+            style.glyph("tl") + rule + style.glyph("tr"),
+            *(
+                f"{side} {row}{' ' * max(self.inner - cells, 0)} {side}"
+                for row, cells in self.rows
+            ),
+            style.glyph("bl") + rule + style.glyph("br"),
+        ]
+
+
+def card_lines(
+    dossier: dict, settings: Settings, *, width: int, ansi: bool, full: bool = False
+) -> list[str]:
+    """The finished card. ``width`` is the outer width in terminal cells."""
+    book = dossier["book"]
+    card = _Card(width, ansi)
+    card.text(book["title"] or "Untitled", style.C_TITLE)
+    if book["series"]:
+        index = book["series_index"]
+        dot = "·" if style.glyph("vline") != "|" else "-"
+        number = (
+            f" {dot} Book {series_index_value(index):g}" if index is not None else ""
+        )
+        card.text(f"{book['series']}{number}", style.C_DIM)
+    if book["authors"]:
+        card.text(normalize_author_display(book["authors"]))
+
+    blocks = _description((dossier.get("comments") or {}).get("html") or "")
+    if blocks:
+        card.blank()
+        card.text("ABOUT", style.C_HEADER)
+        start, previous = len(card.rows), None
+        for block, lines in blocks:
+            # A heading stays with what follows; list items stay together.
+            if not isinstance(previous, (Heading, type(None))) and not (
+                isinstance(block, ListItem) and isinstance(previous, ListItem)
+            ):
+                card.blank()
+            for number, spans in enumerate(lines):
+                if any(span.text.strip() for span in spans):
+                    card.block(_with_spans(block, spans, first=number == 0))
+                else:
+                    card.blank()
+            previous = block
+        limit = settings.description_lines
+        # One extra line is shorter than the note that would replace it.
+        if not full and len(card.rows) - start > limit + 1:
+            hidden = sum(1 for _row, cells in card.rows[start + limit :] if cells)
+            del card.rows[start + limit :]
+            card.text(f"{hidden} more lines: add --card-full", style.C_DIM)
+
+    details = [(FIELDS[n][0], FIELDS[n][1](dossier)) for n in settings.fields]
+    for name in settings.columns:
+        column = dossier["custom_columns"].get(name)
+        if column is None:
+            print(f"NOTE: this library has no column {name}.", file=sys.stderr)
+            continue
+        value = column["value"]
+        if value is not None and value != "" and value != []:
+            kind = column["datatype"]
+            value = {
+                "comments": lambda v: strip_html(str(v)),
+                "datetime": _date,
+                "bool": lambda v: "yes" if v else "no",
+            }.get(kind, _fmt_custom)(value)
+            details.append((column["name"] or name, value))
+    details = [(label, str(v)) for label, v in details if v is not None and str(v)]
+    if details:
+        card.blank()
+        label_width = max(style.cell_width(label) for label, _v in details) + 2
+        for label, value in details:
+            card.pair(label, value, label_width)
+    return card.lines()
+
+
+def show_card(
+    db: CalibreDB,
+    book_id: int,
+    *,
+    fields: str | None = None,
+    full: bool = False,
+    output: str | None = None,
+) -> int:
+    """Print or save one book's card. Exit 1 for an unknown book, 2 for a
+    setting that can't be used."""
+    try:
+        settings = read_settings(load_config())
+        if fields is not None:
+            settings = choose_fields(settings, fields)
+    except CardError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    dossier = db.get_book_dossier(book_id, include_comments=True)
+    if dossier is None:
+        print(f"ERROR: no book with id {book_id} in this library.", file=sys.stderr)
+        return 1
+    width = settings.width
+    terminal = output is None and sys.stdout is not None and sys.stdout.isatty()
+    if terminal:
+        width = min(width, shutil.get_terminal_size((80, 24)).columns)
+    lines = card_lines(
+        dossier,
+        settings,
+        width=max(width, _MIN_WIDTH),
+        ansi=output is None and style.use_color(),
+        full=full,
+    )
+    text = "\n".join(lines)
+    with open_output(output, db.db_path) as (stream, _path):
+        # An ASCII-only terminal shows "?" instead of stopping halfway.
+        if encoding := getattr(stream, "encoding", None):
+            text = text.encode(encoding, "replace").decode(encoding)
+        print(text, file=stream)
+    return 0

@@ -13,6 +13,7 @@ pre-refactor tree.
 import argparse
 import math
 
+from cquarry_cli.modes.card import FIELDS as CARD_FIELDS
 from cquarry_cli import VERSION
 from cquarry_cli.helpcli import (
     DISPLAY_TITLE,
@@ -544,6 +545,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--as-opf",
         action="store_true",
         help="With a single --book ID: emit a Calibre OPF sidecar",
+    )
+    mods.add_argument(
+        "--card-fields",
+        metavar="LIST",
+        help="With --show-card: show these fields instead of the configured "
+        "ones, separated by commas: "
+        + ", ".join(CARD_FIELDS)
+        + ", columns such as #audience, all, or none",
+    )
+    mods.add_argument(
+        "--card-full",
+        action="store_true",
+        help="With --show-card: show the whole description, however long",
+    )
+    group.add_argument(
+        "--show-card",
+        type=int,
+        metavar="BOOK_ID",
+        help="Show one book as a card: title, series, authors and the "
+        "formatted description. More fields come from the book_card section of "
+        "the configuration file or --card-fields; --book has the full record",
     )
     group.add_argument(
         "--book",

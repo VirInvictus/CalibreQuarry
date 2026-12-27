@@ -6,6 +6,14 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Book card (5.11.0, #362).** `modes/card.py` is a view over
+  `get_book_dossier()`, and `--book` stays the full record. A new optional field
+  is one entry in `FIELDS`, off by default, plus a line in the example in
+  `docs/book-card.md`, which a test compares. Descriptions go through
+  `html_to_document()`; nothing else may turn stored HTML into styled text.
+  Rows are measured before they are colored. The frame and cell-width helpers
+  come from `style.py`, the only module that touches vir-tui's private names.
+  Settings live in cquarry's `config.json`, and unknown ones are refused.
 - **Batch status and resume (5.10.0, #379).** `run_phases/status.py` only
   reads, and keeps no state of its own: every verdict comes from the staging
   receipt, the manifest or the import receipt, checked against the files and the

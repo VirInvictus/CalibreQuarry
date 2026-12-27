@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.10.0
+**Version:** 5.11.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 3.4.0), `vir-tui` (>= 2.8.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 3.4.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -180,6 +180,7 @@ display the command's own result, including failures and empty exports.
 | Tags | `--tags` | Flat dump of every tag in the library with its book count (`--format json` and `--output`) |
 | Interactive | (no args) | Launch the Curses TUI with scrollable output pager |
 | Book detail | `--book ID[,ID...]`, `--book --untagged`, `--book ID --as-opf` | Full dossier per book: identifiers, format files (with stored-vs-disk verification and SHA-256 hashes), extra `data/` files, page metadata, sidecar `metadata.opf` vs DB drift, cover, comments (HTML stripped), custom columns, annotations, per-device reading progress, plugin data, conversion overrides; `--format json` for the machine-readable shape; `--untagged` selects cquarry's `find_untagged()`. `--as-opf` emits a Calibre OPF for one explicit ID and accepts guarded `--output`. |
+| Book card | `--show-card ID [--card-fields LIST] [--card-full]` | One book in a framed card: title, series, authors and the formatted description. Optional fields and custom columns come from the `book_card` section of `config.json` (all off by default) or `--card-fields`. A description longer than `description_lines` is cut with a note unless `--card-full` is given. Text only, with `--output`; an unknown book exits 1 and an unusable setting exits 2 |
 | Entities | `--entities KIND` | `authors`/`series`/`publishers`/`tags`/`languages`/`ratings` with book counts; sort and link columns where they exist (`--format json` and `--output`) |
 | Identifierless | `--identifierless` | Books with no identifiers (id and title): the curation queue for Calibre-Companion-style lookups, via cquarry's `find_identifierless()` (`--format json` and `--output`) |
 | Trash | `--trash` | List the library's `.caltrash` entries with title, author, formats, removal time, and whether each entry can be restored. Keeps category, book ID, age, and files. Supports `--format json` and `--output` over the whole trash. |
@@ -217,7 +218,7 @@ display the command's own result, including failures and empty exports.
 | `--plugin-data NAME` | Append a `books_plugin_data` value (e.g. `goodreads_id` or `wordcount`) to book lines from `--catalog`, `--search`, `--all-wings`, `--all-saved-searches`, and standalone `--wing`. |
 | `--output PATH` | Write to a file instead of stdout |
 | `--quiet` | Suppress decorative output |
-| `--theme {default,hacker}` | Terminal color and TUI theme preset (overrides `VIR_TUI_THEME`; via `vir-tui >= 2.8.0`) |
+| `--theme {default,hacker}` | Terminal color and TUI theme preset (overrides `VIR_TUI_THEME`; via `vir-tui >= 2.10.0`) |
 | `--restrict SEARCH` | Scope every read mode to the books matching a search expression (see §3.4) |
 
 `--wing NAME` generates a catalog of that virtual library, either on its
@@ -478,7 +479,7 @@ secondary columns. Book-level audit classes and the FTS staleness
 report follow the restriction; library-shape classes (orphan dirs,
 malformed paths, root strays) always report globally against the
 origin database, since they belong to no restriction. `--restrict`
-with write verbs, the run verbs, `--book`, `--id`, or the notes modes
+with write verbs, the run verbs, `--book`, `--show-card`, `--id`, or the notes modes
 (`--notes`/`--notes-show`/`--notes-search`: entity notes hang off
 fields, not books) is refused (exit 2): write targets are chosen by
 `--ids`/`--from-search`, and explicit ids are not a set to narrow.
