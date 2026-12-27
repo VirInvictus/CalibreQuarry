@@ -135,7 +135,7 @@ class TestTrashExpiryEvidence(RecoveryCase):
         ):
             code, _out, err = self._phase3()
         self.assertEqual(code, 0, err)
-        entry = self._receipt()["history"][-1]
+        entry = self._receipt()["history"][-2]
         self.assertEqual(entry["phase"], "reconcile")
         self.assertEqual(
             entry["calibre_bookkeeping"],
@@ -230,7 +230,7 @@ class TestTrashExpiryEvidence(RecoveryCase):
             code, _out, err = self._phase3()
         self.assertEqual(code, 0, err)
         self.assertEqual(self._phases().count("curation"), 1)
-        self.assertEqual(self._phases()[-1], "reconcile")
+        self.assertEqual(self._phases()[-2:], ["reconcile", "validation"])
 
     def test_recovery_refuses_evidence_it_cannot_tie_to_the_receipt(self):
         self._strand()
@@ -337,7 +337,7 @@ class TestInstalledCalibre(RecoveryCase):
         ):
             code, _out, err = self._phase3()
         self.assertEqual(code, 0, err)
-        entry = self._receipt()["history"][-1]
+        entry = self._receipt()["history"][-2]
         self.assertEqual(entry["phase"], "reconcile")
         # calibredb opens a stand-in library, so the real one keeps its clock.
         self.assertNotIn("calibre_bookkeeping", entry)

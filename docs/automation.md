@@ -77,6 +77,7 @@ Exit 1 means the library or the search expression couldn't be read. Exit 2 means
 | Read modes (`--search`, `--health`, `--stats`, `--export` and the rest) | Never change the library. |
 | Single-book flags (`--set-title`, `--add-tag` and similar) | **Write immediately.** There's no preview. |
 | Bulk and schema changes (`--batch-*`, `--vl-add` and similar) and most `run` commands | Preview unless you add `--apply`. Library writes also need `--backup-dir` outside the library, and Calibre closed. |
+| `run status` | Show where an intake batch stands and the next command. It never writes. |
 | `run phase2` and `run phase3` | Import and curate from a manifest you reviewed and signed. There's no `--apply`, except for a [curation plan](library-maintenance.md#curate-a-batch-from-a-plan). |
 
 Review the preview before you add `--apply`; don't add it to every command.

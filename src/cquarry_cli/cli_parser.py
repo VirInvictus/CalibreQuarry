@@ -1860,6 +1860,29 @@ def _build_run_subparser(sub) -> None:
     )
     verify_p.add_argument("--manifest", metavar="FILE", help="the batch manifest")
 
+    status_p = rsub.add_parser(
+        "status",
+        parents=[common_p],
+        help="show where a batch stands and what to do next",
+    )
+    status_p.add_argument(
+        "--manifest",
+        metavar="FILE",
+        help="the batch manifest (default: list every batch in the library)",
+    )
+    status_p.add_argument(
+        "--staged",
+        metavar="RECEIPT",
+        help="a staged folder's receipt, before phase 1 has made a manifest",
+    )
+    status_p.add_argument(
+        "--plan", metavar="FILE", help="also check this curation plan"
+    )
+    status_p.add_argument(
+        "--book", metavar="ID|FILE", help="show one book's state at every stage"
+    )
+    status_p.add_argument("--output", metavar="FILE", help="write the report to a file")
+
     p2 = rsub.add_parser(
         "phase2",
         parents=[common_p, backup_p],
@@ -1916,6 +1939,12 @@ def _build_run_subparser(sub) -> None:
         "--expect",
         metavar="PLAN_ID",
         help="refuse unless --plan still produces this plan id",
+    )
+    p3.add_argument(
+        "--resume",
+        action="store_true",
+        help="curate nothing; run only the stages that failed, never ran, or "
+        "whose books changed since, then validate",
     )
 
     # -- library operations (dry-run by default; --apply executes) ---------

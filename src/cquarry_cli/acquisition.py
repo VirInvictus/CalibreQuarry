@@ -315,4 +315,14 @@ def check_receipt(man: dict, db, receipt: dict, *, match_files=True) -> list[int
     return ids
 
 
+def recorded_decisions(receipt: dict) -> dict[str, dict[str, dict]]:
+    """The latest decision for each book and field."""
+    found: dict[str, dict[str, dict]] = {}
+    for entry in receipt["history"]:
+        if entry.get("phase") == "curation":
+            for book_id, fields in entry.get("decisions", {}).items():
+                found.setdefault(book_id, {}).update(fields)
+    return found
+
+
 EVIDENCE_ERRORS = (OSError, ValueError, sqlite3.Error)

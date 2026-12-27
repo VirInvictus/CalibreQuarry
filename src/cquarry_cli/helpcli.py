@@ -209,6 +209,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("sign", "seal the reviewed manifest for phase 2"),
             ("approve", "re-derive the approved set from the per-file verdicts"),
             ("verify-seal", "check a manifest's seal without writing"),
+            ("status", "show where a batch stands and what to do next"),
             ("phase2", "import the signed manifest as one batch"),
             ("phase3", "curate the import, then the mechanical pass"),
         ),
@@ -369,6 +370,17 @@ VERB_PROSE: dict[str, str] = {
         "match what the verdicts imply in both directions or the load is\n"
         "refused."
     ),
+    "status": (
+        "Show where an intake batch stands, without changing anything.\n"
+        "Without --manifest or --staged it lists every batch in the library.\n"
+        "It reads the staging receipt, the manifest and the import receipt,\n"
+        "checks them against the files and the library, and names the next\n"
+        "command or the decision you have to make. States: complete, accepted\n"
+        "(finished with a known leftover), deferred, skipped, pending, failed\n"
+        "and unknown. --book ID|FILE shows one book; --format json and\n"
+        "--output FILE export the whole review. Exit 1 means a stage failed\n"
+        "or its result can't be told; exit 2 means the batch can't be read."
+    ),
     "verify-seal": (
         "Check a manifest the way phase 2 loads it, without writing anything.\n"
         "Prints the approved and decision counts, the signature's age, the\n"
@@ -402,6 +414,8 @@ VERB_PROSE: dict[str, str] = {
         "decide each field in it (set, clear, keep or defer), and preview it\n"
         "with --plan FILE. Adding --apply --expect PLAN_ID runs exactly that\n"
         "preview and the rest of phase 3; the receipt keeps every decision.\n"
+        "--resume curates nothing: it runs the stages that failed, never ran,\n"
+        "used other tool versions or whose books changed since, then validates.\n"
         "Phase 3 re-validates to 0 errors or\n"
         "exits 1 (curation rolls back; a mechanical-pass failure can leave\n"
         "applied file-side work behind, reported in the batch record).\n"

@@ -157,6 +157,10 @@ def dispatch_run(args) -> int:
         return _THIS_MODULE.verify_manifest_seal(
             args.manifest, as_json=getattr(args, "format", None) == "json"
         )
+    if args.phase == "status":
+        from cquarry_cli.run_phases.status import run_status
+
+        return run_status(args, find_db)
     if args.phase == "add":
         # The direct book-add verb (issue #186): its usage doors run
         # before the library resolves, so it takes only args.
@@ -223,6 +227,18 @@ def dispatch_run(args) -> int:
                 no_download=args.no_download,
                 quiet=quiet,
             )
+        resume = bool(getattr(args, "resume", False))
+        if resume and any(
+            getattr(args, name, None) is not None
+            for name in ("answer_file", "plan", "export_plan", "recover_reconcile")
+        ):
+            print(
+                "ERROR: run phase3 --resume curates nothing, so it can't be "
+                "combined with --answer-file, --plan, --export-plan or "
+                "--recover-reconcile.",
+                file=sys.stderr,
+            )
+            return 2
         if getattr(args, "recover_reconcile", None) is not None:
             if not args.recover_reconcile.strip():
                 print("ERROR: --recover-reconcile is blank.", file=sys.stderr)
@@ -255,6 +271,7 @@ def dispatch_run(args) -> int:
             backup_dir=getattr(args, "backup_dir", None),
             reviewed_associations=getattr(args, "reviewed_associations", None),
             quiet=quiet,
+            resume=resume,
         )
     except subprocess.TimeoutExpired as e:
         # #320: the acquisition phases spawn bindery with their own
