@@ -8,6 +8,7 @@ from cquarry.helpers import (
     format_stars,
     normalize_author_display,
 )
+from cquarry.search import ParseException
 
 from cquarry_cli.modes.common import (
     custom_segments,
@@ -17,6 +18,7 @@ from cquarry_cli.modes.common import (
     normalize_custom_columns,
     series_index_value,
 )
+from cquarry_cli.modes.virtual import fold_name, layout_state
 from cquarry_cli.style import C_DIM, C_TITLE, color
 
 
@@ -185,26 +187,31 @@ def show_wings(
     fmt: str | None = None,
     output: str | None = None,
     counts: bool = False,
+    sort: str | None = None,
+    visible_only: bool = False,
+    expressions: bool = False,
 ) -> None:
-    """List virtual libraries with counts, optionally in Calibre sidebar order."""
+    """List virtual libraries with their counts and sidebar state."""
+    vls = db.get_virtual_libraries()
+    order, hidden, startup = layout_state(db)
+    sort = sort or ("sidebar" if counts else "name")
     entries = []
-    if counts:
-        for name, (
-            expression,
-            count,
-        ) in db.list_virtual_libraries_with_counts().items():
-            entry = {"name": name, "expression": expression, "book_count": count}
-            if count is None:
-                entry["error"] = "virtual library could not be resolved"
-            entries.append(entry)
-    else:
-        for name, expression in sorted(db.get_virtual_libraries().items()):
-            entry = {"name": name, "expression": expression}
-            try:
-                entry["book_count"] = len(db.resolve_vl(name))
-            except ValueError as err:
-                entry.update(book_count=None, error=str(err))
-            entries.append(entry)
+    for name in order if sort == "sidebar" else sorted(vls):
+        key = fold_name(name)
+        if visible_only and key in hidden:
+            continue
+        entry = {"name": name, "expression": vls[name]}
+        try:
+            entry["book_count"] = len(db.resolve_vl(name))
+            entry["status"] = "valid" if entry["book_count"] else "empty"
+        except (ParseException, ValueError) as err:
+            entry.update(book_count=None, error=str(err), status="invalid")
+        entry.update(hidden=key in hidden, startup=key == startup)
+        entries.append(entry)
+    if sort == "count":
+        entries.sort(
+            key=lambda e: (e["book_count"] is None, -(e["book_count"] or 0), e["name"])
+        )
     if fmt == "json":
         payload = {"wings": entries, "total_books": db.count_books()}
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
@@ -212,15 +219,22 @@ def show_wings(
 
     if not entries:
         if not quiet:
-            print("No virtual libraries defined.")
+            print(
+                "Every virtual library is hidden."
+                if vls
+                else "No virtual libraries defined."
+            )
         return
     if not quiet:
         print(f"=== Virtual Libraries ({len(entries)} wings) ===\n")
     for entry in entries:
+        marks = "".join(f" [{mark}]" for mark in ("hidden", "startup") if entry[mark])
         if "error" in entry:
-            print(f"  {entry['name']}: (error resolving: {entry['error']})")
+            print(f"  {entry['name']}: (error resolving: {entry['error']}){marks}")
         else:
-            print(f"  {entry['name']}: {entry['book_count']} books")
+            print(f"  {entry['name']}: {entry['book_count']} books{marks}")
+        if expressions:
+            print(f"      {entry['expression']}")
     if not quiet:
         print(f"\n  Total library: {db.count_books()} books")
 

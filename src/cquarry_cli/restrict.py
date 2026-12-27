@@ -53,6 +53,8 @@ def restrict_refusal(args: argparse.Namespace) -> str | None:
             "does not scope --notes/--notes-show/--notes-search: entity "
             "notes hang off fields, not books"
         )
+    if getattr(args, "vl_export", False):
+        return "does not scope --vl-export: definitions belong to the whole library"
     return None
 
 

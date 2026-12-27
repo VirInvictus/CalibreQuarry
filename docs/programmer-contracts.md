@@ -6,6 +6,22 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Virtual libraries (5.3.0, #369-#372).** `modes/virtual.py` reads through
+  `inspect_definitions`, `analyze_membership` and `export_definitions`, always
+  on the unrestricted database with the restricted ids as candidates, because
+  the engine opens its own view of the connection. It passes
+  `safe_regex=False` so a definition Calibre accepts isn't reported invalid.
+  An incomplete analysis leaves partition counts null and exits 1; pairs over
+  the limit are null, never a partial list. The legacy `--analytics overlap`
+  report is unchanged.
+- **Virtual-library writes (5.3.0, #371).** `vlwrite.VLChange` is the action
+  for every `--vl-*` verb. Lifecycle, layout and import verbs plan and apply
+  inside the same batch. `--vl-add` and `--vl-edit` use
+  `virtual_library_add`, because a definition plan validates every stored
+  definition and one broken library would block repairing another. Names the
+  planner calls ambiguous (a quote at either end) also take the
+  one-definition writer. The plan id is a hash of the change set, so an
+  unrelated preference edit doesn't make a reviewed plan stale.
 - **The read-mode contract in JSON help (5.2.0, #365).** `read_modes` comes
   from `cli.read_mode_contracts`, which reads `_READ_MODE_SPECS`,
   `_MODIFIER_RULES`, `restrict_refusal` and the attribute names each handler

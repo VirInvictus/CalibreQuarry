@@ -375,12 +375,99 @@ def build_parser() -> argparse.ArgumentParser:
         "extraction errors",
     )
     group.add_argument(
-        "--wings", action="store_true", help="List all virtual library wings"
+        "--wings",
+        "--list-all-vls",
+        action="store_true",
+        help="List every virtual library with its book count",
+    )
+    mods.add_argument(
+        "--vl-sort",
+        dest="vl_sort",
+        choices=("name", "sidebar", "count"),
+        default=None,
+        help="With --wings: order by name (default), Calibre's sidebar, or "
+        "most books first",
+    )
+    mods.add_argument(
+        "--vl-visible",
+        dest="vl_visible",
+        action="store_true",
+        help="With --wings: leave out the ones hidden in Calibre",
+    )
+    mods.add_argument(
+        "--vl-expressions",
+        dest="vl_expressions",
+        action="store_true",
+        help="With --wings: show each definition (always in JSON)",
+    )
+    group.add_argument(
+        "--vl-info",
+        dest="vl_info",
+        metavar="NAME",
+        default=None,
+        help="Inspect one virtual library: definition, what it refers to and "
+        "what refers to it, its books, and recent additions",
+    )
+    group.add_argument(
+        "--vl-report",
+        dest="vl_report",
+        nargs="*",
+        metavar="NAME",
+        default=None,
+        help="Coverage, exclusive books and overlaps for these virtual "
+        "libraries (all of them without a name)",
+    )
+    mods.add_argument(
+        "--vl-exclude",
+        dest="vl_exclude",
+        nargs="+",
+        metavar="NAME",
+        default=None,
+        help="With --vl-report: leave these out, for views that cut across the others",
+    )
+    mods.add_argument(
+        "--vl-group",
+        dest="vl_group",
+        nargs="*",
+        metavar="NAME",
+        default=None,
+        help="With --vl-report: list the books in exactly these selected "
+        "libraries and no other; without a name, those in none",
+    )
+    mods.add_argument(
+        "--vl-max-pairs",
+        dest="vl_max_pairs",
+        type=int,
+        metavar="N",
+        default=None,
+        help="With --vl-report: skip the pairwise comparison above N pairs "
+        "(default 500, 32 libraries)",
+    )
+    mods.add_argument(
+        "--vl-summary",
+        dest="vl_summary",
+        action="store_true",
+        help="With --vl-info/--vl-report: add formats, size, top tags, authors "
+        "and series, additions by month, and metadata gaps",
+    )
+    group.add_argument(
+        "--vl-compare",
+        dest="vl_compare",
+        nargs=2,
+        metavar=("A", "B"),
+        default=None,
+        help="Compare two virtual libraries: books in both, only in A, only in B",
+    )
+    group.add_argument(
+        "--vl-export",
+        dest="vl_export",
+        action="store_true",
+        help="Write every definition and the sidebar layout as JSON for --vl-import",
     )
     mods.add_argument(
         "--counts",
         action="store_true",
-        help="With --wings: use Calibre sidebar order with book counts",
+        help="With --wings: same as --vl-sort sidebar",
     )
     group.add_argument(
         "--tags", action="store_true", help="Dump every tag with its book count"
@@ -1074,12 +1161,20 @@ def build_parser() -> argparse.ArgumentParser:
         "same name instead of refusing it",
     )
     w.add_argument(
+        "--vl-edit",
+        dest="vl_edit",
+        nargs=2,
+        metavar=("NAME", "EXPR"),
+        default=None,
+        help="Change what a virtual library matches (dry run by default; --apply with --backup-dir and Calibre closed, as for every --vl-* change)",
+    )
+    w.add_argument(
         "--vl-delete",
         dest="vl_delete",
+        nargs="+",
         metavar="NAME",
         default=None,
-        help="Delete a virtual library by its stored name (dry run by default; "
-        "--apply with --backup-dir and Calibre closed)",
+        help="Delete virtual libraries. Only the view goes; its books stay. Refused while something else refers to one (dry run by default; --apply with --backup-dir and Calibre closed)",
     )
     w.add_argument(
         "--vl-rename",
@@ -1087,8 +1182,80 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=2,
         metavar=("OLD", "NEW"),
         default=None,
-        help="Rename a virtual library (refuses to overwrite an existing name; "
-        "dry run by default; --apply with --backup-dir and Calibre closed)",
+        help="Rename a virtual library and update every definition and saved search that refers to it. Refuses to overwrite an existing name (dry run by default; --apply with --backup-dir and Calibre closed)",
+    )
+    w.add_argument(
+        "--vl-hide",
+        dest="vl_hide",
+        nargs="+",
+        metavar="NAME",
+        default=None,
+        help="Hide virtual libraries from Calibre's tabs",
+    )
+    w.add_argument(
+        "--vl-unhide",
+        dest="vl_unhide",
+        nargs="+",
+        metavar="NAME",
+        default=None,
+        help="Show hidden virtual libraries again",
+    )
+    w.add_argument(
+        "--vl-order",
+        dest="vl_order",
+        nargs="+",
+        metavar="NAME",
+        default=None,
+        help="Put these virtual libraries first, in this order; the rest keep theirs",
+    )
+    w.add_argument(
+        "--vl-startup",
+        dest="vl_startup",
+        metavar="NAME",
+        default=None,
+        help="The virtual library Calibre opens with",
+    )
+    w.add_argument(
+        "--vl-startup-clear",
+        dest="vl_startup_clear",
+        action="store_true",
+        default=None,
+        help="Open the whole library when Calibre starts",
+    )
+    w.add_argument(
+        "--vl-layout-reset",
+        dest="vl_layout_reset",
+        action="store_true",
+        default=None,
+        help="Show every virtual library, sort them by name, and clear the startup library",
+    )
+    w.add_argument(
+        "--vl-import",
+        dest="vl_import",
+        metavar="FILE",
+        default=None,
+        help="Apply a --vl-export file, or stdin with '-'. It may also hold 'rename' (old name to new) and 'delete' (a list). All of it applies or none does",
+    )
+    w.add_argument(
+        "--vl-mode",
+        dest="vl_mode",
+        choices=("merge", "replace"),
+        default=None,
+        help="With --vl-import: merge (default) keeps libraries the file leaves out; replace deletes them",
+    )
+    w.add_argument(
+        "--vl-conflict",
+        dest="vl_conflict",
+        choices=("error", "keep", "overwrite"),
+        default=None,
+        help="With --vl-import, when a name exists with another expression: error (default), keep, or overwrite",
+    )
+    w.add_argument(
+        "--vl-expect",
+        dest="vl_expect",
+        metavar="PLAN_ID",
+        default=None,
+        help="With a --vl-* change: refuse unless its plan id is this one, printed by the dry run",
     )
     w.add_argument(
         "--hierarchy-add",

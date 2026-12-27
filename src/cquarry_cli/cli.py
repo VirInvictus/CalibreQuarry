@@ -26,10 +26,11 @@ from typing import Any, NamedTuple
 from cquarry.db import CalibreDB
 from cquarry.helpers import find_db
 from cquarry.integrity import find_untagged
+from cquarry.virtual_libraries import VirtualLibraryError
 from vir_tui import available_themes, configure_theme
 
 from cquarry_cli.cli_parser import build_parser
-from cquarry_cli.dests import WRITE_FLAG_DESTS
+from cquarry_cli.dests import SCHEMA_WRITE_DESTS, WRITE_FLAG_DESTS
 from cquarry_cli.helpcli import MODES_TITLE, overview, paint
 from cquarry_cli.modes.analytics import (
     show_author_stats,
@@ -69,6 +70,12 @@ from cquarry_cli.modes.notes import run_notes_list, run_notes_search, run_notes_
 from cquarry_cli.modes.stats import show_format_stats, show_stats
 from cquarry_cli.modes.tags import show_tag_dump
 from cquarry_cli.modes.trash import show_trash
+from cquarry_cli.modes.virtual import (
+    export_vls,
+    show_vl_compare,
+    show_vl_info,
+    show_vl_report,
+)
 from cquarry_cli.output import OutputRefusedError
 from cquarry_cli.restrict import RestrictedView, evaluate_search, restrict_refusal
 from cquarry_cli.schemawrite import dispatch_schema_write
@@ -516,8 +523,53 @@ def _mode_wings(db, args) -> int:
         fmt=args.format,
         output=args.output,
         counts=args.counts,
+        sort=args.vl_sort,
+        visible_only=args.vl_visible,
+        expressions=args.vl_expressions,
     )
     return 0
+
+
+def _mode_vl_info(db, args) -> int:
+    return show_vl_info(
+        db,
+        args.vl_info,
+        quiet=args.quiet,
+        fmt=args.format,
+        output=args.output,
+        summary=args.vl_summary,
+    )
+
+
+def _mode_vl_report(db, args) -> int:
+    if args.vl_max_pairs is not None and args.vl_max_pairs < 0:
+        print("ERROR: --vl-max-pairs can't be negative.", file=sys.stderr)
+        return 2
+    return show_vl_report(
+        db,
+        args.vl_report,
+        exclude=args.vl_exclude,
+        group=args.vl_group,
+        max_pairs=args.vl_max_pairs,
+        summary=args.vl_summary,
+        quiet=args.quiet,
+        fmt=args.format,
+        output=args.output,
+    )
+
+
+def _mode_vl_compare(db, args) -> int:
+    return show_vl_compare(
+        db,
+        args.vl_compare,
+        quiet=args.quiet,
+        fmt=args.format,
+        output=args.output,
+    )
+
+
+def _mode_vl_export(db, args) -> int:
+    return export_vls(db, args.output, quiet=args.quiet)
 
 
 def _mode_tags(db, args) -> int:
@@ -844,6 +896,45 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         handler=_mode_wings,
     ),
     _ReadModeSpec(
+        key="vl_info",
+        dest="vl_info",
+        flag="--vl-info",
+        value_mode=True,
+        formats=("json",),
+        output="json",
+        handler=_mode_vl_info,
+        exits="0 inspected; 1 no such virtual library, its definition is invalid, or the library can't be read; 2 usage",
+    ),
+    _ReadModeSpec(
+        key="vl_report",
+        dest="vl_report",
+        flag="--vl-report",
+        value_mode=True,
+        formats=("json", "csv"),
+        output=True,
+        handler=_mode_vl_report,
+        exits="0 complete report; 1 a name is unknown, a chosen definition is invalid so the report is partial, or the library can't be read; 2 usage",
+    ),
+    _ReadModeSpec(
+        key="vl_compare",
+        dest="vl_compare",
+        flag="--vl-compare",
+        value_mode=True,
+        formats=("json", "csv"),
+        output=True,
+        handler=_mode_vl_compare,
+        exits="0 compared; 1 a name is unknown or its definition is invalid, or the library can't be read; 2 usage",
+    ),
+    _ReadModeSpec(
+        key="vl_export",
+        dest="vl_export",
+        flag="--vl-export",
+        value_mode=False,
+        formats=("json",),
+        output=True,
+        handler=_mode_vl_export,
+    ),
+    _ReadModeSpec(
         key="tags",
         dest="tags",
         flag="--tags",
@@ -1092,6 +1183,35 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         lambda a, m: m in ("fts", "search_annotations", "notes_search"),
     ),
     ("--fmt", "fts_fmt", "--fts", lambda a, m: m == "fts"),
+    ("--vl-sort", "vl_sort", "--wings", lambda a, m: m == "wings"),
+    ("--vl-visible", "vl_visible", "--wings", lambda a, m: m == "wings"),
+    ("--vl-expressions", "vl_expressions", "--wings", lambda a, m: m == "wings"),
+    ("--vl-exclude", "vl_exclude", "--vl-report", lambda a, m: m == "vl_report"),
+    ("--vl-group", "vl_group", "--vl-report", lambda a, m: m == "vl_report"),
+    ("--vl-max-pairs", "vl_max_pairs", "--vl-report", lambda a, m: m == "vl_report"),
+    (
+        "--vl-summary",
+        "vl_summary",
+        "--vl-info/--vl-report",
+        lambda a, m: m in ("vl_info", "vl_report"),
+    ),
+    ("--vl-mode", "vl_mode", "--vl-import", lambda a, m: a.vl_import is not None),
+    (
+        "--vl-conflict",
+        "vl_conflict",
+        "--vl-import",
+        lambda a, m: a.vl_import is not None,
+    ),
+    (
+        "--vl-expect",
+        "vl_expect",
+        "a --vl-* change",
+        lambda a, m: any(
+            getattr(a, dest, None) is not None
+            for dest in SCHEMA_WRITE_DESTS
+            if dest.startswith("vl_")
+        ),
+    ),
 )
 
 
@@ -1202,8 +1322,17 @@ def read_mode_contracts(parser) -> dict[str, dict[str, Any]]:
 
 
 #: #329: modifiers whose parser default is truthy — their gate reads
-#: argv presence (the flag token itself), not the value.
-_DEFAULT_VALUED_MODS = {"pace_granularity", "genre_depth", "offset", "category_sort"}
+#: argv presence (the flag token itself), not the value. A bare --vl-group
+#: is an empty list that still selects.
+_DEFAULT_VALUED_MODS = {
+    "pace_granularity",
+    "genre_depth",
+    "offset",
+    "category_sort",
+    "vl_group",
+}
+#: Modes a bare flag selects: --book needs --untagged, --vl-report takes all.
+_EMPTY_LIST_MODES = ("book", "vl_report")
 
 
 def _active_read_mode(args) -> str | None:
@@ -1343,7 +1472,7 @@ def _main(argv: list[str] | None = None) -> int:
             # it as active (an all-books selection), so the mode-conflict
             # check must count it too; --stats --book and --book --info
             # then refuse identically instead of by table order.
-            if _supplied(root_args, a.dest, empty_counts=(a.dest == "book"))
+            if _supplied(root_args, a.dest, empty_counts=(a.dest in _EMPTY_LIST_MODES))
         ]
         picked_dests = {a.dest for a in picked}
         allowed_pair = "search" in picked_dests and picked_dests <= {
@@ -1704,7 +1833,12 @@ def _main(argv: list[str] | None = None) -> int:
         # is an argument-level refusal, exit 2, before anything is written.
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
-    except (FileNotFoundError, PermissionError, sqlite3.Error) as e:
+    except (
+        FileNotFoundError,
+        PermissionError,
+        VirtualLibraryError,
+        sqlite3.Error,
+    ) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

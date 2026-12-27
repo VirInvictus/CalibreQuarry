@@ -16,6 +16,7 @@ import sys
 
 from cquarry.config import get_db_path, set_db_path
 from cquarry.db import CalibreDB
+from cquarry.search import ParseException
 from vir_tui import (
     INVALID,
     CancelledError,
@@ -76,6 +77,15 @@ from cquarry_cli.modes.notes import run_notes_list, run_notes_search, run_notes_
 from cquarry_cli.modes.stats import show_format_stats, show_stats
 from cquarry_cli.modes.tags import show_tag_dump
 from cquarry_cli.modes.trash import show_trash
+from cquarry_cli.modes.virtual import (
+    fold_name,
+    layout_state,
+    show_vl_compare,
+    show_vl_info,
+    show_vl_report,
+    vl_search,
+)
+from cquarry_cli.restrict import RestrictedView
 
 
 def _notify(msg: str) -> None:
@@ -125,10 +135,6 @@ def _restricted(db: CalibreDB) -> CalibreDB:
     expr = ask("Restrict to a search expression (blank = whole library)", "")
     if not expr.strip():
         return db
-    from cquarry.search import ParseException
-
-    from cquarry_cli.restrict import RestrictedView
-
     try:
         query = db.compile_search(expr)
         return RestrictedView(db, set(query.evaluate()), query=query)
@@ -837,10 +843,142 @@ def _action_series(db: CalibreDB, _db_path: str) -> None:
     run_with_capture("Series List", lambda: show_series(db))
 
 
+def _wing_rows(db: CalibreDB) -> list[tuple[str, set[int] | None, str]]:
+    """Every virtual library in sidebar order: name, members (None when the
+    definition is invalid), and its menu label."""
+    order, hidden, startup = layout_state(db)
+    rows = []
+    for name in order:
+        try:
+            ids = db.resolve_vl(name)
+            state = f"{len(ids)} books" if ids else "empty"
+        except ParseException, ValueError:
+            ids, state = None, "invalid definition"
+        if fold_name(name) in hidden:
+            state += ", hidden"
+        if fold_name(name) == startup:
+            state += ", startup"
+        rows.append((name, ids, f"{name}  ({state})"))
+    return rows
+
+
+def _pick_wing(rows, title: str) -> str | None:
+    pick = tui_select(title, [("", [label for _, _, label in rows])])
+    return rows[pick[1]][0] if isinstance(pick, tuple) else None
+
+
 def _action_wings(db: CalibreDB, _db_path: str) -> None:
-    counts = ask_yn("Include book counts? (y/N)")
-    reset_terminal()
-    run_with_capture("Virtual Libraries", lambda c=counts: show_wings(db, counts=c))
+    """Choose a virtual library and work inside it until the scope is cleared."""
+    rows = _wing_rows(db)
+    if not rows:
+        _notify("No virtual libraries defined.")
+        return
+    total = db.count_books()
+    reports = [
+        (
+            "List with Definitions",
+            lambda: show_wings(db, counts=True, expressions=True),
+        ),
+        ("Coverage and Overlaps", lambda: show_vl_report(db, [])),
+    ]
+    chosen = item = None
+    while True:
+        reset_terminal()
+        pick = tui_select(
+            f"Virtual libraries  (whole library: {total} books)",
+            [
+                ("Work in", [label for _, _, label in rows]),
+                ("Whole library", [label for label, _ in reports]),
+            ],
+            default=chosen,
+        )
+        if pick == INVALID:
+            continue
+        if not isinstance(pick, tuple):
+            return
+        chosen = pick
+        if pick[0] == 1:
+            title, report = reports[pick[1]]
+            run_with_capture(title, report)
+            continue
+        name, ids, _label = rows[pick[1]]
+        if ids is None:
+            run_with_capture(
+                f"{name}: invalid definition", lambda n=name: show_vl_info(db, n)
+            )
+            continue
+        cleared, item = _wing_session(db, rows, name, ids, total, item)
+        if cleared:
+            return
+
+
+def _wing_session(db, rows, name, ids, total, default):
+    """The menu scoped to one virtual library. Returns whether the scope was
+    cleared, and the last item, so the next library opens in the same place."""
+    scope = f"{name}: {len(ids)} of {total} books"
+    view = RestrictedView(db, ids, query=db.compile_search(vl_search(name)))
+
+    def report(title, action):
+        _capture_report(f"{title}  [{scope}]", action)
+
+    def browse():
+        if not ids:
+            _notify(f"{name} is empty: its definition is valid but matches no book.")
+            return
+        while (bid := _pick_one_book(view, f"Book ID in {name}")) is not None:
+            report("Book Detail", lambda b=bid: show_book(db, b))
+
+    def search():
+        query = _ask_text(f"Search within {name} (Calibre format)")
+        if query:
+            report("Search Results", lambda: run_search_export(view, query, None))
+
+    def compare():
+        others = [row for row in rows if row[0] != name and row[1] is not None]
+        if not others:
+            _notify("There is no other valid virtual library to compare with.")
+            return
+        other = _pick_wing(others, f"Compare {name} with")
+        if other:
+            run_with_capture(
+                f"{name} and {other}", lambda: show_vl_compare(db, [name, other])
+            )
+
+    actions = [
+        ("Browse Books", browse),
+        ("Search Within", search),
+        ("Recently Added", lambda: report("Recent", lambda: show_recent(view, 20))),
+        ("Statistics", lambda: report("Statistics", lambda: show_stats(view))),
+        ("Facets", lambda: report("Facets", lambda: show_facets(view, ""))),
+        ("Series", lambda: report("Series", lambda: show_series(view))),
+        ("Health", lambda: report("Health", lambda: show_health(view))),
+        (
+            "Definition and Summary",
+            lambda: report("Definition", lambda: show_vl_info(db, name, summary=True)),
+        ),
+        ("Compare With Another", compare),
+        ("Change Virtual Library", None),
+        ("Clear Scope (whole library)", None),
+    ]
+    while True:
+        reset_terminal()
+        pick = tui_select(
+            f"In virtual library {scope}",
+            [("", [label for label, _ in actions])],
+            default=default,
+        )
+        if pick == INVALID:
+            continue
+        if not isinstance(pick, tuple):
+            return False, default
+        label, action = actions[pick[1]]
+        if action is None:
+            return label.startswith("Clear"), default
+        default = pick
+        try:
+            action()
+        except CancelledError:
+            continue
 
 
 def _action_tag_dump(db: CalibreDB, _db_path: str) -> None:

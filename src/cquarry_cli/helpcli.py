@@ -851,7 +851,8 @@ def topic_read(parser) -> str:
         "  --health --fail-on-findings  turn the dashboard into a gate (exit 1)\n"
         "  --audit --duplicate-key KEY  select a duplicate rule (repeatable)\n"
         "  --analytics genres --genre-depth N   deeper tag-hierarchy levels\n"
-        "  --restrict SEARCH          scopes every read mode except --trash\n"
+        "  --restrict SEARCH          scopes every read mode except --trash and\n"
+        "                             --vl-export\n"
         "                             (library-shape); refused with write verbs,\n"
         "                             the run verbs, --book/--id, --notes,\n"
         "                             --notes-show/--notes-search, and bare\n"
@@ -941,6 +942,10 @@ def topic_examples() -> str:
             "# A scoped audit",
             "  cquarry --audit --restrict 'vl:Unsorted' --output audit.csv \\",
             "      --db ~/Calibre/metadata.db",
+            "",
+            "# What two virtual libraries share, then coverage across all of them",
+            '  cquarry --vl-compare "Sci-Fi" "Fantasy" --db ~/Calibre',
+            "  cquarry --vl-report --format json --db ~/Calibre",
             "",
             "# Full-text search over the books' actual text",
             '  cquarry --fts "dread empire" --db ~/Calibre/metadata.db',

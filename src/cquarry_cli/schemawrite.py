@@ -21,6 +21,8 @@ from cquarry.db import CalibreDB
 from cquarry.helpers import DEFAULT_HIERARCHY_SEPARATOR, HIERARCHY_SEPARATORS
 from cquarry.search import ParseException
 
+from cquarry.virtual_libraries import inspect_definitions
+
 from cquarry_cli import guards
 from cquarry_cli.dests import (
     BATCH_BOOL_DESTS,
@@ -28,6 +30,17 @@ from cquarry_cli.dests import (
     SCHEMA_WRITE_DESTS,
     SET_MODE_SOURCES,
     SINGLE_BOOK_DESTS,
+)
+from cquarry_cli.modes.virtual import fold_name
+from cquarry_cli.vlwrite import (
+    VLChange,
+    hidden_change,
+    layout_change,
+    odd_name_change,
+    plannable,
+    print_changes,
+    read_change_file,
+    reset_change,
 )
 from cquarry_cli.writeops import is_forbidden_column, parse_cover_state
 
@@ -84,6 +97,146 @@ def _pref_state(wdb, key: str, captured):
     if isinstance(wdb, WritableCalibreDB):
         return _wdb_preference(wdb, key, None)
     return captured
+
+
+def _vl_change(verb: str, args, db_path: str) -> tuple[VLChange, list[str]]:
+    """The change one virtual-library verb asks for, and the stored names it
+    needs. Argument problems raise _UsageError here."""
+    flag = "--" + verb.replace("_", "-")
+    value = getattr(args, verb)
+    needs: list[str] = []
+    build = definition = direct = None
+    if isinstance(value, list):
+        _reject_empty(value, flag)
+        value = [item.strip() for item in value]
+    elif isinstance(value, str):
+        _reject_empty((value,), flag)
+        value = value.strip()
+    with CalibreDB(db_path) as rdb:
+        captured = {
+            key: rdb.get_preference(key)
+            for key in ("virtual_libraries", "virt_libs_hidden")
+        }
+        odd = (
+            next((name for name in value if not plannable(name)), None)
+            if verb in ("vl_delete", "vl_rename")
+            else None
+        )
+        if verb == "vl_delete" or odd is not None:
+            gone = {
+                fold_name(name)
+                for name in (value if verb == "vl_delete" else value[:1])
+            }
+            users = sorted(
+                {
+                    f"{'saved search' if ref.kind == 'search' else 'virtual library'}"
+                    f" {ref.name!r}"
+                    for item in inspect_definitions(rdb, safe_regex=False)
+                    if item.reference.kind == "vl"
+                    and fold_name(item.reference.name) in gone
+                    for ref in item.dependents
+                    if ref.kind != "vl" or fold_name(ref.name) not in gone
+                }
+            )
+            if users:
+                raise ValueError(
+                    f"{flag}: still used by {', '.join(users)}. Change or "
+                    "delete those first; nothing was changed."
+                )
+        if odd is not None and verb == "vl_delete" and len(value) > 1:
+            raise _UsageError(
+                f"--vl-delete: {odd!r} starts or ends with a quote; delete it "
+                "in a command of its own."
+            )
+    if verb == "vl_add":
+        replace = bool(getattr(args, "vl_replace", False))
+        definition = (*value, replace)
+        label = f"add virtual library {value[0]!r} -> {value[1]!r}"
+    elif verb == "vl_edit":
+        needs = value[:1]
+        stored = next(
+            (
+                name
+                for name in captured["virtual_libraries"] or {}
+                if fold_name(name) == fold_name(value[0])
+            ),
+            value[0],
+        )
+        definition = (stored, value[1], True)
+        label = f"edit virtual library {stored!r} -> {value[1]!r}"
+    elif verb == "vl_delete":
+        needs = value
+        label = (
+            f"delete virtual librar{'y' if len(value) == 1 else 'ies'} "
+            f"{', '.join(map(repr, value))} (the view only; every book stays)"
+        )
+
+        def build(writer):
+            return writer.plan_virtual_library_changes(delete=value)
+
+        if odd is not None:
+            direct = odd_name_change(value[0], None)
+    elif verb == "vl_rename":
+        needs = value[:1]
+        label = f"rename virtual library {value[0]!r} -> {value[1]!r}"
+
+        def build(writer):
+            return writer.plan_virtual_library_changes(rename=dict([value]))
+
+        if odd is not None:
+            direct = odd_name_change(*value)
+    elif verb in ("vl_hide", "vl_unhide"):
+        needs = value
+        label = f"{verb[3:]} {', '.join(map(repr, value))} in the sidebar"
+        build = hidden_change(
+            value, hide=verb == "vl_hide", pref=_pref_state, captured=captured
+        )
+    elif verb == "vl_order":
+        needs = value
+        label = f"put {', '.join(map(repr, value))} first in the sidebar"
+        build = layout_change(order=tuple(value))
+    elif verb == "vl_startup":
+        needs = [value]
+        label = f"open {value!r} when Calibre starts"
+        build = layout_change(startup=value)
+    elif verb == "vl_startup_clear":
+        label = "open the whole library when Calibre starts"
+        build = layout_change(startup="")
+    elif verb == "vl_layout_reset":
+        label = "show every virtual library, in name order, with no startup library"
+        build = reset_change(pref=_pref_state, captured=captured)
+    else:
+        try:
+            definitions, rename, delete = read_change_file(value)
+        except OSError as e:
+            raise _UsageError(f"--vl-import: cannot read {value}: {e}") from None
+        except ValueError as e:
+            raise _UsageError(f"--vl-import: {value}: {e}") from None
+        mode = args.vl_mode or "merge"
+        if definitions is None and mode == "replace":
+            raise _UsageError("--vl-mode replace needs a file with definitions.")
+        conflict = args.vl_conflict or "error"
+        label = f"import virtual libraries from {value} ({mode}, conflicts: {conflict})"
+
+        def build(writer):
+            return writer.plan_virtual_library_changes(
+                definitions,
+                rename=rename,
+                delete=delete,
+                mode=mode,
+                conflict=conflict,
+            )
+
+    change = VLChange(
+        db_path,
+        label,
+        build=build,
+        direct=direct,
+        definition=definition,
+        pref=_pref_state,
+        expect=args.vl_expect,
+    )
+    return change, needs
 
 
 def _check_column_label(label: str, flag: str) -> None:
@@ -255,6 +408,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 + ", ".join("--" + d.replace("_", "-") for d in present)
             )
         verb = present[0]
+        change = None
         apply = bool(getattr(args, "apply", False))
         preview = bool(getattr(args, "preview", False))
         quiet = bool(getattr(args, "quiet", False))
@@ -361,45 +515,9 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             label_text = (
                 f"rename saved search {old_name.strip()!r} -> {new_name.strip()!r}"
             )
-        elif verb == "vl_add":
-            name, expression = args.vl_add
-            _reject_empty((name, expression), "--vl-add")
-            vl_name = name.strip()
-            vl_expr = expression.strip()
-            # The engine wrapper (issue #186 slice D, migrated off the raw
-            # read-modify-write set_preference dance): upfront expression
-            # validation, the *-prefix refusal, and the
-            # virtual_lib_on_startup / virt_libs_order / virt_libs_hidden
-            # sync all happen in one engine transaction. --vl-replace
-            # opts into overwriting an existing name.
-            replace = bool(getattr(args, "vl_replace", False))
-
-            def action(wdb):
-                return wdb.virtual_library_add(vl_name, vl_expr, replace=replace)
-
-            label_text = f"add virtual library {vl_name!r} -> {vl_expr!r}"
-        elif verb == "vl_delete":
-            name = args.vl_delete
-            _reject_empty((name,), "--vl-delete")
-            vl_name = name.strip()
-
-            def action(wdb):
-                # The wrapper returns False for an absent name; the dry
-                # run's exit-2 door above already refuses it, so a False
-                # here is the honest already-so of a race.
-                return wdb.virtual_library_delete(vl_name)
-
-            label_text = f"delete virtual library {vl_name!r}"
-        elif verb == "vl_rename":
-            old_name, new_name = args.vl_rename
-            _reject_empty((old_name, new_name), "--vl-rename")
-            old_vl = old_name.strip()
-            new_vl = new_name.strip()
-
-            def action(wdb):
-                return wdb.virtual_library_rename(old_vl, new_vl)
-
-            label_text = f"rename virtual library {old_vl!r} -> {new_vl!r}"
+        elif verb.startswith("vl_"):
+            change, needed = _vl_change(verb, args, db_path)
+            action, label_text = change, change.label
         elif verb == "set_column_meta":
             label = args.set_column_meta.strip()
             _reject_empty((label.lstrip("#"),), "--set-column-meta")
@@ -684,49 +802,46 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                             "Virtual libraries now: "
                             f"{', '.join(names) if names else '(none)'}."
                         )
-                    if verb == "vl_add":
-                        # Upfront expression validation (issue #186 slice
-                        # D): compile against the real library before the
-                        # dry run passes. A self-referencing vl: operand
-                        # is validated against the candidate table at
-                        # apply/preview (the engine's own check).
-                        # --preview reports it as the typed failed row.
+                    known = {fold_name(name) for name in vls}
+                    for name in needed:
+                        if fold_name(name) not in known:
+                            done = {
+                                "vl_delete": "delete",
+                                "vl_rename": "rename",
+                            }.get(verb, "change")
+                            raise _UsageError(
+                                f"no virtual library named {name!r}; nothing to {done}"
+                            )
+                    # A plain dry run refuses what the engine refuses at
+                    # apply (#318); --preview reports the engine's refusal
+                    # as its typed failed row instead.
+                    if change.definition is not None and not preview:
+                        vl_name, vl_expr, replace = change.definition
                         try:
                             db.compile_search(vl_expr)
                         except ParseException as e:
-                            if not preview:
-                                raise ValueError(
-                                    f"--vl-add: the expression does not compile: {e}"
-                                ) from None
-                        # #318: plain dry-run parity -- the same
-                        # collisions the engine refuses at apply refuse
-                        # here, so a clean dry run is a truthful plan.
-                        # --preview keeps its own contract: the engine
-                        # refusal surfaces as the typed failed row.
-                        if not preview:
-                            if vl_name.startswith("*"):
-                                raise _UsageError(
-                                    f"--vl-add: virtual library names cannot "
-                                    f"start with '*', got {vl_name!r} (reserved "
-                                    "for the GUI's temporary libraries)"
-                                )
-                            if vl_name in vls and not replace:
-                                raise _UsageError(
-                                    f"virtual library {vl_name!r} already exists; "
-                                    "pass --vl-replace to overwrite it"
-                                )
-                    if verb == "vl_delete" and vl_name not in vls:
-                        raise _UsageError(
-                            f"no virtual library named {vl_name!r}; nothing to delete"
-                        )
-                    if verb == "vl_rename":
-                        if old_vl not in vls:
+                            raise ValueError(
+                                f"{'--' + verb.replace('_', '-')}: the expression "
+                                f"does not compile: {e}"
+                            ) from None
+                        if vl_name.startswith("*"):
                             raise _UsageError(
-                                f"no virtual library named {old_vl!r}; nothing to rename"
+                                f"--vl-add: virtual library names cannot "
+                                f"start with '*', got {vl_name!r} (reserved "
+                                "for the GUI's temporary libraries)"
                             )
-                        if new_vl in vls and new_vl != old_vl:
+                        if fold_name(vl_name) in known and not replace:
                             raise _UsageError(
-                                f"virtual library {new_vl!r} already exists; refusing to overwrite"
+                                f"virtual library {vl_name!r} already exists; "
+                                "pass --vl-replace to overwrite it"
+                            )
+                    if verb == "vl_rename":
+                        old_vl, new_vl = args.vl_rename
+                        taken = fold_name(new_vl) in known
+                        if taken and fold_name(new_vl) != fold_name(old_vl):
+                            raise _UsageError(
+                                f"virtual library {new_vl.strip()!r} already "
+                                "exists; refusing to overwrite"
                             )
                 elif verb.startswith("hierarchy_"):
                     using, separators = _hierarchy_state(db)
@@ -837,19 +952,23 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 db.close()
             if preview:
                 return _schema_preview_tail(args, db_path, verb, action)
+            changes = change.describe() if change is not None else None
             if as_json:
                 # #326: renderer-independent checks ran above; only the
                 # output shape branches here, so the JSON dry run refuses
                 # exactly what the text dry run refuses (#318 parity).
                 print(
                     json.dumps(
-                        {"plan": [{"verb": verb, "detail": label_text}]},
+                        {"plan": [{"verb": verb, "detail": label_text}]}
+                        | ({"changes": changes} if change is not None else {}),
                         indent=2,
                         ensure_ascii=False,
                         default=str,
                     )
                 )
                 return 0
+            if changes is not None and not quiet:
+                print_changes(changes)
             if not quiet and not as_json:
                 print(
                     "Dry run: nothing executed. --apply with --backup-dir "
@@ -863,7 +982,7 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                     )
                 )
             return 0
-        rc, _backup = guards.preflight_write_rails(
+        rc, backup = guards.preflight_write_rails(
             db_path,
             backup_dir=getattr(args, "backup_dir", None),
             require_backup=True,
@@ -877,6 +996,8 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             return rc
         from cquarry.write import WritableCalibreDB
 
+        if change is not None and change.direct is not None:
+            change.describe()
         with WritableCalibreDB(db_path) as wdb:
             with wdb.batch():
                 changed = action(wdb)
@@ -887,7 +1008,12 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         if as_json:
             print(
                 json.dumps(
-                    {"verb": verb, "status": status, "detail": label_text + tail},
+                    {"verb": verb, "status": status, "detail": label_text + tail}
+                    | (
+                        {"changes": change.payload, "backup": backup}
+                        if change is not None
+                        else {}
+                    ),
                     indent=2,
                     ensure_ascii=False,
                     default=str,
@@ -895,6 +1021,9 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
             )
         elif not quiet:
             print(f"{status}: {label_text}{tail}.")
+            if change is not None and changed:
+                print_changes(change.payload)
+                print(f"  backup: {backup}")
         return 0
     except _UsageError as e:
         print(f"ERROR: {e}", file=sys.stderr)
