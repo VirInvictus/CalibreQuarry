@@ -42,6 +42,7 @@ from cquarry_cli.run import (
     _drive_stamp,
     _fetch_metadata,
     _repair_is_lossy,
+    _LOSSY_REPAIR_MARKERS,
     _inventory,
     _precedent_tags,
     _provenance_from_filename,
@@ -991,6 +992,76 @@ class TestRunPhase1(RunCase):
                 for d in man["decisions_needed"]
             )
         )
+
+    def test_inline_dead_font_faces_stays_structural(self):
+        # Issue #423: bindery 1.35.0 added inline_dead_font_faces_stripped
+        # under --fix-css-images with lossy=False -- only provably dead
+        # @font-face blocks inside inline styles strip, live assets are
+        # untouched. It stays OUT of the marker set, keeping the mirror
+        # 1-to-1 with bindery's own LOSSY_FIX_MARKERS.
+        self.assertFalse(_repair_is_lossy({"inline_dead_font_faces_stripped": 3}))
+        self.assertFalse(_repair_is_lossy({"css_image_refs_recovered": 2}))
+        self.assertFalse(_repair_is_lossy({"css_missing_images_fixed": 1}))
+
+    def test_bindery_136_repairs_mirror_structural(self):
+        # Issue #423's representative counters: the v1.33.0-v1.36.0
+        # opt-in repairs are structural upstream, so a book whose fixes
+        # carry only them records every repair, flags nothing, and emits
+        # no consent decision.
+        path = self._make_file("modern_edition.epub")
+        shape = {
+            "apply_lossy": False,
+            "books": [
+                {
+                    "path": path,
+                    "repair": {
+                        "status": "accept",
+                        "summary": (
+                            "fix-ncx-structure:1, normalize-media-types:2, "
+                            "fix-css-syntax:3, fix-lang-dir:1"
+                        ),
+                        "fixes": {
+                            "fix_ncx_structure": 1,
+                            "recover_uid_from_ncx": 1,
+                            "normalize_media_types": 2,
+                            "fix_ocf_hygiene": 1,
+                            "fix_css_syntax": 3,
+                            "inline_dead_font_faces_stripped": 4,
+                            "fix_lang_dir": 1,
+                        },
+                        "ncx_uid_synced": False,
+                        "watermark_refusals": 0,
+                    },
+                }
+            ],
+        }
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+        ):
+            rc = run_phase1(self.downloads, self.db_path, quiet=True)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".agents", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        entry = manifest.file_by_path(man, path)
+        self.assertFalse(entry["lossy"]["flagged"])
+        self.assertEqual(entry["lossy"]["repairs"][0]["lossy"], False)
+        self.assertEqual(
+            [d for d in man["decisions_needed"] if d["kind"] == "lossy_consent"], []
+        )
+
+    def test_lossy_marker_set_matches_bindery_when_importable(self):
+        # The 1-to-1 doctrine against bindery's own set, verified where
+        # bindery is importable; where it is not, the checkout's
+        # _repair_options.py stays the authority.
+        try:
+            from bindery._repair_options import LOSSY_FIX_MARKERS
+        except ImportError:
+            self.skipTest("bindery-cli is not importable here")
+        self.assertEqual(set(_LOSSY_REPAIR_MARKERS), set(LOSSY_FIX_MARKERS))
 
     def test_bindery_trouble_books_are_never_auto_approved(self):
         # Issue #83: bindery's problem/error rollup (corrupt archive,
@@ -2591,7 +2662,7 @@ class TestPhase1Seams(RunCase):
     def _bindery_proc(returncode, payload=None, stderr=""):
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.26.1\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.36.1\n", stderr="")
             report = cmd[cmd.index("--json") + 1]
             if payload is not None:
                 with open(report, "w", encoding="utf-8") as f:
@@ -2629,7 +2700,7 @@ class TestPhase1Seams(RunCase):
 
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.26.1\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.36.1\n", stderr="")
             seen["report"] = cmd[cmd.index("--json") + 1]
             return real_side_effect(cmd, **kw)
 
@@ -2652,7 +2723,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.26.1"), proc],
+                side_effect=[self._version_proc("bindery 1.36.1"), proc],
             ),
         ):
             self.assertEqual(_bindery_phase1(empty, apply_lossy=False), {})
@@ -2668,7 +2739,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.26.1"), proc],
+                side_effect=[self._version_proc("bindery 1.36.1"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "epubcheck: not found"):
@@ -2682,7 +2753,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.26.1"), proc],
+                side_effect=[self._version_proc("bindery 1.36.1"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "no readable report"):
@@ -2694,7 +2765,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.26.1"), proc],
+                side_effect=[self._version_proc("bindery 1.36.1"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "bindery run phase1 failed"):
@@ -2702,13 +2773,15 @@ class TestPhase1Seams(RunCase):
 
     def test_bindery_phase1_refuses_a_bindery_below_the_floor(self):
         # The structured fix records, the measured-residual nochange
-        # semantics, and the accepted-repair residual rollup are a
-        # versioned contract, now at bindery-cli 1.26.1 (issue #413; #112 for
-        # the 1.3.2 semantics; issue #222 / bindery PR #152: pre-1.9.8
-        # emitted top-level clean on an accepted repair that still left
-        # validation errors). Anything below the floor is a hard error
-        # naming the upgrade, never a silent downgrade.
-        for stale in ("bindery 1.26.0", "bindery 1.9.8", "bindery 1.3.2"):
+        # semantics, the accepted-repair residual rollup, and the expanded
+        # opt-in repair set are a versioned contract, now at bindery-cli
+        # 1.36.1 (issue #413 for the 1.26.1 digests; #112 for the 1.3.2
+        # semantics; issue #222 / bindery PR #152: pre-1.9.8 emitted
+        # top-level clean on an accepted repair that still left
+        # validation errors; #423 pins the v1.33-v1.36 repair set).
+        # Anything below the floor is a hard error naming the upgrade,
+        # never a silent downgrade.
+        for stale in ("bindery 1.36.0", "bindery 1.9.8", "bindery 1.3.2"):
             with (
                 self.subTest(version=stale),
                 self._has_bindery(),
@@ -2717,7 +2790,7 @@ class TestPhase1Seams(RunCase):
                     return_value=self._version_proc(stale + "\n"),
                 ),
             ):
-                with self.assertRaisesRegex(RuntimeError, "needs 1\\.26\\.1\\+") as ctx:
+                with self.assertRaisesRegex(RuntimeError, "needs 1\\.36\\.1\\+") as ctx:
                     _bindery_phase1(self.downloads, apply_lossy=False)
             self.assertIn("upgrade", str(ctx.exception))
 

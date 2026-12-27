@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 5.5.0 (2026-12-26): Adopt cquarry 3.0.0 and add an FTS coverage check
+
+- The engine floor rises to `cquarry >= 3.0.0`. Its genre distribution now maps only real tag paths, so the genre report drops its migration-window filter; a literal `untagged` tag still renders as its own node and the no-tags share keeps its own line (#421).
+- `--fts --fts-evidence` reports whether the search answer can be trusted. Every indexed file in scope is hashed against its extraction; the outcome is `found`, `no_matches` (complete coverage) or `inconclusive`, with a status and reason for each format and the books named. Existing `--fts` output is unchanged (#422).
+- `--fts --fts-evidence` accepts at most `--fts-max-books` books (default 500) and composes with `--restrict` and `--fmt`.
+- Intake requires Bindery 1.36.1 or later, the release line whose expanded opt-in repairs the intake and post-import sweeps exercise (#423). A report's `inline_dead_font_faces_stripped` counter stays structural: only provably dead font-face blocks strip, so it does not ask for lossy consent.
+
 # 5.4.0 (2026-12-26): Edit many books from a plan file
 
 - `run edit --export FILE` and `run edit --plan FILE` edit many books from a JSON file, each with its own values, without an editor or a terminal. Both take `-` for a pipe, and `--fields` limits the export (#373).

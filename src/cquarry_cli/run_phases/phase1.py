@@ -473,7 +473,11 @@ def _bindery_version(bindery: str) -> tuple[int, ...] | None:
 #: Against an older PATH binary either class reads ``clean`` and is
 #: auto-approved for import, so too old is a hard error, not a downgrade.
 #: v1.26.1 adds the candidate digest that phase 2 compares (issue #413).
-_BINDERY_MIN_VERSION = (1, 26, 1)
+#: v1.36.1 pins the expanded opt-in repair set the intake and
+#: post-import sweeps exercise: v1.33.0-v1.36.0 added fourteen
+#: deterministic flags, and ``run phase1``/``run phase3`` invoke them
+#: through bindery's ``--all`` (issue #423).
+_BINDERY_MIN_VERSION = (1, 36, 1)
 
 
 def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
@@ -496,9 +500,10 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
         raise RuntimeError(
             f"bindery on PATH is {found}, but the lossy-consent mirror needs "
             f"{_BINDERY_MIN_VERSION[0]}.{_BINDERY_MIN_VERSION[1]}."
-            f"{_BINDERY_MIN_VERSION[2]}+ (the structured fix records, the "
-            "accepted-repair residual reporting and the candidate digests); "
-            "upgrade it (uv tool upgrade bindery-cli)"
+            f"{_BINDERY_MIN_VERSION[2]}+ (the expanded opt-in repair set the "
+            "intake and post-import sweeps exercise, the structured fix "
+            "records, the accepted-repair residual reporting and the "
+            "candidate digests); upgrade it (uv tool upgrade bindery-cli)"
         )
     fd, report = tempfile.mkstemp(prefix="bindery-phase1-", suffix=".json")
     os.close(fd)
@@ -644,10 +649,16 @@ def _vet_bindery_inventory(
 #: no_worse, not the consent question. A gate-accepted repair without a
 #: marker is structural (alt text, invalid values, NCX fixes) and
 #: consent-free to APPLY (phase 2 drives it), consent-gated only when a
-#: marker fires. Judged against the record's structured ``fixes`` dict
-#: (bindery-cli >= 0.45.0), never against the rendered summary string,
-#: with _BINDERY_MIN_VERSION (now 1.26.1) enforcing the report shape, the
-#: per-book applied field, and measured-residual nochange semantics.
+#: marker fires. bindery 1.35.0's ``inline_dead_font_faces_stripped``
+#: (under --fix-css-images) stays OUT by the same ruling (issue #423):
+#: upstream classes it lossy=False -- only provably dead ``@font-face``
+#: blocks inside inline ``<style>`` elements strip, live assets are
+#: untouched -- and the set stays 1-to-1 with bindery's own
+#: LOSSY_FIX_MARKERS. Judged against the record's structured ``fixes``
+#: dict (bindery-cli >= 0.45.0), never against the rendered summary
+#: string, with _BINDERY_MIN_VERSION (now 1.36.1) enforcing the report
+#: shape, the per-book applied field, and measured-residual nochange
+#: semantics.
 _LOSSY_REPAIR_MARKERS = (
     "stripped_pagination",
     "stripped_broken_tags",

@@ -250,6 +250,8 @@ class TestModifierRulesParity(unittest.TestCase):
                 "--user-category-member",
                 "--snippets",
                 "--fmt",
+                "--fts-evidence",
+                "--fts-max-books",
                 "--vl-sort",
                 "--vl-visible",
                 "--vl-expressions",

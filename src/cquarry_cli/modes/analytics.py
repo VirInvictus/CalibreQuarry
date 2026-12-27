@@ -165,29 +165,18 @@ def show_genre_breakdown(
     ``genre_distribution`` reads the library's hierarchy preference since
     cquarry 2.17, so a separator-configured library's levels are counted
     with that separator, the way ``show_tag_tree`` already does. The
-    engine's ``GenreDistribution.untagged``/``.total`` (2.17.2, issue
-    #214) render the synthetic no-tags bucket honestly: a literal
-    ``untagged`` tag's share stays a real node and the no-tag share
-    carries its own line instead of being overwritten."""
+    engine's ``GenreDistribution.untagged``/``.total`` carry the no-tags
+    bucket on the attribute (#214), and the mapping holds only real tag
+    paths since cquarry 3.0.0 (#228): a literal ``untagged`` tag renders
+    as its own node and the no-tag share carries its own line instead of
+    being overwritten."""
     sep = db.get_hierarchy_separators().get("tags", ".")
     dist = genre_distribution(db, sep=sep)
-    # The engine's migration window still writes the legacy "untagged"
-    # KEY (with the synthetic share) when no real NODE holds that path
-    # (#283, review finding): render the bucket from the attribute, and
-    # keep the key as a row only when a real tag roots there. Node
-    # membership, not leaf membership: a tag "untagged.Fantasy" makes
-    # "untagged" a real root the leaf list would miss. Level and label
-    # split through the engine's own components reader, so an unclean
-    # hierarchy ("A .B") stays the one opaque level-1 node the tree
-    # render shows, not a fabricated two-level path.
-    real_tags = set(db.get_all_tags())
-    untagged_is_real = any(
-        t == "untagged" or t.startswith("untagged" + sep) for t in real_tags
-    )
+    # Level and label split through the engine's own components reader,
+    # so an unclean hierarchy ("A .B") stays the one opaque level-1 node
+    # the tree render shows, not a fabricated two-level path.
     rows = []
     for name, share in dist.items():
-        if name == "untagged" and not untagged_is_real:
-            continue
         parts = hierarchy_components(name, sep)
         if len(parts) > depth:
             continue
@@ -224,8 +213,8 @@ def show_genre_breakdown(
             bar = "\u2588" * bar_len
             print(f"{'  ' * level}{label:<{width}}  {share * 100:5.1f}%  {bar}")
     if dist.untagged is not None:
-        # The engine's synthetic no-tags bucket (#283): its own line,
-        # never a node in the tree and never a real tag's overwrite.
+        # The engine's no-tags share (#283): its own line, never a node
+        # in the tree and never a real tag's overwrite.
         label_width = max(
             (len(label) for _n, _l, label, _s in rows), default=len("untagged")
         )

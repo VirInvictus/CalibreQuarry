@@ -6,6 +6,22 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Floors and the structural marker ruling (5.5.0, #421-#423).** The
+  cquarry floor is 3.0.0: `genre_distribution()` maps only real tag
+  paths, so `show_genre_distribution` no longer filters a synthetic
+  `"untagged"` key and `TestGenreAdoption` pins the attribute-shaped
+  output on both sides. `--fts-evidence` rides the engine's
+  `search_text_evidence()`: the frontend owns the scope resolution
+  (restricted-view ids, else the whole library), the `--fts-max-books`
+  pre-check, and the report rendering, including the `books` map the
+  engine's `to_dict()` payload does not carry. `_BINDERY_MIN_VERSION`
+  is (1, 36, 1), the release line whose expanded opt-in repairs the
+  sweeps exercise through `--all`. `_LOSSY_REPAIR_MARKERS` keeps its
+  1-to-1 mirror of bindery's `LOSSY_FIX_MARKERS`:
+  `inline_dead_font_faces_stripped` stays out (upstream classes it
+  structural; only provably dead inline `@font-face` blocks strip),
+  and `test_lossy_marker_set_matches_bindery_when_importable` proves
+  the parity wherever bindery imports.
 - **Plan files for `run edit` (5.4.0, #373).** `run_editplan.py` shares
   `_validate` and `build_actions` with the editor, then adds stricter value
   checks the editor doesn't have. The dry run goes through
