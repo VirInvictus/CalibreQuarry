@@ -433,7 +433,7 @@ class TestTruthedUpPages(unittest.TestCase):
     whole surface as one machine-readable artifact."""
 
     def test_pathway_pages_do_not_advertise_apply(self):
-        for verb in ("phase1", "sign", "approve", "phase2", "phase3"):
+        for verb in ("phase1", "sign", "approve", "verify-seal", "phase2", "phase3"):
             page = handle_help(["run", "--help", verb])[1]
             self.assertNotIn("--apply (execute", page, verb)
 
@@ -489,7 +489,7 @@ class TestJsonTopic(unittest.TestCase):
 
         self.assertEqual(data["version"], VERSION)
         self.assertEqual(data["tool"], "cquarry")
-        self.assertEqual(len(data["run"]["verbs"]), 32)
+        self.assertEqual(len(data["run"]["verbs"]), 33)
 
     def test_json_covers_every_top_level_flag(self):
         import json as jsonlib

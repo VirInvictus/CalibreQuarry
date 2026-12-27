@@ -116,7 +116,7 @@ class TestHelpTruth(unittest.TestCase):
         }
         self.assertEqual(
             accepts - helpcli.APPLY_VERBS,
-            {"phase1", "approve", "sign", "phase2", "phase3"} & accepts,
+            {"phase1", "approve", "sign", "verify-seal", "phase2", "phase3"} & accepts,
         )
         self.assertLessEqual(helpcli.APPLY_VERBS, accepts)
 

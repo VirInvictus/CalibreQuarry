@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.0.3.
+What's done, what's next. Updated as of v5.1.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Seal checks and wider stamp evidence (v5.1.0, 2026-12-26)**. Check a manifest's seal, hold Bindery to the reviewed repair bytes, and find copyright pages by their text (#341, #343, #344, #361, #413).
 
 - [x] **Stamp and batch safety (v5.0.3, 2026-12-26)**. Keep covers and originals through stamping, follow the library's `.agents/` layout, and finish batches after one failure (#342, #356, #357, #358, #360, #366, #368).
 

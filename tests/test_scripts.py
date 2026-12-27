@@ -5557,10 +5557,12 @@ class TestExtractStampEvidence(unittest.TestCase):
                 "seed",
                 "opf_ids",
                 "front",
+                "front_alts",
                 "isbn_snips",
                 "labeled_isbns",
                 "copyright_snips",
                 "split_docs",
+                "copyright_scan_docs",
                 "provenance",
                 "error",
             },
@@ -5806,14 +5808,16 @@ class TestExtractStampEvidence(unittest.TestCase):
         rc, out = self._run_main(inputs=[str(book)])
         self.assertEqual(rc, 0, out)
         (row,) = self._rows()
-        self.assertEqual(row["isbn_snips"], [])
         self.assertNotIn("copyright_docs", row)
+        # Without the flag, the last whole-archive scan finds it (#361).
+        self.assertEqual(row["copyright_scan_docs"], ["OEBPS/copyright.xhtml"])
         rc, out = self._run_main("--copyright-doc", inputs=[str(book)])
         self.assertEqual(rc, 0, out)
         (row,) = self._rows()
         self.assertEqual(row["isbn_snips"], ["978-0-7352-1234-5"])
         self.assertEqual(row["copyright_snips"], ["First Edition: June 2024"])
         self.assertEqual(row["copyright_docs"], ["OEBPS/copyright.xhtml"])
+        self.assertEqual(row["copyright_scan_docs"], [])
         # The display sample is still the front window.
         self.assertIn("chapter prose", row["front"])
         self.assertNotIn("First Edition", row["front"])
@@ -5863,10 +5867,6 @@ class TestExtractStampEvidence(unittest.TestCase):
                 ("about", "about the author"),
             ],
         )
-        rc, out = self._run_main(inputs=[str(book)])
-        self.assertEqual(rc, 0, out)
-        (row,) = self._rows()
-        self.assertEqual(row["labeled_isbns"], [])
         rc, out = self._run_main("--copyright-doc", inputs=[str(book)])
         self.assertEqual(rc, 0, out)
         (row,) = self._rows()
