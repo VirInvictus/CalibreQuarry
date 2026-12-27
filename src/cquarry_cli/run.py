@@ -191,6 +191,20 @@ def dispatch_run(args) -> int:
                 no_download=args.no_download,
                 quiet=quiet,
             )
+        if getattr(args, "recover_reconcile", None) is not None:
+            if not args.recover_reconcile.strip():
+                print("ERROR: --recover-reconcile is blank.", file=sys.stderr)
+                return 2
+            if args.answer_file or args.reviewed_associations:
+                print(
+                    "ERROR: --recover-reconcile only records an interrupted "
+                    "stage; pass answers to the next phase 3 run.",
+                    file=sys.stderr,
+                )
+                return 2
+            return _THIS_MODULE.recover_reconcile(
+                args.manifest, db_path, args.recover_reconcile, quiet=quiet
+            )
         return _THIS_MODULE.run_phase3(
             args.manifest,
             db_path,

@@ -83,6 +83,8 @@ the first book carrying each value and which value recovery selects.
 3. **Import:** `cquarry run phase2 --manifest FILE --db "$db" --backup-dir "$backup" --no-download` checks the entire approved set against the reviewed paths and hashes before import. If an input has changed, run phase 1 again and review the new manifest. Bindery receives copies of the reviewed files for approved repairs. Keep the resulting `FILE.receipt.json` alongside the manifest. Omit `--no-download` to allow eligible books to receive ISBN metadata after import.
 4. **Curate:** `cquarry run phase3 --manifest FILE --db "$db" --backup-dir "$backup" --answer-file ANSWERS.json` checks the receipt and takes a database backup and copies of the scoped formats and covers before making changes. Keep Calibre closed through the run. Review the receipt history and validator output if a stage stops partway through.
 
+If reconcile finishes its file work but phase 3 can't accept the evidence, the error prints a `run phase3 --recover-reconcile DB_BACKUP` command. It checks the library against the backup that reconcile took, reads every file back, and adds the missing stage to the receipt. Nothing else is written. Run phase 3 again afterwards to finish validation; books that already have tags are skipped.
+
 ### Migrating an existing acquisition
 
 A version 1 manifest stays readable. For an import that has yet to run, make

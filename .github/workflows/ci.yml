@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dependencies: [published, upstream-main]
+        dependencies: [published, upstream-main, minimum]
     runs-on: ubuntu-latest
     # The suite itself finishes in seconds; 15 minutes bounds a hung
     # pip resolve or runner, not the tests.
@@ -30,6 +30,12 @@ jobs:
       - if: matrix.dependencies == 'upstream-main'
         run: pip install "git+https://github.com/VirInvictus/cquarry.git@main"
       - run: pip install .
+      # The declared floor, exactly: a fix the CLI relies on must not
+      # arrive only in a later cquarry than the one it asks for.
+      - if: matrix.dependencies == 'minimum'
+        run: |
+          floor="$(python -c 'import tomllib; from pathlib import Path; print(next(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if d.startswith("cquarry")).replace(">=", "=="))')"
+          pip install "$floor"
       - run: pip install ruff==0.15.20
       - run: ruff check src tests
       - run: ruff format --check src tests

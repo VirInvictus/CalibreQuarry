@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 5.0.1 (2026-12-26): Finish phase 3 when Calibre updates its trash timestamp
+
+- Phase 3 records Calibre's `last_expired_trash_at` update when `calibredb` runs during reconciliation, instead of stopping after the files are already written. Only a timestamp that moved forward and isn't ahead of the current time is accepted, and only in that stage. Any other preference, book, format or cover change still stops the run (#412).
+- `run phase3 --recover-reconcile DB_BACKUP` records a reconcile that finished before its evidence was refused. It needs the database backup that reconcile reported. The backup must match the catalogue recorded after the Bindery stage, and every file must read back in sync. The receipt is the only file it writes, and curation isn't repeated. The phase 3 error now prints this command (#412).
+- CI also runs the suite with exactly the declared cquarry minimum. The minimum has been 2.23.0 since 5.0.0. New CLI tests cover an occupied rename destination, format preview and install, and publisher links restored from sidecars (#408).
+
 # 5.0.0 (2026-12-26): Bind acquisition approvals and receipts to reviewed books
 
 - Phase 1 records reviewed source paths, file identities, sizes, SHA-256 digests and Bindery evidence. Phase 2 verifies the full approved set before importing and runs approved repairs on temporary copies. The import receipt identifies the target library, new book UUIDs, reviewed and installed formats, and metadata outcomes (#375).

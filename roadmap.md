@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.0.0.
+What's done, what's next. Updated as of v5.0.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Phase 3 reconcile evidence (v5.0.1, 2026-12-26)**. Accept Calibre's trash timestamp during reconcile, recover a stranded receipt, and test the declared cquarry minimum in CI (#408, #412).
 
 - [x] **Acquisition approvals and receipts (v5.0.0, 2026-12-26)**. Bind reviewed input bytes, record committed imports, and verify and back up the full curation scope (#375, #376).
 
