@@ -93,6 +93,7 @@ class TestRealInstruments(unittest.TestCase):
         commands = (
             ("audit", "drm"),
             ("check", "pdf"),
+            ("check", "pdf-pair"),
             ("screen",),
             ("reconcile",),
             ("validate",),

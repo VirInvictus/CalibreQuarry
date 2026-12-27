@@ -173,7 +173,7 @@ recovers committed IDs only after matching the library, book UUIDs, and
 installed bytes. If a file changes after the last recorded phase-3 digest,
 resolve that discrepancy against the backups before further curation.
 
-The [intake guide](companion-scripts.md) covers individual commands such as `screen`, `check pdf`, `reconcile`, and `validate`, the old-script migration map, and the optional tools needed for particular formats. For EPUB repairs outside this workflow, see [bindery-cli](https://github.com/VirInvictus/bindery-cli).
+The [intake guide](companion-scripts.md) covers individual commands such as `screen`, `check pdf`, `check pdf-pair`, `reconcile`, and `validate`, the old-script migration map, and the optional tools needed for particular formats. For EPUB repairs outside this workflow, see [bindery-cli](https://github.com/VirInvictus/bindery-cli).
 
 
 ### Native library maintenance
