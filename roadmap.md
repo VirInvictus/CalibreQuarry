@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.12.0.
+What's done, what's next. Updated as of v5.13.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Scoped reads and typed operations (v5.13.0, 2026-12-27)**. `ScopedLibrary` answers typed reads for a fixed set of books, `--help operations` describes every command in one form, and plugin verbs can declare their output and are held to their effects (#399, #402, #404).
 
 - [x] **Batches and plugins in the TUI (v5.12.0, 2026-12-27)**. The menu's Workflows section takes an intake batch through review, signing, import, curation and phase 3, and previews and applies plugins, all through the existing commands (#381, #382).
 

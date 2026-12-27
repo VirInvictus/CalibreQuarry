@@ -14,6 +14,8 @@ from test_plugins import PluginHomeCase, _write_plugin
 
 from cquarry_cli import tui_plugins
 from cquarry_cli.cli import main
+from cquarry_cli.contract import check, schema_problems
+from cquarry_cli.plugins.harness import payload_hash, verify
 from cquarry_cli.plugins.manifest import ManifestError, load_manifest
 from cquarry_cli.plugins.schema import parse_verbs
 from cquarry_cli.plugins.scratch import build_scratch
@@ -292,6 +294,143 @@ class TestPluginMenu(MenuCase):
         self.assertEqual(len(Approvals.load().entries["fixture"]), 1)
 
 
+OUTPUT = """
+[verbs.retitle.output]
+type = "object"
+required = ["books"]
+
+[verbs.retitle.output.properties.books]
+type = "integer"
+"""
+
+
+class TestDescriptors(MenuCase):
+    """Typed plugin operations for scripts and agents (#404)."""
+
+    def listed(self):
+        text = Script().run(main, ["plugin", "list", "--format", "json"])
+        return json.loads(text)["plugins"]["fixture"]
+
+    def edit(self, old, new):
+        manifest = self.installed() / "cquarry-plugin.toml"
+        text = manifest.read_text()
+        self.assertIn(old, text)
+        manifest.write_text(text.replace(old, new))
+
+    def test_a_described_plugin_is_listed_without_loading_it(self):
+        verbs = (
+            VERBS.replace("[verbs.retitle]", "[verbs.retitle]\nversion = 3") + OUTPUT
+        )
+        self.install(verbs=verbs)
+        row = self.listed()
+        self.assertEqual(self.loaded(), 0)
+        self.assertIsNone(row["operations_unavailable"])
+        [operation] = row["operations"]
+        self.assertEqual(
+            (operation["id"], operation["version"], operation["surface"]),
+            ("plugin.fixture.retitle", 3, "plugin"),
+        )
+        self.assertEqual(operation["effects"], ["library_read", "library_write"])
+        self.assertEqual(operation["output"]["required"], ["books"])
+        self.assertEqual(operation["payload_sha256"], row["live_payload_sha256"])
+        self.assertEqual(schema_problems(operation["input"]), [])
+
+    def test_what_makes_it_unavailable(self):
+        self.install(verbs="")
+        self.assertIn("doesn't describe", self.listed()["operations_unavailable"])
+        manifest = self.installed() / "cquarry-plugin.toml"
+        for more, why in ((VERBS, "no output"), (OUTPUT, None)):
+            manifest.write_text(manifest.read_text() + more)
+            Script().run(main, ["plugin", "verify", "fixture", "--yes"])
+            reason = self.listed()["operations_unavailable"]
+            self.assertIn(why, reason) if why else self.assertIsNone(reason)
+        self.loaded()
+        self.touch()
+        row = self.listed()
+        self.assertIn("isn't approved", row["operations_unavailable"])
+        self.assertEqual(row["operations"], [])
+        self.edit(">=3.90.0", ">=99.0.0")
+        self.assertIn("another version", self.listed()["operations_unavailable"])
+        self.assertEqual(self.loaded(), 0)
+
+    def test_a_changed_reader_is_unavailable_until_it_is_installed_again(self):
+        verbs = VERBS.replace(', "library_write"', "") + OUTPUT
+        self.install(verbs=verbs, capabilities=("read",))
+        self.assertIsNone(self.listed()["operations_unavailable"])
+        self.touch()
+        self.assertIn("changed", self.listed()["operations_unavailable"])
+
+    def test_an_approval_after_a_change_counts(self):
+        self.install(verbs=VERBS + OUTPUT)
+        self.touch()
+        Script().run(main, ["plugin", "verify", "fixture", "--yes"])
+        self.assertIsNone(self.listed()["operations_unavailable"])
+
+    def test_a_verb_that_the_code_lacks_fails_the_check(self):
+        for verbs in (
+            VERBS.replace("retitle", "rename"),
+            VERBS + VERBS.replace("retitle", "rename"),
+        ):
+            plugin = _write_plugin(
+                self.home / "drift", "fixture", capabilities=("read", "write")
+            )
+            manifest = plugin / "cquarry-plugin.toml"
+            manifest.write_text(manifest.read_text() + verbs)
+            (plugin / "example_plugin.py").write_text(CODE)
+            report, _manifest, _digest = verify(plugin)
+            self.assertFalse(report.ok)
+            self.assertIn("rename", " ".join(report.lines))
+
+    def run_verb(self, code):
+        """Run ``retitle`` with other code, approved, and with --apply."""
+        path = self.installed() / "example_plugin.py"
+        path.write_text(
+            "def register(context):\n"
+            "    return {'retitle': verb, 'other': verb}\n\n\n"
+            f"def verb(ctx, argv):\n    {code}\n    print('went through')\n"
+        )
+        approvals = Approvals.load()
+        approvals.entries["fixture"][-1]["payload_sha256"] = payload_hash(path.parent)
+        approvals.save()
+        command = ["plugin", "run", "--library", self.db_path, "--apply"]
+        command += ["--backup-dir", str(self.backups), "fixture"]
+        return [Script().run(main, [*command, verb]) for verb in ("retitle", "other")]
+
+    def test_a_verb_can_do_only_what_it_says(self):
+        self.install(
+            verbs=VERBS.replace(', "library_write"', ""),
+            capabilities=("read", "write", "network"),
+        )
+        before = self.titles()
+        write = (
+            "ctx.write.apply(ctx.db_path, [ctx.plan.plan_set_title(1, 'No')], "
+            "backup_dir=ctx.backup_dir)"
+        )
+        with mock.patch("cquarry_cli.httpfetch.open_http", side_effect=AssertionError):
+            for code, why in (
+                (write, "'write' capability"),
+                (
+                    "ctx.network.fetch('https://example.invalid/')",
+                    "'network' capability",
+                ),
+            ):
+                for text in self.run_verb(code):
+                    self.assertIn(why, text)
+                    self.assertNotIn("went through", text)
+        self.assertEqual(self.titles(), before)
+        for text in self.run_verb("ctx.db.get_book(1)"):
+            self.assertIn("went through", text)
+
+    def test_without_declarations_nothing_changes(self):
+        self.install(verbs="")
+        for text in self.run_verb(
+            "ctx.write.apply(ctx.db_path, [ctx.plan.plan_set_title(1, 'Yes')], "
+            "backup_dir=ctx.backup_dir, quiet=True)"
+        ):
+            self.assertIn("went through", text)
+        self.assertEqual(self.titles()[0], "Yes")
+
+
 class TestVerbDeclarations(unittest.TestCase):
     def setUp(self):
         self.data = tomllib.loads(VERBS)["verbs"]
@@ -320,6 +459,26 @@ class TestVerbDeclarations(unittest.TestCase):
             with self.subTest(values), self.assertRaisesRegex(ValueError, why):
                 verb.argv(values)
 
+    def test_the_schema_says_what_the_host_checks(self):
+        verb = self.parse()["retitle"]
+        schema = verb.input_schema()
+        self.assertEqual(schema_problems(schema), [])
+        for values in (
+            {"ids": [1], "word": "x"},
+            {"search": "a", "word": "x", "loud": True, "times": 3, "place": "after"},
+            {"word": "x"},
+            {"ids": [1]},
+            {"ids": [], "word": "x"},
+            {"ids": ["1"], "word": "x"},
+            {"ids": [1], "search": "a", "word": "x"},
+            {"ids": [1], "word": ""},
+            {"ids": [1], "word": "x", "place": "under"},
+            {"ids": [1], "word": "x", "times": 4},
+            {"ids": [1], "word": "x", "extra": 1},
+        ):
+            with self.subTest(values):
+                self.assertEqual(not check(schema, values), not verb.problems(values))
+
     def test_declarations_that_are_refused(self):
         def change(*path, value):
             data = copy.deepcopy(self.data)
@@ -339,6 +498,10 @@ class TestVerbDeclarations(unittest.TestCase):
             (change("effects", value=["network"]), "capability"),
             (change("scope", value="none"), "scope"),
             (change("scope", value="all"), "scope"),
+            (change("version", value=0), "version"),
+            (change("version", value=True), "version"),
+            (change("output", value="object"), "output must be"),
+            (change("output", value={"$ref": "#/a"}), "output has the unsupported"),
             (change("input", "required", value=["nothing"]), "required"),
             (change(*options, "word", "type", value="date"), "type"),
             (change(*options, "word", "flag", value="-w; rm"), "flag"),

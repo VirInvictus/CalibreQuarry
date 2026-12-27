@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.12.0
+**Version:** 5.13.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.4.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -99,6 +99,8 @@ the IDs in that view.
 | `schemawrite.py` / `setwrite.py` / `preview.py` | Library-schema writes, set-oriented book writes, and the shared isolated-snapshot preview runner. |
 | `vlwrite.py` / `modes/virtual.py` | Virtual-library changes over the engine's plan and apply pair, and the inspection, coverage, comparison, and export reads. |
 | `helpcli.py` / `restrict.py` / `style.py` | Help and machine contracts (`--help json`), the `--restrict` scoping view, and terminal themes. |
+| `operations.py` / `contract.py` | The typed operation descriptions (`--help operations`) and the JSON Schema checker they use. |
+| `scoped.py` | Typed reads of a fixed set of books, for Python callers only. |
 | `output.py` | The read surface's output guard (`open_output`, `validate_output_file`, `OutputRefusedError`). |
 | `modes/*.py` | Feature-specific read-mode implementations plus shared JSON/custom/plugin helpers in `modes/common.py`. |
 ### 2.2 Virtual Library (Wing) Resolution
@@ -158,7 +160,7 @@ Cancelling changes nothing.
 
 | Mode | Flag | Description |
 |------|------|-------------|
-| Help | `--help`, `--help TOPIC` | Two-level: the bare flag prints the compact overview (mode table, scoping, topic pointers); `--help read|write|set|run|plugin|examples|all` prints the focused deep dives with flag tables generated from the live parser's groups (the plugin page carries the verb family, its gates, and every plugin verb's flags in `--help all`); `run --help VERB` (or `run VERB --help`) prints a per-verb page. The pre-parse intercept answers before argparse; the grammar is untouched. Modes stay mutually exclusive (one per invocation, exit 2 otherwise). On a terminal the pages are ANSI-colored through `vir_tui.core` (honoring `--theme`/`VIR_TUI_THEME`, `NO_COLOR`, `PYTHON_COLORS=0`, `FORCE_COLOR`, and `tui_active()`), laid out on plain text and painted on the finished lines (plain when piped); stripped of codes the painted page is byte-identical to the plain one; `--help json` emits the whole surface (groups, flags, run verbs with claimed flags, apply-verb table, the plugin verb family and its flag groups) as valid-JSON-under-any-env machine output, generated from the live parser. Its `read_modes` map gives each read mode's formats, output rule, default destination, modifiers, allowed pairings, restriction support and exits, derived from the dispatch tables and handlers without opening a library |
+| Help | `--help`, `--help TOPIC` | Two-level: the bare flag prints the compact overview (mode table, scoping, topic pointers); `--help read|write|set|run|plugin|intake|examples|all` prints the focused deep dives with flag tables generated from the live parser's groups (the plugin page carries the verb family, its gates, and every plugin verb's flags in `--help all`); `run --help VERB` (or `run VERB --help`) prints a per-verb page. The pre-parse intercept answers before argparse; the grammar is untouched. Modes stay mutually exclusive (one per invocation, exit 2 otherwise). On a terminal the pages are ANSI-colored through `vir_tui.core` (honoring `--theme`/`VIR_TUI_THEME`, `NO_COLOR`, `PYTHON_COLORS=0`, `FORCE_COLOR`, and `tui_active()`), laid out on plain text and painted on the finished lines (plain when piped); stripped of codes the painted page is byte-identical to the plain one; `--help json` emits the whole surface (groups, flags, run verbs with claimed flags, apply-verb table, the plugin verb family and its flag groups) as valid-JSON-under-any-env machine output, generated from the live parser. Its `read_modes` map gives each read mode's formats, output rule, default destination, modifiers, allowed pairings, restriction support and exits, derived from the dispatch tables and handlers without opening a library |
 | Catalog | `--catalog` | Formatted text grouped by author with ratings and series; `--format md` renders the Markdown shape (headings per author, bulleted books, bold totals) |
 | All wings | `--all-wings` | Separate catalog per virtual library (`--format md` names the files `.md`); a per-file failure drops the stale file and fails the sweep |
 | All saved searches | `--all-saved-searches` | Separate catalog per saved search (`--outdir`), each headed with the search's expression |
@@ -555,6 +557,32 @@ reports the failed span if a call fails.
 
 ---
 
+### 3.7 Operation descriptions and scoped reads (5.13.0)
+
+`cquarry --help operations` prints `cquarry-operations/1`: every read mode, write
+flag, `run` verb, intake command and scoped operation with an ID, version,
+summary, effects, input schema and result contract. The `cli` entries are
+derived from the parsers and dispatch tables, promise nothing about results
+beyond exit codes, and describe the most an operation can touch. Printing them
+opens no library, reads no plugin and has no side effects.
+
+`cquarry_cli.scoped.ScopedLibrary` answers `scope.describe`, `books.list` and
+`books.get` for books its owner chose by UUID, ID, search or virtual library.
+Requests and answers follow the published schemas; an answer is a
+`cquarry-outcome/1` object with `operation`, `version`, `status`, `data` and
+`problems`. Rules:
+
+- Exactly one selector, never blank, unknown or empty. `metadata.db` must be a
+  regular file, not a link, and the library must have an identity.
+- Before every read the scope is checked against the database. After a change
+  the selection is made again and intersected with the original books by ID and
+  UUID, so it never grows. A different library ends the scope.
+- Handles are random, belong to one scope, and never contain an ID or UUID.
+- No path, ID, search expression, SQL or `CalibreDB` object is reachable by
+  name, and errors carry only the exception's type.
+- It has no command-line door and no server, and doesn't isolate code in the
+  same process.
+
 ## 4. What CalibreQuarry Is Not
 
 - **Library management.** Calibre remains the full library manager. CalibreQuarry provides terminal reports and explicit maintenance commands.
@@ -685,6 +713,10 @@ configuration.
   joined value instead of a repeated flag) and `selects` (`ids` or `search`,
   the option that chooses the books). Unknown keys and values that don't fit are
   refused with the manifest. Reading a declaration never loads the plugin.
+  Since 5.13.0 a verb may also have a `version` (whole number, default 1) and an
+  `output` schema. A declared verb runs with the capabilities of its effects
+  only, an undeclared one next to it can only read, and verification fails when
+  declared and registered verbs differ.
 - The registry (`~/.config/cquarry/plugins.json`) and the approvals ledger
   (`~/.config/cquarry/plugin-approvals.json`) are the durable records; the
   clone cache lives under `~/.config/cquarry/cache/`. Invalid stores and
@@ -745,6 +777,8 @@ configuration.
 - `plugin list --format json` includes `live_payload_sha256`, `re_gated`,
   and `floor_error` alongside the registry and approval fields for each
   readable installed plugin. `floor_error` is null when requirements are met.
+  `operations` lists the verbs with typed input and output, or is empty with
+  the reason in `operations_unavailable`. No plugin code is loaded for it.
 - `plugin run` requires an installed plugin. Registered source plugins can
   still be verified and installed by name. Different sources with the same
   cache name are refused, including during forced rediscovery.

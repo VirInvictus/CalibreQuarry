@@ -41,7 +41,18 @@ SET_TITLE = (
     "set writes (dry-run by default; --apply requires --backup-dir and Calibre closed)"
 )
 
-TOPICS = ("read", "write", "set", "run", "plugin", "intake", "examples", "all", "json")
+TOPICS = (
+    "read",
+    "write",
+    "set",
+    "run",
+    "plugin",
+    "intake",
+    "examples",
+    "all",
+    "json",
+    "operations",
+)
 
 #: The semantics `--help json` used to leave to the prose pages (issue
 #: #58): the exit contract per topic and the gate annotations that say
@@ -138,6 +149,10 @@ TOPIC_DETAILS = {
     "json": {
         "exits": None,
         "gates": ["this document; per-topic exits and gates ride topic_details"],
+    },
+    "operations": {
+        "exits": None,
+        "gates": ["typed descriptions as JSON; opens no library and runs nothing"],
     },
 }
 
@@ -808,7 +823,9 @@ def overview(parser) -> str:
     )
     lines.append("")
     lines.append("deep dives:")
-    lines.append("  cquarry --help read|write|set|run|plugin|intake|examples|all|json")
+    lines.append(
+        "  cquarry --help read|write|set|run|plugin|intake|examples|all|json|operations"
+    )
     lines.append("  cquarry --version")
     lines.append("  cquarry run --help VERB        e.g. run --help phase2")
     lines.append("")
@@ -1268,6 +1285,10 @@ def render_topic(topic: str) -> str:
         return topic_all(parser)
     if topic == "json":
         return topic_json()
+    if topic == "operations":
+        from cquarry_cli.operations import describe
+
+        return describe()
     raise ValueError(f"unknown topic {topic!r}")
 
 
@@ -1419,7 +1440,10 @@ def handle_help(argv: list[str], *, parser=None) -> tuple[int, str] | None:
         topic = argv[help_i + 1]
         if topic in TOPICS:
             text = render_topic(topic)
-            if topic != "json":  # JSON must stay valid under FORCE_COLOR
+            if topic not in (
+                "json",
+                "operations",
+            ):  # JSON must stay valid under FORCE_COLOR
                 text = paint(text)
             return 0, text
         return 2, _unknown_topic(topic)

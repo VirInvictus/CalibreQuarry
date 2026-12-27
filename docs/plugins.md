@@ -85,3 +85,42 @@ flag = "--max-books"
 If you declare one verb, declare them all: the menu then lists only those. The
 host reads the tables without loading the plugin, and refuses a manifest with an
 unknown key. CalibreQuarry before 5.12.0 ignores them.
+
+What you declare is binding:
+
+- A verb gets only the capabilities its `effects` need, even if the plugin has
+  more. A verb you left out can only read.
+- `cquarry plugin verify` fails if the manifest and the plugin's code don't have
+  the same verbs.
+
+### Describe what a verb returns
+
+Two more keys make a verb usable as a typed operation:
+
+```toml
+[verbs.retag]
+version = 2
+
+[verbs.retag.output]
+type = "object"
+required = ["changed"]
+
+[verbs.retag.output.properties.changed]
+type = "integer"
+```
+
+`output` is a JSON Schema of the JSON the verb prints. It can use `type`, `enum`,
+`minimum`, `maximum`, `minLength`, `maxLength`, `items`, `minItems`, `maxItems`,
+`uniqueItems`, `properties`, `required`, `additionalProperties`, `not`, `allOf`,
+`oneOf`, `title`, `description` and `default`. Other keywords, `$ref` included,
+are refused. Raise `version` when the options or the output change their meaning;
+it is 1 if you leave it out.
+
+`cquarry plugin list --format json` then lists the verb under `operations`, with
+its input, output, effects and the checksum of the files it describes. A plugin
+that isn't approved, has changed, needs another host, or doesn't describe its
+output isn't listed; `operations_unavailable` gives the reason. The list is a
+description: it doesn't run anything or give permission to.
+
+CalibreQuarry 5.12 refuses manifests with `version` or `output`, so ask for
+`calibrequarry = ">=5.13.0"` in `[requires]` when you use them.

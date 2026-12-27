@@ -104,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
         " | cquarry COMMAND [command flags]",
         epilog=(
             "two-level help:\n"
-            "  cquarry --help read|write|set|run|plugin|intake|examples|all|json\n"
+            "  cquarry --help read|write|set|run|plugin|intake|examples|all|json|operations\n"
             "  cquarry run --help VERB          per-verb detail"
             " (e.g. run --help phase2)\n"
             "\n"
@@ -121,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--help",
         action=_OverviewHelp,
         help="compact overview (deep dives: --help "
-        "read|write|set|run|plugin|intake|examples|all|json)",
+        "read|write|set|run|plugin|intake|examples|all|json|operations)",
     )
 
     # The modes group is a TITLED section, not an argparse mutually

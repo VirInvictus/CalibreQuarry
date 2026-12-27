@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 5.13.0 (2026-12-27): Scoped reads and typed operation descriptions
+
+- `cquarry --help operations` describes every read mode, write flag, `run` command and intake command in one form: a stable name, what it can touch, a JSON Schema of its options, and what its exit codes mean. It opens no library and runs nothing (#402).
+- `cquarry_cli.scoped.ScopedLibrary` lets your Python code hand a program some of your books and nothing else. You choose the books; the program can describe the scope, list and page through the books, and read one. Answers carry no paths or book IDs, long text is cut, and the scope can only shrink when the library changes (#399). [The automation guide](docs/automation.md#give-a-program-only-some-books) has an example and the limits.
+- A plugin's manifest can describe the output of a verb and give it a version. `cquarry plugin list --format json` then lists the verb as a typed operation, or says why it can't, without loading the plugin (#404).
+- Verbs that a manifest describes are held to it. A verb can only use the capabilities its effects need, a verb that isn't described can only read, and `cquarry plugin verify` fails if the manifest and the code have different verbs. Plugins that describe no verbs work as before.
+
 # 5.12.0 (2026-12-27): Review batches and run plugins in the TUI
 
 - The interactive menu has a new Workflows section. **Intake Batches** lists the library's batches and takes one from staged files to the archived originals. It offers only the steps that the batch's status allows, shows every command it runs, and asks for a plain yes before a step that writes (#381).

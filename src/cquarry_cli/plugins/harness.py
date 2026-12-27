@@ -210,7 +210,7 @@ def run_probe(
         _scratch_plugin_home(scratch_db.parent / "plugin-home"),
         PluginContext(
             plugin_name=manifest.name,
-            capabilities=manifest.capabilities,
+            capabilities=manifest.capabilities_of(argv),
             db_path=str(scratch_db),
             dry_run=True,
         ) as context,
@@ -295,6 +295,12 @@ def verify(
             "load + register ok"
             + (f" ({len(verbs)} verb(s): {', '.join(sorted(verbs))})" if verbs else "")
         )
+        if manifest.verbs and manifest.verbs.keys() != verbs.keys():
+            wrong = ", ".join(sorted(manifest.verbs.keys() ^ verbs.keys()))
+            report.bad(
+                "the manifest's [verbs] and the registered verbs differ: " + wrong
+            )
+            return report, manifest, digest
         if not probes:
             report.good("no probes declared; the load pass is the whole test")
             return report, manifest, digest

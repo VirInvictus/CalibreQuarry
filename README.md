@@ -54,7 +54,7 @@ cquarry --db "$db" --search 'tags:Fic.Fantasy' --count
 cquarry --help json
 ```
 
-`cquarry --help json` describes every flag, read mode and `run` command, so a program can check what's supported without opening a library. The [automation quickstart](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/automation.md) covers paging, sorting, empty results, exit codes and which commands write.
+`cquarry --help json` describes every flag, read mode and `run` command, so a program can check what's supported without opening a library. The [automation quickstart](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/automation.md) covers paging, sorting, empty results, exit codes, which commands write, and how to give a program only some of your books.
 
 ## Search and export
 

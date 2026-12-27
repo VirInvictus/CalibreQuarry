@@ -6,6 +6,26 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Scoped reads (5.13.0, #399).** `scoped.ScopedLibrary` composes a private
+  `CalibreDB`; never make it inherit from, return or accept one, and never build
+  it on `RestrictedView`, which narrows reports and isn't a boundary. Its whole
+  surface is the `OPERATIONS` table plus `run()` and `close()`. A new field or
+  operation needs an entry there, a limit, and a test with the out-of-scope
+  sentinel in `tests/test_scoped.py`. Freshness is checked by file signature and
+  SQLite's change counter before each read, and every refresh intersects with
+  the original books. Only its owner constructs it: no flag, and no tool argument
+  may name the library or the selector.
+- **Operation descriptions (5.13.0, #402).** `operations.py` derives the command
+  line entries from the parsers and dispatch tables; only the effects are
+  written by hand, in `RUN_EFFECTS` and `INTAKE_EFFECTS`, and a new verb without
+  one fails the tests. State the most a verb can do. Raise an operation's
+  version when its meaning changes. `contract.py` refuses keywords it doesn't
+  check, so extend the checker before using one in a schema.
+- **Plugin operations (5.13.0, #404).** Descriptors come from the manifest and
+  only for the payload that is installed or approved now. They describe and
+  never authorize; don't dispatch plugin verbs for an agent from them.
+  `Manifest.capabilities_of()` decides what a running verb gets, in `plugin run`
+  and in probes.
 - **Workflows in the TUI (5.12.0, #381, #382).** `tui_batches.py` and
   `tui_plugins.py` hold no workflow rules. State comes from `batch_status()` and
   `installed_plugins()`, and every step runs a `cquarry` command line through

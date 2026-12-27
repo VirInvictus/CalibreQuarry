@@ -98,6 +98,7 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 - `src/cquarry_cli/run_add.py` (the direct book-add verb, #186), `run_edit.py` (the `$EDITOR` metadata-curation verb, #330), `run_editplan.py` (its `--export`/`--plan` file form, #373), `picker.py` (the interactive book picker), `bibtex.py` (the BibTeX catalog writer), `manifest.py` (the `acquisition-manifest/2` format), `coverfind.py` (declared-cover extraction), and `httpfetch.py` (the metadata-source fetch helper).
 - `src/cquarry_cli/coversource.py`, `opf_apply.py`, `epub_archive.py`, `epubdates.py`, and `dests.py`: Cover lookup, metadata import from OPF, read-only EPUB inspection, EPUB normalization, and destination checks.
 - `src/cquarry_cli/helpcli.py`, `restrict.py`, and `style.py`: Help and machine contracts, read scopes, and terminal formatting.
+- `src/cquarry_cli/operations.py`, `contract.py`, and `scoped.py`: The typed operation descriptions behind `--help operations`, the JSON Schema checker, and `ScopedLibrary`, the typed reads of a fixed set of books (#399, #402). Never hand out a `RestrictedView` or `CalibreDB` where a scope is meant.
 - `src/cquarry_cli/output.py`: The read surface's output guard (`open_output`, `ensure_output_dir`, `OutputRefusedError`). Read-path code; see the 3.32.0 contract notes.
 - `tests/`: End-to-end integration tests using `cquarry_cli` directly against the database (the unit tests for `cquarry.db` and `cquarry.search` were moved to the `cquarry` library).
 
