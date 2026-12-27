@@ -1204,7 +1204,7 @@ def run_phase1(
         # An entry with a FINAL verdict (a duplicate refusal) never
         # imports anyway; a bindery trouble decision on top of it would
         # be one more gate to clear for a file already refused.
-        if book is not None and entry["verdict"] != "duplicate_refused":
+        if book is not None:
             bits = []
             audit = book.get("audit") or {}
             repair = book.get("repair") or {}
@@ -1212,6 +1212,12 @@ def run_phase1(
                 bits.append(f"audit {audit['status']}")
             if repair.get("status"):
                 bits.append(f"repair {repair['status']}")
+            if entry["verdict"] == "duplicate_refused":
+                # Kept for a reviewer who wants to import it anyway (#381).
+                entry["checks"]["bindery"] = (
+                    "trouble (" + (", ".join(bits) or str(book.get("status"))) + ")"
+                )
+                continue
             manifest.add_decision(
                 man,
                 "manual_repair",

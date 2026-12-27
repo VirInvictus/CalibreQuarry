@@ -207,13 +207,13 @@ class TestMenuSections(unittest.TestCase):
         self.assertIn("FTS Index Status", analytics)
 
     def test_settings_coordinates_are_stable(self):
-        # s/q are letter aliases onto (5, 0)/(5, 1): inserting a section
+        # s/q are letter aliases onto (6, 0)/(6, 1): inserting a section
         # or reordering Settings breaks them silently.
         sections = tui._menu_sections()
         self.assertEqual(sections[-1][0], "Settings")
         self.assertEqual(sections[-1][1], ["Change Database", "Quit"])
-        self.assertEqual(tui._SEL_CHANGE_DB, (5, 0))
-        self.assertEqual(tui._SEL_QUIT, (5, 1))
+        self.assertEqual(tui._SEL_CHANGE_DB, (6, 0))
+        self.assertEqual(tui._SEL_QUIT, (6, 1))
 
 
 class TestRestrictedPrompt(unittest.TestCase):

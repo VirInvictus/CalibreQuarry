@@ -6,6 +6,24 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Workflows in the TUI (5.12.0, #381, #382).** `tui_batches.py` and
+  `tui_plugins.py` hold no workflow rules. State comes from `batch_status()` and
+  `installed_plugins()`, and every step runs a `cquarry` command line through
+  `tui_common.run_command()`, so the menu can't do what the CLI refuses. Never
+  start a command there that asks questions itself: its prompts would be
+  captured. Two things are done directly. `run_phases/review.py` settles
+  manifest decisions; it always removes the signature, moves what it settled to
+  the sealed `settled` list, and refuses an imported or changed manifest.
+  Approving a plugin records exactly the payload that was checked.
+  `manifest.open_decisions()` is the only rule for what blocks an import; phase
+  2, `run status` and the review all use it. Plugin code that isn't approved in
+  its present form, or that needs a newer host, is never loaded.
+- **Verb declarations (5.12.0, #382).** `plugins/schema.py` owns the optional
+  `[verbs.NAME]` tables. They are data: reading them never imports the plugin.
+  An effect needs its capability. `argv()` checks the values and builds the
+  command line, one `--flag=value` per value, so a value can't become a flag.
+  Hosts before 5.12.0 ignore the tables.
+
 - **Book card (5.11.0, #362).** `modes/card.py` is a view over
   `get_book_dossier()`, and `--book` stays the full record. A new optional field
   is one entry in `FIELDS`, off by default, plus a line in the example in

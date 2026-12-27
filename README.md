@@ -35,7 +35,7 @@ cquarry --db "$db" --search 'date:30daysago' --sort-by=-timestamp --limit 20
 
 None of these commands change your library. `--stats` includes a total book count. `--health` summarizes problems and Calibre's filesystem checks. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
 
-Run `cquarry` with no arguments to open the interactive menu. Its Display menu includes Facets, Categories, and Data Files alongside the read modes, and the Edit Book menu covers the single-book writes including author and title sort keys. If the CLI picks the wrong library, pass `--db` on the command you run.
+Run `cquarry` with no arguments to open the interactive menu. Its Display menu includes Facets, Categories, and Data Files alongside the read modes, and the Edit Book menu covers the single-book writes including author and title sort keys. Under Workflows, Intake Batches takes a folder of downloads through review, import and curation, and Plugins previews and runs installed plugins. If the CLI picks the wrong library, pass `--db` on the command you run.
 
 <details>
 <summary>See a sample statistics report</summary>
@@ -119,7 +119,7 @@ covers the full set of checks and stamp commands.
 
 ## Plugins and related tools
 
-Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds tools for ISBN checks, duplicates, and metadata cleanup. Use `cquarry --help plugin` to get started. The plugin commands are `add`, `list`, `install`, `remove`, `update`, `verify`, and `run`. [bindery-cli](https://github.com/VirInvictus/bindery-cli) handles EPUB repair. If you're writing Python code against a Calibre library, use the separate [cquarry library](https://github.com/VirInvictus/cquarry).
+Optional [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins) adds tools for ISBN checks, duplicates, and metadata cleanup. Use `cquarry --help plugin` to get started, or read [the plugin guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/plugins.md). The plugin commands are `add`, `list`, `install`, `remove`, `update`, `verify`, and `run`. [bindery-cli](https://github.com/VirInvictus/bindery-cli) handles EPUB repair. If you're writing Python code against a Calibre library, use the separate [cquarry library](https://github.com/VirInvictus/cquarry).
 
 ## Engineering reference
 

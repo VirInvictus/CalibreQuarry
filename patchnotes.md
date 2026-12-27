@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 5.12.0 (2026-12-27): Review batches and run plugins in the TUI
+
+- The interactive menu has a new Workflows section. **Intake Batches** lists the library's batches and takes one from staged files to the archived originals. It offers only the steps that the batch's status allows, shows every command it runs, and asks for a plain yes before a step that writes (#381).
+- **Review the files** goes through a batch's open questions, such as possible duplicates, manual repairs and repairs that remove content. You accept or leave out each file. Your choices are shown before they are saved, the manifest keeps them, and it has to be signed again afterwards. Quarantined and changed files can't be accepted.
+- **Decide the metadata** edits a curation plan without a text editor: set, clear, keep or put off each field, or settle whole books at once. It shows how other books by the same author are filed. The plan file is saved after every choice, so you can stop and continue later.
+- **Plugins** lists installed plugins with their capabilities and approval. A plugin runs as a preview first, and applying the change needs a second yes and a backup folder. A plugin that changed since you approved it isn't loaded until you check and approve it again (#382).
+- A plugin's manifest can now describe its verbs in `[verbs.NAME]`: summary, effects, options and how it selects books. The menu turns that into a form with checked values, and lets you choose the books by hand, by search or by virtual library. Plugins without it still work, with their options typed as on the command line. See [the plugin guide](docs/plugins.md).
+- A refused duplicate keeps Bindery's error report in the manifest, so it is there when you decide.
+
 # 5.11.0 (2026-12-27): Show a book as a card
 
 - `cquarry --show-card ID` shows one book in a framed card made for deciding what to read: title, series, authors and the description. In a terminal the description keeps its bold, italic, underlined and struck text; lists, headings, quotes and paragraphs keep their shape everywhere (#362).
