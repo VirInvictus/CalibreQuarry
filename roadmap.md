@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.4.0.
+What's done, what's next. Updated as of v5.5.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **cquarry 3.0.0 adoption and the FTS coverage check (v5.5.0, 2026-12-26)**. The engine floor rises to 3.0.0 and the genre report drops its migration-window filter (#421); `--fts --fts-evidence` reports whether a no-matches answer can be trusted, capped by `--fts-max-books` (#422); intake requires Bindery 1.36.1 and the lossy mirror keeps `inline_dead_font_faces_stripped` structural (#423).
 
 - [x] **Edit many books from a plan file (v5.4.0, 2026-12-26)**. Export books as JSON, preview per-book edits on the engine's snapshot, and apply them in one transaction without an editor (#373).
 

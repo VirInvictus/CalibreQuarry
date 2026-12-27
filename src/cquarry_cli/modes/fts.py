@@ -8,16 +8,22 @@ accent-folded, restrict-aware), coverage comes through cquarry's
 ``get_text_extractions``, and the dirtied queue reads cquarry's
 ``get_dirtied_formats()`` (cquarry 1.24): the raw sidecar read this
 module used to carry was the frontend tier's one recorded raw-SQL
-exception until the promotion fired with the fts-index verb.
+exception until the promotion fired with the fts-index verb. The
+evidence-backed variant rides cquarry 2.25.0's
+``search_text_evidence()`` (#422): every indexed file in scope is
+hashed against its extraction, so the report can say whether a
+no-matches answer can be trusted at all.
 """
 
 import os
 import sys
 
 from cquarry.db import CalibreDB
+from cquarry.fulltext import search_text_evidence
 
 from cquarry_cli.modes.common import emit_json
 from cquarry_cli.output import open_output
+from cquarry_cli.restrict import RestrictedView
 from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
 # Formats Calibre's text extractor can index. Conservative by design: a
@@ -229,6 +235,136 @@ def run_fts_search(
         print_staleness(db, fts_staleness(db), titles)
         if out_path:
             print(f"\nFull report: {color(out_path, C_HEADER)}")
+    return 0
+
+
+def run_fts_evidence(
+    db: CalibreDB,
+    query: str,
+    output: str | None = None,
+    *,
+    fmt: str | None = None,
+    fts_fmt: str | None = None,
+    max_books: int = 500,
+    snippets: bool = False,
+    quiet: bool = False,
+) -> int:
+    """The evidence-backed content search (#422): whether the answer about
+    ``query`` can be relied on.
+
+    Every indexed file in scope is hashed against its extraction; the
+    outcome is ``found`` (a verified match), ``no_matches`` (complete
+    coverage) or ``inconclusive`` (coverage is incomplete, so an empty
+    answer cannot be trusted), with a status and reason for each format.
+    Returns exit code."""
+    if not query.strip():
+        print("ERROR: --fts needs a non-empty query.", file=sys.stderr)
+        return 2
+    if max_books < 1:
+        print("ERROR: --fts-max-books needs a positive integer.", file=sys.stderr)
+        return 2
+    if fmt is not None and fmt != "json":
+        print("ERROR: --fts supports --format json only.", file=sys.stderr)
+        return 2
+
+    if isinstance(db, RestrictedView):
+        scope = sorted(db.restrict_ids)
+    else:
+        scope = [b["id"] for b in db.get_all_books()]
+    if not scope:
+        print(
+            "ERROR: --fts-evidence needs at least one book in scope.",
+            file=sys.stderr,
+        )
+        return 2
+    if len(scope) > max_books:
+        print(
+            f"ERROR: --fts-evidence hashes every indexed file in scope, and "
+            f"{len(scope)} books are selected: more than --fts-max-books "
+            f"{max_books}. Narrow the scope with --restrict or raise the cap.",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        report = search_text_evidence(
+            db,
+            query,
+            book_ids=scope,
+            formats=None if fts_fmt is None else [fts_fmt],
+            max_books=max_books,
+        )
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
+    if fmt == "json":
+        payload = report.to_dict()
+        referenced = {m.book_id for m in report.matches}
+        referenced.update(e.book_id for e in report.coverage.entries)
+        referenced.update(report.coverage.uncovered_ids)
+        payload["books"] = {
+            str(b["id"]): {"title": b["title"] or "", "authors": b["authors"] or []}
+            for b in sorted(db.get_all_books(), key=lambda b: b["id"])
+            if b["id"] in referenced
+        }
+        emit_json(
+            payload,
+            output,
+            db.db_path,
+            quiet=quiet,
+            status="Exported the FTS evidence report to: {dest}",
+            indent=2,
+            ensure_ascii=False,
+        )
+        return 0
+
+    with open_output(output, db.db_path) as (stream, out_path):
+        stream.write(f"FTS Evidence Report: {query!r} \u2014 {report.outcome}\n")
+        if report.outcome == "found":
+            stream.write(
+                f"  {report.total_matches} match(es), "
+                f"{report.verified_matches} verified against the current file.\n"
+            )
+        elif report.outcome == "no_matches":
+            stream.write(
+                "  No matches. Coverage over the scope is complete, so the "
+                "empty answer can be trusted.\n"
+            )
+        else:
+            stream.write(
+                "  Inconclusive: coverage is incomplete, so a no-matches "
+                "answer cannot be trusted.\n"
+            )
+        stream.write(
+            f"  Sidecar: {report.coverage.sidecar}; "
+            f"{len(report.coverage.entries)} format(s) in scope, "
+            f"{len(report.coverage.uncovered_ids)} book(s) with none.\n"
+        )
+        held = [e for e in report.coverage.entries if e.status != "verified"]
+        if held:
+            stream.write("  Formats whose evidence cannot back the answer:\n")
+            for e in held:
+                detail = f" \u2014 {e.reason}" if e.reason else ""
+                stream.write(f"    #{e.book_id} {e.format}: {e.status}{detail}\n")
+        if report.coverage.uncovered_ids:
+            stream.write(
+                "  No indexed format in scope: "
+                + ", ".join(f"#{i}" for i in report.coverage.uncovered_ids)
+                + "\n"
+            )
+        if snippets:
+            for m in report.matches:
+                if m.snippet:
+                    stream.write(f"    [{m.format}] #{m.book_id} {m.snippet}\n")
+
+    if not quiet:
+        print(
+            f"FTS evidence: {report.outcome} "
+            f"({report.total_matches} match(es), {report.verified_matches} verified)."
+        )
+        if out_path:
+            print(f"Full report: {color(out_path, C_HEADER)}")
     return 0
 
 

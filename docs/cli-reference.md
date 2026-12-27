@@ -54,7 +54,8 @@ modes (pick exactly one):
   --fts QUERY               Full-text content search over Calibre's full-text-search.db
                             sidecar (what the books' text actually says, not metadata).
                             Case- and accent-folded; composes with --restrict, --fmt,
-                            and --snippets. Prints an index-staleness summary after the
+                            and --snippets; --fts-evidence reports whether the answer
+                            can be trusted. Prints an index-staleness summary after the
                             matches unless --quiet
   --fts-status              Report FTS index staleness only: never-indexed formats,
                             indexed-empty documents, stale entries queued for re-index,

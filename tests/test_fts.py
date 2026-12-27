@@ -308,5 +308,237 @@ class TestFtsCoverageInAudit(_FtsCase):
         self.assertNotIn(("1", "fts_stale_queued [EPUB]"), found)
 
 
+class TestFtsEvidence(_FtsCase):
+    """The #422 evidence check over a library whose files really exist.
+
+    The engine's verified class requires the recorded hash to match the
+    bytes on disk, so this case writes real format files and records
+    their actual digests in the sidecar."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="cquarry_fts_ev_")
+        self.addCleanup(self._cleanup_dir, self.tmpdir)
+        self.db_path = os.path.join(self.tmpdir, "metadata.db")
+        _build(self.db_path)
+        self._write_book_files()
+        self._build_evidence_sidecar()
+
+    def _write_book_files(self):
+        import hashlib
+
+        book_dir = os.path.join(self.tmpdir, "a", "b")
+        os.makedirs(book_dir, exist_ok=True)
+        self._digests = {}
+        for bid in (1, 2, 3):
+            payload = f"payload {bid} with nothing findable here".encode()
+            path = os.path.join(book_dir, f"book{bid}.epub")
+            with open(path, "wb") as fh:
+                fh.write(payload)
+            self._digests[(bid, "EPUB")] = (
+                hashlib.sha1(payload).hexdigest(),
+                len(payload),
+            )
+
+    def _build_evidence_sidecar(self):
+        import hashlib
+
+        path = os.path.join(self.tmpdir, "full-text-search.db")
+        con = sqlite3.connect(path)
+        con.executescript(_SIDECAR_SCHEMA)
+
+        def text_sha1(text):
+            return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+        # text_hash must be the SHA-1 of the extracted text bytes, or the
+        # engine withdraws "verified" when it reads the text back.
+        rows = [
+            (1, "EPUB")
+            + self._digests[(1, "EPUB")]
+            + ("The spice must flow across the dunes.",),
+            (2, "EPUB")
+            + self._digests[(2, "EPUB")]
+            + ("Quiet prose without the needle.",),
+            (3, "EPUB") + self._digests[(3, "EPUB")] + ("Plain text with no needle.",),
+        ]
+        for bid, fmt, file_sha1, file_size, text in rows:
+            con.execute(
+                "INSERT INTO books_text VALUES (?,?,?,?,?,?,?,'','2024-01-03')",
+                (bid, fmt, file_size, file_sha1, text, len(text), text_sha1(text)),
+            )
+        # Book 2's PDF carries a recorded extraction error; no file needed
+        # (the error check fires before the digest read).
+        con.execute(
+            "INSERT INTO books_text VALUES (2,'PDF',2048,'h3','',0,'t3',"
+            "'DRM: encryption found','2024-01-03')"
+        )
+        con.commit()
+        con.close()
+
+    def test_found_counts_verified_matches(self):
+        code, out, _ = self.run_cli(
+            "--fts", "spice", "--fts-evidence", "--db", self.db_path
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("FTS evidence: found", out)
+        self.assertIn("1 match(es), 1 verified", out)
+
+    def test_evidence_json_carries_coverage_and_books(self):
+        fd, path = tempfile.mkstemp(suffix=".json", prefix="cquarry_fts_ev_out_")
+        os.close(fd)
+        self.addCleanup(os.unlink, path)
+        code, _, _ = self.run_cli(
+            "--fts",
+            "spice",
+            "--fts-evidence",
+            "--format",
+            "json",
+            "--output",
+            path,
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0)
+        with open(path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+        self.assertEqual(payload["outcome"], "found")
+        self.assertEqual(payload["verified_matches"], 1)
+        entries = {
+            (e["book_id"], e["format"]): e["status"]
+            for e in payload["coverage"]["entries"]
+        }
+        self.assertEqual(entries[(1, "EPUB")], "verified")
+        self.assertEqual(entries[(2, "PDF")], "failed")
+        self.assertEqual(payload["books"]["1"]["title"], "Dune")
+
+    def test_no_matches_trusted_when_coverage_completes(self):
+        # Only book 1 is in scope (its tag), its EPUB verifies, and the
+        # needle is absent everywhere in that scope.
+        code, out, _ = self.run_cli(
+            "--fts",
+            "zzzunfindable",
+            "--fts-evidence",
+            "--restrict",
+            "tags:Visible",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("no_matches", out)
+        self.assertIn("can be trusted", out)
+
+    def test_inconclusive_names_the_reasons(self):
+        # Whole library: book 2's PDF failed extraction and book 3's EPUB
+        # is queued for re-extraction, so coverage is incomplete.
+        import sqlite3 as sq
+
+        sidecar = os.path.join(self.tmpdir, "full-text-search.db")
+        con = sq.connect(sidecar)
+        con.execute("INSERT INTO dirtied_formats VALUES (3,'EPUB','2024-01-04')")
+        con.commit()
+        con.close()
+        code, out, _ = self.run_cli(
+            "--fts", "zzzunfindable", "--fts-evidence", "--db", self.db_path
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("inconclusive", out)
+        self.assertIn("#2 PDF: failed", out)
+        self.assertIn("#3 EPUB: dirty", out)
+
+    def test_scope_cap_refuses_with_guidance(self):
+        code, _, err = self.run_cli(
+            "--fts",
+            "spice",
+            "--fts-evidence",
+            "--fts-max-books",
+            "2",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--fts-max-books", err)
+        self.assertIn("3 books are selected", err)
+
+    def test_zero_cap_refuses(self):
+        code, _, err = self.run_cli(
+            "--fts",
+            "spice",
+            "--fts-evidence",
+            "--fts-max-books",
+            "0",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("positive integer", err)
+
+    def test_empty_scope_refuses(self):
+        code, _, err = self.run_cli(
+            "--fts",
+            "spice",
+            "--fts-evidence",
+            "--restrict",
+            "tags:NoSuchTagAnywhere",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("at least one book", err)
+
+    def test_evidence_modifier_refused_off_its_mode(self):
+        code, _, err = self.run_cli("--stats", "--fts-evidence", "--db", self.db_path)
+        self.assertEqual(code, 2)
+        self.assertIn("--fts-evidence is a modifier of --fts", err)
+
+    def test_max_books_modifier_refused_off_its_mode(self):
+        # Truthy default: only an argv presence counts (#346 doctrine).
+        code, _, err = self.run_cli(
+            "--stats", "--fts-max-books", "5", "--db", self.db_path
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--fts-max-books is a modifier of --fts", err)
+
+    def test_evidence_respects_single_format_filter(self):
+        code, out, _ = self.run_cli(
+            "--fts",
+            "zzzunfindable",
+            "--fts-evidence",
+            "--fmt",
+            "EPUB",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 0)
+        # Only EPUB entries are in scope; book 2's failed PDF is not, and
+        # all three EPUBs verify, so the empty answer is trusted.
+        self.assertIn("no_matches", out)
+        self.assertNotIn("failed", out)
+
+    def test_evidence_empty_format_filter_refuses(self):
+        # The pass-through shape: an exactly-empty --fmt reaches the
+        # engine's refusal like the plain path, it never widens to all
+        # formats (review finding on #422).
+        code, _, err = self.run_cli(
+            "--fts",
+            "spice",
+            "--fts-evidence",
+            "--fmt",
+            "",
+            "--db",
+            self.db_path,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("format", err)
+
+    def test_help_json_lists_the_evidence_modifiers(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["--help", "json"]), 0)
+        modes = json.loads(out.getvalue())["read_modes"]["fts"]["modifiers"]
+        flags = {m["flag"]: m for m in modes}
+        # Mode-owned modifiers carry the flag name only (the --fmt shape).
+        self.assertIn("--fts-evidence", flags)
+        self.assertIn("--fts-max-books", flags)
+
+
 if __name__ == "__main__":
     unittest.main()

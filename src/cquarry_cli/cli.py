@@ -63,7 +63,7 @@ from cquarry_cli.modes.export import (
     run_search_export,
 )
 from cquarry_cli.modes.facets import show_categories, show_facets
-from cquarry_cli.modes.fts import run_fts_search, run_fts_status
+from cquarry_cli.modes.fts import run_fts_evidence, run_fts_search, run_fts_status
 from cquarry_cli.modes.info import show_columns, show_info
 from cquarry_cli.modes.librarything import run_librarything_export
 from cquarry_cli.modes.notes import run_notes_list, run_notes_search, run_notes_show
@@ -490,6 +490,17 @@ def _mode_categories(db, args) -> int:
 
 
 def _mode_fts(db, args) -> int:
+    if args.fts_evidence:
+        return run_fts_evidence(
+            db,
+            args.fts,
+            args.output,
+            fmt=args.format,
+            fts_fmt=args.fts_fmt,
+            max_books=args.fts_max_books,
+            snippets=args.snippets,
+            quiet=args.quiet,
+        )
     return run_fts_search(
         db,
         args.fts,
@@ -1183,6 +1194,8 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         lambda a, m: m in ("fts", "search_annotations", "notes_search"),
     ),
     ("--fmt", "fts_fmt", "--fts", lambda a, m: m == "fts"),
+    ("--fts-evidence", "fts_evidence", "--fts", lambda a, m: m == "fts"),
+    ("--fts-max-books", "fts_max_books", "--fts", lambda a, m: m == "fts"),
     ("--vl-sort", "vl_sort", "--wings", lambda a, m: m == "wings"),
     ("--vl-visible", "vl_visible", "--wings", lambda a, m: m == "wings"),
     ("--vl-expressions", "vl_expressions", "--wings", lambda a, m: m == "wings"),
@@ -1330,6 +1343,7 @@ _DEFAULT_VALUED_MODS = {
     "offset",
     "category_sort",
     "vl_group",
+    "fts_max_books",
 }
 #: Modes a bare flag selects: --book needs --untagged, --vl-report takes all.
 _EMPTY_LIST_MODES = ("book", "vl_report")

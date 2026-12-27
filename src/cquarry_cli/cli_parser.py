@@ -348,8 +348,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="QUERY",
         help="Full-text content search over Calibre's full-text-search.db "
         "sidecar (what the books' text actually says, not metadata). "
-        "Case- and accent-folded; composes with --restrict, --fmt, and --snippets. "
-        "Prints an index-staleness summary after the matches unless --quiet",
+        "Case- and accent-folded; composes with --restrict, --fmt, and --snippets; "
+        "--fts-evidence reports whether the answer can be trusted. Prints an "
+        "index-staleness summary after the matches unless --quiet",
     )
     mods.add_argument(
         "--fmt",
@@ -365,6 +366,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --fts: attach context snippets around the first match "
         "per format. With --search-annotations/--notes-search: attach "
         "the match context under each hit",
+    )
+    mods.add_argument(
+        "--fts-evidence",
+        dest="fts_evidence",
+        action="store_true",
+        help="With --fts: report whether the answer can be trusted. Every "
+        "indexed file in scope is hashed against its extraction; the "
+        "outcome is found, no_matches (complete coverage) or inconclusive, "
+        "with a status and reason for each format. At most --fts-max-books "
+        "books are accepted",
+    )
+    mods.add_argument(
+        "--fts-max-books",
+        dest="fts_max_books",
+        type=int,
+        default=500,
+        metavar="N",
+        help="With --fts --fts-evidence: the largest book set the evidence "
+        "check accepts (default: 500)",
     )
     group.add_argument(
         "--fts-status",
