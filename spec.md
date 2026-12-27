@@ -2,7 +2,7 @@
 
 **Version:** 5.16.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 3.6.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 3.6.0), `vir-tui` (>= 2.10.1), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
