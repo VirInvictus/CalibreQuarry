@@ -1458,6 +1458,13 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 os.close(fd)
         return 0
+    except RuntimeError as e:
+        from cquarry_cli import guards
+
+        if not isinstance(e, guards.RecoveryPendingError):
+            raise
+        print(f"ERROR: {guards.format_recovery_error(e)}", file=sys.stderr)
+        return 1
 
 
 def _main(argv: list[str] | None = None) -> int:

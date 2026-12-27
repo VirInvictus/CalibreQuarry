@@ -85,7 +85,7 @@ import zlib
 from cquarry.helpers import sniff_image_format
 from cquarry.write import WritableCalibreDB
 
-from cquarry_cli import httpfetch
+from cquarry_cli import guards, httpfetch
 from cquarry_cli.coverfind import declared_epub_cover
 from cquarry_cli.style import progress_bar
 
@@ -949,6 +949,8 @@ def _print_plan(rows: list[dict], args) -> None:
             )
         )
         return
+    if getattr(args, "quiet", False):
+        return
     print(
         f"cover-source plan ({len(rows)} coverless/override book(s), "
         f"{counts['set_cover']} sourced):"
@@ -1022,7 +1024,7 @@ def run_cover_source(db, args, *, apply: bool, take_backup=None) -> int:
                     wdb.set_cover(row["book"], row["data"])
         except Exception as e:
             row["action"] = "failed"
-            row["detail"] = f"write failed: {e}"[:200]
+            row["detail"] = f"write failed: {guards.write_error(e)}"
             failed += 1
             continue
         applied += 1
@@ -1040,6 +1042,12 @@ def run_cover_source(db, args, *, apply: bool, take_backup=None) -> int:
                 ensure_ascii=False,
             )
         )
+    elif getattr(args, "quiet", False):
+        for r in rows:
+            if r["action"] == "failed":
+                print(
+                    f"ERROR: #{r['book']} [{r['rung']}]: {r['detail']}", file=sys.stderr
+                )
     else:
         print(
             f"Cover-source: {applied} applied, {counts['declined']} declined, "

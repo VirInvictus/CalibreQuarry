@@ -207,7 +207,7 @@ def run_convert(db, args, *, apply: bool, before_apply=None) -> int:
                         wdb.save_original_format(p["book"], p["source"])
             except Exception as e:
                 p["result"] = "failed"
-                p["detail"] = f"save-original failed: {e}"[:200]
+                p["detail"] = f"save-original failed: {guards.write_error(e)}"
                 failed += 1
                 continue
         # Only THIS run's output is removable on failure: a dst that
@@ -258,7 +258,7 @@ def run_convert(db, args, *, apply: bool, before_apply=None) -> int:
             # a traceback (the conversion itself succeeded; the file is
             # there for a re-run).
             p["result"] = "failed"
-            p["detail"] = f"registration failed: {e}"[:200]
+            p["detail"] = f"registration failed: {guards.write_error(e)}"
             failed += 1
             continue
         p["result"] = "applied"
@@ -350,7 +350,7 @@ def run_polish(db, args, *, apply: bool, before_apply=None) -> int:
                 applied += 1
             except Exception as e:
                 p["result"] = "failed"
-                p["detail"] = str(e)[:200]
+                p["detail"] = guards.write_error(e)
                 failed += 1
             continue
         if p["action"] != "polish":
@@ -364,7 +364,7 @@ def run_polish(db, args, *, apply: bool, before_apply=None) -> int:
                         wdb.save_original_format(p["book"], p["fmt"])
             except Exception as e:
                 p["result"] = "failed"
-                p["detail"] = f"save-original failed: {e}"[:200]
+                p["detail"] = f"save-original failed: {guards.write_error(e)}"
                 failed += 1
                 continue
         # The live library EPUB is never the polisher's own output
@@ -753,6 +753,12 @@ def run_merge(db, args, *, apply: bool, before_apply=None) -> int:
                 for target in copied:
                     target.unlink(missing_ok=True)
         p["result"] = "applied" if merged and ok else "failed"
+        if not ok:
+            p["detail"] = "; ".join(
+                f"{r['fmt']}: {r['detail']}"
+                for r in p["results"]
+                if r["result"] == "failed"
+            )
         applied += 1 if merged and ok else 0
         failed += 0 if merged and ok else 1
     return _print_results(plans, args, applied, failed)
@@ -780,6 +786,7 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
     ids = db.get_dirtied_books()
     queued = len(ids)
     as_json = getattr(args, "format", None) == "json"
+    quiet = bool(getattr(args, "quiet", False))
     if getattr(args, "ids", None) or getattr(args, "search", None):
         try:
             selected = set(resolve_targets(db, args))
@@ -793,7 +800,9 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
         # Two different empty states, named apart (the flush-honesty fix):
         # an empty queue and an empty intersection with a target set read
         # as the same old line, which lied about the queue's state.
-        if getattr(args, "ids", None) or getattr(args, "search", None):
+        if quiet:
+            pass
+        elif getattr(args, "ids", None) or getattr(args, "search", None):
             print("No targeted book is in the OPF queue: nothing to flush.")
         else:
             print("The OPF queue is empty: nothing to flush.")
@@ -801,7 +810,8 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
     chunk = max(1, args.chunk or 50)
     targets, skipped = _plan_flush_files(db, ids)
     if not apply:
-        _print_flush_plan(ids, chunk, targets, skipped, as_json=as_json)
+        if as_json or not quiet:
+            _print_flush_plan(ids, chunk, targets, skipped, as_json=as_json)
         return 0
     if not ids:
         return _print_flush_json(queue_remaining=queued)
@@ -914,7 +924,7 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
             differs=differs,
             receipt=str(staged.receipt) if outcomes else None,
         )
-    else:
+    elif not quiet:
         line = f"Flushed {done} book(s): embedded metadata regenerated."
         if normalized:
             line += (
@@ -1220,6 +1230,7 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
     from cquarry_cli.db_ops_common import emit_verb_json, verb_format
 
     as_json = verb_format(args) is not None
+    quiet = bool(getattr(args, "quiet", False))
     dest_raw = getattr(args, "dest", None)
     if not dest_raw:
         print(f"ERROR: run {phase} needs --dest FILE (a {ext} path).", file=sys.stderr)
@@ -1245,7 +1256,7 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
     if not ids:
         if as_json:
             emit_verb_json({"plan": {"verb": phase, "books": 0}})
-        else:
+        elif not quiet:
             message = (
                 "0 book(s) matched the selection: nothing to catalog."
                 if explicit_selection
@@ -1260,8 +1271,9 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
                 {"plan": {"verb": phase, "books": len(ids), "dest": str(dest)}}
             )
             return 0
-        print(f"{phase} plan: {len(ids)} book(s) -> {dest}")
-        print("Dry run: nothing executed. Pass --apply to write the catalog.")
+        if not quiet:
+            print(f"{phase} plan: {len(ids)} book(s) -> {dest}")
+            print("Dry run: nothing executed. Pass --apply to write the catalog.")
         return 0
     if phase == "catalog-bibtex":
         from cquarry_cli.bibtex import write_bibtex
@@ -1281,7 +1293,7 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
             return 1
         if as_json:
             emit_verb_json({"verb": phase, "wrote": str(dest), "books": len(ids)})
-        else:
+        elif not quiet:
             print(f"Wrote {dest} ({len(ids)} book(s)).")
         return 0
     if not shutil.which("calibredb"):
@@ -1316,7 +1328,7 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
         return 1
     if as_json:
         emit_verb_json({"verb": phase, "wrote": str(dest), "books": len(ids)})
-    else:
+    elif not quiet:
         print(f"Wrote {dest} ({len(ids)} book(s)).")
     return 0
 
@@ -1324,6 +1336,8 @@ def run_catalog(db, args, *, apply: bool, before_apply=None) -> int:
 def _print_plan(plans: list[dict], args, title: str) -> int:
     if getattr(args, "format", None) == "json":
         print(json.dumps({"plan": plans}, indent=2, ensure_ascii=False))
+        return 0
+    if getattr(args, "quiet", False):
         return 0
     print(f"{title} ({len(plans)}):")
     for p in plans:
@@ -1351,10 +1365,15 @@ def _print_results(plans: list[dict], args, applied: int, failed: int) -> int:
             )
         )
     else:
-        print(f"Applied {applied}, failed/skipped {failed}.")
+        quiet = getattr(args, "quiet", False)
+        if not quiet:
+            print(f"Applied {applied}, failed/skipped {failed}.")
         for p in plans:
             if p.get("result") not in ("applied", "already-so"):
-                print(f"  #{p['book']}: {p.get('result')} {p.get('detail', '')}")
+                print(
+                    f"  #{p['book']}: {p.get('result')} {p.get('detail', '')}",
+                    file=sys.stderr if quiet else sys.stdout,
+                )
     return 1 if failed else 0
 
 

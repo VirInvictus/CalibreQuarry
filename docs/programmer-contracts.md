@@ -6,6 +6,13 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Interrupted writes (5.14.0, #459).** `cli.main()` turns an uncaught
+  `RecoveryPendingError` into one line and exit 1, so a new write door needs
+  no handler. A door that catches `Exception` for a failed row uses
+  `guards.write_error()`, which keeps the command name whole.
+- **`--quiet` on run verbs (5.14.0, #444).** Plans and summaries stay silent,
+  JSON and requested data print, failed rows go to stderr. New verbs get a
+  case in `tests/test_quiet.py`.
 - **Text reports are buffered (5.13.3, #430).** `_text_to_file()` in
   `modes/virtual.py` writes `--output` after the report ran, and only when it
   succeeded or printed something. A mode that can refuse after opening its

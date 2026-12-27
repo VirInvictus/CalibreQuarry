@@ -590,8 +590,8 @@ VERB_PROSE: dict[str, str] = {
         "List file writes that a crash interrupted, or settle them. While\n"
         "such a record exists, writes to that book are refused. The dry run\n"
         "lists each record and exits 1 when there are any. --apply puts the\n"
-        "earlier file back or clears a finished record, whichever the disk\n"
-        "and the database agree on. A record that fits neither is left for\n"
+        "earlier file back, or finishes a change the database had already\n"
+        "saved, whichever the disk and the database agree on. A record that fits neither is left for\n"
         "you: check the files, then retire it with --acknowledge TX. --apply\n"
         "needs Calibre closed and --backup-dir."
     ),

@@ -558,6 +558,26 @@ class TestFlush(Library):
             [("AZW3", "held"), ("EPUB", "changed")],
         )
 
+    def test_a_failed_embed_still_prints_json(self):
+        # #444: scripts read the outcome from stdout, also on failure.
+        with mock.patch.object(
+            integrate, "normalize_epub", return_value=mock.Mock(dates=False)
+        ):
+            code, out, err = self.flush("--format", "json", "--quiet")
+        self.assertEqual(code, 1)
+        result = json.loads(out)["results"]
+        self.assertEqual(result["flushed"], 0)
+        (failed,) = [f for f in result["files"] if f["format"] == "EPUB"]
+        self.assertEqual(failed["result"], "failed")
+        self.assertIn("dc:date normalization failed", failed["detail"])
+        self.assertIn("ERROR", err)
+
+    def test_quiet_leaves_only_errors(self):
+        # 5.14.0 (#444)
+        self.assertEqual(self.flush("--quiet", apply=False), (0, "", ""))
+        self.assertEqual(self.flush("--quiet"), (0, "", ""))
+        self.assertEqual(self.flush("--quiet", "--ids", "2"), (0, "", ""))
+
     def test_no_backup_directory_is_refused_before_any_work(self):
         with (
             mock.patch.object(integrate.subprocess, "run") as run,
@@ -609,6 +629,55 @@ class TestRecovery(Library):
         self.assertEqual(code, 1)
         self.assertIn("cquarry run recover", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
+
+    def crash_in(self, code, point):
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from cquarry.write import WritableCalibreDB\n"
+                f"with WritableCalibreDB(sys.argv[1]) as db: {code}",
+                str(self.db_path),
+            ],
+            env={**os.environ, "CQUARRY_TEST_CRASH_AFTER": point},
+            capture_output=True,
+        )
+        self.assertEqual(done.returncode, 97, done.stderr)
+
+    def test_a_committed_move_is_finished(self):
+        # 5.14.0 (#459): cquarry 3.5 journals file work after the commit too.
+        self.crash_in("db.update_title(1, 'Renamed')", "queue_relayout_0")
+        self.assertTrue(self.epub.exists())
+        code, out, _err = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn("--apply finishes any file work left", out)
+        code, out, err = self.run_cli("--apply", "--backup-dir", str(self.backups))
+        self.assertEqual(code, 0, out + err)
+        self.assertFalse(self.epub.exists())
+        with CalibreDB(str(self.db_path)) as db:
+            path = Path(db.get_formats(1)["EPUB"]["path"])
+        self.assertIn("Renamed", path.name)
+        self.assertEqual(path.read_bytes(), self.before[self.epub])
+
+    def test_other_write_doors_name_the_command_too(self):
+        # 5.14.0 (#459): these doors ended in a traceback or a bare message.
+        self.crash_in("db.update_title(1, 'Renamed')", "queue_relayout_0")
+        cover = self.root / "cover.jpg"
+        cover.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 64)
+        backup = ("--backup-dir", str(self.backups), "--apply")
+        for argv in (
+            ("cover", "--ids", "1", "--cover", str(cover)),
+            ("trash", "--restore", "1"),
+        ):
+            with self.subTest(verb=argv[0]):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main(["run", *argv, "--db", str(self.db_path), *backup])
+                self.assertEqual(code, 1)
+                text = out.getvalue() + err.getvalue()
+                self.assertIn("cquarry run recover", text)
+                self.assertIn("--acknowledge", text)
+                self.assertNotIn("recover_interrupted()", text)
 
     def test_recover_lists_then_restores_the_earlier_file(self):
         self.crash()

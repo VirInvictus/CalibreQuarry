@@ -207,6 +207,8 @@ def _print_plan(rows: list[dict], dest: Path, warnings: list[str], args) -> None
         return
     for line in warnings:
         print(f"WARNING: {line}", file=sys.stderr)
+    if getattr(args, "quiet", False):
+        return
     print(f"news plan: {len(rows)} edition(s) -> {dest}")
     for row in rows:
         print(f"  {row['recipe']} -> {row['title']}")
