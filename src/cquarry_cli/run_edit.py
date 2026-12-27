@@ -189,6 +189,13 @@ def dispatch_edit(args) -> int:
     the dry-run/apply lifecycle."""
     from cquarry_cli.cli import find_db
 
+    if args.plan is not None or args.export is not None:
+        from cquarry_cli.run_editplan import dispatch_edit_plan
+
+        return dispatch_edit_plan(args)
+    if args.expect is not None:
+        print("ERROR: run edit --expect goes with --plan.", file=sys.stderr)
+        return 2
     ids_raw = getattr(args, "ids", None)
     search = getattr(args, "search", None)
     if bool(ids_raw) == bool(search):
@@ -197,30 +204,16 @@ def dispatch_edit(args) -> int:
         )
         return 2
     apply = bool(getattr(args, "apply", False))
-    fields_opt = getattr(args, "fields", None)
-    if fields_opt is not None:
-        requested = [f.strip() for f in fields_opt.split(",") if f.strip()]
-        requested = list(dict.fromkeys(requested))  # a duplicate edits twice
-        unknown = [f for f in requested if f not in _EDITABLE_FIELDS]
-        if unknown:
-            print(
-                "ERROR: --fields names unknown or non-editable field(s): "
-                + ", ".join(unknown)
-                + f"; editable: {', '.join(_EDITABLE_FIELDS)}.",
-                file=sys.stderr,
-            )
-            return 2
-        if not requested:
-            print("ERROR: --fields names no fields.", file=sys.stderr)
-            return 2
-        fields = requested
-    else:
-        fields = list(_EDITABLE_FIELDS)
+    try:
+        fields = parse_fields(getattr(args, "fields", None))
+    except ValueError as e:
+        print(f"ERROR: {e}.", file=sys.stderr)
+        return 2
 
     if not sys.stdin.isatty():
         print(
             "ERROR: run edit launches $EDITOR and needs a terminal; "
-            "scripts should use the set-verb doors.",
+            "scripts should use --export and --plan, or the set verbs.",
             file=sys.stderr,
         )
         return 2
@@ -248,34 +241,16 @@ def dispatch_edit(args) -> int:
             if rc:
                 return rc
         with CalibreDB(db_path) as db:
-            if search:
-                from cquarry_cli.restrict import evaluate_search
-
-                try:
-                    ids = sorted(evaluate_search(db, search))
-                except ParseException as e:
-                    print(
-                        f"ERROR: could not parse the search expression: {e}",
-                        file=sys.stderr,
-                    )
-                    return 1
-            else:
-                try:
-                    ids = sorted({int(x) for x in str(ids_raw).split(",") if x.strip()})
-                except ValueError:
-                    print(
-                        "ERROR: --ids expects comma-separated integer book ids.",
-                        file=sys.stderr,
-                    )
-                    return 2
-            known = db.all_ids()
-            unknown = [str(i) for i in ids if i not in known]
-            if unknown:
+            try:
+                ids = resolve_ids(db, ids_raw, search)
+            except ParseException as e:
                 print(
-                    "ERROR: --ids names book(s) missing from the library: "
-                    + ", ".join(unknown[:8]),
+                    f"ERROR: could not parse the search expression: {e}",
                     file=sys.stderr,
                 )
+                return 1
+            except ValueError as e:
+                print(f"ERROR: {e}", file=sys.stderr)
                 return 2
             if not ids:
                 print("No books matched the selection: nothing to edit.")
@@ -334,6 +309,71 @@ def dispatch_edit(args) -> int:
         )
         return 0
 
+    try:
+        collected = [row[2:] for row in build_actions(changes, original)]
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    rc = _preflight(db_path, args, backup=True)
+    if rc:
+        return rc
+    rc = writeops.run_write_batch(
+        db_path,
+        collected,
+        quiet=bool(getattr(args, "quiet", False)),
+    )
+    if rc == 0 and not getattr(args, "quiet", False):
+        print(
+            f"Edited {len(changes)} field(s) across {len({c[0] for c in changes})} book(s)."
+        )
+    return rc
+
+
+def parse_fields(raw: str | None) -> list[str]:
+    """``--fields`` as a list, every editable field when it is absent."""
+    if raw is None:
+        return list(_EDITABLE_FIELDS)
+    # a duplicate edits twice
+    fields = list(dict.fromkeys(f.strip() for f in raw.split(",") if f.strip()))
+    unknown = [f for f in fields if f not in _EDITABLE_FIELDS]
+    if unknown:
+        raise ValueError(
+            "--fields names unknown or non-editable field(s): "
+            + ", ".join(unknown)
+            + f"; editable: {', '.join(_EDITABLE_FIELDS)}"
+        )
+    if not fields:
+        raise ValueError("--fields names no fields")
+    return fields
+
+
+def resolve_ids(db, ids_raw: str | None, search: str | None) -> list[int]:
+    """The target set, sorted. Raises ValueError for a bad or unknown id and
+    ParseException for a search that doesn't parse."""
+    if search:
+        from cquarry_cli.restrict import evaluate_search
+
+        ids = sorted(evaluate_search(db, search))
+    else:
+        try:
+            ids = sorted({int(x) for x in str(ids_raw).split(",") if x.strip()})
+        except ValueError:
+            raise ValueError(
+                "--ids expects comma-separated integer book ids."
+            ) from None
+    known = db.all_ids()
+    unknown = [str(i) for i in ids if i not in known]
+    if unknown:
+        raise ValueError(
+            "--ids names book(s) missing from the library: " + ", ".join(unknown[:8])
+        )
+    return ids
+
+
+def build_actions(changes, original) -> list[tuple]:
+    """``(book_id, fields, label, action)`` rows for the validated changes."""
+    from cquarry_cli import writeops
+
     # A renamed series and its new index are one engine call. Separately,
     # their order decided which value survived.
     edited_index = {
@@ -367,28 +407,15 @@ def dispatch_edit(args) -> int:
             )
         raise ValueError(f"uneditable field {field!r}")
 
-    collected = []
+    rows = []
     for bid, field, value in changes:
         if field == "series_index" and bid in renamed:
             continue
-        try:
-            collected.append((f"edit book {bid} {field}", build(bid, field, value)))
-        except ValueError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 2
-    rc = _preflight(db_path, args, backup=True)
-    if rc:
-        return rc
-    rc = writeops.run_write_batch(
-        db_path,
-        collected,
-        quiet=bool(getattr(args, "quiet", False)),
-    )
-    if rc == 0 and not getattr(args, "quiet", False):
-        print(
-            f"Edited {len(changes)} field(s) across {len({c[0] for c in changes})} book(s)."
-        )
-    return rc
+        covers = (field,)
+        if field == "series" and bid in edited_index:
+            covers = ("series", "series_index")
+        rows.append((bid, covers, f"edit book {bid} {field}", build(bid, field, value)))
+    return rows
 
 
 class _BufferView:

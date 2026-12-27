@@ -6,6 +6,15 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Plan files for `run edit` (5.4.0, #373).** `run_editplan.py` shares
+  `_validate` and `build_actions` with the editor, then adds stricter value
+  checks the editor doesn't have. The dry run goes through
+  `preview.preview_pass`, so an engine refusal shows up before `--apply`, and
+  so do books reached by a changed spelling. The first action of the batch
+  re-reads the baseline while the write lock is held. A plan without
+  `original` has no baseline of its own, so `--apply` requires `--expect`.
+  The error codes are part of the JSON contract and are listed in
+  docs/library-maintenance.md; a test compares the two.
 - **Virtual libraries (5.3.0, #369-#372).** `modes/virtual.py` reads through
   `inspect_definitions`, `analyze_membership` and `export_definitions`, always
   on the unrestricted database with the restricted ids as candidates, because

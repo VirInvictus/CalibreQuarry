@@ -217,7 +217,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("add", "import book files (or one --empty record) into the library"),
             (
                 "edit",
-                "edit one target set's metadata in $EDITOR (JSON buffer, one batch)",
+                "edit one target set's metadata in $EDITOR or from a plan file",
             ),
             ("convert", "ebook-convert targets to another format"),
             ("polish", "ebook-polish EPUBs (smarten, subset, jacket, ...)"),
@@ -406,8 +406,21 @@ VERB_PROSE: dict[str, str] = {
         "$EDITOR, validates the result (book ids only select; the\n"
         "NON-NEGOTIABLES columns are never editable), and shows a per-field\n"
         "diff. Dry run by default; --apply with --backup-dir commits every\n"
-        "change as ONE batch with the closed-Calibre guard. Needs a\n"
-        "terminal; scripts should use the set-verb doors instead.\n"
+        "change as ONE batch with the closed-Calibre guard. The editor needs\n"
+        "a terminal.\n\n"
+        "Without a terminal (#373): --export FILE writes the selected books\n"
+        "as a plan, with their current values under `original` and a copy to\n"
+        "edit under `books`. --plan FILE previews the edited plan, --apply\n"
+        "commits it whole or not at all. Both take - for a pipe. A plan is\n"
+        "refused when a book is missing, added or repeated, when a field is\n"
+        "unknown or a value invalid, or when the library no longer matches\n"
+        "`original`. The dry run runs the edits on an in-memory copy, so it\n"
+        "needs Calibre closed; it lists other books a changed spelling also\n"
+        "touches, and prints a plan id for --expect.\n"
+        'A bare list of book objects, or {"42": ["Tag"]} for tags alone,\n'
+        "also works with --ids or --search; applying one needs --expect,\n"
+        "since it has no `original`.\n"
+        "Exit 2 for a bad plan; exit 1 for a stale plan or failed write.\n"
     ),
     "add": (
         "Import book FILES into the library (or create one --empty record):\n"

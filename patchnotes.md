@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 5.4.0 (2026-12-26): Edit many books from a plan file
+
+- `run edit --export FILE` and `run edit --plan FILE` edit many books from a JSON file, each with its own values, without an editor or a terminal. Both take `-` for a pipe, and `--fields` limits the export (#373).
+- The preview runs the edits on an in-memory copy. It shows each change, the folders that would move, and any other book that shares a re-spelled tag, author, series or publisher. It ends with a plan id that `--expect` can hold the write to (#373).
+- `--apply` writes the whole plan in one transaction or nothing. A plan is refused when books are missing, added or repeated, when a field or value is invalid, or when the library has changed since the export. `--format json` reports refusals with fixed error codes (#373).
+- The editor form of `run edit` works as before.
+
 # 5.3.0 (2026-12-26): Inspect, compare and manage virtual libraries
 
 - `--list-all-vls` is a second name for `--wings`. The list now marks hidden, startup, empty and broken libraries, and `--vl-sort`, `--vl-visible` and `--vl-expressions` shape it. A broken definition is reported in the list; `--wings` used to crash on one (#369).
