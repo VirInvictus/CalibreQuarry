@@ -278,7 +278,11 @@ class TestDocumentedCommands(_LibraryCase):
             ("--ids-only --format json", "[]\n"),
             ("--format json", "[]\n"),
             ("", ""),
-            ("--format csv", ""),
+            (
+                "--format csv",
+                "id,title,authors,author_sort,tags,series,series_index,formats,"
+                "pages,rating,publisher,languages,added,has_cover\r\n",
+            ),
             ("--format md", ""),
             ("--limit 1 --offset 9 --format json", "[]\n"),
         ):

@@ -370,16 +370,20 @@ def run_search_export(
         return 0
 
     if not matching_ids:
+        # Validate columns before opening a destination, even for a header-only CSV.
+        custom_maps = load_custom_maps(db, normalize_custom_columns(show_custom))
+        if custom_maps is None:
+            return 1
         if fmt == "json":
             emit_json([], output, db.db_path, quiet=quiet, indent=2)
-        elif output:
+        elif fmt == "csv" or output:
             with open_output(output, db.db_path) as (stream, _):
                 if fmt == "csv":
                     _serialize(
                         [],
                         stream,
                         fmt,
-                        {},
+                        custom_maps,
                         show_custom,
                         author_details,
                         plugin_data,
@@ -430,6 +434,7 @@ def run_search_export(
             db,
             output,
             selected_books=books,
+            show_id=show_id,
             preserve_order=bool(sort_by or desc),
             show_custom=show_custom,
             plugin_data=plugin_data,
