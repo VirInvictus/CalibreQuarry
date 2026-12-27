@@ -1,5 +1,5 @@
 """Database-maintenance run verbs: backup-metadata, restore-database,
-clone, fts-index, trash, maintain, refresh-sizes, annotations, notes.
+clone, fts-index, trash, maintain, refresh-sizes, recover, annotations, notes.
 
 The #327 facade: the verb bodies live in the domain modules
 (``db_lifecycle``, ``db_fts``, ``db_files``, ``db_maintain``,
@@ -56,4 +56,5 @@ from cquarry_cli.db_lifecycle import (
     run_restore_database as run_restore_database,
 )
 from cquarry_cli.db_maintain import run_maintain as run_maintain
+from cquarry_cli.db_maintain import run_recover as run_recover
 from cquarry_cli.db_maintain import run_refresh_sizes as run_refresh_sizes

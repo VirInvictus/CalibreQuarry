@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from _fixtures import build_library, seed_acquisition_receipt
+from cquarry.db import CalibreDB
 
 from cquarry_cli import acquisition, manifest
 from cquarry_cli.backups import make_backup
@@ -274,7 +275,7 @@ class TestTrashExpiryEvidence(RecoveryCase):
 class TestInstalledCalibre(RecoveryCase):
     """The real calibredb seam over a disposable library."""
 
-    def test_real_embed_moves_only_the_trash_clock(self):
+    def test_real_embed_leaves_calibre_bookkeeping_alone(self):
         config = self.root / "calibre-config"
         config.mkdir()
         self.enterContext(
@@ -338,9 +339,10 @@ class TestInstalledCalibre(RecoveryCase):
         self.assertEqual(code, 0, err)
         entry = self._receipt()["history"][-1]
         self.assertEqual(entry["phase"], "reconcile")
-        (moved,) = entry["calibre_bookkeeping"]
-        self.assertEqual(moved["preference"], "last_expired_trash_at")
-        self.assertGreater(moved["after"], 1000.0)
+        # calibredb opens a stand-in library, so the real one keeps its clock.
+        self.assertNotIn("calibre_bookkeeping", entry)
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertEqual(acquisition.trash_expiry(db), 1000.0)
         self.assertIn("1", entry["files"])
 
 

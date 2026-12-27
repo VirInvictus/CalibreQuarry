@@ -6,6 +6,19 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Staged file writes (5.7.0, #386).** `stagedwrite.StagedWrite` is the only
+  way an external metadata writer may touch a library format. It gives the
+  writer a stand-in library (a catalogue snapshot, the wanted files and
+  `cover.jpg`), so `calibredb` never opens the real one and Calibre's trash
+  clock doesn't move. Pass a new writer to `embed()` or `edit()`; don't call it
+  on a library path. `content_proof.prove()` raises `Unproven` when in doubt: a
+  new format needs a comparison there before it leaves `held`. Installs are one
+  batch per file, because an install is a file change that a later file's
+  failure must not undo. `prove` allows cover changes and lists them, and
+  `keep_better_cover` decides which cover wins. Calibre's EPUB writer exits 0
+  without writing when `container.xml` has no namespace, so a zero exit is
+  never treated as a write. `guards.RecoveryPendingError` re-exports a private
+  cquarry name; switch to a public one when cquarry has it.
 - **PDF comparison (5.6.0, #380).** `intake/compare_pdf.compare()` is the one
   PDF preservation check; writers that need the proof call it and accept only
   the results in `PROVEN`. Structure decides: text and raster can turn a

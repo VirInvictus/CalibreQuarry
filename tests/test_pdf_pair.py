@@ -191,6 +191,29 @@ class _Cases:
         )
         self.assertEqual(report["result"], "preserved", report)
 
+    def test_rewritten_numbers_and_form_dates_are_preserved(self):
+        """Calibre's PDF writer respells 1 as 1.0 and restamps drawn forms."""
+
+        def with_form(matrix, stamp, body=b"q Q"):
+            form = {"/Type": "/XObject", "/Subtype": "/Form", "/BBox": [0, 0, 9, 9]}
+            form |= {"/Matrix": matrix, "/LastModified": f"u:{stamp}"}
+            doc = document(self.PAGES, extra={"90 0 R": (form, body)})
+            for value in doc["objects"].values():
+                if isinstance(value, dict) and value.get("/Type") == "/Page":
+                    value["/Resources"]["/XObject"] = {"/Fm0": "90 0 R"}
+            return doc
+
+        old = with_form([1, 0, 0, 1, 0, 0], "D:2001")
+        new = with_form([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], "D:2026")
+        report = self.compare(old, new)
+        self.assertEqual(report["result"], "preserved", report)
+        self.assertIn("/LastModified", json.dumps(report["limits"]))
+        for changed in (
+            with_form([1.5, 0, 0, 1, 0, 0], "D:2001"),
+            with_form([1, 0, 0, 1, 0, 0], "D:2001", b"q  Q"),
+        ):
+            self.assertEqual(self.compare(old, changed)["result"], "changed")
+
     def test_a_changed_page_is_named(self):
         pages = [self.PAGES[0], {"text": "Twice"}, self.PAGES[2]]
         report = self.compare(document(self.PAGES), document(pages))

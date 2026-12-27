@@ -234,6 +234,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
                 "refresh-sizes",
                 "re-sync every format's stored size to the on-disk truth",
             ),
+            ("recover", "list or settle file writes that a crash interrupted"),
             (
                 "annotations",
                 "import, remove, or reindex e-reader annotations",
@@ -299,6 +300,7 @@ APPLY_VERBS = frozenset(
         "news",
         "maintain",
         "refresh-sizes",
+        "recover",
         "annotations",
         "notes",
     }
@@ -493,13 +495,17 @@ VERB_PROSE: dict[str, str] = {
         "Calibre closed and --backup-dir."
     ),
     "flush": (
-        "Embed current database metadata into every book in the OPF-dirty\n"
-        "queue (the default target; --search/--ids are optional filters on\n"
-        "that queue) via calibredb embed_metadata, chunked (--chunk, default\n"
-        "50, ids sent space-separated: a hyphen range would embed every book\n"
-        "between the endpoints). The EPUB dc:date normalization rides along.\n"
-        "--apply needs Calibre closed and --backup-dir; the queue is re-read\n"
-        "afterwards and any remainder reported."
+        "Embed current database metadata into the files of every book in\n"
+        "the OPF-dirty queue (--search/--ids are optional filters on that\n"
+        "queue) via calibredb embed_metadata, --chunk books at a time\n"
+        "(default 50). Calibre edits copies kept in --backup-dir. Each copy\n"
+        "is compared with its original, and the library file is replaced\n"
+        "only when nothing but metadata or the cover changed; otherwise it\n"
+        "is held and left alone. Originals of replaced files and a JSON\n"
+        "receipt stay in --backup-dir. The EPUB dc:date, identifier and NCX\n"
+        "cleanup rides along. The dry run lists every file. --apply needs\n"
+        "Calibre closed; exits 1 when a file is held, fails, or still\n"
+        "differs from the database."
     ),
     "backfill": (
         "Fetch missing metadata (--fields: comma list of\n"
@@ -543,6 +549,15 @@ VERB_PROSE: dict[str, str] = {
         "size repair). The dry run is read-only: it counts and lists the\n"
         "rows that disagree with the disk. --apply needs Calibre closed\n"
         "and --backup-dir."
+    ),
+    "recover": (
+        "List file writes that a crash interrupted, or settle them. While\n"
+        "such a record exists, writes to that book are refused. The dry run\n"
+        "lists each record and exits 1 when there are any. --apply puts the\n"
+        "earlier file back or clears a finished record, whichever the disk\n"
+        "and the database agree on. A record that fits neither is left for\n"
+        "you: check the files, then retire it with --acknowledge TX. --apply\n"
+        "needs Calibre closed and --backup-dir."
     ),
     "annotations": (
         "Import, remove, or reindex e-reader annotations (calibredb\n"

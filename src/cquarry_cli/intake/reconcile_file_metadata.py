@@ -152,6 +152,7 @@ from cquarry_cli.intake.common import (
 from vir_tui import core as ui
 
 from cquarry_cli.epub_archive import inspect_metadata_edit
+from cquarry_cli.stagedwrite import StagedWrite
 from cquarry_cli.epubdates import (
     FILE_ONLY_IDENTIFIERS,
     canonical_date_target,
@@ -727,6 +728,94 @@ def verify_embedded(
     return residuals
 
 
+def _print_apply_plan(rows, held, *, quiet: bool) -> None:
+    """Every file, cover and queue that --apply would involve."""
+    if held:
+        print(f"\n{ui.color(f'HELD ({len(held)})', YELLOW + BOLD)}:")
+        for line in held:
+            print(f"  {line}")
+    if not rows:
+        return
+    size = sum(path.stat().st_size for _rec, path, _fmt in rows)
+    print(
+        f"\n--apply would edit copies of {len(rows)} file(s) "
+        f"({size / 1048576:.1f} MB), compare each with its original, and replace "
+        "only the ones whose content is unchanged:"
+    )
+    for _rec, path, fmt in rows[:40] if quiet else rows:
+        print(f"  [{fmt}] {path}")
+    if quiet and len(rows) > 40:
+        print(f"  ... and {len(rows) - 40} more")
+    covers = sum(
+        (folder / "cover.jpg").is_file() for folder in {r[1].parent for r in rows}
+    )
+    print(
+        f"  Read only: metadata.db and {covers} cover.jpg file(s). metadata.opf files "
+        "are not touched. Each replaced file updates its stored size and queues the "
+        "book for OPF backup, full-text indexing and a page count."
+    )
+
+
+def _writer_problem(writer, rec: dict, copy: Path, **options) -> str | None:
+    """Run one single-file writer on a staged copy; its failure, or None."""
+    problems: list[str] = []
+    if writer(rec, copy, failures=problems, **options):
+        return None
+    # The receipt line names the file already.
+    label = f"#{rec['id']} [{copy.suffix[1:].upper()}] {copy.name}: "
+    return problems[-1].removeprefix(label) if problems else "the writer failed"
+
+
+def _embed_staged(staged: StagedWrite, rows, normalization_failed) -> None:
+    """Embed through calibredb on staged copies, then normalize the EPUBs.
+
+    calibredb's EPUB2 writer rewrites only the earliest dc:date and leaves
+    the rest (a fetch-era run-clock value, the publisher original) in place,
+    so the file never converged to a clean state without the second step."""
+    by_id: dict[int, dict] = {}
+    targets: dict[int, dict[str, Path]] = {}
+    for rec, fpath, fmt in rows:
+        by_id[rec["id"]] = rec
+        targets.setdefault(rec["id"], {})[fmt] = fpath
+    epubs = sum(1 for _rec, _path, fmt in rows if fmt == "EPUB")
+    if epubs:
+        print(f"  normalizing dc:date in {epubs} EPUB file(s)...")
+        print(f"  normalizing identifiers in {epubs} EPUB file(s)...")
+        print(f"  syncing NCX dtb:uid in {epubs} EPUB file(s)...")
+
+    def run(ids: list[int], library: Path) -> str | None:
+        problems: list[str] = []
+        if embed_calibredb(ids, library, problems):
+            return None
+        return "; ".join(problems) or "calibredb embed_metadata failed"
+
+    def finish(book_id: int, fmt: str, copy: Path, outcome) -> None:
+        if fmt != "EPUB":
+            return
+        rec = by_id[book_id]
+        result = normalize_epub(
+            copy,
+            date_target=canonical_date_target(rec["pubdate"]),
+            identifiers=rec["identifiers"],
+            uuid=rec["uuid"],
+        )
+        for success, detail in zip(
+            result,
+            (
+                "dc:date normalization failed",
+                "identifier normalization failed",
+                "NCX dtb:uid sync failed",
+            ),
+            strict=True,
+        ):
+            if not success:
+                path = Path(outcome.path)
+                line = f"#{book_id} [EPUB] {path.name}: {detail}"
+                normalization_failed.append((rec, path, line))
+
+    staged.embed(targets, run, finish=finish)
+
+
 def format_size_actions(db_path: Path, targets: dict[int, set[str]], embedded_ids):
     """Plan updates from final disk lengths and current catalog rows."""
     from cquarry_cli.writeops import action_refresh_format_size
@@ -1018,21 +1107,6 @@ def execute(args) -> int:
     checked += f", {n_missing} unreadable/missing."
     print(checked)
 
-    if not args.apply:
-        if n_action:
-            print(
-                f"\nRun again with {ui.color('--apply', BOLD)} to embed the database metadata into the drifted files."
-            )
-            return 1
-        if n_fl:
-            print(
-                "\nNothing actionable: every drifted file is format-limited "
-                "(azw3/mobi identifiers/series; documented, not fixable by --apply)."
-            )
-        return 0
-
-    from cquarry_cli.writeops import run_write_batch
-
     ids_to_embed = set(drifted_calibredb)
     held = {}
     for rec in records:
@@ -1058,6 +1132,30 @@ def execute(args) -> int:
             epub = rec["formats"].get("EPUB")
             if epub is not None and epub.is_file():
                 calibredb_rows.append((rec, epub, "EPUB"))
+    if not args.apply:
+        if n_action:
+            _print_apply_plan(
+                [
+                    *calibredb_rows,
+                    *((rec, path, "PDF") for rec, path in drifted_pdf),
+                    *((rec, path, "DJVU") for rec, path in drifted_djvu),
+                ],
+                held.values(),
+                quiet=args.quiet,
+            )
+            print(
+                f"\nRun again with {ui.color('--apply', BOLD)} to embed the database metadata into the drifted files."
+            )
+            return 1
+        if n_fl:
+            print(
+                "\nNothing actionable: every drifted file is format-limited "
+                "(azw3/mobi identifiers/series; documented, not fixable by --apply)."
+            )
+        return 0
+
+    from cquarry_cli.writeops import run_write_batch
+
     rewrites = bool(unique_ids or drifted_pdf or drifted_djvu)
     actions = []
     if not rewrites and size_targets:
@@ -1074,11 +1172,12 @@ def execute(args) -> int:
             return 2
         print(f"Database backup: {backup}")
 
-    # apply (only drifted)
+    # apply (only drifted), on copies: nothing in the library changes until
+    # the finished file is compared with its original (issue #386).
     print(f"\n{ui.color('Applying', BOLD)} (database -> file)...")
     ok = not held
-    # Files whose embed reported success get read back and re-diffed below;
-    # a writer's rc 0 is not proof the file changed.
+    # Files whose embed finished get read back and re-diffed below; a
+    # writer's rc 0 is not proof the file changed.
     verify_rows: list[tuple[dict, Path, str]] = []
     # Every failed operation collects here and is printed as a block before
     # the final summary (issue #6: the inline failure lines go to stderr as
@@ -1091,59 +1190,54 @@ def execute(args) -> int:
     # drift left for the refused pass to close; on a residual file it is a
     # failure, a candidate cause of the drift that remains.
     normalization_failed: list[tuple[dict, Path, str]] = []
-    if unique_ids:
-        print(f"  embedding {len(unique_ids)} book(s) via calibredb...")
-        ok = embed_calibredb(unique_ids, library_root, failures) and ok
-        # Every attempted row verifies, not just the chunks that exited 0: a
-        # failed chunk may still have embedded some of its books, and the
-        # ones it missed are exactly the silent no-op class.
-        verify_rows.extend(calibredb_rows)
-        # The dc:date cleanup runs after the embed and before the read-back:
-        # calibredb's EPUB2 writer rewrites only the earliest dc:date and
-        # leaves the rest (a fetch-era run-clock value, the publisher
-        # original) in place, so the file never converged to a clean state.
-        epubs = [(rec, fpath) for rec, fpath, fmt in calibredb_rows if fmt == "EPUB"]
-        if epubs:
-            print(f"  normalizing dc:date in {len(epubs)} EPUB file(s)...")
-            print(f"  normalizing identifiers in {len(epubs)} EPUB file(s)...")
-            print(f"  syncing NCX dtb:uid in {len(epubs)} EPUB file(s)...")
-            for rec, fpath in epubs:
-                result = normalize_epub(
-                    fpath,
-                    date_target=canonical_date_target(rec["pubdate"]),
-                    identifiers=rec["identifiers"],
-                    uuid=rec["uuid"],
+    outcomes = []
+    if rewrites:
+        with (
+            CalibreDB(str(db_path)) as db,
+            StagedWrite(db, backup_dir, "reconcile") as staged,
+        ):
+            if unique_ids:
+                print(f"  embedding {len(unique_ids)} book(s) via calibredb...")
+                _embed_staged(staged, calibredb_rows, normalization_failed)
+            if drifted_pdf:
+                via = (
+                    "exiftool, qpdf-repairing broken ones"
+                    if args.repair_pdf
+                    else "exiftool"
                 )
-                for success, detail in zip(
-                    result,
-                    (
-                        "dc:date normalization failed",
-                        "identifier normalization failed",
-                        "NCX dtb:uid sync failed",
-                    ),
-                    strict=True,
-                ):
-                    if not success:
-                        line = f"#{rec['id']} [EPUB] {fpath.name}: {detail}"
-                        normalization_failed.append((rec, fpath, line))
-    if drifted_pdf:
-        via = "exiftool, qpdf-repairing broken ones" if args.repair_pdf else "exiftool"
-        print(f"  embedding {len(drifted_pdf)} PDF(s) via {via}...")
-        for rec, fpath in drifted_pdf:
-            if embed_pdf(rec, fpath, repair=args.repair_pdf, failures=failures):
-                verify_rows.append((rec, fpath, "PDF"))
+                print(f"  embedding {len(drifted_pdf)} PDF(s) via {via}...")
+                for rec, fpath in drifted_pdf:
+                    staged.edit(
+                        rec["id"],
+                        "PDF",
+                        fpath,
+                        lambda copy, rec=rec: _writer_problem(
+                            embed_pdf, rec, copy, repair=args.repair_pdf
+                        ),
+                    )
+            for rec, fpath in drifted_djvu:
+                print(f"  djvused #{rec['id']} {fpath.name}")
+                staged.edit(
+                    rec["id"],
+                    "DJVU",
+                    fpath,
+                    lambda copy, rec=rec: _writer_problem(embed_djvu, rec, copy),
+                )
+            outcomes = staged.outcomes
+        by_id = {rec["id"]: rec for rec in records}
+        for outcome in outcomes:
+            if outcome.clean:
+                verify_rows.append(
+                    (by_id[outcome.book_id], Path(outcome.path), outcome.format)
+                )
             else:
+                failures.append(outcome.line())
                 ok = False
-    for rec, fpath in drifted_djvu:
-        print(f"  djvused #{rec['id']} {fpath.name}")
-        if embed_djvu(rec, fpath, failures=failures):
-            verify_rows.append((rec, fpath, "DJVU"))
-        else:
-            ok = False
+        print(f"File receipt: {staged.receipt}")
 
     try:
         if rewrites:
-            actions = format_size_actions(db_path, size_targets, unique_ids)
+            actions = format_size_actions(db_path, size_targets, ())
         if actions:
             if calibre_running():
                 raise ValueError(
@@ -1270,6 +1364,12 @@ def execute(args) -> int:
             print(f"  {line}")
         if len(normalization_notes) > len(shown):
             print(f"  ... and {len(normalization_notes) - len(shown)} more")
+    kept = sum(1 for outcome in outcomes if outcome.cover)
+    if kept:
+        print(
+            f"\nKept the file's own cover in {kept} file(s): the library copy was "
+            "smaller, or was the same picture recompressed."
+        )
     if ok:
         done = (
             f"\n{ui.color('DONE', GREEN)}: embedded {len(unique_ids)} via calibredb, "

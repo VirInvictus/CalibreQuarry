@@ -165,13 +165,27 @@ each format supports.
 
 Reconcile reads EPUB, MOBI, and AZW3 with `ebook-meta`, PDF with
 `exiftool`, and DJVU with `djvused`. Apply also needs `calibredb` and a
-closed Calibre. A Calibre embed can also affect sibling EPUBs. Reconcile
-checks them and normalizes their OPF dates, identifiers, and EPUB2 NCX
-UIDs. It writes the identifier syntax appropriate to the EPUB version.
+closed Calibre. When a MOBI or AZW3 file has drifted, reconcile also
+updates the same book's EPUB. It normalizes EPUB dates, identifiers, and
+EPUB2 NCX UIDs, and writes the identifier syntax appropriate to the EPUB
+version.
+
+The tools edit copies in the backup directory, not your library. Reconcile
+compares each finished copy with its original and replaces the library file
+only when the text, images, contents and reading order are unchanged. A copy
+that fails is reported as `held` or `failed`, and your file stays as it was.
+PDFs need `qpdf` and poppler for this comparison. If the library's
+`cover.jpg` is smaller than the cover inside the file, the file keeps its own.
+
+`File receipt:` names a `receipt.json` in the backup directory. The originals
+of replaced files are next to it, in folders named after the book ids. To undo
+a change, put one back with `cquarry --add-format-file ID FORMAT FILE
+--replace-format`. Delete the
+folder once you no longer need it.
 
 Use `--repair-pdf` to rebuild a damaged cross-reference table with qpdf
 before retrying the embed. If the rebuild fails or changes the page
-count, reconcile restores the original file.
+count, the library file is left alone.
 
 Apply validates the backup destination before checking whether Calibre
 is closed and backs up the database before writing. Use `--backup-dir`

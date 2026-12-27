@@ -1,4 +1,4 @@
-"""The maintain and refresh-sizes run verbs (#327)."""
+"""The maintain, refresh-sizes and recover run verbs (#327)."""
 
 from __future__ import annotations
 
@@ -282,3 +282,115 @@ def run_refresh_sizes(args) -> int:
     elif not getattr(args, "quiet", False):
         print(f"Refreshed {refreshed} format size(s).")
     return 0
+
+
+_RECOVERY_VERDICTS = {
+    "converged_before": "unfinished: --apply puts the earlier file back",
+    "converged_after": "finished: --apply only clears the record",
+    "recovered": "settled",
+    "held": "needs a decision",
+}
+
+
+def _recovery_lines(rows) -> list[str]:
+    lines = []
+    for row in rows:
+        verdict = _RECOVERY_VERDICTS.get(row["verdict"], row["verdict"])
+        lines.append(f"{row['tx_id']}: {verdict}")
+        for op in row["ops"]:
+            what = op.get("target_rel") or op.get("new_rel_dir") or op.get("kind")
+            lines.append(f"  book {op.get('book_id')}: {what}")
+        lines += [f"  {reason}" for reason in row["reasons"]]
+    return lines
+
+
+def run_recover(args) -> int:
+    """``cquarry run recover``: settle writes a crash interrupted.
+
+    cquarry keeps a small journal while it replaces or moves book files, and
+    refuses to write to a book whose journal is still there. The dry run
+    lists the journals; ``--apply`` settles the ones whose recorded state is
+    clear. ``--acknowledge TX`` retires one that needs a decision, keeping the
+    files as they are now."""
+    import sqlite3 as _sqlite3
+
+    from cquarry.db import CalibreDB
+    from cquarry.recovery import interrupted_transactions
+
+    from cquarry_cli import guards
+    from cquarry_cli.cli import find_db
+
+    db_path = find_db(getattr(args, "db", None))
+    as_json = getattr(args, "format", None) == "json"
+    wanted = getattr(args, "acknowledge", None)
+    with CalibreDB(db_path) as db:
+        rows = list(interrupted_transactions(db))
+    if wanted is not None:
+        match = next((row for row in rows if row["tx_id"] == wanted), None)
+        if match is None or match["verdict"] != "held":
+            why = "not found" if match is None else "not waiting for a decision"
+            print(f"ERROR: --acknowledge {wanted!r}: {why}.", file=sys.stderr)
+            return 2
+        rows = [match]
+
+    if not getattr(args, "apply", False):
+        if as_json:
+            print(json.dumps({"interrupted": rows}, indent=2, ensure_ascii=False))
+        elif not rows:
+            print("No interrupted writes.")
+        else:
+            print("\n".join(_recovery_lines(rows)))
+            print("Dry run: nothing changed. Add --apply and --backup-dir.")
+        return 1 if rows else 0
+
+    rc, _backup = guards.preflight_write_rails(
+        db_path,
+        backup_dir=getattr(args, "backup_dir", None),
+        require_backup=True,
+        make_backup_now=bool(rows),
+        context_label="run recover --apply",
+    )
+    if rc:
+        return rc
+
+    from cquarry.write import WritableCalibreDB
+
+    try:
+        if rows:
+            with WritableCalibreDB(db_path) as wdb:
+                if wanted is not None:
+                    wdb.acknowledge_held(wanted)
+                else:
+                    rows = [report.to_dict() for report in wdb.recover_interrupted()]
+        with CalibreDB(db_path) as db:
+            waiting = list(interrupted_transactions(db))
+    except _sqlite3.OperationalError as e:
+        print(guards.format_lock_error(e), file=sys.stderr)
+        return 1
+    except (_sqlite3.Error, OSError, ValueError, RuntimeError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "results": rows,
+                    "acknowledged": wanted,
+                    "still_interrupted": [row["tx_id"] for row in waiting],
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    elif not rows:
+        print("No interrupted writes.")
+    elif wanted is not None:
+        print(f"Retired {wanted}. The files stay as they are now.")
+    else:
+        print("\n".join(_recovery_lines(rows)))
+        if waiting:
+            print(
+                "Compare the files named above with your backups, then retire each "
+                "record with --acknowledge TX."
+            )
+    return 1 if waiting else 0

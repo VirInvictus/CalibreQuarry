@@ -100,6 +100,9 @@ def run_write(db_path: str, action) -> int:
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
+    except guards.RecoveryPendingError as e:
+        print(f"ERROR: {guards.format_recovery_error(e)}", file=sys.stderr)
+        return 1
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
         return 1
@@ -156,6 +159,9 @@ def run_write_batch(
             "Nothing was written: the whole batch rolled back.",
             file=sys.stderr,
         )
+        return 1
+    except guards.RecoveryPendingError as e:
+        print(f"ERROR: {guards.format_recovery_error(e)}", file=sys.stderr)
         return 1
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)

@@ -15,6 +15,9 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
+# cquarry documents this refusal but no public module exports it yet.
+from cquarry._write_recovery import RecoveryPendingError as RecoveryPendingError
+
 from cquarry_cli.backups import make_backup, validate_backup_dir
 
 #: Unified pgrep ceiling across every write door (previously drifted
@@ -55,6 +58,14 @@ def format_lock_error(exc: Exception) -> str:
     return (
         f"ERROR: could not acquire the database write lock ({exc}). "
         "Is Calibre running? Close it first."
+    )
+
+
+def format_recovery_error(exc: Exception) -> str:
+    """Name the command that resolves an interrupted write (cquarry 3.3+)."""
+    return (
+        f"an earlier write was interrupted ({exc}). Run `cquarry run recover` "
+        "to see it, then add --apply to settle it."
     )
 
 
