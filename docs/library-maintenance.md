@@ -33,6 +33,36 @@ cquarry --db "$db" --hierarchy-separator tags " / "
 cquarry --db "$db" --hierarchy-separator tags " / " --apply --backup-dir "$backup"
 ```
 
+## Virtual libraries
+
+A virtual library is a saved view. Deleting one never removes a book.
+
+```bash
+cquarry --db "$db" --vl-edit "Sci-Fi Wing" 'tags:"=Fic.SciFi"'
+cquarry --db "$db" --vl-rename "Sci-Fi Wing" "Space"
+cquarry --db "$db" --vl-delete "Old View" "Older View"
+cquarry --db "$db" --vl-hide "Needs Review"
+cquarry --db "$db" --vl-order "Space" "Fantasy Wing"
+cquarry --db "$db" --vl-startup "Space"
+```
+
+Each command prints what would change: the definitions, how many books each view gains or loses, and the sidebar settings. Add `--apply --backup-dir "$backup"` to write it.
+
+- `--vl-rename` also updates the other definitions and saved searches that use the old name. Calibre's own rename leaves them pointing at the old one.
+- `--vl-delete` refuses while a definition or saved search still uses the view. Change that first, or delete both in one command.
+- `--vl-add` creates a view, and `--vl-edit` changes one that exists.
+- `--vl-unhide`, `--vl-startup-clear` and `--vl-layout-reset` undo the sidebar settings.
+- To be sure the change you reviewed is the one that runs, pass the dry run's plan id: `--vl-expect PLAN_ID`. The command then refuses if the plan would differ.
+
+To move definitions between libraries, or to edit many at once, use a file:
+
+```bash
+cquarry --db "$db" --vl-export --output views.json
+cquarry --db "$other" --vl-import views.json
+```
+
+`--vl-import` stops if a name exists with a different expression. `--vl-conflict keep` leaves the existing one and `--vl-conflict overwrite` takes the file's. Views the file doesn't mention stay, unless you choose `--vl-mode replace`. The file may also hold `"rename": {"Old": "New"}` and `"delete": ["Name"]`; with those, `definitions` is optional. The whole file applies in one transaction or not at all, and every definition in the library has to be valid afterwards.
+
 ## Work with book files and indexes
 
 The following examples are inspection or preview commands. Read the help for that verb before applying it; Calibre tools and other prerequisites differ by operation.

@@ -77,7 +77,8 @@ cquarry --db "$db" --search 'series:true' --sort-by=series --limit 20
 | I want to… | Use |
 | --- | --- |
 | Find gaps in series | `--series` |
-| List virtual libraries or make a catalog for each | `--wings` or `--all-wings --outdir ./catalogs` |
+| List virtual libraries or make a catalog for each | `--list-all-vls` or `--all-wings --outdir ./catalogs` |
+| Inspect, compare, or check coverage of virtual libraries | `--vl-info "Wing Name"`, `--vl-compare A B`, or `--vl-report` |
 | Run a saved search | `--search 'search:"Search Name"'` |
 | Limit a report to part of the library | `--restrict 'vl:"Wing Name"'` on a supported read command |
 | Search the text inside books | `--fts QUERY` over Calibre's index. Use `--fmt FORMAT` to narrow the formats or `--snippets` to include excerpts. |

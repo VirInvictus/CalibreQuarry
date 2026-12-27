@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.2.0.
+What's done, what's next. Updated as of v5.3.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Inspect, compare and manage virtual libraries (v5.3.0, 2026-12-26)**. List and inspect definitions, report coverage and overlap, manage definitions and layout under the write rails, and work inside one library in the TUI (#369, #370, #371, #372).
 
 - [x] **Read modes in JSON help and an automation quickstart (v5.2.0, 2026-12-26)**. Describe each read mode for programs, document scripting with tested commands, and refresh the PyPI page (#363, #364, #365).
 

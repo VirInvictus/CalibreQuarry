@@ -59,7 +59,15 @@ modes (pick exactly one):
   --fts-status              Report FTS index staleness only: never-indexed formats,
                             indexed-empty documents, stale entries queued for re-index,
                             and extraction errors
-  --wings                   List all virtual library wings
+  --wings/--list-all-vls    List every virtual library with its book count
+  --vl-info NAME            Inspect one virtual library: definition, what it refers to
+                            and what refers to it, its books, and recent additions
+  --vl-report NAME ...      Coverage, exclusive books and overlaps for these virtual
+                            libraries (all of them without a name)
+  --vl-compare A B          Compare two virtual libraries: books in both, only in A,
+                            only in B
+  --vl-export               Write every definition and the sidebar layout as JSON for
+                            --vl-import
   --tags                    Dump every tag with its book count
   --notes [FIELD]           List entity notes from .calnotes/notes.db (colname, item,
                             display name, timestamps); give a FIELD to list only that

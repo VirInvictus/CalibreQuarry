@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 5.3.0 (2026-12-26): Inspect, compare and manage virtual libraries
+
+- `--list-all-vls` is a second name for `--wings`. The list now marks hidden, startup, empty and broken libraries, and `--vl-sort`, `--vl-visible` and `--vl-expressions` shape it. A broken definition is reported in the list; `--wings` used to crash on one (#369).
+- `--vl-info NAME` shows a virtual library's definition, what it refers to and what refers to it, its books and recent additions. `--vl-summary` adds formats, size, top tags and metadata gaps. `--book` lists the virtual libraries that hold the book (#369).
+- `--vl-report` shows how the virtual libraries you name, or all of them, cover the library: books in none, one or several, books only one holds, exact combinations, and overlap between pairs. `--vl-compare A B` splits two libraries into shared and separate books. Both write text, JSON or CSV and work with `--restrict`. If a definition is broken, the report says its counts are partial and exits 1 (#370).
+- New commands manage virtual libraries: `--vl-edit`, `--vl-hide`, `--vl-unhide`, `--vl-order`, `--vl-startup`, `--vl-startup-clear`, `--vl-layout-reset`, and `--vl-export` with `--vl-import` for moving or editing many at once. Previews and receipts list the changed definitions, books gained and lost, and a plan id that `--vl-expect` can hold the write to (#371).
+- `--vl-delete` takes several names. It now refuses while another definition or saved search uses the library, where it used to leave a broken reference. `--vl-rename` now updates those references (#371).
+- The TUI's Virtual Libraries screen opens one library to browse, search and report on, and keeps its name and book count in every title (#372).
+
 # 5.2.0 (2026-12-26): Describe read modes in JSON help and refresh the quickstart
 
 - `cquarry --help json` has a `read_modes` map. For each read mode it lists the accepted formats, where output goes, the flags that modify it, the modes it combines with, whether `--restrict` applies, and what each exit code means. Flag entries also say whether they take a value, their number type, and whether they repeat. Existing fields are unchanged (#365).

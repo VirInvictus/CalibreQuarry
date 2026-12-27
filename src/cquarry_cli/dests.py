@@ -105,15 +105,23 @@ BATCH_BOOL_DESTS: tuple[str, ...] = (
 )
 
 # Library-schema write dests (schemawrite.py): one preferences row, no
-# book targets, so they refuse the company of any book verb. vl_replace
-# is --vl-add's modifier, not a dest.
+# book targets, so they refuse the company of any book verb. vl_replace,
+# vl_mode, vl_conflict and vl_expect are modifiers, not dests.
 SCHEMA_WRITE_DESTS: tuple[str, ...] = (
     "saved_search_add",
     "saved_search_delete",
     "saved_search_rename",
     "vl_add",
+    "vl_edit",
     "vl_delete",
     "vl_rename",
+    "vl_hide",
+    "vl_unhide",
+    "vl_order",
+    "vl_startup",
+    "vl_startup_clear",
+    "vl_layout_reset",
+    "vl_import",
     "hierarchy_add",
     "hierarchy_remove",
     "hierarchy_separator",

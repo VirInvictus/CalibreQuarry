@@ -376,6 +376,9 @@ def show_book(db: CalibreDB, book_id: int, *, quiet: bool = False) -> bool:
     if b["tags"]:
         print()
         print(f"  Tags: {', '.join(b['tags'])}")
+    if vls := db.virtual_libraries_for_books([book_id])[book_id]:
+        print()
+        print(f"  Virtual libraries: {', '.join(vls)}")
 
     print()
     verification = verify_formats_for_book(db, book_id, d["formats"])
@@ -430,6 +433,10 @@ def show_book_json(
         )
         enriched.setdefault("page_metadata", db.get_page_metadata(book_id).get(book_id))
         enriched.setdefault("opf_drift", opf_drift_for_book(db, d["book"]))
+        enriched.setdefault(
+            "virtual_libraries",
+            list(db.virtual_libraries_for_books([book_id])[book_id]),
+        )
         dossiers.append(enriched)
     # --output works on the JSON path (#102); stdout stays
     # byte-identical without it.

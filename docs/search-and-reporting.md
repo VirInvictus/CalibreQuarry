@@ -68,6 +68,26 @@ cquarry --db "$db" --analytics reading
 - To choose duplicate rules, use `cquarry --db "$db" --audit --duplicate-key isbn --duplicate-key fuzzy_title_author --output audit.csv`. The other choices are `title_author` and `format_hash`. Each selected rule reports its own groups and a suggested canonical book ID. `format_hash` reads candidate format files, so it can take longer than metadata-only rules.
 - `--restrict` scopes supported reports. For example, scope a stats report to a virtual library or an audit to a dotted tag. It isn't a write selector, and the trash listing stays library-wide.
 
+## Virtual libraries
+
+```bash
+cquarry --db "$db" --list-all-vls --vl-expressions
+cquarry --db "$db" --vl-info "Sci-Fi Wing" --vl-summary
+cquarry --db "$db" --vl-report --vl-exclude "Everything Unread"
+cquarry --db "$db" --vl-report "Sci-Fi Wing" "Fantasy Wing" --vl-group "Sci-Fi Wing" "Fantasy Wing"
+cquarry --db "$db" --vl-compare "Sci-Fi Wing" "Fantasy Wing" --format json
+```
+
+- `--list-all-vls` (also `--wings`) marks hidden and startup libraries. A library with 0 books has a valid definition that matches nothing. A broken definition shows its error instead of a count.
+- `--vl-info` shows the definition, what it refers to, and what refers to it. It ends with the `--restrict` search that scopes any other report to that library, such as `--stats`, `--facets`, `--health`, `--export` or `--fts`.
+- `--vl-report` counts the books in none, exactly one, and several of the libraries you name, or of all of them. Belonging to several is normal, not an error. Leave out views that cut across the others with `--vl-exclude`.
+- `--vl-group` lists the books in exactly the libraries you name and in no other selected one. Without a name it lists the books in none.
+- Shares are of the books in scope: the whole library, or what `--restrict` allows. The pair list gives each overlap as a share of the first library, of the second, and of both together.
+- If a selected definition is broken, the report exits 1. It still counts the valid ones, calls its coverage "at least", and leaves out the counts it can't know.
+- `--book ID` also lists the virtual libraries that hold a book.
+
+The TUI's Virtual Libraries screen opens one library to browse, search and report on. Its name and book count stay in every title until you clear the scope. To change definitions, see [Virtual libraries](library-maintenance.md#virtual-libraries).
+
 ### Reading the results
 
 A catalog is useful for browsing or feeding other tools; the book IDs it prints refer to this library. The stats report groups formats, ratings, authors, and tags. The series report lists titles by series position and flags gaps. A gap is a prompt to check the series, not proof that a book is missing from your collection.
@@ -231,8 +251,7 @@ to a catalogued book, while global checks still cover the whole library.
 
 Use `cquarry --fts 'spice' --fmt EPUB --snippets` for format-specific excerpts.
 `--fts-status` adds the whole library's indexing preference and extraction
-queue progress to the coverage report. `--wings --counts` follows the order of
-Calibre's virtual library tabs, including hidden libraries.
+queue progress to the coverage report.
 
 The TUI includes Facets, Categories, Data Files, Library Health, and Trash.
 Edit Book can replace or remove a cover image with the same backup and

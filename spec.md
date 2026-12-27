@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.2.0
+**Version:** 5.3.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 2.23.0), `vir-tui` (>= 2.8.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -88,6 +88,7 @@ the IDs in that view.
 | `coverfind.py` | Declared-cover extraction from EPUB/PDF (the import doors' cover seam). |
 | `httpfetch.py` | The metadata-source fetch helper (ISBN lookups). |
 | `schemawrite.py` / `setwrite.py` / `preview.py` | Library-schema writes, set-oriented book writes, and the shared isolated-snapshot preview runner. |
+| `vlwrite.py` / `modes/virtual.py` | Virtual-library changes over the engine's plan and apply pair, and the inspection, coverage, comparison, and export reads. |
 | `helpcli.py` / `restrict.py` / `style.py` | Help and machine contracts (`--help json`), the `--restrict` scoping view, and terminal themes. |
 | `output.py` | The read surface's output guard (`open_output`, `validate_output_file`, `OutputRefusedError`). |
 | `modes/*.py` | Feature-specific read-mode implementations plus shared JSON/custom/plugin helpers in `modes/common.py`. |
@@ -163,7 +164,11 @@ display the command's own result, including failures and empty exports.
 | Annotations | `--export-annotations` | E-reader highlights/bookmarks/notes as JSON, Markdown (`--format md`), or plain text (`--format text`); filterable with `--id`, `--user`, `--user-type {local,web}`, `--kind`, `--style`, `--sort-by-cfi`, and `--collection`; `--list-users`/`--list-types`/`--list-styles` dump the discovery surfaces (library-wide, unscoped by --restrict) |
 | Annotation search | `--search-annotations QUERY` | Ranked FTS5 search over the annotation index (raw FTS5 MATCH syntax, best first): `--id`, `--user`, `--kind`, and `--user-type {local,web}` filter, `--snippets` attaches context, `--no-stemming` searches exact word forms; composes with `--restrict` (book-id intersection) and the `--search` expression pairing; `--format json` and `--output` |
 | Entity notes | `--notes [FIELD]`, `--notes-show FIELD ITEM_ID`, `--notes-search QUERY` | Reads over `.calnotes/notes.db` through the engine's read tier: the list (field, item, display name, timestamps; orphaned notes show nameless), one note's document (the engine's plain-text export; `--as-html` for the engine's HTML export, `calres://` attachments inlined as data URLs when their resources resolve; missing exits 1), and the case/accent-folded text scan (`--field` scopes, `--snippets` attaches). Library-shape: `--restrict` refuses them (entity notes hang off fields, not books) |
-| Wings | `--wings` | List virtual libraries with book counts (`--format json` and `--output`). `--counts` follows Calibre sidebar order. |
+| Wings | `--wings`, `--list-all-vls` | List virtual libraries with book counts and their hidden, startup, empty or invalid state (`--format json` and `--output`). `--vl-sort {name,sidebar,count}` orders them (`--counts` is the sidebar order), `--vl-visible` leaves out hidden ones, `--vl-expressions` prints definitions. |
+| Virtual library | `--vl-info NAME` | Definition, references in both directions, members, and recent additions; `--vl-summary` adds formats, size, tags, authors, series, additions by month, and metadata gaps. An invalid definition is printed with its reason and exits 1. |
+| Coverage | `--vl-report [NAME ...]` | Coverage, exclusive books, exact combinations, containment, and pairwise overlap for the named libraries, or all of them; `--vl-exclude` drops cross-cutting views, `--vl-group` lists one exact combination, `--vl-max-pairs` bounds the pairs (default 500; over it they are skipped with a notice). An invalid definition makes the report partial: counts that need every definition are null and it exits 1. Text, JSON, or CSV. |
+| Compare | `--vl-compare A B` | Books in both, only in A, and only in B, with the search for each. Text, JSON, or CSV. |
+| Definitions | `--vl-export` | Every definition and the sidebar layout as version 1 JSON, the form `--vl-import` reads. `--restrict` is refused. |
 | Tags | `--tags` | Flat dump of every tag in the library with its book count (`--format json` and `--output`) |
 | Interactive | (no args) | Launch the Curses TUI with scrollable output pager |
 | Book detail | `--book ID[,ID...]`, `--book --untagged`, `--book ID --as-opf` | Full dossier per book: identifiers, format files (with stored-vs-disk verification and SHA-256 hashes), extra `data/` files, page metadata, sidecar `metadata.opf` vs DB drift, cover, comments (HTML stripped), custom columns, annotations, per-device reading progress, plugin data, conversion overrides; `--format json` for the machine-readable shape; `--untagged` selects cquarry's `find_untagged()`. `--as-opf` emits a Calibre OPF for one explicit ID and accepts guarded `--output`. |
@@ -354,17 +359,32 @@ book's last_modified), and deletion only FLAGS the column
 (`mark_for_delete`) for the purge Calibre runs at its next start. A label
 ending in `_index` is refused at the argument door: Calibre reserves that
 suffix for a series column's index.
-`--vl-add NAME EXPR`, `--vl-delete NAME`, and `--vl-rename OLD NEW`
+`--vl-add NAME EXPR` and `--vl-edit NAME EXPR`
 manage virtual-library expressions through the engine's typed
-`virtual_library_*` wrappers (issue #186 slice D, migrated off the raw
-read-modify-write `set_preference` dance): the expression is validated
+`virtual_library_add` wrapper: the expression is validated
 upfront -- the dry run compiles it against the real library and the
 engine revalidates against the candidate table at apply/preview -- the
 `*`-prefix reserved for temporary GUI virtual libraries is refused, and
 `virtual_lib_on_startup`, `virt_libs_order`, and `virt_libs_hidden` sync
 inside the engine's transaction on add-over-rename, rename, and delete.
 `--vl-replace` opts into overwriting an existing name (the door refuses
-the modifier alone). `--hierarchy-add CATEGORY`,
+the modifier alone).
+`--vl-rename OLD NEW`, `--vl-delete NAME ...`, the layout verbs
+(`--vl-hide`, `--vl-unhide`, `--vl-order`, `--vl-startup`,
+`--vl-startup-clear`, `--vl-layout-reset`), and `--vl-import FILE` run the
+engine's `plan_virtual_library_changes` / `apply_virtual_library_plan` pair.
+A rename rewrites every `vl:` reference in other definitions and saved
+searches. A delete is refused while something outside the same command uses
+the library, and it never removes a book. An import file is a `--vl-export`
+file, optionally with `rename` and `delete`; `--vl-mode {merge,replace}` and
+`--vl-conflict {error,keep,overwrite}` set the policy, the resulting set must
+be valid as a whole, and it applies in one transaction or not at all. Every
+`--vl-*` dry run and receipt lists the definition, membership, and layout
+changes (`changes` in JSON) with a plan id, and `--vl-expect PLAN_ID` refuses
+a change whose id differs from the one reviewed. A name that starts or ends
+with a quote is outside the planner's rules, so its rename or delete uses the
+one-definition writer, and only while nothing refers to it.
+`--hierarchy-add CATEGORY`,
 `--hierarchy-remove CATEGORY`, and `--hierarchy-separator CATEGORY SEP`
 manage Calibre's hierarchical categories (the `categories_using_hierarchy`
 and `categories_hierarchy_separators` rows); the separator must come from

@@ -33,6 +33,9 @@ _VALUES = {
     "--book": "1",
     "--entities": "authors",
     "--wing": "Shelf",
+    "--vl-info": "Shelf",
+    "--vl-report": "Shelf",
+    "--vl-compare": ("Shelf", "Zoo"),
 }
 
 
@@ -66,7 +69,10 @@ class _LibraryCase(unittest.TestCase):
         con = sqlite3.connect(cls.db)
         con.execute(
             "INSERT OR REPLACE INTO preferences (key, val) VALUES (?, ?)",
-            ("virtual_libraries", json.dumps({"Shelf": "tags:Fic.Fantasy"})),
+            (
+                "virtual_libraries",
+                json.dumps({"Shelf": "tags:Fic.Fantasy", "Zoo": "title:zoo"}),
+            ),
         )
         con.commit()
         con.close()
