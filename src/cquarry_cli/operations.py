@@ -90,6 +90,7 @@ RUN_EFFECTS = {
     "customize": (_C,),
     "debug-tools": (_R, _F),
     "device": (_F,),
+    "config": (_R,),
     "news": (_N, _F),
 }
 INTAKE_EFFECTS = {
@@ -284,6 +285,7 @@ def _writes(parser: argparse.ArgumentParser) -> list[dict]:
             *shared,
             actions["commit_per_book"],
             actions["preview"],
+            actions["select"],
         ]
     )
     schema["allOf"] = [
@@ -297,7 +299,7 @@ def _writes(parser: argparse.ArgumentParser) -> list[dict]:
             "write.set",
             "cquarry",
             "Edit a set of books",
-            (_R, _W),
+            (_R, _W, _I),
             schema,
             details["set"]["exits"],
             needs=[_APPLY, _LIBRARY],

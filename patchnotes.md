@@ -1,5 +1,16 @@
 # CalibreQuarry Patch Notes
 
+# 5.15.0 (2026-12-27): Pick, review and format books in one command
+
+- `--ids -` reads book IDs from standard input, so `cquarry --pick | cquarry --ids - --batch-add-tag X` needs no shell glue. It works for batch edits, every `run` verb with `--ids`, and `run edit --export` and `--plan`. `--book -` does the same. Empty or invalid input exits 2 and writes nothing (#454).
+- `--from-pick` opens the book picker to choose the books for a batch edit or for `run edit`. Esc writes nothing and exits 0 (#454).
+- `--template TEXT` prints one line per book in your own layout for `--search`, `--recent` and `--pick`, such as `--template '{id}\t{authors}\t{title} ({pubyear})'`. `{#label}` is a custom column. A template holds only field names and widths, and a value can't add a line or a column (#449).
+- `--select`, with `--apply` on a batch edit, shows what would change in each book and asks before anything is written. If a book you leave out would change anyway, because it shares a name the edit re-spells, nothing is written (#448).
+- A mistake in the `run edit` file no longer throws your edits away. The error is shown and the editor can open again with your text (#448).
+- **Changed output:** the text of `--preview` and `run edit` shows what changed inside a value. Lists show added and removed names, long text is cut around the change, and a terminal colors the changed part. JSON is the same as before (#448).
+- `cquarry run config` shows which library, settings file, plugin folder, theme and editor are in use, and why. It opens nothing and writes nothing (#451).
+- `--columns --all-fields` also lists the built-in fields, with what you can search, sort by and pass to `--fields` (#451).
+
 # 5.14.1 (2026-12-27): One way to choose books, and corrected docs
 
 - Every `run` verb reads `--ids` and `--search` the same way. An error now names every unknown book instead of only the first, and says what a bad ID list should look like (#453).

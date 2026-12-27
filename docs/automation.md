@@ -65,6 +65,27 @@ cquarry --db "$db" --search 'rating:false' --sort-by=id --limit 100 --offset 100
 
 `--count` ignores the page and prints the full total. When you page with `--offset`, sort by something unique such as `id`, or end the sort with it. A page past the end is empty.
 
+To use the result as the target of another command, pipe it into `--ids -`:
+
+```bash
+cquarry --db "$db" --search 'rating:false' --ids-only | cquarry --db "$db" --ids - --batch-add-tag "Unrated"
+cquarry --db "$db" --search 'rating:false' --ids-only | cquarry run edit --db "$db" --ids - --export plan.json
+```
+
+`-` also works with `--book` and with the `--ids` of every `run` verb. IDs can be on separate lines or separated by commas or spaces. When the input is empty or isn't a list of IDs, the second command exits 2 and writes nothing.
+
+## Print your own line for each book
+
+`--template` prints one line per book, for `--search`, `--recent` and `--pick`:
+
+```bash
+cquarry --db "$db" --search 'tags:SciFi' --sort-by=id --template '{id}\t{authors}\t{title} ({pubyear})'
+```
+
+The fields are `id`, `title`, `authors`, `author_sort`, `series`, `series_index`, `tags`, `formats`, `languages`, `publisher`, `pubdate`, `pubyear`, `added`, `modified`, `rating`, `stars`, `pages`, `identifiers`, `uuid`, and `#label` for a custom column. A missing value is blank. `\t` is a tab, `\n` a new line, and `{{` a brace. A width can follow the name: `{id:>6}`, or `{title:<40.40}` to cut the title at 40 characters.
+
+Tabs and line breaks inside a value become spaces, so the columns hold. A template replaces the other options that decide what a line shows, such as `--format`, `--fields` and `--show-id`; using both exits 2. An unknown field also exits 2.
+
 ## Sort and page
 
 | Order | Flag |
@@ -76,7 +97,15 @@ cquarry --db "$db" --search 'rating:false' --sort-by=id --limit 100 --offset 100
 | Series, then position in the series | `--sort-by=series` |
 | Author, then newest publication, then ID | `--sort-by=author_sort,-pubdate,id` |
 
-Use the `=` form so a leading `-` isn't read as another flag.
+Use the `=` form so a leading `-` isn't read as another flag. `cquarry --columns --all-fields` lists every field, with `sortable` in its JSON.
+
+## Check which library and settings are used
+
+```bash
+cquarry run config --format json
+```
+
+It reports the library a command would open and where that came from: `--db`, the saved settings or a default location. It also names the settings file, plugin folder, theme and editor. It opens no library and saves nothing, unlike the first normal command, which saves the library it finds. When there is no library, `library.path` is `null`, `library.problem` says why, and the exit code is still 0.
 
 ## Empty results and exit codes
 
@@ -85,7 +114,7 @@ No match is a successful search. These all exit 0:
 | Search output | When nothing matches |
 | --- | --- |
 | `--count` | `0` |
-| `--ids-only` | no output |
+| `--ids-only`, `--template` | no output |
 | `--ids-only --format json`, `--format json` | `[]` |
 | `--format csv` | the header row on stdout or in the output file, and a message on stderr |
 | text, Markdown | no output on stdout, and a message on stderr |

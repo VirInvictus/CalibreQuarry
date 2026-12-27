@@ -16,6 +16,7 @@ from cquarry_cli.modes.common import (
     normalize_custom_columns,
     series_index_value,
 )
+from cquarry_cli.modes.template import BookTemplate
 from cquarry_cli.output import open_output
 from cquarry_cli.style import progress_bar
 
@@ -288,6 +289,7 @@ def run_search_export(
     ids_only: bool = False,
     quiet: bool = False,
     show_id: bool = False,
+    template: BookTemplate | None = None,
 ) -> int:
     """Evaluate a search query and write matching books.
 
@@ -335,6 +337,8 @@ def run_search_export(
     except ParseException as e:
         print(f"ERROR: could not parse the search query: {e}", file=sys.stderr)
         return 1
+    if template is not None:
+        template.bind(db)
 
     if count_only:
         if fmt == "json":
@@ -408,6 +412,11 @@ def run_search_export(
         with open_output(output, db.db_path) as (stream, _out_path):
             for bid in id_list:
                 stream.write(f"{bid}\n")
+        return 0
+
+    if template is not None:
+        with open_output(output, db.db_path) as (stream, _out_path):
+            template.write(books, stream)
         return 0
 
     if fmt == "md":

@@ -153,7 +153,7 @@ class TestPlanRoundTrip(PlanCase):
         plan["books"][0]["tags"] = ["New"]
         code, out, err = self.cli("--plan", "-", stdin=json.dumps(plan))
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("tags: ['Old'] -> ['New']", out)
+        self.assertIn("tags: + 'New', - 'Old'", out)
         self.assertIn("plan id: ", out)
         self.assertIn("Dry run", out)
 

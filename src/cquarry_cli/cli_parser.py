@@ -29,14 +29,17 @@ from cquarry_cli.modes.audit import DUPLICATE_RULES
 from vir_tui import available_themes
 
 
-def _book_ids(value: str) -> list[int]:
+def _book_ids(value: str) -> list[int] | str:
     """Parse --book's id list: `42` or `42,43,44` (whitespace tolerated).
+    `-` stays as it is; the mode reads standard input once it runs.
 
     An empty string is the bare `--book` form (argparse applies the type to
     the const too) and comes back as an empty list for the dispatch to
     resolve: with --untagged it selects the untagged set, without one it is
     a usage error.
     """
+    if value == "-":
+        return value
     ids: list[int] = []
     for part in (value or "").split(","):
         part = part.strip()
@@ -329,6 +332,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --search: print only matching book IDs (one per line, or JSON array)",
     )
     mods.add_argument(
+        "--template",
+        default=None,
+        metavar="TEXT",
+        help="With --search, --recent, or --pick: print one line per book in "
+        "this layout, e.g. '{id}\\t{authors}\\t{title} ({pubyear})'; "
+        "{#label} is a custom column",
+    )
+    mods.add_argument(
+        "--all-fields",
+        dest="all_fields",
+        action="store_true",
+        help="With --columns: also list the built-in fields, and what each "
+        "one works with (search, sort, --fields)",
+    )
+    mods.add_argument(
         "--facet-fields",
         dest="facet_fields",
         default=None,
@@ -575,7 +593,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         type=_book_ids,
         metavar="BOOK_ID[,BOOK_ID...]",
-        help="Show the full record for one book or a comma-separated list: "
+        help="Show the full record for one book or a comma-separated list "
+        "(- reads the ids from standard input): "
         "identifiers, format files, cover, comments, custom columns, "
         "annotations, reading progress. --format json emits the "
         "machine-readable dossier. With --untagged, give no ids to "
@@ -1486,7 +1505,15 @@ def build_parser() -> argparse.ArgumentParser:
         dest="set_ids",
         default=None,
         metavar="ID[,ID...]",
-        help="Target set: explicit book ids (set mode)",
+        help="Target set: explicit book ids (set mode), or - to read them "
+        "from standard input",
+    )
+    src.add_argument(
+        "--from-pick",
+        dest="from_pick",
+        action="store_true",
+        help="Target set: choose the books in the --pick screen (needs a "
+        "terminal; Esc changes nothing)",
     )
     src.add_argument(
         "--from-search",
@@ -1728,6 +1755,14 @@ def build_parser() -> argparse.ArgumentParser:
         "(requires Calibre closed; nothing is written)",
     )
 
+    s.add_argument(
+        "--select",
+        dest="select",
+        action="store_true",
+        help="With --apply on a set write: show each book's changes and ask "
+        "whether to make them, before anything is written (needs a terminal)",
+    )
+
     # --- The acquisition run verbs (Phase 17) & plugin system (Phase 21) ---
     _attach_subcommands(p)
     return p
@@ -1780,7 +1815,7 @@ def _build_run_subparser(sub) -> None:
     targets_p.add_argument(
         "--ids",
         default=None,
-        help="target set: explicit book ids (ID[,ID...])",
+        help="target set: explicit book ids (ID[,ID...], or - for standard input)",
     )
 
     backup_p = argparse.ArgumentParser(add_help=False)
@@ -2298,6 +2333,12 @@ def _build_run_subparser(sub) -> None:
         "(JSON, per-field diff, one batch on --apply)",
     )
     editp.add_argument(
+        "--from-pick",
+        dest="from_pick",
+        action="store_true",
+        help="target set: choose the books in the --pick screen",
+    )
+    editp.add_argument(
         "--fields",
         default=None,
         help="comma-separated subset of the editable fields (default: all)",
@@ -2321,6 +2362,13 @@ def _build_run_subparser(sub) -> None:
         metavar="PLAN_ID",
         default=None,
         help="with --plan: refuse unless the plan id matches the dry run's",
+    )
+
+    rsub.add_parser(
+        "config",
+        parents=[common_p],
+        allow_abbrev=False,
+        help="show which library, settings, plugin folder and theme are in use",
     )
 
     # -- direct library writes (issue #186: calibredb parity) --------------

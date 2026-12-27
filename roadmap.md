@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.14.1.
+What's done, what's next. Updated as of v5.15.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -66,6 +66,7 @@ Standing rules, unchanged:
 | Reviewed batches | Approvals and receipts tied to file contents, seal checks, JSON help for read modes, virtual-library tools, plan files, and full-text coverage (#341-#423) | 2026-12-26 | v5.0.0-v5.5.0 |
 | Verified files | PDF comparison, staged file writes, staged intake, curation plans, batch status and resume, the book card, workflows in the menu, scoped reads and typed operations (#362, #377-#404) | 2026-12-27 | v5.6.0-v5.13.0 |
 | Fixes and recovery | Exact selections, safer paths and reports, crash recovery for every file change, quiet run verbs, shared book selection, and corrected docs (#427-#459) | 2026-12-27 | v5.13.1-v5.14.1 |
+| Pick, review and format | Ids from a pipe and the picker, `--select`, line templates, `run config`, the built-in field list (#448, #449, #451, #454) | 2026-12-27 | v5.15.0 |
 
 ## Open work
 

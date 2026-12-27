@@ -242,8 +242,17 @@ class TestDocumentedCommands(_LibraryCase):
     """#363."""
 
     def run_line(self, line):
-        argv = shlex.split(line.replace("$db", str(self.library)))[1:]
-        return self.cli(*argv)
+        """Run a documented line; a pipe feeds each command to the next."""
+        argv = shlex.split(line.replace("$db", str(self.library)))
+        piped = ""
+        while argv:
+            stop = argv.index("|") if "|" in argv else len(argv)
+            with mock.patch("sys.stdin", io.StringIO(piped)):
+                code, piped, err = self.cli(*argv[1:stop])
+            if code:
+                break
+            argv = argv[stop + 1 :]
+        return code, piped, err
 
     def test_the_copied_commands_run_and_change_nothing(self):
         before = self.db.read_bytes()

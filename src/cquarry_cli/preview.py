@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from typing import Any
 
-from cquarry_cli import guards
+from cquarry_cli import guards, textdiff
 
 #: The engine's typed refusal text for operations outside the preview
 #: whitelist (cquarry._write_preview._PreviewOperations). Matched by
@@ -179,6 +179,19 @@ def _diff_payload(diff: Any) -> dict:
     return {"old": diff.old, "new": diff.new}
 
 
+def change_lines(changes: dict) -> list[str]:
+    """One line for each changed field of one book."""
+    return [
+        f"{field}: "
+        + (
+            textdiff.items_change(diff["added"], diff["removed"])
+            if "added" in diff
+            else textdiff.change(diff["old"], diff["new"])
+        )
+        for field, diff in changes.items()
+    ]
+
+
 def render_plan_lines(payload: dict) -> list[str]:
     """Human-readable Preview section lines for a plan payload."""
     lines: list[str] = []
@@ -201,15 +214,7 @@ def render_plan_lines(payload: dict) -> list[str]:
         if not changes:
             lines.append("  (no change)")
             continue
-        for field, diff in changes.items():
-            if "added" in diff:
-                parts = [f"+ {v!r}" for v in diff["added"]]
-                parts += [f"- {v!r}" for v in diff["removed"]]
-                lines.append(f"  {field}: " + ", ".join(parts))
-            else:
-                lines.append(
-                    f"  {field}: {_brief(diff['old'])} -> {_brief(diff['new'])}"
-                )
+        lines += [f"  {line}" for line in change_lines(changes)]
 
     cascaded = payload["cascade_book_ids"]
     if cascaded:
@@ -234,13 +239,8 @@ def render_plan_lines(payload: dict) -> list[str]:
     if ops:
         lines.append(f"Deferred file operations: {len(ops)}")
         for op in ops:
-            lines.append(f"  - {_file_op_line(op)}")
+            lines.append(f"  - {file_op_line(op)}")
     return lines
-
-
-def _brief(value) -> str:
-    text = repr(value)
-    return text if len(text) <= 60 else text[:57] + "..."
 
 
 def _jsonish(value) -> str:
@@ -251,7 +251,7 @@ def _jsonish(value) -> str:
     return text if len(text) <= 100 else text[:97] + "..."
 
 
-def _file_op_line(op: dict) -> str:
+def file_op_line(op: dict) -> str:
     desc = f"{op['action']} book {op['book_id']}"
     if op.get("format"):
         desc += f" [{op['format']}]"
@@ -266,6 +266,8 @@ def _file_op_line(op: dict) -> str:
 
 __all__ = [
     "EMPTY_PAYLOAD",
+    "change_lines",
+    "file_op_line",
     "plan_payload",
     "preview_pass",
     "render_plan_lines",

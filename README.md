@@ -132,14 +132,18 @@ CalibreQuarry separates library inspection from explicit mutation, with database
 ## Interactive book picker
 
 Use `cquarry --pick` to filter and mark books interactively and send the
-selected IDs to a shell command. Tab marks a book, Enter confirms, and Esc
-cancels. Add `--restrict 'tags:Unread'` to scope the list or
-`--pick-field path` to emit one absolute format path per book.
+selected IDs to another command, which reads them with `--ids -` or `--book -`.
+Tab marks a book, Enter confirms, and Esc cancels. Add
+`--restrict 'tags:Unread'` to scope the list, `--pick-field path` to emit one
+absolute format path per book, or `--template` to choose what each line says.
 
 ```sh
-ids=$(cquarry --pick | paste -sd,)
-[ -z "$ids" ] || cquarry --book "$ids"
+cquarry --pick | cquarry --book -
+cquarry --pick --template '{authors}: {title} ({pubyear})'
+cquarry --from-pick --batch-add-tag "Read next" --preview
 ```
+
+`--from-pick` opens the same screen to choose the books for a batch edit.
 
 ## More help
 

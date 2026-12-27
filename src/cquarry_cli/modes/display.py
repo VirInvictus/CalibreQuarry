@@ -18,7 +18,9 @@ from cquarry_cli.modes.common import (
     normalize_custom_columns,
     series_index_value,
 )
+from cquarry_cli.modes.template import BookTemplate
 from cquarry_cli.modes.virtual import fold_name, layout_state
+from cquarry_cli.output import open_output
 from cquarry_cli.style import C_DIM, C_TITLE, color
 
 
@@ -32,6 +34,7 @@ def show_recent(
     show_id: bool = False,
     show_tags: bool = False,
     show_custom: str | Sequence[str] | None = None,
+    template: BookTemplate | None = None,
 ) -> int:
     """Show most recently added books. ``fmt == "json"`` emits the same
     rows as the pretty listing, machine-shaped (issue #59): the slim
@@ -53,6 +56,12 @@ def show_recent(
     books = db.get_all_books()
     by_date = sorted(books, key=lambda b: b["timestamp"] or "", reverse=True)
     rows = by_date[:count]
+
+    if template is not None:
+        template.bind(db)
+        with open_output(output, db.db_path) as (stream, _out_path):
+            template.write(rows, stream)
+        return 0
 
     if fmt == "json":
         payload = []

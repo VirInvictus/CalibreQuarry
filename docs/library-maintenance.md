@@ -22,7 +22,15 @@ cquarry --db "$db" --ids 42,43 --batch-add-tag "Needs Review"
 cquarry --db "$db" --ids 42,43 --batch-add-tag "Needs Review" --apply --backup-dir "$backup"
 ```
 
-Other selectors include `--from-search`, `--from-untagged`, and `--from-manifest`. Bulk changes normally use one transaction. With `--commit-per-book`, successful books can commit even if another book fails. The report distinguishes applied, already-correct, and failed changes; use `--format json` to save or process the report. Bulk rating clears are restricted to books imported by an approved, sealed manifest. The protected reading-status fields aren't editable through these commands.
+Other selectors include `--from-search`, `--from-untagged`, and `--from-manifest`. `--from-pick` opens the book picker, and `--ids -` reads the IDs from a pipe. Bulk changes normally use one transaction. With `--commit-per-book`, successful books can commit even if another book fails. The report distinguishes applied, already-correct, and failed changes; use `--format json` to save or process the report. Bulk rating clears are restricted to books imported by an approved, sealed manifest. The protected reading-status fields aren't editable through these commands.
+
+To decide book by book, add `--select` to `--apply`. It shows what would change in each book and asks, and only then writes the books you kept:
+
+```bash
+cquarry --db "$db" --from-search 'tags:=Scifi' --batch-add-tag "Science Fiction" --batch-remove-tag Scifi --apply --backup-dir "$backup" --select
+```
+
+Answer `y` or `n` for each book, `a` to accept the rest, or `q` to write nothing. Books that wouldn't change aren't asked about. Calibre keeps one spelling of each tag, author, series and publisher, so a book you leave out can still change when the edit re-spells a name it shares. In that case nothing is written, and the message names the book.
 
 Custom-column, saved-search, and virtual-library changes also preview first. They require `--apply`, Calibre closed, and an external backup directory to write. Removing a custom column marks it for deletion; Calibre finishes the removal the next time it starts. Renaming a saved search or virtual library won't overwrite an existing name. A column label ending in `_index` is refused up front; Calibre reserves that suffix.
 
@@ -32,6 +40,16 @@ The same rails carry Calibre's hierarchical categories. `--hierarchy-add CATEGOR
 cquarry --db "$db" --hierarchy-separator tags " / "
 cquarry --db "$db" --hierarchy-separator tags " / " --apply --backup-dir "$backup"
 ```
+
+## Edit books in your editor
+
+`cquarry run edit` opens the chosen books in `$VISUAL` or `$EDITOR`. Choose them with `--ids`, `--search` or `--from-pick`:
+
+```bash
+cquarry run edit --db "$db" --from-pick --fields title,tags --apply --backup-dir "$backup"
+```
+
+If the saved text has a mistake, the error is shown and you can open the same text again. Without `--apply` it only shows the changes.
 
 ## Edit many books from a file
 

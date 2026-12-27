@@ -2,7 +2,7 @@
 
 Phase 16 (roadmap): the read side is batch-shaped; this is the write
 side's counterpart. Exactly one target source per invocation (--ids,
---from-search, --from-untagged, --from-manifest) feeds any number of
+--from-search, --from-untagged, --from-manifest, --from-pick) feeds any number of
 id-less ``--batch-*`` verbs, each applied to every targeted book. Dry-run
 by default: nothing opens ``WritableCalibreDB`` without ``--apply``.
 
@@ -41,6 +41,9 @@ row failed or is unsupported (or a guard refused), 2 usage. In JSON the
 ``results`` rows carry the snapshot statuses and a ``preview`` key
 carries the plan; without the flag the dry-run output is unchanged.
 
+``--select`` asks about each book the edit changes before ``--apply``
+saves anything (setreview.py), and only the approved books are written.
+
 This module is write-path code (imports writeops and cquarry.write);
 read modes never import it.
 """
@@ -51,7 +54,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from cquarry_cli import guards, writeops
+from cquarry_cli import guards, setreview, writeops
 from cquarry_cli.dests import BATCH_BOOL_DESTS, BATCH_VALUE_DESTS, SET_MODE_SOURCES
 from cquarry_cli.preview import (
     preview_pass,
@@ -59,6 +62,7 @@ from cquarry_cli.preview import (
     render_plan_lines,
     run_action,
 )
+from cquarry_cli.targets import parse_ids, pick_targets
 
 # Set mode's target sources and verb dests come from dests.py, the one
 # shared source for every parallel dest list (restrict's refusal gate
@@ -75,6 +79,11 @@ class _RollbackNeeded(Exception):
 
 
 def _parse_id_list(raw: str, what: str) -> list[int]:
+    if raw.strip() == "-" and what == "--ids":
+        try:
+            return parse_ids(raw)
+        except ValueError as e:
+            raise _UsageError(str(e)) from None
     ids: list[int] = []
     for token in raw.replace(",", " ").split():
         try:
@@ -104,6 +113,12 @@ def _resolve_targets(args, db) -> tuple[list[int], str]:
 
         ids = sorted(find_untagged(db))
         target = "--from-untagged"
+    elif args.from_pick:
+        try:
+            ids = pick_targets(db)
+        except ValueError as e:
+            raise _UsageError(str(e)) from None
+        target = "--from-pick"
     else:
         path = Path(args.from_manifest).expanduser()
         try:
@@ -533,7 +548,7 @@ def _validate(args) -> None:
     if not sources and _has_verbs(args):
         raise _UsageError(
             "--batch-* verbs need a target source: --ids, --from-search, "
-            "--from-untagged, or --from-manifest."
+            "--from-untagged, --from-manifest, or --from-pick."
         )
     singles = [
         d for d in writeops.SINGLE_BOOK_DESTS if getattr(args, d, None) is not None
@@ -561,6 +576,13 @@ def _validate(args) -> None:
         raise _UsageError(
             "--preview upgrades the dry run; it cannot combine with --apply."
         )
+    if args.select:
+        if not args.apply:
+            raise _UsageError(
+                "--select chooses what --apply writes; use --preview to look first."
+            )
+        if not (sys.stdin.isatty() and sys.stderr.isatty()):
+            raise _UsageError("--select asks about each book, so it needs a terminal.")
 
 
 def _run_one(results, wdb, book_id: int, label: str, make) -> None:
@@ -650,6 +672,7 @@ def _report_json(
     dry_run: bool,
     ids: list[int],
     preview: dict | None = None,
+    left_out: list[int] | None = None,
 ) -> None:
     payload = {
         "target": target,
@@ -661,7 +684,17 @@ def _report_json(
     }
     if preview is not None:
         payload["preview"] = preview
+    if left_out is not None:
+        payload["left_out"] = left_out
     print(json.dumps(payload))
+
+
+def _preview_rows(handle, ids, specs) -> list[dict]:
+    return [
+        {"id": book_id, **run_action(handle, label, make(book_id))}
+        for book_id in ids
+        for _name, label, make in specs
+    ]
 
 
 def _dispatch_preview(args, db_path: str, target: str, specs, verbs, ids) -> int:
@@ -671,12 +704,7 @@ def _dispatch_preview(args, db_path: str, target: str, specs, verbs, ids) -> int
     or a refusal, 2 usage (refusals up the call chain)."""
 
     def work(handle):
-        rows = []
-        for book_id in ids:
-            for _name, label, make in specs:
-                row = run_action(handle, label, make(book_id))
-                rows.append({"id": book_id, **row})
-        return rows
+        return _preview_rows(handle, ids, specs)
 
     rc, rows, payload = preview_pass(db_path, work if ids else None)
     if rc:
@@ -782,6 +810,25 @@ def dispatch_set_write(args, db_path: str) -> int | None:
             )
             return 2
 
+    def rails(backup: bool) -> tuple[int, str | None]:
+        return guards.preflight_write_rails(
+            db_path,
+            backup_dir=args.backup_dir,
+            require_backup=True,
+            make_backup_now=backup,
+            context_label="--apply",
+            missing_backup_message=(
+                "ERROR: --apply requires --backup-dir (back up metadata.db "
+                "OUTSIDE the library directory)."
+            ),
+        )
+
+    if apply_mode and (args.from_pick or args.select):
+        # Refuse before asking anything, not after the answers are in.
+        rc, _none = rails(False)
+        if rc:
+            return rc
+
     # Read-only resolution first: nothing writable is open yet.
     with CalibreDB(db_path) as db:
         try:
@@ -813,11 +860,36 @@ def dispatch_set_write(args, db_path: str) -> int | None:
         except _UsageError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2
+        titles = (
+            {b["id"]: b["title"] for b in db.list_books(ids=ids)} if args.select else {}
+        )
 
     # The label is the per-occurrence identity in every report (two
     # --batch-add-tag flags must stay distinguishable); the machine name
     # in the specs tuples is only internal.
     verbs = list(dict.fromkeys(spec[1] for spec in specs))
+
+    left_out: list[int] | None = None
+    nothing = args.from_pick and not ids
+    if args.select and ids:
+        rc, chosen = setreview.choose_books(
+            db_path,
+            ids,
+            titles,
+            lambda handle, some: _preview_rows(handle, some, specs),
+        )
+        if rc:
+            return rc
+        left_out = [i for i in ids if i not in set(chosen)]
+        ids, nothing = chosen, not chosen
+    if nothing:
+        if getattr(args, "format", None) == "json":
+            _report_json(
+                target, verbs, [], False, not apply_mode, ids, left_out=left_out
+            )
+        elif not args.quiet:
+            print("Nothing chosen. Nothing written.")
+        return 0
 
     if not apply_mode:
         if getattr(args, "preview", False):
@@ -839,17 +911,7 @@ def dispatch_set_write(args, db_path: str) -> int | None:
                 print(f"  - {label}")
         return 0
 
-    rc, backup_str = guards.preflight_write_rails(
-        db_path,
-        backup_dir=args.backup_dir,
-        require_backup=True,
-        make_backup_now=bool(ids),
-        context_label="--apply",
-        missing_backup_message=(
-            "ERROR: --apply requires --backup-dir (back up metadata.db "
-            "OUTSIDE the library directory)."
-        ),
-    )
+    rc, backup_str = rails(bool(ids))
     if rc:
         return rc
     if not ids:
@@ -953,7 +1015,9 @@ def dispatch_set_write(args, db_path: str) -> int | None:
         return 1
 
     if getattr(args, "format", None) == "json":
-        _report_json(target, verbs, results, committed, False, ids)
+        _report_json(target, verbs, results, committed, False, ids, left_out=left_out)
     else:
+        if left_out and not args.quiet:
+            print(f"Left out {len(left_out)} book(s): {', '.join(map(str, left_out))}")
         _report_text(args, target, specs, results, committed, backup, len(ids))
     return 0 if committed else 1

@@ -17,6 +17,7 @@ from vir_tui import (
     safe_addstr,
 )
 
+from cquarry_cli.modes.template import BookTemplate, TemplateError
 from cquarry_cli.restrict import RestrictedView
 
 
@@ -155,49 +156,77 @@ def _format_paths(db: CalibreDB, selected: list[dict]) -> list[str]:
     return paths
 
 
-def run_picker(db_arg: str | None, restrict: str | None, field: str) -> int:
+class PickerError(Exception):
+    """The picker can't open here; the message says why."""
+
+
+@contextmanager
+def _terminal() -> Iterator[int]:
+    """The controlling terminal, checked for curses. It works in a pipe, whose
+    own ends are standard input and output."""
     try:
         import curses
 
         tty = os.open("/dev/tty", os.O_RDWR)
     except (ImportError, OSError) as exc:
-        print(f"ERROR: --pick needs an interactive terminal: {exc}", file=sys.stderr)
-        return 2
-
+        raise PickerError(f"needs an interactive terminal: {exc}") from None
     try:
         # Validate terminfo before initscr, which may terminate on an
         # unsupported TERM instead of raising to Python.
         curses.setupterm(fd=tty)
-        with CalibreDB(find_db(db_arg)) as db:
+        yield tty
+    except curses.error as exc:
+        raise PickerError(f"cannot use the terminal: {exc}") from None
+    finally:
+        os.close(tty)
+
+
+def _choose(tty: int, view: CalibreDB) -> list[dict]:
+    with _terminal_stdio(tty), interactive_session() as screen:
+        if screen is not None:
+            return pick_books(screen, view, multiple=True)
+    raise PickerError("cannot open a curses screen on this terminal.")
+
+
+def choose_ids(db: CalibreDB) -> list[int]:
+    """The books picked for another command, or [] when Esc cancels (#454)."""
+    with _terminal() as tty:
+        return [book["id"] for book in _choose(tty, db)]
+
+
+def run_picker(
+    db_arg: str | None,
+    restrict: str | None,
+    field: str,
+    template: BookTemplate | None = None,
+) -> int:
+    try:
+        with _terminal() as tty, CalibreDB(find_db(db_arg)) as db:
+            if template is not None:
+                template.bind(db)
             if restrict:
                 query = db.compile_search(restrict)
                 view = RestrictedView(db, query.evaluate(), query=query)
             else:
                 view = db
-            with _terminal_stdio(tty), interactive_session() as screen:
-                if screen is not None:
-                    selected = pick_books(screen, view, multiple=True)
-            if screen is None:
-                print(
-                    "ERROR: --pick cannot open a curses screen on this terminal.",
-                    file=sys.stderr,
-                )
-                return 2
-            values = (
-                _format_paths(view, selected)
-                if field == "path"
-                else [str(book["id"]) for book in selected]
-            )
-    except curses.error as exc:
-        print(f"ERROR: --pick cannot use the terminal: {exc}", file=sys.stderr)
+            selected = _choose(tty, view)
+            if template is not None:
+                values = [template.render(book) for book in selected]
+            elif field == "path":
+                values = _format_paths(view, selected)
+            else:
+                values = [str(book["id"]) for book in selected]
+    except PickerError as exc:
+        print(f"ERROR: --pick {exc}", file=sys.stderr)
+        return 2
+    except TemplateError as exc:
+        print(f"ERROR: --template: {exc}.", file=sys.stderr)
         return 2
     except (ParseException, ValueError) as exc:
         print(f"ERROR: --pick: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
-    finally:
-        os.close(tty)
 
     if values:
         try:

@@ -157,6 +157,10 @@ def dispatch_run(args) -> int:
         return _THIS_MODULE.verify_manifest_seal(
             args.manifest, as_json=getattr(args, "format", None) == "json"
         )
+    if args.phase == "config":
+        from cquarry_cli.run_config import run_config
+
+        return run_config(args)
     if args.phase == "status":
         from cquarry_cli.run_phases.status import run_status
 
