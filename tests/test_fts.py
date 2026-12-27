@@ -381,6 +381,38 @@ class TestFtsEvidence(_FtsCase):
         self.assertEqual(code, 0)
         self.assertIn("FTS evidence: found", out)
         self.assertIn("1 match(es), 1 verified", out)
+        # 5.13.3 (#438): the matches are named, snippets or not.
+        self.assertIn("#1 Dune", out)
+        self.assertIn("[EPUB]\n", out)
+
+    def test_unverified_matches_are_not_called_missing(self):
+        # 5.13.3 (#438)
+        sidecar = os.path.join(self.tmpdir, "full-text-search.db")
+        con = sqlite3.connect(sidecar)
+        con.execute("INSERT INTO dirtied_formats VALUES (1,'EPUB','2024-01-04')")
+        con.commit()
+        con.close()
+        code, out, _ = self.run_cli(
+            "--fts", "spice", "--fts-evidence", "--snippets", "--db", self.db_path
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Inconclusive: 1 match(es) found", out)
+        self.assertNotIn("no-matches answer", out)
+        self.assertIn("#1 Dune", out)
+        self.assertIn("[EPUB] (dirty)", out)
+
+    def test_matches_past_the_limit_are_counted(self):
+        # 5.13.3 (#438)
+        from functools import partial
+
+        from cquarry_cli.modes import fts
+
+        limited = partial(fts.search_text_evidence, limit=1)
+        with mock.patch.object(fts, "search_text_evidence", limited):
+            _, out, _ = self.run_cli(
+                "--fts", "needle", "--fts-evidence", "--db", self.db_path
+            )
+        self.assertIn("... and 1 more match(es) not listed", out)
 
     def test_evidence_json_carries_coverage_and_books(self):
         fd, path = tempfile.mkstemp(suffix=".json", prefix="cquarry_fts_ev_out_")

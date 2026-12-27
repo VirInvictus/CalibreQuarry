@@ -6,6 +6,13 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 
 See [the archive](contract-notes.md) for earlier release contracts.
 
+- **Text reports are buffered (5.13.3, #430).** `_text_to_file()` in
+  `modes/virtual.py` writes `--output` after the report ran, and only when it
+  succeeded or printed something. A mode that can refuse after opening its
+  output must do the same: `open_output()` replaces the file on any normal
+  return.
+- **Skipped checks (5.13.3, #431).** Text for a check family goes through
+  `run_audit()`'s `ran()`; an empty result isn't a clean one.
 - **A failed stamp restores the original (5.13.2, #442).** Every `return False`
   after a write in `stamp_pdf._stamp_one()` first copies the backup back. Stamp
   maps are checked whole, check digits included, before the first tool runs.

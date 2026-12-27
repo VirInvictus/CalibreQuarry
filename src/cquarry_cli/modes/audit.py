@@ -526,6 +526,9 @@ def run_audit(
     books = extras["books"]
     all_series = extras["series"]
 
+    def ran(check: str) -> bool:
+        return not requested or check in requested
+
     fieldnames = ["id", "title", "author", "issue_type", "issues"]
     with open_output(output, db.db_path) as (f, out_path):
         w = csv.DictWriter(f, fieldnames=fieldnames)
@@ -545,7 +548,8 @@ def run_audit(
 
         lib_uuid = db.get_library_uuid()
         provenance = f" (library {lib_uuid})" if lib_uuid else ""
-        print(f"Audited {len(books)} books, {len(all_series)} series.{provenance}")
+        series = f", {len(all_series)} series" if ran("series_gap") else ""
+        print(f"Audited {len(books)} books{series}.{provenance}")
 
         issue_str = f"{len(issues)} issues"
         if len(issues) > 0:
@@ -655,12 +659,17 @@ def run_audit(
             if len(dirtied) > 10:
                 print(f"  ... and {len(dirtied) - 10} more")
 
-        print_tree_summary(
-            [i for i in issues if i["issue_type"] == "tree"], quiet=quiet
-        )
+        if ran("filesystem_checks"):
+            print_tree_summary(
+                [i for i in issues if i["issue_type"] == "tree"], quiet=quiet
+            )
+        else:
+            print(
+                "\nFilesystem tree: not checked (--check filesystem_checks to run it)"
+            )
 
         fts_rows = [i for i in issues if i["issue_type"] == "fts_coverage"]
-        if requested and "fts_coverage" not in requested:
+        if not ran("fts_coverage"):
             print("FTS coverage: not checked (--check fts_coverage to run it)")
         elif staleness["sidecar_present"]:
             counts = Counter(r["issues"].split(" [")[0] for r in fts_rows)

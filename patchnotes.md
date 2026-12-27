@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.13.3 (2026-12-27): Reports that match what was checked
+
+- `--vl-compare` and `--vl-report --vl-group` no longer empty an existing `--output` file when they stop with an error (#430).
+- `--audit --check` says that a check it skipped wasn't run. It used to print "0 series" and "no discrepancies found" for work it never did (#431).
+- `--fts --fts-evidence` lists the matching books without `--snippets`. Matches in outdated text are called unverified, no longer a "no-matches answer", and a list that is cut short says how many are missing (#438).
+- `--stats` groups tags by the library's own hierarchy separator, not always by a dot (#437).
+- `--search --format md --show-id` shows the ids. An unknown `--show-custom` column fails even when nothing matches. Contributed by @Pybsama (#443, #457).
+- **Behavior change:** a CSV search without matches prints its header row to standard output, as it always did with `--output`. A script that tested for empty output should count the rows after the header. Also by @Pybsama (#443, #457).
+- **Stricter arguments:** `--outdir` is refused where it did nothing, so only `--all-wings`, `--all-saved-searches` and `--exportlt` take it. Blank tags for `--add-tag` and `--remove-tag`, and a blank `run edit --export`, exit 2. `cquarry run -h VERB --help` shows the verb's page (#440).
+
 # 5.13.2 (2026-12-27): Keep files and paths where you left them
 
 - **Behavior change:** when `cquarry stamp pdf` writes a file but the check afterwards fails, the original goes back in place. Before, the changed file stayed although the command reported `STAMP_FAILED`. The backup is kept either way (#442).

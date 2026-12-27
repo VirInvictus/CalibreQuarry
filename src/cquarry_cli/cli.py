@@ -1232,6 +1232,12 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         "--vl-info/--vl-report",
         lambda a, m: m in ("vl_info", "vl_report"),
     ),
+    (
+        "--outdir",
+        "outdir",
+        "--all-wings/--all-saved-searches/--exportlt",
+        lambda a, m: m in ("all_wings", "all_saved_searches", "exportlt"),
+    ),
     ("--vl-mode", "vl_mode", "--vl-import", lambda a, m: a.vl_import is not None),
     (
         "--vl-conflict",

@@ -296,6 +296,10 @@ def _usage(args) -> None:
     if problem:
         raise PlanError("usage", problem)
     if args.export is not None:
+        if not args.export.strip():
+            raise PlanError(
+                "usage", "--export is blank; name a file, or - for standard output"
+            )
         if args.plan is not None:
             raise PlanError("usage", "--export and --plan can't be used together")
         for flag in ("apply", "backup_dir", "expect"):

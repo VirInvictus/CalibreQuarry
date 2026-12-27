@@ -326,6 +326,11 @@ def run_fts_evidence(
                 f"  {report.total_matches} match(es), "
                 f"{report.verified_matches} verified against the current file.\n"
             )
+        elif report.total_matches:
+            stream.write(
+                f"  Inconclusive: {report.total_matches} match(es) found, but none "
+                "in text that is verified against the current file.\n"
+            )
         elif report.outcome == "no_matches":
             stream.write(
                 "  No matches. Coverage over the scope is complete, so the "
@@ -353,10 +358,22 @@ def run_fts_evidence(
                 + ", ".join(f"#{i}" for i in report.coverage.uncovered_ids)
                 + "\n"
             )
-        if snippets:
+        if report.matches:
+            books = {b["id"]: b for b in db.get_all_books()}
+            stream.write("  Matches:\n")
             for m in report.matches:
-                if m.snippet:
-                    stream.write(f"    [{m.format}] #{m.book_id} {m.snippet}\n")
+                book = books.get(m.book_id, {})
+                author = (book.get("authors") or ["?"])[0]
+                status = "" if m.status == "verified" else f" ({m.status})"
+                stream.write(
+                    f"    #{m.book_id} {book.get('title') or '?'} \u2014 {author} "
+                    f"[{m.format}]{status}\n"
+                )
+                if snippets and m.snippet:
+                    stream.write(f"        {m.snippet}\n")
+            left = report.total_matches - len(report.matches)
+            if left > 0:
+                stream.write(f"    ... and {left} more match(es) not listed\n")
 
     if not quiet:
         print(

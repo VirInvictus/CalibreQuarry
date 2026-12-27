@@ -2,7 +2,7 @@ from collections import Counter
 
 from cquarry.analytics import rating_distribution
 from cquarry.db import CalibreDB
-from cquarry.helpers import normalize_author_display
+from cquarry.helpers import hierarchy_components, normalize_author_display
 
 from cquarry_cli.modes.common import emit_json
 
@@ -36,8 +36,9 @@ def show_stats(
             tag_counts[t.strip()] += 1
     tags = db.get_all_tags()
     top_level: Counter = Counter()
+    separator = db.get_hierarchy_separators().get("tags", ".")
     for t in tags:
-        top_level[t.split(".")[0]] += 1
+        top_level[hierarchy_components(t, separator)[0]] += 1
     all_series = db.get_all_series()
     pub_counts: Counter = Counter()
     for b in books:
