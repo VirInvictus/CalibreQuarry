@@ -33,6 +33,27 @@ cquarry run --help phase2
 
 `run.verbs`, `plugin` and `intake` describe the other commands.
 
+### One description per operation
+
+```bash
+cquarry --help operations
+```
+
+This prints one JSON entry for every read mode, write flag, `run` command and intake command, in the same form. It opens no library and runs nothing.
+
+| Key | Meaning |
+| --- | --- |
+| `id`, `version` | A stable name such as `read.search` or `run.phase2`. The version changes when the meaning of the input or the result does. |
+| `surface` | `cli` is a command line. `scoped` is a [typed read of chosen books](#give-a-program-only-some-books). |
+| `effects` | Everything the operation can touch with some set of options: `library_read`, `library_write`, `file_write`, `config_write`, `network` and `interactive`. |
+| `input` | A JSON Schema of the options. `x-flag` is the flag for each one, and `null` marks an argument without a flag. |
+| `needs` | What has to be true before it writes. |
+| `result` | The exit codes for a `cli` operation, or the possible `statuses` of a `scoped` one. |
+
+The schema has the types, choices and conflicts that the argument parser knows. The command checks more when it runs, so exit 2 is still possible. Exit codes are all that a `cli` operation promises about its result.
+
+`cquarry plugin list --format json` has the same entries for installed plugins, under `operations`. When there are none, `operations_unavailable` says why. See [Describe a plugin's verbs](plugins.md#describe-a-plugins-verbs).
+
 ## Count, list and page
 
 ```bash
@@ -69,6 +90,33 @@ No match is a successful search. These all exit 0:
 | text, CSV, Markdown | no output on stdout, and a message on stderr |
 
 Exit 1 means the library or the search expression couldn't be read. Exit 2 means the flags were wrong. Some modes give 1 another meaning: `--health --fail-on-findings` exits 1 when it finds problems, and `--book ID` exits 1 when that book doesn't exist. Read data from stdout and messages from stderr.
+
+## Give a program only some books
+
+`--restrict` narrows a report. It isn't a safety boundary: the program that runs `cquarry` can still read everything. To hand a few books to a program that shouldn't see the rest, for example an assistant that calls tools, open a scope in your own Python code and pass on only the answers:
+
+```python
+from cquarry_cli.scoped import ScopedLibrary
+
+with ScopedLibrary(library, search="tags:Fic.Fantasy") as scope:
+    answer = scope.run("books.list", {"fields": ["title", "authors"], "limit": 10})
+```
+
+You choose the books with exactly one of `uuids`, `ids`, `search` or `virtual_library`. The program behind it gets three operations:
+
+| Operation | What it answers |
+| --- | --- |
+| `scope.describe` | How many books there are and which fields can be read. |
+| `books.list` | A page of books, optionally only those where one field contains a text. |
+| `books.get` | One book, by the `handle` that a list returned. |
+
+- An answer has a `status`, `data` and `problems`. The statuses are `clean`, `partial` (some books have left the scope), `not-found`, `refused` (nothing was read), `stale` (the book or library changed) and `failed`.
+- The scope can only shrink. If the library changes, the books are chosen again, and only those that were in it from the start stay.
+- Answers never contain book IDs, paths or other books. A handle works only in the scope that gave it out.
+- Descriptions, ratings, identifiers and the date added are left out unless you name them in `fields=`. Paths, covers, notes, annotations, full text and custom columns can't be read at all.
+- A page has up to 100 books. Text longer than 4,000 characters is cut, and `cut` names the fields.
+
+Keep the `ScopedLibrary` object and the library's location in your own process. The scope checks requests; it can't hold back code that runs next to it, or a program that can open the library itself. The text it returns comes from book metadata, so treat it as data and never as instructions.
 
 ## Know what writes
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -73,6 +73,17 @@ class Manifest:
     @property
     def writes(self) -> bool:
         return "write" in self.capabilities
+
+    def capabilities_of(self, argv: Sequence[str]) -> tuple[str, ...]:
+        """What one command may use. When the manifest describes its verbs, a
+        verb gets only its own effects, and one that isn't described can only
+        read."""
+        if not self.verbs or not argv:
+            return self.capabilities
+        verb = self.verbs.get(argv[0])
+        if verb is None:
+            return tuple(name for name in self.capabilities if name == "read")
+        return verb.capabilities
 
     @property
     def networks(self) -> bool:

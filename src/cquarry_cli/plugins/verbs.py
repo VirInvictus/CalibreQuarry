@@ -347,6 +347,8 @@ def installed_plugins(registry: Registry | None = None) -> list[Installed]:
 
 
 def cmd_list(args) -> int:
+    from cquarry_cli.operations import plugin_operations
+
     registry = Registry.load()
     if args.format not in (None, "json"):
         return _usage("plugin list supports --format json only")
@@ -374,8 +376,11 @@ def cmd_list(args) -> int:
             failed = True
             continue
         if as_json:
+            described, reason = plugin_operations(row)
             payload["plugins"][name] = {
                 **row.entry,
+                "operations": described,
+                "operations_unavailable": reason,
                 "approval": row.approval,
                 "live_payload_sha256": row.payload,
                 "re_gated": row.re_gated,
@@ -787,7 +792,7 @@ def cmd_run(args) -> int:
         )
     with PluginContext(
         plugin_name=manifest.name,
-        capabilities=manifest.capabilities,
+        capabilities=manifest.capabilities_of(args.plugin_args),
         db_path=str(db_path),
         dry_run=not getattr(args, "apply", False),
         backup_dir=str(backup_dir) if backup_dir else None,

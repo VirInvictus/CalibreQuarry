@@ -13,6 +13,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from cquarry_cli.contract import not_together, schema_problems
+
 #: Each effect, and the capability the plugin needs for it.
 EFFECTS = {
     "library_read": "read",
@@ -29,7 +31,7 @@ _TYPES = {
     "boolean": bool,
     "array": list,
 }
-_VERB_KEYS = {"summary", "effects", "scope", "input"}
+_VERB_KEYS = {"version", "summary", "effects", "scope", "input", "output"}
 _OPTION_KEYS = {
     "type",
     "description",
@@ -54,6 +56,8 @@ class Verb:
     scope: str = "none"
     options: Mapping[str, dict] = field(default_factory=dict)
     required: tuple[str, ...] = ()
+    output: dict | None = None
+    version: int = 1
 
     @property
     def writes(self) -> bool:
@@ -62,6 +66,40 @@ class Verb:
     @property
     def networks(self) -> bool:
         return "network" in self.effects
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        """What the verb may use; less than what the plugin may use."""
+        return tuple(EFFECTS[effect] for effect in self.effects if EFFECTS[effect])
+
+    def input_schema(self) -> dict:
+        """The options as one JSON Schema."""
+        properties = {}
+        for name, option in self.options.items():
+            part = {
+                ("x-" + key if key in ("flag", "selects", "separator") else key): value
+                for key, value in option.items()
+            }
+            if option["type"] == "array":
+                items = option.get("items", {"type": "string"})
+                if "enum" in part:
+                    items = {**items, "enum": part.pop("enum")}
+                part |= {"items": items, "minItems": 1}
+            elif option["type"] == "string":
+                part["minLength"] = 1
+            properties[name] = part
+        schema = {
+            "type": "object",
+            "properties": properties,
+            "required": list(self.required),
+            "additionalProperties": False,
+        }
+        chosen = list(self.selectors().values())
+        if self.scope == "required":
+            schema["oneOf"] = [{"required": [name]} for name in chosen]
+        elif len(chosen) > 1:
+            schema["allOf"] = [not_together(*chosen)]
+        return schema
 
     def selectors(self) -> dict[str, str]:
         """``ids`` and ``search`` mapped to the options that take them."""
@@ -224,6 +262,14 @@ def parse_verbs(data: Any, capabilities) -> dict[str, Verb]:
                     f"{where} has the effect {effect}, but the plugin doesn't "
                     f"declare the capability {EFFECTS[effect]}"
                 )
+        version = table.get("version", 1)
+        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            raise ValueError(f"{where}.version must be a whole number from 1")
+        output = table.get("output")
+        if output is not None and (
+            problems := schema_problems(output, f"{where}.output")
+        ):
+            raise ValueError("; ".join(problems))
         inputs = table.get("input", {})
         if (
             not isinstance(inputs, dict)
@@ -248,6 +294,8 @@ def parse_verbs(data: Any, capabilities) -> dict[str, Verb]:
             table.get("scope", "none"),
             options,
             tuple(required),
+            output,
+            version,
         )
         selectors = [o["selects"] for o in options.values() if "selects" in o]
         if verb.scope not in SCOPES or (verb.scope == "none") != (not selectors):
