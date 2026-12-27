@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from cquarry_cli import acquisition, guards, manifest, opf_apply, run
+from cquarry_cli import acquisition, guards, manifest, opf_apply, preserve, run
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
 
 
@@ -180,6 +180,7 @@ def run_phase2(
     audience: str = DEFAULT_AUDIENCE,
     no_download: bool = False,
     quiet: bool = False,
+    preservation_store: str | None = None,
 ) -> int:
     try:
         with (
@@ -194,6 +195,7 @@ def run_phase2(
                 audience=audience,
                 no_download=no_download,
                 quiet=quiet,
+                preservation_store=preservation_store,
             )
     except acquisition.EVIDENCE_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -209,6 +211,7 @@ def _run_phase2(
     audience: str = DEFAULT_AUDIENCE,
     no_download: bool = False,
     quiet: bool = False,
+    preservation_store: str | None = None,
 ) -> int:
     """Import the manifest's approved files. Guards first: signed,
     decisions_needed empty, Calibre closed; --backup-dir mandatory."""
@@ -381,6 +384,8 @@ def _run_phase2(
     from cquarry.write import WritableCalibreDB
 
     imported: list[tuple[str, int]] = []
+    preserve_rows: list[dict] = []
+    library_uuid: str | None = None
     try:
         if staged:
             with WritableCalibreDB(db_path) as wdb, wdb.batch():
@@ -471,14 +476,21 @@ def _run_phase2(
                     entry = manifest.file_by_path(man, path)
                     fmt = entry["format"]
                     candidate = acquisition.content(candidates[path])
-                    installed = acquisition.content(
-                        wdb.catalogued_format_path(book_id, fmt)
-                    )
+                    installed_path = wdb.catalogued_format_path(book_id, fmt)
+                    installed = acquisition.content(installed_path)
                     if installed != candidate or not uuids.get(book_id):
                         raise ValueError(
                             f"{path}: installed format or UUID did not verify"
                         )
                     artifacts = {fmt: installed}
+                    preserve_rows.append(
+                        {
+                            "uuid": uuids[book_id],
+                            "fmt": fmt,
+                            "content": installed,
+                            "path": installed_path,
+                        }
+                    )
                     cover_path = Path(wdb.book_dir_path(book_id)) / "cover.jpg"
                     if cover_path.is_file():
                         artifacts["@cover"] = acquisition.content(cover_path)
@@ -512,6 +524,7 @@ def _run_phase2(
     try:
         with CalibreDB(db_path) as db:
             acquisition.check_receipt(man, db, receipt)
+            library_uuid = db.get_library_uuid()
         for path, row in receipt["books"].items():
             if row["repair_applied"]:
                 entry = manifest.file_by_path(man, path)
@@ -531,6 +544,15 @@ def _run_phase2(
             file=sys.stderr,
         )
         return 1
+
+    preservation_count = 0
+    if preservation_store and preserve_rows:
+        preservation_count = preserve.import_receipts(
+            preservation_store,
+            library_uuid=library_uuid,
+            rows=preserve_rows,
+            library_root=os.path.dirname(db_path),
+        )
 
     deferrals = {
         decision.get("file"): decision
@@ -610,6 +632,9 @@ def _run_phase2(
         print(f"Phase 2: imported {len(imported)} book(s); {backup_note}.")
         for path, book_id in imported:
             print(f"  {os.path.basename(path)} -> book {book_id}")
+        line = preserve.preservation_line(preservation_count, preservation_store)
+        if line is not None:
+            print(line)
         pending = len(man["decisions_needed"])
         if pending:
             print(f"{pending} decision(s) queued for phase 3.")

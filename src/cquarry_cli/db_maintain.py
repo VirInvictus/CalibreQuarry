@@ -319,14 +319,16 @@ def run_recover(args) -> int:
     import sqlite3 as _sqlite3
 
     from cquarry.db import CalibreDB
-    from cquarry.recovery import interrupted_transactions
+    from cquarry.recovery import RecoveryReport, interrupted_transactions
 
-    from cquarry_cli import guards
+    from cquarry_cli import guards, preserve
     from cquarry_cli.cli import find_db
 
     db_path = find_db(getattr(args, "db", None))
     as_json = getattr(args, "format", None) == "json"
     wanted = getattr(args, "acknowledge", None)
+    store_path = getattr(args, "preservation_store", None)
+    preservation_count = 0
     with CalibreDB(db_path) as db:
         rows = list(interrupted_transactions(db))
     if wanted is not None:
@@ -359,15 +361,21 @@ def run_recover(args) -> int:
 
     from cquarry.write import WritableCalibreDB
 
+    reports: list[RecoveryReport] = []
     try:
         if rows:
             with WritableCalibreDB(db_path) as wdb:
                 if wanted is not None:
                     wdb.acknowledge_held(wanted)
                 else:
-                    rows = [report.to_dict() for report in wdb.recover_interrupted()]
+                    reports = list(wdb.recover_interrupted())
+                    rows = [report.to_dict() for report in reports]
         with CalibreDB(db_path) as db:
             waiting = list(interrupted_transactions(db))
+            if store_path and reports:
+                preservation_count = preserve.restoration_receipts(
+                    store_path, db, reports
+                )
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)
         return 1
@@ -392,6 +400,9 @@ def run_recover(args) -> int:
         print(f"Retired {wanted}. The files stay as they are now.")
     else:
         print("\n".join(_recovery_lines(rows)))
+        line = preserve.preservation_line(preservation_count, store_path)
+        if line is not None:
+            print(line)
         if waiting:
             print(
                 "Compare the files named above with your backups, then retire each "
