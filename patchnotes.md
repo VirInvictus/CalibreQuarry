@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.13.2 (2026-12-27): Keep files and paths where you left them
+
+- **Behavior change:** when `cquarry stamp pdf` writes a file but the check afterwards fails, the original goes back in place. Before, the changed file stayed although the command reported `STAMP_FAILED`. The backup is kept either way (#442).
+- `cquarry stamp drive` checks the whole list before it stamps the first book. A blank value or an ISBN with a wrong check digit stops the run with exit 2, instead of failing halfway. `stamp pdf` and `stamp epub` refuse options that are only spaces (#442).
+- `cquarry run refresh-sizes` no longer looks at files outside the library. A damaged path such as `..`, an absolute path or a link is skipped, as `--apply` already did, so the preview lists what would change (#432).
+- `cquarry check pdf-pair` follows symbolic links like `check pdf` does. A blank `--json` is refused instead of ignored, and a run that is refused creates no folders (#441).
+- A book whose publication date is Calibre's older "not set" value, `0100-01-01`, no longer shows as published in the year 100, and `reconcile` and `run flush` don't write that date into EPUB files. `cquarry validate` reports it like the newer value (#439).
+- Plugins: actions passed as a generator are now written, where before the run reported success and changed nothing. `cquarry plugin verify` doesn't approve a plugin that edits its own files during the check. A blank backup folder is always a usage error (#434).
+- The check that downloads only follow web addresses now also resolves relative redirects itself. Downloads weren't affected, because Python had resolved them already (#447).
+
 # 5.13.1 (2026-12-27): Edit only the books and values you chose
 
 - **Behavior change:** a blank `--search` or `--ids` on a `run` command is now refused with exit 2. Before, `cquarry run cover --remove-cover --search "   "` worked on every book in the library, so an empty variable in a script was enough. To name every book, write `--search true`. `cquarry --search ''` still lists the whole library, because it only reads (#433).

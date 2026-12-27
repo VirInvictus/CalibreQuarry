@@ -51,6 +51,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+from cquarry.helpers import isbn_check_digit_is_valid
+
 from cquarry_cli.intake import stamp_epub, stamp_pdf
 from cquarry_cli.intake.stage import staged_target
 from cquarry_cli.intake.common import (
@@ -102,10 +104,8 @@ def _absent(value: object) -> bool:
     Case-insensitive on the word, so a Python-flavored "None" or a
     lowercase "none" in a hand-edited table cannot stamp as a literal
     title or publisher (the phase-3 defect class)."""
-    return (
-        value is None
-        or value == ""
-        or (isinstance(value, str) and value.casefold() == "none")
+    return value is None or (
+        isinstance(value, str) and value.strip().casefold() in ("", "none")
     )
 
 
@@ -159,6 +159,13 @@ def _row_problems(fname: str, row: object) -> list[str]:
         value = row.get(field)
         if value is not None and not _absent(value) and not isinstance(value, str):
             problems.append(f"{fname}: {field} must be a string")
+    isbn = row.get("isbn")
+    if (
+        isinstance(isbn, str)
+        and not _absent(isbn)
+        and not isbn_check_digit_is_valid(isbn)
+    ):
+        problems.append(f"{fname}: isbn {isbn!r} fails its check digit")
     return problems
 
 

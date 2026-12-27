@@ -705,6 +705,8 @@ class WriteGate(PlanGate):
     ) -> int:
         from cquarry_cli.backups import make_backup, validate_backup_dir
 
+        # A generator would be used up by the check below (#434).
+        actions = list(actions)
         if any(
             isinstance(item, writeops.NotesWriteOp)
             or (
@@ -723,7 +725,7 @@ class WriteGate(PlanGate):
                 "notes lifecycle snapshots and dispatches outside "
                 "WritableCalibreDB): use WriteGate.apply_notes"
             )
-        if not backup_dir:
+        if backup_dir is None:
             # Argument validation before the probe, the setwrite order.
             raise PermissionError(
                 "an apply pass requires a backup directory: the mandatory "
@@ -757,12 +759,16 @@ class WriteGate(PlanGate):
         timestamped .calnotes snapshot lands in ``backup_dir``; a
         verification mismatch exits 1 with that snapshot's restore path,
         never a pretend-clean failure."""
-        if not backup_dir:
+        if backup_dir is None:
             # Argument validation before the probe, the setwrite order.
             raise PermissionError(
                 "a notes apply pass requires a backup directory: the mandatory "
                 "out-of-tree snapshot rail (pass --backup-dir; the context "
                 "carries it)"
+            )
+        if not str(backup_dir).strip():
+            raise ValueError(
+                "--backup-dir is blank; an out-of-tree directory is required."
             )
         return writeops.run_notes_write(db_path, op, backup_dir=backup_dir, quiet=quiet)
 

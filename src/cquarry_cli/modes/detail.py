@@ -14,6 +14,7 @@ import textwrap
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
+    SENTINEL_DATE_PREFIXES,
     normalize_rating,
     format_stars,
     normalize_author_display,
@@ -361,7 +362,7 @@ def show_book(db: CalibreDB, book_id: int, *, quiet: bool = False) -> bool:
     if b.get("size") is not None:
         facts.append(_human_size(b["size"]))
     pubdate = b.get("pubdate") or ""
-    if pubdate and not pubdate.startswith("0101"):
+    if pubdate and not pubdate.startswith(SENTINEL_DATE_PREFIXES):
         facts.append(f"published {pubdate[:10]}")
     facts.append(f"added {(b['timestamp'] or '?')[:10]}")
     facts.append(f"modified {(b['last_modified'] or '?')[:10]}")

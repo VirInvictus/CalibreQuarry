@@ -46,7 +46,9 @@ def refused_target(path: str, db_path: str | None) -> str | None:
     return None
 
 
-def _prepare_output_file(output: str, db_path: str | None) -> str:
+def _prepare_output_file(
+    output: str, db_path: str | None, *, create_parent: bool = True
+) -> str:
     out_path = os.path.abspath(os.path.expanduser(output))
     reason = refused_target(out_path, db_path)
     if reason:
@@ -54,6 +56,8 @@ def _prepare_output_file(output: str, db_path: str | None) -> str:
     if os.path.isdir(out_path):
         raise OutputRefusedError(f"output needs a file path, got directory: {output}")
     parent = os.path.dirname(out_path) or "."
+    if not create_parent:
+        return out_path
     try:
         os.makedirs(parent, exist_ok=True)
     except (FileExistsError, NotADirectoryError) as e:
@@ -61,18 +65,26 @@ def _prepare_output_file(output: str, db_path: str | None) -> str:
     return out_path
 
 
-def validate_output_file(output: str, db_path: str | None) -> str:
-    """Check a report destination before starting the scan or any writes."""
+def validate_output_file(
+    output: str, db_path: str | None, *, create_parent: bool = True
+) -> str:
+    """Check a report destination before starting the scan or any writes.
+
+    Without ``create_parent`` nothing is created: a missing folder is checked
+    through the nearest one that exists."""
     try:
-        path = _prepare_output_file(output, db_path)
+        path = _prepare_output_file(output, db_path, create_parent=create_parent)
     except OSError as exc:
         raise OutputRefusedError(f"cannot prepare output {output}: {exc}") from exc
+    parent = Path(path).parent
+    if not create_parent:
+        parent = next(p for p in (parent, *parent.parents) if os.path.lexists(p))
+        if not parent.is_dir():
+            raise OutputRefusedError(f"output parent is not a directory: {parent}")
     if os.path.realpath(path) != os.path.realpath(os.devnull) and not os.access(
-        os.path.dirname(path), os.W_OK | os.X_OK
+        parent, os.W_OK | os.X_OK
     ):
-        raise OutputRefusedError(
-            f"output parent is not writable: {os.path.dirname(path)}"
-        )
+        raise OutputRefusedError(f"output parent is not writable: {parent}")
     return path
 
 

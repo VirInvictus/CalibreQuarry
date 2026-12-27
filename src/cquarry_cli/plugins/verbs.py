@@ -707,6 +707,9 @@ def cmd_verify(args) -> int:
                 _err(line.removeprefix("  FAIL: "))
         return 1
     if manifest.writes:
+        if payload_hash(plugin_dir) != digest:
+            _err(f"{manifest.name} changed during verification; not approved")
+            return 1
         active_ok = Approvals.load().approves(manifest.name, digest)
         if active_ok:
             print(f"approval already recorded for payload {digest[:12]}")

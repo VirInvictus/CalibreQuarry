@@ -464,6 +464,73 @@ class TestCommand(unittest.TestCase):
                 self.assertEqual(code, 2, err)
                 self.assertEqual(self.source.read_bytes(), before)
 
+    def test_a_blank_receipt_path_is_refused(self):
+        # 5.13.2 (#441): "" used to skip the receipt and exit 0.
+        with contextlib.chdir(self.root):
+            before = set(self.root.iterdir())
+            for blank in ("", "   "):
+                code, out, err = self.run_cli(self.source, self.same, "--json", blank)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("--json is blank", err)
+            self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_a_refused_run_creates_no_folder(self):
+        new = self.root / "new" / "deeper"
+        for argv in (
+            (self.root / "missing.pdf", self.same),
+            (self.source, self.root),
+        ):
+            code, _, _ = self.run_cli(*argv, "--json", new / "out.json")
+            self.assertEqual(code, 2)
+            self.assertFalse(new.parent.exists())
+        blocked = self.source / "out.json"
+        code, _, err = self.run_cli(self.source, self.same, "--json", blocked)
+        self.assertEqual(code, 2)
+        self.assertIn("not a directory", err)
+        code, _, err = self.run_cli(self.source, self.same, "--json", new / "out.json")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((new / "out.json").is_file())
+
+    def test_links_are_followed(self):
+        link = self.root / "link.pdf"
+        link.symlink_to(self.same)
+        receipt = self.root / "receipt.json"
+        code, out, err = self.run_cli(self.source, link, "--json", receipt)
+        self.assertEqual(code, 0, err)
+        self.assertIn("preserved", out)
+        data = json.loads(receipt.read_text())["candidate"]
+        self.assertEqual(data["path"], str(link))
+        self.assertEqual(data["sha256"], acquisition.content(self.same)["sha256"])
+        (self.root / "loop.pdf").symlink_to(self.root / "loop.pdf")
+        (self.root / "gone.pdf").symlink_to(self.root / "nowhere.pdf")
+        for name in ("loop.pdf", "gone.pdf"):
+            self.assertEqual(self.run_cli(self.source, self.root / name)[0], 2)
+        code, _, err = self.run_cli(self.source, link, "--json", link)
+        self.assertEqual(code, 2)
+        self.assertIn("would replace", err)
+
+    def test_names_that_start_with_a_hyphen(self):
+        for name, path in (("-a.pdf", self.source), ("-b.pdf", self.same)):
+            shutil.copy2(path, self.root / name)
+            doc = self.tools.documents[str(path)]
+            self.tools.documents[str(self.root / name)] = doc
+        with contextlib.chdir(self.root):
+            code, out, err = self.run_cli("--", "-a.pdf", "-b.pdf")
+        self.assertEqual(code, 0, err)
+        self.assertIn("preserved", out)
+
+    def test_a_damaged_pdf_is_unproven(self):
+        for name in ("a", "b"):
+            (self.root / f"{name}.pdf").write_bytes(b"%PDF-1.7\n" + name.encode())
+        with mock.patch.object(
+            compare_pdf,
+            "_capture",
+            side_effect=compare_pdf.Unavailable("damaged"),
+        ):
+            code, out, _ = self.run_cli(self.root / "a.pdf", self.root / "b.pdf")
+        self.assertEqual(code, 1)
+        self.assertIn("unproven", out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ from typing import Any
 from cquarry.config import CONFIG_FILE, load_config
 from cquarry.db import CalibreDB
 from cquarry.helpers import (
+    SENTINEL_DATE_PREFIXES,
     format_stars,
     normalize_author_display,
     normalize_rating,
@@ -47,7 +48,7 @@ class CardError(ValueError):
 
 def _date(value) -> str:
     text = str(value or "")
-    return "" if text.startswith(("0101", "0100")) else text[:10]
+    return "" if text.startswith(SENTINEL_DATE_PREFIXES) else text[:10]
 
 
 def _progress(dossier) -> str:

@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.13.1.
+What's done, what's next. Updated as of v5.13.2.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -31,6 +31,8 @@ Standing rules, unchanged:
   any behavior change they touch, predicted or not.
 
 ## Completed phases (ledger)
+
+- [x] **Files and paths (v5.13.2, 2026-12-27)**. A failed PDF stamp puts the original back, stamp lists are checked whole before the first write, `run refresh-sizes` stays inside the library, and the plugin gate writes generators and refuses self-editing plugins (#432, #434, #439, #441, #442, #447).
 
 - [x] **Exact selections (v5.13.1, 2026-12-27)**. Blank selectors and plan ids are refused, and an edit plan keeps series numbers it doesn't mention (#427, #429, #433, #435, #445).
 

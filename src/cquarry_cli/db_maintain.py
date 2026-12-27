@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -198,29 +200,31 @@ def run_refresh_sizes(args) -> int:
     pass through the writer."""
     import sqlite3 as _sqlite3
 
+    from cquarry.db import CalibreDB
+
     from cquarry_cli import guards
     from cquarry_cli.cli import find_db
 
     db_path = find_db(getattr(args, "db", None))
-    lib_root = Path(db_path).parent
+    lib_root = os.path.dirname(os.path.abspath(db_path))
 
+    # The engine's reader drops rows whose path leaves the library or runs
+    # through a link, as its apply does (#432).
+    with CalibreDB(db_path) as db:
+        rows = [
+            (fmt, row)
+            for formats in db.get_formats_bulk().values()
+            for fmt, row in formats.items()
+        ]
     mismatches = []
-    con = _readonly_connect(db_path)
-    try:
-        rows = con.execute(
-            "SELECT b.path, d.format, d.name, d.uncompressed_size FROM data d "
-            "JOIN books b ON b.id = d.book"
-        ).fetchall()
-    finally:
-        con.close()
-    for rel, fmt, name, stored in rows:
-        fpath = lib_root / rel / f"{name}.{fmt.lower()}"
+    for fmt, row in rows:
         try:
-            actual = fpath.stat().st_size
+            info = os.stat(row["path"])
         except OSError:
             continue  # a missing file is the catalogue-integrity lane's row
-        if actual != stored:
-            mismatches.append((rel, fmt, name, stored, actual))
+        if stat.S_ISREG(info.st_mode) and info.st_size != row["size_bytes"]:
+            rel = os.path.relpath(os.path.dirname(row["path"]), lib_root)
+            mismatches.append((rel, fmt, row["name"], row["size_bytes"], info.st_size))
 
     if not getattr(args, "apply", False):
         plan = {"mismatched": len(mismatches), "rows": len(rows)}

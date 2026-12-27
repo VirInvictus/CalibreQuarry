@@ -689,6 +689,51 @@ class TestRunJsonPurity(_CliCase):
         payload = json.loads(out)
         self.assertIn("refreshed", payload)
 
+    def test_refresh_sizes_stays_inside_the_library(self):
+        # 5.13.2 (#432)
+        library = self.root / "lib"
+        inside = library / "Good (1)"
+        inside.mkdir(parents=True)
+        db = library / "metadata.db"
+        _library(
+            str(db),
+            [dict(book_id=n, title=f"T{n}", authors=("A",)) for n in range(1, 6)],
+        )
+        outside = self.root / "outside"
+        outside.mkdir()
+        for folder in (self.root, outside, inside, library):
+            (folder / "escaped.epub").write_bytes(b"0123456789")
+        (library / "Linked").symlink_to(outside)
+        (inside / "folder.epub").mkdir()
+        paths = {1: "..", 2: str(outside), 3: "Linked", 4: "Good (1)", 5: "Good (1)"}
+        names = {4: "../../outside/escaped", 5: "escaped"}
+        with contextlib.closing(sqlite3.connect(db)) as con, con:
+            con.execute("DELETE FROM data")
+            for bid, path in paths.items():
+                con.execute("UPDATE books SET path = ? WHERE id = ?", (path, bid))
+                con.execute(
+                    "INSERT INTO data (book, format, uncompressed_size, name) "
+                    "VALUES (?, 'EPUB', 1, ?)",
+                    (bid, names.get(bid, "escaped")),
+                )
+            con.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name) "
+                "VALUES (5, 'PDF', 1, 'folder')"
+            )
+        code, out, err = self.run_cli(
+            "--db", str(db), "run", "refresh-sizes", "--format", "json"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            json.loads(out)["mismatches"],
+            [{"path": "Good (1)", "format": "EPUB", "stored": 1, "actual": 10}],
+        )
+        code, out, err = self.run_cli(
+            *("--db", str(db), "run", "refresh-sizes", "--format", "json", "--apply"),
+            *("--backup-dir", str(self.root.with_name(self.root.name + "-b"))),
+        )
+        self.assertEqual((code, json.loads(out)["refreshed"]), (0, 1), err)
+
     def test_notes_apply_json_quiet_still_emits_the_envelope(self):
         # The emission branch is the seam under test (#307), not the
         # engine tier: the writer is mocked and the sidecar absent (its
@@ -755,6 +800,12 @@ class TestSentinelPubdateExports(_CliCase):
         self.assertNotIn("year = {0101}", text)
         self.assertNotIn("year = {0100}", text)
         self.assertIn("year = {1965}", text)
+
+    def test_the_book_page_leaves_unset_dates_out(self):
+        # 5.13.2 (#439)
+        for bid, shown in ((1, False), (2, False), (3, True)):
+            _code, out, _err = self.run_cli("--db", self.db_path, "--book", str(bid))
+            self.assertEqual("published " in out, shown, out)
 
     def test_librarything_leaves_sentinel_dates_empty(self):
         from cquarry.db import CalibreDB

@@ -416,14 +416,17 @@ def compare(
     expected_pages: frozenset[int] = frozenset(),
 ) -> dict:
     """Compare two PDFs. Raises OSError or ValueError for unusable inputs."""
+    given = {name: str(Path(p).absolute()) for name, p in _named(source, candidate)}
+    # A link is followed once, so every step reads the same file (#441).
+    source, candidate = (str(Path(p).resolve(strict=True)) for p in (source, candidate))
     before = {name: acquisition.content(p) for name, p in _named(source, candidate)}
     for name, path in _named(source, candidate):
         if sniff_header(path) != "pdf":
             raise ValueError(f"{path}: not a PDF")
     report: dict = {
         "schema": SCHEMA,
-        "source": {"path": str(Path(source).absolute()), **before["source"]},
-        "candidate": {"path": str(Path(candidate).absolute()), **before["candidate"]},
+        "source": {"path": given["source"], **before["source"]},
+        "candidate": {"path": given["candidate"], **before["candidate"]},
         "result": "identical",
         "metadata_changed": [],
         "document_changed": [],
@@ -694,8 +697,13 @@ def _print_report(report: dict) -> None:
 
 
 def execute(args) -> int:
+    if args.json is not None and not args.json.strip():
+        print("ERROR: --json is blank; give it a file name.", file=sys.stderr)
+        return 2
     db_path = (
-        report_db_path(args.json, resolve_db_path(getattr(args, "db", None)))
+        report_db_path(
+            args.json, resolve_db_path(getattr(args, "db", None)), create_parent=False
+        )
         if args.json
         else None
     )

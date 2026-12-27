@@ -77,6 +77,7 @@ from pathlib import Path
 from cquarry_cli.intake.common import (
     stamp_derive_from_filename as _derive_from_filename,
 )
+from cquarry_cli.intake.common import blank_stamp_option
 from cquarry_cli.intake.common import stamp_check_isbn as _check_isbn
 from cquarry_cli.intake.common import stamp_validate_backup_dir as _validate_backup_dir
 from cquarry_cli.intake.common import (
@@ -592,10 +593,12 @@ def _stamp_one(f: Path, backup: Path, args) -> bool:
             print(
                 "  "
                 + ui.color(
-                    f"STAMP_FAILED: read-back and exiftool both disagree on: {', '.join(confirmed)}",
+                    f"STAMP_FAILED: read-back and exiftool both disagree on: {', '.join(confirmed)}"
+                    " (the original is back in place)",
                     RED,
                 )
             )
+            shutil.copy2(backup, f)
             return False
         else:
             print(
@@ -618,6 +621,8 @@ def execute(args) -> int:
 
     files = [Path(f).expanduser() for f in args.files]
     if rc := _check_files(files):
+        return rc
+    if rc := blank_stamp_option(args):
         return rc
     if rc := _check_isbn(args.isbn):
         return rc

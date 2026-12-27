@@ -41,7 +41,7 @@ Checks (ERROR = bad data Calibre or tooling can trip on; WARNING = hygiene):
     PUBDATE_PARSEABLE         (E)  pubdate does not parse as a date
     ID_TYPE_FORBIDDEN         (E)  identifier type is junk (url, uri, guid, isbn13, ...)
     TAG_IN_SPEC               (E)  tag in use is not declared in the taxonomy   [opinionated]
-    NO_SENTINEL_PUBDATE       (W)  pubdate is Calibre's 0101-01-01 placeholder
+    NO_SENTINEL_PUBDATE       (W)  pubdate is Calibre's 0101-01-01 or 0100-01-01 placeholder
     AMAZON_IS_ISBN10          (W)  an ISBN-10 is filed under amazon / mobi-asin
     ID_TYPE_UNDECLARED        (W)  identifier type outside the canonical set (--strict/taxonomy)
     ORPHAN_CC_LINKS           (W)  custom-column link rows pointing at deleted books
@@ -71,7 +71,7 @@ import shlex
 import sqlite3
 from typing import Any
 from cquarry.db import CalibreDB
-from cquarry.helpers import isbn_check_digit_is_valid
+from cquarry.helpers import SENTINEL_DATE_PREFIXES, isbn_check_digit_is_valid
 from cquarry_cli.intake.common import (
     is_placeholder_isbn10,
     report_db_path,
@@ -87,8 +87,6 @@ RED = ui.RED
 YELLOW = ui.YELLOW
 GREEN = ui.GREEN
 BOLD = ui.BOLD
-
-SENTINEL_PUBDATE_PREFIX = "0101-01-01"
 
 # Defaults used when no taxonomy is loaded (a taxonomy may override both).
 # Identifier types that are never legitimate: web locators, opaque GUIDs, and
@@ -305,8 +303,8 @@ def check_pubdate_parseable(cur, report: Reporter) -> None:
 
 def check_no_sentinel_pubdate(cur, report: Reporter) -> None:
     cur.execute(
-        "SELECT id, title, pubdate FROM books WHERE pubdate LIKE ?",
-        (SENTINEL_PUBDATE_PREFIX + "%",),
+        "SELECT id, title, pubdate FROM books WHERE pubdate LIKE ? OR pubdate LIKE ?",
+        [f"{prefix}%" for prefix in SENTINEL_DATE_PREFIXES],
     )
     for r in cur.fetchall():
         report.warning(
