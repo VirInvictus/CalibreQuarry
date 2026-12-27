@@ -35,7 +35,7 @@ cquarry --db "$db" --search 'date:30daysago' --sort-by=-timestamp --limit 20
 
 None of these commands change your library. `--stats` includes a total book count. `--health` summarizes problems and Calibre's filesystem checks. For a detailed report, run `cquarry --db "$db" --audit --output audit.csv`.
 
-Run `cquarry` with no arguments to open the interactive menu. Its Display menu includes Facets, Categories, and Data Files alongside the read modes, and the Edit Book menu covers the single-book writes including author and title sort keys. Under Workflows, Intake Batches takes a folder of downloads through review, import and curation, and Plugins previews and runs installed plugins. If the CLI picks the wrong library, pass `--db` on the command you run.
+Run `cquarry` with no arguments to open the interactive menu. Its Display menu includes Virtual Libraries, Facets, Categories, and Data Files alongside the read modes, and the Edit Book menu covers the single-book writes including author and title sort keys. Under Workflows, Intake Batches takes a folder of downloads through review, import and curation, and Plugins previews and runs installed plugins. If the CLI picks the wrong library, pass `--db` on the command you run.
 
 <details>
 <summary>See a sample statistics report</summary>

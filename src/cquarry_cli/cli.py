@@ -40,7 +40,10 @@ from cquarry_cli.modes.analytics import (
     show_tag_tree,
     show_wing_overlap,
 )
-from cquarry_cli.modes.annotations import run_annotations_search
+from cquarry_cli.modes.annotations import (
+    run_annotations_export,
+    run_annotations_search,
+)
 from cquarry_cli.modes.audit import run_audit, show_health
 from cquarry_cli.modes.catalog import (
     run_all_saved_searches,
@@ -57,11 +60,7 @@ from cquarry_cli.modes.display import (
     show_series,
     show_wings,
 )
-from cquarry_cli.modes.export import (
-    run_annotations_export,
-    run_export,
-    run_search_export,
-)
+from cquarry_cli.modes.export import run_export, run_search_export
 from cquarry_cli.modes.facets import show_categories, show_facets
 from cquarry_cli.modes.fts import run_fts_evidence, run_fts_search, run_fts_status
 from cquarry_cli.modes.info import show_columns, show_info

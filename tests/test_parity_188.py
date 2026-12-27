@@ -27,7 +27,6 @@ from unittest import mock
 
 from _fixtures import build_library
 from cquarry.annotations import validate_annotation_collection
-from cquarry_cli.db_ops import _engine_scopes_reindex
 
 from cquarry_cli.cli import main
 
@@ -574,12 +573,7 @@ class TestRunAnnotationsVerbs(_ApplyHarness):
         rc, out, err = self.run_cli("run", "annotations", "--reindex")
         self.assertEqual(rc, 0, err)
         self.assertIn("rebuild both FTS tables library-wide", out)
-        if _engine_scopes_reindex():
-            # 2.17+ scopes the rebuild itself; the plan does not claim
-            # a library-wide blast radius for a scoped pass.
-            self.assertNotIn("count scope", out)
-        else:
-            self.assertIn("3 annotation(s) in the library", out)
+        self.assertIn("3 annotation(s) in the library", out)
         rc, out, err = self.run_cli(
             "run", "annotations", "--reindex", "--ids", "2", "--format", "json"
         )
@@ -972,17 +966,12 @@ class TestReviewFixes188(_Parity188):
         self.assertEqual(rc, 2)
         self.assertIn("modifier of --reindex", err)
 
-    def test_reindex_plan_states_the_library_wide_rebuild(self):
+    def test_reindex_plan_states_the_scoped_rebuild(self):
         rc, out, err = self.run_cli("run", "annotations", "--reindex", "--ids", "1")
         self.assertEqual(rc, 0, err)
-        if _engine_scopes_reindex():
-            # 2.17+ scopes the rebuild; the text must not claim
-            # library-wide for a scoped pass (#267, review).
-            self.assertIn("rebuild the annotation search indexes for books 1", out)
-            self.assertNotIn("library-wide", out)
-        else:
-            self.assertIn("library-wide", out)
-            self.assertIn("--ids limits the reported count", out)
+        # The text must not claim library-wide for a scoped pass (#267).
+        self.assertIn("rebuild the annotation search indexes for books 1", out)
+        self.assertNotIn("library-wide", out)
 
     def test_remove_on_a_tableless_schema_is_exit_1(self):
         # A schema predating Calibre 6 has no annotations table; the
@@ -1181,12 +1170,7 @@ class TestAnnotationReadFixes(_Parity188):
         plan = json.loads(out)["plan"]
         self.assertEqual(plan["annotations"], 1)
         self.assertEqual(plan["count_scope"], [2])
-        # The rebuild's own blast radius follows the engine: 2.17+
-        # scopes it, older floors stay library-wide (#267, review).
-        self.assertEqual(
-            plan["rebuild_scope"],
-            "books" if _engine_scopes_reindex() else "library-wide",
-        )
+        self.assertEqual(plan["rebuild_scope"], "books")
 
     def test_reindex_plan_counts_the_library_without_ids(self):
         rc, out, err = self.run_cli(

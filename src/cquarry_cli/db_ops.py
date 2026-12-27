@@ -13,31 +13,15 @@ imports keep working unchanged.
 from __future__ import annotations
 
 from cquarry_cli.db_annotations_notes import (
-    _engine_scopes_reindex as _engine_scopes_reindex,
-)
-from cquarry_cli.db_annotations_notes import (
     run_annotations_verbs as run_annotations_verbs,
 )
 from cquarry_cli.db_annotations_notes import (
     run_notes_verbs as run_notes_verbs,
 )
-from cquarry_cli.db_files import (
-    _check_trash_source as _check_trash_source,
-)
-from cquarry_cli.db_files import _copy_trash as _copy_trash
-from cquarry_cli.db_files import _data_file_conflict as _data_file_conflict
-from cquarry_cli.db_files import _parse_csv_formats as _parse_csv_formats
-from cquarry_cli.db_files import _parse_csv_ids as _parse_csv_ids
 from cquarry_cli.db_files import run_data_files as run_data_files
 from cquarry_cli.db_files import run_trash as run_trash
 from cquarry_cli.db_fts import run_fts_index as run_fts_index
-from cquarry_cli.db_lifecycle import (
-    _empty_library_target as _empty_library_target,
-)
 from cquarry_cli.db_lifecycle import _legacy_index_hint as _legacy_index_hint
-from cquarry_cli.db_lifecycle import (
-    _show_restore_conflicts as _show_restore_conflicts,
-)
 from cquarry_cli.db_lifecycle import (
     _show_restore_unrecognized_meta as _show_restore_unrecognized_meta,
 )

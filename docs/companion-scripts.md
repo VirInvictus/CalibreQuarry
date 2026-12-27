@@ -112,6 +112,9 @@ It compares four things:
   spread through the file, plus every changed page, at 40 dpi. Use
   `--raster all`, `--raster none` or `--dpi` to change that.
 
+Each `qpdf`, `pdftotext` and `pdftoppm` run may take 600 seconds; `--timeout`
+changes the limit. `--quiet` prints only the result line.
+
 The title, author and other metadata are listed on their own line and don't
 count as a difference. Pages you replaced on purpose go in
 `--expect-changed`.

@@ -6,7 +6,8 @@ import json
 import sys
 from datetime import datetime
 
-from cquarry_cli.db_ops_common import _parse_csv_ids, _readonly_connect
+from cquarry_cli.db_ops_common import _readonly_connect
+from cquarry_cli.targets import parse_ids
 
 
 def run_annotations_verbs(args) -> int:
@@ -236,7 +237,7 @@ def _annotations_remove(con, db_path, args, *, as_json: bool, quiet: bool) -> in
         print("ERROR: --ids is a modifier of --reindex.", file=sys.stderr)
         return 2
     try:
-        ids = _parse_csv_ids(args.remove_ids, "--remove-ids")
+        ids = parse_ids(args.remove_ids, "--remove-ids", "annotation")
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
@@ -318,22 +319,6 @@ def _annotations_remove(con, db_path, args, *, as_json: bool, quiet: bool) -> in
     return 0
 
 
-def _engine_scopes_reindex() -> bool:
-    """True when the installed engine scopes ``reindex_annotations``
-    itself (cquarry 2.17.0, upstream #160): ``book_ids`` then limits the
-    rebuild, not just the returned count. Older floors rebuild
-    library-wide and ``book_ids`` only limits the count; the dry-run
-    plan says which one apply will run (#267). An unparseable version
-    describes the floor's semantics."""
-    import cquarry
-
-    try:
-        major, minor = (int(p) for p in str(cquarry.__version__).split(".")[:2])
-    except ValueError, AttributeError, IndexError:
-        return False
-    return (major, minor) >= (2, 17)
-
-
 def _annotations_reindex(con, db_path, args, *, as_json: bool, quiet: bool) -> int:
     import sqlite3 as _sqlite3
 
@@ -341,7 +326,7 @@ def _annotations_reindex(con, db_path, args, *, as_json: bool, quiet: bool) -> i
 
     raw_scope = getattr(args, "annot_book_ids", None)
     try:
-        book_ids = _parse_csv_ids(raw_scope, "--ids") if raw_scope is not None else None
+        book_ids = parse_ids(raw_scope, "--ids") if raw_scope is not None else None
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
@@ -377,29 +362,21 @@ def _annotations_reindex(con, db_path, args, *, as_json: bool, quiet: bool) -> i
             total = 0
         else:
             raise
-    rebuild_scoped = book_ids is not None and _engine_scopes_reindex()
     if not getattr(args, "apply", False):
         plan = {
             "annotations": total,
             "count_scope": book_ids,
-            "rebuild_scope": "books" if rebuild_scoped else "library-wide",
+            "rebuild_scope": "books" if book_ids is not None else "library-wide",
         }
         if as_json:
             print(json.dumps({"plan": plan}, indent=2))
         elif not quiet:
-            if rebuild_scoped:
+            if book_ids is not None:
                 head = (
                     f"run annotations reindex plan: rebuild the annotation "
                     f"search indexes for books "
                     f"{', '.join(map(str, book_ids))}; {total} annotation(s) "
                     "in scope."
-                )
-            elif book_ids:
-                head = (
-                    f"run annotations reindex plan: rebuild both FTS tables "
-                    f"library-wide (this engine's rebuild is always "
-                    f"library-wide; --ids limits the reported count); "
-                    f"{total} annotation(s) in count scope."
                 )
             else:
                 head = (

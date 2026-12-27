@@ -58,21 +58,6 @@ def emit_json(
     return out_path
 
 
-def load_custom_map(db: CalibreDB, show_custom: str | None) -> dict | None:
-    """Load a custom column map, or ``{}`` when omitted.
-
-    Prints an error to ``sys.stderr`` and returns ``None`` when the column
-    does not exist or cannot be loaded.
-    """
-    if not show_custom:
-        return {}
-    try:
-        return db.load_custom_column(show_custom)
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return None
-
-
 def normalize_custom_columns(show_custom: str | Sequence[str] | None) -> list[str]:
     """The ``--show-custom`` columns in flag order.
 
@@ -99,8 +84,7 @@ def normalize_custom_columns(show_custom: str | Sequence[str] | None) -> list[st
 def load_custom_maps(db: CalibreDB, columns: Sequence[str]) -> dict[str, dict] | None:
     """Load every requested custom column: ``{column: {book_id: value}}``.
 
-    Prints the first failure to ``sys.stderr`` and returns ``None``, the
-    single-column loader's contract.
+    Prints the first failure to ``sys.stderr`` and returns ``None``.
     """
     maps: dict[str, dict] = {}
     for column in columns:

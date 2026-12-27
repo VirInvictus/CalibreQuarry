@@ -72,7 +72,7 @@ class TestBlankSelectors(unittest.TestCase):
                 "annotations", "--db", self.db, "--reindex", "--ids", ids
             )
             self.assertEqual(code, 2)
-            self.assertIn("at least one book id", err)
+            self.assertIn("names no book", err)
 
     def test_true_names_every_book(self):
         code, out, err = self.cli(

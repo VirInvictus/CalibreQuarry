@@ -24,9 +24,8 @@ from cquarry_cli.run_edit import (
     _validate,
     build_actions,
     parse_fields,
-    resolve_ids,
 )
-from cquarry_cli.targets import selector_problem
+from cquarry_cli.targets import resolve_selection, selector_problem
 
 SCHEMA_VERSION = 1
 
@@ -273,7 +272,7 @@ def _plan_id(rows, preview) -> str:
 def _export(args, db, fields) -> int:
     from cquarry_cli.output import open_output
 
-    ids = resolve_ids(db, args.ids, getattr(args, "search", None))
+    ids = resolve_selection(db, getattr(args, "search", None), args.ids)
     rows = [{"id": bid} | row for bid, row in _snapshot(db, ids, fields).items()]
     plan = {
         "schema_version": SCHEMA_VERSION,
@@ -341,7 +340,7 @@ def _resolve(args, db):
             fields = parse_fields(args.fields)
         except ValueError as e:
             raise PlanError("unknown_field", str(e)) from None
-        ids = resolve_ids(db, args.ids, search)
+        ids = resolve_selection(db, search, args.ids)
         original = _snapshot(db, ids, fields)
         books = _rows_from_map(data) if isinstance(data, dict) else data
     entries = _entries(books, "books")

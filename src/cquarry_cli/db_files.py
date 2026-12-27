@@ -11,7 +11,7 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
-from cquarry_cli.db_ops_common import _parse_csv_ids
+from cquarry_cli.targets import parse_ids
 
 
 def _parse_csv_formats(raw: str) -> list[str]:
@@ -31,7 +31,7 @@ def _copy_trash(db_path: str, args, entries: list[dict], *, apply: bool) -> int:
         if target.exists() and not target.is_dir():
             raise ValueError(f"--copy-to is not a directory: {target}")
         ids = (
-            set(_parse_csv_ids(args.copy_ids, "--ids"))
+            set(parse_ids(args.copy_ids, "--ids"))
             if args.copy_ids is not None
             else None
         )
@@ -220,11 +220,11 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
     delete_ids: list[int] = []
     try:
         if raw_restore is not None:
-            restore_ids = _parse_csv_ids(raw_restore, "--restore")
+            restore_ids = parse_ids(raw_restore, "--restore")
             if raw_formats is not None:
                 restore_formats = _parse_csv_formats(raw_formats)
         if raw_delete is not None:
-            delete_ids = _parse_csv_ids(raw_delete, "--delete")
+            delete_ids = parse_ids(raw_delete, "--delete")
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2

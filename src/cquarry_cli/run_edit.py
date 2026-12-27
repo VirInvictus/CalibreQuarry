@@ -22,7 +22,7 @@ import sys
 import tempfile
 from datetime import datetime
 
-from cquarry_cli.targets import selector_problem
+from cquarry_cli.targets import resolve_selection, selector_problem
 
 _EDITABLE_FIELDS = (
     "title",
@@ -245,7 +245,7 @@ def dispatch_edit(args) -> int:
                 return rc
         with CalibreDB(db_path) as db:
             try:
-                ids = resolve_ids(db, ids_raw, search)
+                ids = resolve_selection(db, search, ids_raw)
             except ParseException as e:
                 print(
                     f"ERROR: could not parse the search expression: {e}",
@@ -348,32 +348,6 @@ def parse_fields(raw: str | None) -> list[str]:
     if not fields:
         raise ValueError("--fields names no fields")
     return fields
-
-
-def resolve_ids(db, ids_raw: str | None, search: str | None) -> list[int]:
-    """The target set, sorted. Raises ValueError for a bad or unknown id and
-    ParseException for a search that doesn't parse."""
-    problem = selector_problem(search, ids_raw)
-    if problem:
-        raise ValueError(problem)
-    if search is not None:
-        from cquarry_cli.restrict import evaluate_search
-
-        ids = sorted(evaluate_search(db, search))
-    else:
-        try:
-            ids = sorted({int(x) for x in str(ids_raw).split(",") if x.strip()})
-        except ValueError:
-            raise ValueError(
-                "--ids expects comma-separated integer book ids."
-            ) from None
-    known = db.all_ids()
-    unknown = [str(i) for i in ids if i not in known]
-    if unknown:
-        raise ValueError(
-            "--ids names book(s) missing from the library: " + ", ".join(unknown[:8])
-        )
-    return ids
 
 
 def build_actions(changes, original) -> list[tuple]:
