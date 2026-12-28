@@ -2,6 +2,7 @@
 content digest, the bindery bridge's explicit unavailability, and the
 worst-first ordering. Bindery itself is stubbed at subprocess level."""
 
+import csv
 import hashlib
 import json
 import subprocess
@@ -493,6 +494,101 @@ class TestPlanVerb(unittest.TestCase):
             db2 = _FakeDB([_book(7, formats=("MOBI",))], {}, td)
             self.assertEqual(
                 plan_epub_split(db2, book_id=7, bindery_binary="bindery-stub"), 2
+            )
+
+
+class TestCsvAndPagination(unittest.TestCase):
+    """#374 remainders: the CSV export covers the full filtered set
+    while --epub-quality-limit/--epub-quality-offset page the view."""
+
+    def _graded_db(self, td, n=3):
+        """n graded books with descending scores, one per EPUB."""
+        books = []
+        formats = {}
+        for k in range(1, n + 1):
+            # Distinct chapter text per book: identical content would
+            # share one cache digest and count as cached, not graded.
+            epub = _build_epub(Path(td) / f"b{k}.epub", [f"<p>book {k} text.</p>"])
+            formats[(k, "EPUB")] = str(epub)
+            books.append(_book(k, title=f"Book {k}"))
+        db = _FakeDB(books, formats, td)
+        self._report = {
+            "grade": "B",
+            "score": 70.0,
+            "profile": "reflowable",
+            "confidence": 0.9,
+            "rubric_version": 1,
+            "dimensions": {},
+            "recommendations": [],
+        }
+        patcher = mock.patch(
+            "cquarry_cli.modes.epub_quality._bindery_quality",
+            return_value=(self._report, None),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return db
+
+    def _run(self, db, **kwargs):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        return show_epub_quality(
+            db, fmt="json", bindery_binary="bindery-stub", **kwargs
+        )
+
+    def test_pagination_windows_the_sorted_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = self._graded_db(td)
+            out = Path(td) / "out.json"
+            code = self._run(db, output=str(out), limit=2, offset=1)
+            self.assertEqual(code, 0)
+            payload = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(payload["pagination"]["total_after_filter"], 3)
+            self.assertEqual(payload["pagination"]["returned"], 2)
+            self.assertEqual(len(payload["books"]), 2)
+            # Whole-sweep counts never shrink with the window.
+            self.assertEqual(payload["counts"]["graded"], 3)
+
+    def test_pagination_offset_only_tails(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = self._graded_db(td)
+            out = Path(td) / "out.json"
+            code = self._run(db, output=str(out), offset=2)
+            self.assertEqual(code, 0)
+            payload = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(len(payload["books"]), 1)
+            self.assertEqual(payload["pagination"]["returned"], 1)
+
+    def test_negative_limit_and_offset_refuse_with_exit_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = self._graded_db(td)
+            self.assertEqual(self._run(db, limit=-1), 2)
+            self.assertEqual(self._run(db, offset=-3), 2)
+
+    def test_csv_export_covers_the_full_filtered_set(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = self._graded_db(td)
+            out = Path(td) / "out.json"
+            csv_file = Path(td) / "report.csv"
+            code = self._run(db, output=str(out), csv_path=str(csv_file), limit=1)
+            self.assertEqual(code, 0)
+            payload = json.loads(out.read_text(encoding="utf-8"))
+            # The JSON view is paginated; the CSV is not.
+            self.assertEqual(len(payload["books"]), 1)
+            self.assertEqual(payload["csv"], {"path": str(csv_file), "rows_written": 3})
+            text_rows = list(
+                csv.reader(csv_file.read_text(encoding="utf-8").splitlines())
+            )
+            self.assertEqual(len(text_rows), 4)  # header + 3 graded rows
+            self.assertEqual(text_rows[0][-2:], ["suspected_monolith", "reason"])
+            self.assertEqual([r[0] for r in text_rows[1:]], ["1", "2", "3"])
+
+    def test_csv_refuses_unwritable_path_with_exit_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = self._graded_db(td)
+            self.assertEqual(self._run(db, csv_path=str(Path(td))), 2)
+            self.assertEqual(
+                self._run(db, csv_path=str(Path(td) / "missing" / "r.csv")), 2
             )
 
 

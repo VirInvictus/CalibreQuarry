@@ -211,6 +211,33 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="With --epub-quality: keep only rows in this state",
     )
+    mods.add_argument(
+        "--epub-quality-csv",
+        dest="epub_quality_csv",
+        metavar="FILE",
+        default=None,
+        help="With --epub-quality: also write the filtered rows as CSV "
+        "(one row per book; the export always covers the full filtered "
+        "set, pagination is display-only)",
+    )
+    mods.add_argument(
+        "--epub-quality-limit",
+        dest="epub_quality_limit",
+        type=int,
+        metavar="N",
+        default=None,
+        help="With --epub-quality: show at most N rows after the "
+        "worst-first sort (all counts stay whole-sweep)",
+    )
+    mods.add_argument(
+        "--epub-quality-offset",
+        dest="epub_quality_offset",
+        type=int,
+        metavar="N",
+        default=0,
+        help="With --epub-quality: skip the first N sorted rows "
+        "(pagination window with --epub-quality-limit)",
+    )
     group.add_argument(
         "--analytics",
         choices=["author", "pace", "tags", "genres", "overlap", "reading"],

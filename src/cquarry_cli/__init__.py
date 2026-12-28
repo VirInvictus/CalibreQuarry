@@ -1,2 +1,2 @@
-VERSION = "5.22.1"
+VERSION = "5.23.0"
 __version__ = VERSION

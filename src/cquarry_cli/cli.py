@@ -354,6 +354,9 @@ def _mode_epub_quality(db, args) -> int:
         force_refresh=getattr(args, "epub_quality_refresh", False),
         details=getattr(args, "epub_quality_details", False),
         status_filter=getattr(args, "epub_quality_status", "all"),
+        csv_path=getattr(args, "epub_quality_csv", None),
+        limit=getattr(args, "epub_quality_limit", None),
+        offset=getattr(args, "epub_quality_offset", 0),
     )
 
 
@@ -1176,6 +1179,24 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         "--epub-quality",
         lambda a, m: a.epub_quality,
     ),
+    (
+        "--epub-quality-csv",
+        "epub_quality_csv",
+        "--epub-quality",
+        lambda a, m: a.epub_quality,
+    ),
+    (
+        "--epub-quality-limit",
+        "epub_quality_limit",
+        "--epub-quality",
+        lambda a, m: a.epub_quality,
+    ),
+    (
+        "--epub-quality-offset",
+        "epub_quality_offset",
+        "--epub-quality",
+        lambda a, m: a.epub_quality,
+    ),
     ("--pick-field", "pick_field", "--pick", lambda a, m: a.pick),
     (
         "--template",
@@ -1482,6 +1503,7 @@ _DEFAULT_VALUED_MODS = {
     "fts_max_books",
     "epub_quality_reviewer",
     "epub_quality_status",
+    "epub_quality_offset",
 }
 #: Modes a bare flag selects: --book needs --untagged, --vl-report takes all.
 _EMPTY_LIST_MODES = ("book", "vl_report")

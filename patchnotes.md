@@ -1,3 +1,24 @@
+# 5.23.0 (2026-12-28): The quality report's CSV export and pagination (#374)
+
+Two #374 remainders land on `--epub-quality`:
+
+- `--epub-quality-csv FILE` exports the filtered rows as CSV (id,
+  title, authors, status, grade, score, confidence, profile,
+  epub_sha256, suspected_monolith, reason). The export always covers
+  the FULL filtered set: pagination is the view, the export is the
+  artifact. Unwritable paths refuse with exit 2.
+- `--epub-quality-limit N` / `--epub-quality-offset M` page the
+  worst-first order for text and JSON rows; the machine payload gains
+  a `pagination` block (offset, limit, total_after_filter, returned),
+  and every count, the grade distribution, and the status filter line
+  stay whole-sweep. Negative values refuse with exit 2.
+
+The CSV `suspected_monolith` column carries the #292-evidence marker
+so a spreadsheet pass can shortlist monolith candidates for the
+`--epub-quality-plan` review queue.
+
+Suite: 2561 local (+ 5 new CSV/pagination tests); CI installs the
+package and is the merge gate.
 # 5.22.1 (2026-12-28): The qualification lane's first catch
 
 `--epub-quality --epub-quality-refresh` crashed on every second run:
