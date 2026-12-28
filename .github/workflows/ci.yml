@@ -55,4 +55,7 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install calibrequarry bindery-cli
-      - run: python -m pytest tests/test_qualification.py -v
+      # the stdlib runner: the job installs no pytest, and the suite is
+      # unittest-shaped (its subprocesses must not inherit a PYTHONPATH
+      # that could redirect the installed artifacts' imports)
+      - run: python -m unittest discover -s tests -p "test_qualification.py" -v

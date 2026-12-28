@@ -56,6 +56,11 @@ _OPF_XML = (
 
 
 def _run(argv, env=None):
+    # The qualification drives the INSTALLED artifacts: the subprocess
+    # never inherits a PYTHONPATH that could redirect its imports to a
+    # source tree (the fault-injection call passes its own env; it
+    # receives the same sanitation).
+    environment = {k: v for k, v in (env or os.environ).items() if k != "PYTHONPATH"}
     return subprocess.run(
         argv,
         capture_output=True,
@@ -63,7 +68,7 @@ def _run(argv, env=None):
         errors="replace",
         timeout=180,
         check=False,
-        env=env,
+        env=environment,
     )
 
 
