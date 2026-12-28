@@ -164,13 +164,13 @@ def build_parser() -> argparse.ArgumentParser:
         "optional bindery CLI, caches reports by content digest outside "
         "the book tree, and never writes",
     )
-    group.add_argument(
+    mods.add_argument(
         "--epub-quality-refresh",
         dest="epub_quality_refresh",
         action="store_true",
         help="With --epub-quality: ignore cached reports and re-grade",
     )
-    group.add_argument(
+    mods.add_argument(
         "--epub-quality-details",
         dest="epub_quality_details",
         action="store_true",

@@ -109,6 +109,7 @@ def _bindery_quality(
                 ],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=120,
                 check=False,
             )
@@ -241,7 +242,7 @@ def show_epub_quality(
         ],
     }
     if fmt == "json":
-        emit_json(payload, output)
+        emit_json(payload, output, db.db_path)
         return 0
     print(
         f"epub quality: {counts['graded']} graded, {counts['cached']} cached, "
