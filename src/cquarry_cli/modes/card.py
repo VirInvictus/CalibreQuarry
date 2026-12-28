@@ -34,7 +34,7 @@ from vir_tui import (
     Span,
     html_to_document,
     images_enabled,
-    place_image,
+    place_image_block,
     render_document,
 )
 
@@ -481,13 +481,11 @@ def _prepare_cover(db: CalibreDB, book_id: int, *, notice: bool = False):
 
 
 def _place_cover(prepared: tuple[bytes, int, int]) -> None:
-    """Place the prepared cover at the current cursor. Called after the
-    reserved rows exist and the cursor sits at the block's top -- the
-    Kitty graphics protocol anchors the image to the grid AT the cursor,
-    and newlines printed after a placement scroll the image away before
-    the card draws (observed live 2026-12-28: an empty reserved block)."""
+    """Place the prepared cover into a block it reserves itself
+    (vir-tui 2.12.5's place_image_block): the reserve-scroll-place dance
+    lives in vir-tui so this package carries no raw cursor codes."""
     payload, columns, rows = prepared
-    place_image(payload, columns=columns, rows=rows, format=100)
+    place_image_block(payload, columns=columns, rows=rows, format=100)
 
 
 def show_card(

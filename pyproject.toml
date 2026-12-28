@@ -38,7 +38,7 @@ authors = [
 ]
 dependencies = [
   "tqdm",
-  "vir-tui>=2.12.3",
+  "vir-tui>=2.12.5",
   "cquarry>=3.6.0",
 ]
 
