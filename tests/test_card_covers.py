@@ -4,7 +4,6 @@ falls back quietly, and placement only ever happens through
 vir_tui.graphics' own gates. Nothing here needs a graphics-capable
 terminal."""
 
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +11,6 @@ from unittest import mock
 
 from cquarry_cli.modes.card import (
     CardError,
-    Settings,
     _cover_png_bytes,
     choose_fields,
     read_settings,
@@ -45,7 +43,7 @@ class TestCoverAdapter(unittest.TestCase):
 
     def test_adapter_converts_a_real_jpeg_when_pillow_exists(self):
         try:
-            from PIL import Image  # noqa: F401
+            from PIL import Image
         except ImportError:
             self.skipTest("Pillow is not installed; the adapter is optional")
         import io

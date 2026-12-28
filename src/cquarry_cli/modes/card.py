@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import re
 import shutil
-from pathlib import Path
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from cquarry.config import CONFIG_FILE, load_config
@@ -25,8 +25,18 @@ from cquarry.helpers import (
     normalize_rating,
     strip_html,
 )
-from vir_tui import Document, Heading, ListItem, Paragraph, Quote, Span
-from vir_tui import html_to_document, images_enabled, place_image, render_document
+from vir_tui import (
+    Document,
+    Heading,
+    ListItem,
+    Paragraph,
+    Quote,
+    Span,
+    html_to_document,
+    images_enabled,
+    place_image,
+    render_document,
+)
 
 from cquarry_cli import style
 from cquarry_cli.modes.common import series_index_value
