@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import shutil
+from pathlib import Path
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from cquarry.helpers import (
     strip_html,
 )
 from vir_tui import Document, Heading, ListItem, Paragraph, Quote, Span
-from vir_tui import html_to_document, render_document
+from vir_tui import html_to_document, images_enabled, place_image, render_document
 
 from cquarry_cli import style
 from cquarry_cli.modes.common import series_index_value
@@ -99,6 +100,7 @@ class Settings:
     columns: tuple[str, ...] = ()
     width: int = _DEFAULT_WIDTH
     description_lines: int = _DEFAULT_LINES
+    cover: str = "auto"  # "auto" renders on a graphics-capable terminal; "off" never
 
 
 def _names(values: Sequence[Any], where: str) -> list[str]:
@@ -126,7 +128,7 @@ def read_settings(config: Mapping[str, Any]) -> Settings:
     where = f"{CONFIG_KEY} in {CONFIG_FILE}"
     if not isinstance(section, dict):
         raise CardError(f"{where} must be a JSON object")
-    known = {"fields", "columns", "width", "description_lines"}
+    known = {"fields", "columns", "width", "description_lines", "cover"}
     if unknown := sorted(set(section) - known):
         raise CardError(
             f"{where}: unknown setting {', '.join(unknown)}; the settings are "
@@ -150,9 +152,13 @@ def read_settings(config: Mapping[str, Any]) -> Settings:
         if type(value) is not int or not low <= value <= high:
             raise CardError(f"{where}: {name} must be a number from {low} to {high}")
         numbers[name] = value
+    cover = section.get("cover", "auto")
+    if cover not in ("auto", "off"):
+        raise CardError(f'{where}: cover must be "auto" or "off"')
     return Settings(
         fields=tuple(_names([n for n, on in fields.items() if on], where)),
         columns=tuple(_column(value, where) for value in columns),
+        cover=cover,
         **numbers,
     )
 
@@ -168,7 +174,11 @@ def choose_fields(settings: Settings, text: str) -> Settings:
     plain = [name for name in names if name[0] != "#"]
     fields = FIELDS if plain == ["all"] else _names(plain, "--card-fields")
     return Settings(
-        tuple(fields), tuple(columns), settings.width, settings.description_lines
+        tuple(fields),
+        tuple(columns),
+        settings.width,
+        settings.description_lines,
+        settings.cover,
     )
 
 
@@ -355,6 +365,62 @@ def card_lines(
     return card.lines()
 
 
+# --- the optional terminal cover (#362's image slice; vir-tui 2.12.1) --------------
+
+# The rendered cover targets about a third of a normal card width, capped:
+# big enough to recognize, never the whole terminal.
+_COVER_COLUMNS = 24
+_MAX_COVER_PAYLOAD = 8 * 1024 * 1024  # vir_tui.graphics' bound
+
+
+def _cover_png_bytes(cover_path) -> tuple[bytes, int, int] | None:
+    """One cover file to (PNG payload, columns, rows), or None when the
+    optional adapter cannot produce one. Pillow is the documented
+    optional adapter (a JPEG cover cannot travel as a Kitty wire
+    format); without it, an unreadable file, or an over-bound result,
+    the card stays text-only. Never raises."""
+    try:
+        from PIL import Image  # the optional adapter; not a dependency
+
+        with Image.open(cover_path) as image:
+            width, height = image.size
+            rgb = image.convert("RGB")
+        import io
+
+        buffer = io.BytesIO()
+        rgb.save(buffer, format="PNG")
+        payload = buffer.getvalue()
+    except Exception:
+        return None
+    if not payload or len(payload) > _MAX_COVER_PAYLOAD:
+        return None
+    columns = min(_COVER_COLUMNS, max(1, width))
+    rows = max(1, round(columns * height / width)) if width else 1
+    return payload, columns, rows
+
+
+def _place_cover(db: CalibreDB, book_id: int) -> None:
+    """Render the book's local cover above the card when the terminal
+    said yes (vir_tui.graphics' own gates: VIR_TUI_IMAGES=1, interactive
+    stdout, no curses session). The placed image persists deliberately --
+    this is a one-shot viewer, so the cover stays until the terminal
+    scrolls or clears it; hosts that own loops pair with delete_image
+    instead. Every unavailable state is a quiet no-op."""
+    if not images_enabled():
+        return
+    try:
+        cover_path = db.get_cover_path(book_id)
+        if not cover_path:
+            return
+        prepared = _cover_png_bytes(Path(cover_path))
+        if prepared is None:
+            return
+        payload, columns, rows = prepared
+        place_image(payload, columns=columns, rows=rows, format=100)
+    except OSError:
+        return
+
+
 def show_card(
     db: CalibreDB,
     book_id: int,
@@ -380,6 +446,10 @@ def show_card(
     terminal = output is None and sys.stdout is not None and sys.stdout.isatty()
     if terminal:
         width = min(width, shutil.get_terminal_size((80, 24)).columns)
+    if terminal and settings.cover == "auto":
+        # Above the card (the narrow-screen layout #362 describes); the
+        # beside-the-info layout is the wide-screen follow-up.
+        _place_cover(db, book_id)
     lines = card_lines(
         dossier,
         settings,

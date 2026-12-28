@@ -155,7 +155,7 @@ class TestCard(CardCase):
     def test_settings_that_cannot_be_used(self):
         for section in (
             [],
-            {"cover": "auto"},
+            {"cover": "beside"},
             {"fields": ["tags"]},
             {"fields": {"tags": "yes"}},
             {"fields": {"nope": True}},

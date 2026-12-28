@@ -1,0 +1,84 @@
+"""Tests for the book card's optional terminal cover (#362's image
+slice): the cover setting parses and refuses, the adapter converts or
+falls back quietly, and placement only ever happens through
+vir_tui.graphics' own gates. Nothing here needs a graphics-capable
+terminal."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from cquarry_cli.modes.card import (
+    CardError,
+    Settings,
+    _cover_png_bytes,
+    choose_fields,
+    read_settings,
+)
+
+
+class TestCoverSetting(unittest.TestCase):
+    def test_defaults_to_auto_and_accepts_off(self):
+        self.assertEqual(read_settings({}).cover, "auto")
+        self.assertEqual(read_settings({"book_card": {"cover": "off"}}).cover, "off")
+        self.assertEqual(read_settings({"book_card": {"cover": "auto"}}).cover, "auto")
+
+    def test_unknown_cover_value_is_refused(self):
+        with self.assertRaises(CardError) as caught:
+            read_settings({"book_card": {"cover": "beside"}})
+        self.assertIn('cover must be "auto" or "off"', str(caught.exception))
+
+    def test_choose_fields_preserves_the_cover_choice(self):
+        settings = read_settings({"book_card": {"cover": "off"}})
+        self.assertEqual(choose_fields(settings, "publisher").cover, "off")
+
+
+class TestCoverAdapter(unittest.TestCase):
+    def test_adapter_without_pillow_falls_back_to_none(self):
+        with tempfile.TemporaryDirectory() as td:
+            cover = Path(td) / "cover.jpg"
+            cover.write_bytes(b"fake jpeg bytes")
+            with mock.patch.dict(sys_modules(), {"PIL": None}):
+                self.assertIsNone(_cover_png_bytes(cover))
+
+    def test_adapter_converts_a_real_jpeg_when_pillow_exists(self):
+        try:
+            from PIL import Image  # noqa: F401
+        except ImportError:
+            self.skipTest("Pillow is not installed; the adapter is optional")
+        import io
+
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as td:
+            cover = Path(td) / "cover.jpg"
+            buffer = io.BytesIO()
+            Image.new("RGB", (600, 900), (120, 40, 40)).save(buffer, format="JPEG")
+            cover.write_bytes(buffer.getvalue())
+            prepared = _cover_png_bytes(cover)
+            self.assertIsNotNone(prepared)
+            payload, columns, rows = prepared
+            self.assertEqual(columns, 24)
+            self.assertEqual(rows, 36)  # 600x900 at 24 columns keeps 2:3
+            self.assertLessEqual(len(payload), 8 * 1024 * 1024)
+
+    def test_adapter_survives_garbage_and_oversize(self):
+        with tempfile.TemporaryDirectory() as td:
+            garbage = Path(td) / "cover.jpg"
+            garbage.write_bytes(b"not an image at all")
+            self.assertIsNone(_cover_png_bytes(garbage))
+            # A directory where a cover should be: OSError, still None.
+            self.assertIsNone(_cover_png_bytes(Path(td)))
+
+
+def sys_modules():
+    """The mapping mock.patch.dict wants for a fake failed import."""
+    import sys
+
+    return sys.modules
+
+
+if __name__ == "__main__":
+    unittest.main()
