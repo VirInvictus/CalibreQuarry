@@ -239,6 +239,24 @@ def build_parser() -> argparse.ArgumentParser:
         "(pagination window with --epub-quality-limit)",
     )
     group.add_argument(
+        "--relations",
+        dest="relations",
+        action="store_true",
+        help="Project cquarry's opt-in bibliographic relationship "
+        "catalogue (the .relations sidecar): store identity, the "
+        "bounded graph, and per-book dossiers with --relations-book. "
+        "Read-only; reviewed relationships are written by cquarry's "
+        "own verbs, never here",
+    )
+    mods.add_argument(
+        "--relations-book",
+        dest="relations_book",
+        metavar="BOOK_ID",
+        default=None,
+        help="With --relations: the dossier of this one book's UUID "
+        "(bindings, typed edges within one hop, candidates)",
+    )
+    group.add_argument(
         "--analytics",
         choices=["author", "pace", "tags", "genres", "overlap", "reading"],
         default=None,

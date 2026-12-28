@@ -1,3 +1,21 @@
+# 5.24.0 (2026-12-29): The relations mode (#388 consumer)
+
+`--relations` projects cquarry's opt-in bibliographic relationship
+catalogue (the v3.10.0 engine's `.calrelations` sidecar) through
+CalibreQuarry's machine surface: the store identity, the bounded
+graph (entities, bindings, typed relationships, candidates, byte
+aliases, counts, truncation), and `--relations-book BOOK_ID`'s
+per-book dossier (bindings, each bound entity, typed edges within one
+hop, candidates touching them, coverage counts). Read-only like every
+other mode: reviewed relationships are written by cquarry's own
+verbs, never here. A missing sidecar is an explicit empty answer (the
+flag, the coverage, and the text view all say absent) -- never a
+crash and never a fabricated graph. Unknown book ids refuse with
+exit 2.
+
+Suite: 2590 local (4 new relations tests); CI installs the package
+and is the merge gate.
+
 # 5.23.0 (2026-12-28): The quality report's CSV export and pagination (#374)
 
 Two #374 remainders land on `--epub-quality`:
