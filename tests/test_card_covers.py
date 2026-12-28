@@ -78,5 +78,28 @@ def sys_modules():
     return sys.modules
 
 
+class TestGateNotice(unittest.TestCase):
+    """The one-line stderr notice: a silently text-only card must never
+    be a mystery (live smoke 2026-12-28)."""
+
+    def test_notice_names_the_closed_env_gate(self):
+        import contextlib
+        import io
+        import os
+
+        from cquarry_cli.modes.card import _place_cover
+
+        with tempfile.TemporaryDirectory() as td:
+            db = mock.Mock()
+            db.get_cover_path.return_value = str(Path(td) / "cover.jpg")
+            (Path(td) / "cover.jpg").write_bytes(b"junk")
+            with mock.patch.dict(os.environ, {"VIR_TUI_IMAGES": "0"}):
+                buffer = io.StringIO()
+                with contextlib.redirect_stderr(buffer):
+                    rows = _place_cover(db, 1, notice=True)
+            self.assertEqual(rows, 0)
+            self.assertIn("VIR_TUI_IMAGES=1 is not set", buffer.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
