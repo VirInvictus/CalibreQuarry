@@ -26,6 +26,10 @@ modes (pick exactly one):
                             files land in --outdir, one per search, scoped by --restrict
                             when given)
   --stats                   Show library statistics
+  --epub-quality            Report each scoped book's EPUB technical quality (Bindery's
+                            grade, dimensions, recommendations), worst first; requires
+                            the optional bindery CLI, caches reports by content digest
+                            outside the book tree, and never writes
   --analytics {author,pace,tags,genres,overlap,reading}
       Extended analytics and visualizations (reading: status funnel and finish dates
       from #reading_status/#date_read; read-only)

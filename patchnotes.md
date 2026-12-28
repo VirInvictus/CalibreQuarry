@@ -1,3 +1,31 @@
+# 5.20.0 (2026-12-28): The EPUB technical-quality report (#374 core)
+
+`cquarry --epub-quality` reports each scoped book's EPUB technical
+quality, worst first: Bindery's grade, score, profile, confidence,
+per-dimension evidence, and repair/manual-review/re-source
+recommendations. Scoped through the existing search, id, and virtual
+library machinery; non-EPUB books, missing catalogued files, and
+stale/absent reports are explicit states, never blank grades.
+
+Honesty rules: a missing or old bindery binary degrades rows to
+`unavailable` with the reason -- never a clean grade; reports cache
+OUTSIDE the book tree (`.cq-quality-cache/`), keyed by the EPUB's
+content SHA-256 plus the report's rubric version, so changed bytes or
+a rubric bump invalidate stale results by key (mtime alone is never
+proof). `--epub-quality-refresh` ignores the cache;
+`--epub-quality-details` adds per-dimension evidence keys and
+recommendations; `--format json` emits the stable machine payload.
+The mode never writes ratings, tags, comments, taxonomy, virtual
+libraries, EPUBs, metadata.db, or custom columns; the review queue's
+split handoff is a later slice (bindery's own reviewed
+plan/check/split verbs shipped in bindery 1.44.0/1.46.0 are the path).
+
+Requires bindery >= 1.43.0 (the quality verb) on PATH; optional --
+everything else in CalibreQuarry works unchanged without it. Verified
+live against bindery 1.46.0: a scratch-library EPUB grades B (85.0,
+reflowable, confidence 0.84), and the second run answers from the
+cache.
+
 # 5.19.1 (2026-12-28): The cover fixes ride the vir-tui floor
 
 Dependency floor bump, no CalibreQuarry code changes: `vir-tui>=2.14.1`

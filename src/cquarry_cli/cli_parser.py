@@ -156,6 +156,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     group.add_argument("--stats", action="store_true", help="Show library statistics")
     group.add_argument(
+        "--epub-quality",
+        dest="epub_quality",
+        action="store_true",
+        help="Report each scoped book's EPUB technical quality (Bindery's "
+        "grade, dimensions, recommendations), worst first; requires the "
+        "optional bindery CLI, caches reports by content digest outside "
+        "the book tree, and never writes",
+    )
+    mods.add_argument(
+        "--epub-quality-refresh",
+        dest="epub_quality_refresh",
+        action="store_true",
+        help="With --epub-quality: ignore cached reports and re-grade",
+    )
+    mods.add_argument(
+        "--epub-quality-details",
+        dest="epub_quality_details",
+        action="store_true",
+        help="With --epub-quality: show per-dimension evidence keys and "
+        "recommendations per book",
+    )
+    group.add_argument(
         "--analytics",
         choices=["author", "pace", "tags", "genres", "overlap", "reading"],
         default=None,
