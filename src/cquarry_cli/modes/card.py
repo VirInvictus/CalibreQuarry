@@ -379,7 +379,8 @@ def card_lines(
 
 # The rendered cover targets about a third of a normal card width, capped:
 # big enough to recognize, never the whole terminal.
-_COVER_COLUMNS = 24
+_COVER_COLUMNS = 26
+_CELL_ASPECT = 0.5  # terminal cells are ~twice as tall as wide
 _MAX_COVER_PAYLOAD = 8 * 1024 * 1024  # vir_tui.graphics' bound
 
 
@@ -405,7 +406,15 @@ def _cover_png_bytes(cover_path) -> tuple[bytes, int, int] | None:
     if not payload or len(payload) > _MAX_COVER_PAYLOAD:
         return None
     columns = min(_COVER_COLUMNS, max(1, width))
-    rows = max(1, round(columns * height / width)) if width else 1
+    # Terminal cells are roughly twice as tall as they are wide: the
+    # image's raw pixel aspect against bare column counts produced a
+    # reservation (and display) twice the intended height (live smoke
+    # 2026-12-28). The 0.5 factor folds that cell shape in; 26 columns
+    # lands the cover near 250px wide, inside the reviewed size band.
+    rows = max(
+        1,
+        round(columns * (height / width) * _CELL_ASPECT) if width else 1,
+    )
     return payload, columns, rows
 
 

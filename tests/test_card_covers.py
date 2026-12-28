@@ -58,8 +58,10 @@ class TestCoverAdapter(unittest.TestCase):
             prepared = _cover_png_bytes(cover)
             self.assertIsNotNone(prepared)
             payload, columns, rows = prepared
-            self.assertEqual(columns, 24)
-            self.assertEqual(rows, 36)  # 600x900 at 24 columns keeps 2:3
+            self.assertEqual(columns, 26)
+            # 600x900 at 26 columns: 19 rows folds in the ~2:1 cell shape
+            # (26 * 1.5 * 0.5), landing near 250px wide per the smoke review.
+            self.assertEqual(rows, 20)
             self.assertLessEqual(len(payload), 8 * 1024 * 1024)
 
     def test_adapter_survives_garbage_and_oversize(self):

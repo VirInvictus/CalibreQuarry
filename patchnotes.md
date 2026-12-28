@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 5.17.2 (2026-12-28): Size the cover to the card and floor vir-tui at the dimension fix
+
+From Brandon's live cover smoke (the render came out a full-screen giant occupying space without showing the cover properly): two fixes.
+
+- **Upstream:** vir-tui 2.12.3 fixes the placement head — the payload's byte length went into the Kitty protocol's pixel-width field (`s`), so Ghostty scaled a 24-column cover to the whole screen. PNG placements now send no pixel fields at all (the terminal decodes them); raw RGBA requires `pixel_size=(width, height)`. The floor moves to `vir-tui>=2.12.3`.
+- **Here:** the row math folded the cell shape in — terminal cells are roughly twice as tall as they are wide, so the image's raw 2:3 pixel ratio against bare column counts reserved (and rendered) twice the intended height. The cover now renders at 26 columns x 20 rows (near 250px wide, inside the reviewed 250-500px band), and the card starts below it.
+
 # 5.17.1 (2026-12-28): Place the cover in its own rows and name closed gates
 
 From the first live smoke test (2026-12-28): the cover's image data reached the terminal (Kitty ACKed the placement), but two placement bugs kept it invisible and noisy, both fixed here.
