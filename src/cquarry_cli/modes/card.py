@@ -34,10 +34,9 @@ from vir_tui import (
     Span,
     html_to_document,
     images_enabled,
-    place_image_beside,
-    place_image_block,
+    placeholder_lines,
     render_document,
-    reserve_rows,
+    transmit_image_placeholders,
 )
 
 from cquarry_cli import style
@@ -487,6 +486,8 @@ def _place_cover(prepared: tuple[bytes, int, int]) -> None:
     (vir-tui 2.12.5's place_image_block): the reserve-scroll-place dance
     lives in vir-tui so this package carries no raw cursor codes."""
     payload, columns, rows = prepared
+    from vir_tui import place_image_block
+
     place_image_block(payload, columns=columns, rows=rows, format=100)
 
 
@@ -522,40 +523,40 @@ def show_card(
         ansi=output is None and style.use_color(),
         full=full,
     )
-    beside = None
+    beside_grid = None
     if terminal and settings.cover == "auto":
-        # The beside layout first (the mock-up: text left, cover in the
-        # right margin at the same rows), the reserved block above the
-        # card on narrow terminals, and text-only as the last resort.
-        # The beside reservation happens BEFORE the card prints (live
-        # smoke 2026-12-28: reserving after the text anchored the image
-        # to a pre-scroll grid row, ~20 rows above the card). The notice
-        # is stderr-only, never in --output files.
+        # The placeholder beside-layout (the mock-up: text left, cover in
+        # the right margin at the same rows): the image transmits with
+        # U=1 and each output row pairs the card line (padded to card
+        # width) with that row's placeholder cells, so the cover lives IN
+        # the text flow -- scrolls with content, never covers text, no
+        # cursor codes (the failures that ended the cursor-anchored
+        # approach, live smoke 2026-12-28). The notice is stderr-only,
+        # never in --output files.
         prepared = _prepare_cover(db, book_id, notice=True)
-        beside = None
         if prepared is not None:
             payload, cover_columns, cover_rows = prepared
-            term_cols, term_rows = shutil.get_terminal_size((80, 24))
+            term_cols, _term_rows = shutil.get_terminal_size((80, 24))
             if width + 2 + cover_columns <= term_cols:
-                reserve_rows(cover_rows)
-                beside = payload, cover_columns, cover_rows
-            elif cover_rows + len(lines) + 2 <= term_rows:
-                place_image_block(
+                image_id = transmit_image_placeholders(
                     payload, columns=cover_columns, rows=cover_rows, format=100
                 )
-    text = "\n".join(lines)
+                if image_id is not None:
+                    grid = placeholder_lines(cover_columns, cover_rows, image_id)
+                    height = max(len(lines), cover_rows)
+                    beside_grid = [
+                        (lines[i] if i < len(lines) else "").ljust(width)
+                        + (grid[i] if i < len(grid) else "")
+                        for i in range(height)
+                    ]
+    if beside_grid is not None:
+        text = "\n".join(beside_grid)
+    else:
+        text = "\n".join(lines)
     with open_output(output, db.db_path) as (stream, _path):
         # An ASCII-only terminal shows "?" instead of stopping halfway.
         if encoding := getattr(stream, "encoding", None):
             text = text.encode(encoding, "replace").decode(encoding)
         print(text, file=stream)
-    if beside is not None:
-        payload, cover_columns, cover_rows = beside
-        place_image_beside(
-            payload,
-            columns=cover_columns,
-            rows=cover_rows,
-            col_offset=width + 2,
-            format=100,
-        )
+    return 0
     return 0
