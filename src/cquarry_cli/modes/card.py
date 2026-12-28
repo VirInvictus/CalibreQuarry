@@ -34,6 +34,8 @@ from vir_tui import (
     Span,
     html_to_document,
     images_enabled,
+    mark_cursor,
+    place_image_beside,
     place_image_block,
     render_document,
 )
@@ -513,28 +515,6 @@ def show_card(
     terminal = output is None and sys.stdout is not None and sys.stdout.isatty()
     if terminal:
         width = min(width, shutil.get_terminal_size((80, 24)).columns)
-    if terminal and settings.cover == "auto":
-        # Above the card (the narrow-screen layout #362 describes). The
-        # reserve-scroll-place dance lives in vir-tui's place_image_block
-        # (2.12.5): the host never touches cursor codes, keeping this
-        # package free of raw ANSI (the adoption tripwire). A
-        # grid-anchored image scrolls with content, so when the reserved
-        # block plus the card would exceed the window the cover stays
-        # text-only instead of being pushed offscreen. The notice is
-        # stderr-only, never in --output files.
-        prepared = _prepare_cover(db, book_id, notice=True)
-        if prepared is not None:
-            payload, columns, rows = prepared
-            screen_rows = shutil.get_terminal_size((80, 24)).lines
-            lines = card_lines(
-                dossier,
-                settings,
-                width=max(width, _MIN_WIDTH),
-                ansi=output is None and style.use_color(),
-                full=full,
-            )
-            if rows + len(lines) + 2 <= screen_rows:
-                place_image_block(payload, columns=columns, rows=rows, format=100)
     lines = card_lines(
         dossier,
         settings,
@@ -542,10 +522,39 @@ def show_card(
         ansi=output is None and style.use_color(),
         full=full,
     )
+    beside = None
+    if terminal and settings.cover == "auto":
+        # The beside layout first (the mock-up: text left, cover in the
+        # right margin at the same rows), the reserved block above the
+        # card on narrow terminals, and text-only as the last resort.
+        # The notice is stderr-only, never in --output files.
+        prepared = _prepare_cover(db, book_id, notice=True)
+        if prepared is not None:
+            payload, cover_columns, cover_rows = prepared
+            term_cols, term_rows = shutil.get_terminal_size((80, 24))
+            if width + 2 + cover_columns <= term_cols:
+                # Text keeps the left columns; the cover floats in the
+                # right margin at the same rows. Mark before the text
+                # prints, beside after it draws.
+                mark_cursor()
+                beside = payload, cover_columns, cover_rows
+            elif cover_rows + len(lines) + 2 <= term_rows:
+                place_image_block(
+                    payload, columns=cover_columns, rows=cover_rows, format=100
+                )
     text = "\n".join(lines)
     with open_output(output, db.db_path) as (stream, _path):
         # An ASCII-only terminal shows "?" instead of stopping halfway.
         if encoding := getattr(stream, "encoding", None):
             text = text.encode(encoding, "replace").decode(encoding)
         print(text, file=stream)
+    if beside is not None:
+        payload, cover_columns, cover_rows = beside
+        place_image_beside(
+            payload,
+            columns=cover_columns,
+            rows=cover_rows,
+            col_offset=width + 2,
+            format=100,
+        )
     return 0
