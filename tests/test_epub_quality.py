@@ -203,7 +203,10 @@ class TestMonolithSurfacing(unittest.TestCase):
                 ),
             ):
                 code = show_epub_quality(
-                    db, fmt="json", output=str(Path(td) / "out.json")
+                    db,
+                    fmt="json",
+                    output=str(Path(td) / "out.json"),
+                    bindery_binary="bindery-stub",
                 )
             self.assertEqual(code, 0)
             payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
@@ -237,7 +240,12 @@ class TestMonolithSurfacing(unittest.TestCase):
                 "cquarry_cli.modes.epub_quality._bindery_quality",
                 return_value=(report, None),
             ):
-                show_epub_quality(db, fmt="json", output=str(Path(td) / "out.json"))
+                show_epub_quality(
+                    db,
+                    fmt="json",
+                    output=str(Path(td) / "out.json"),
+                    bindery_binary="bindery-stub",
+                )
             payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
         self.assertNotIn("suspected_monolith", payload["books"][0])
 
@@ -265,6 +273,7 @@ class TestStatusFilter(unittest.TestCase):
                     fmt="json",
                     output=str(Path(td) / "out.json"),
                     status_filter="graded",
+                    bindery_binary="bindery-stub",
                 )
             self.assertEqual(code, 0)
             payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
