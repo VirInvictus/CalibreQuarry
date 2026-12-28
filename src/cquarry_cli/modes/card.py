@@ -515,17 +515,16 @@ def show_card(
         width = min(width, shutil.get_terminal_size((80, 24)).columns)
     if terminal and settings.cover == "auto":
         # Above the card (the narrow-screen layout #362 describes). The
-        # dance: reserve the rows FIRST (at a screen bottom the newlines
-        # scroll), park a DECSC mark at the block's end, move up, place
-        # into the block, DECRC restores the card's start. Newlines after
-        # a placement scroll the image away before the card draws (live
-        # smoke 2026-12-28). The notice is stderr-only, never in --output.
+        # reserve-scroll-place dance lives in vir-tui's place_image_block
+        # (2.12.5): the host never touches cursor codes, keeping this
+        # package free of raw ANSI (the adoption tripwire). A
+        # grid-anchored image scrolls with content, so when the reserved
+        # block plus the card would exceed the window the cover stays
+        # text-only instead of being pushed offscreen. The notice is
+        # stderr-only, never in --output files.
         prepared = _prepare_cover(db, book_id, notice=True)
         if prepared is not None:
-            rows = prepared[2]
-            # A grid-anchored image scrolls with content: if the reserved
-            # block plus the card would exceed the window, the card's
-            # tail would push the cover off -- stay text-only there.
+            payload, columns, rows = prepared
             screen_rows = shutil.get_terminal_size((80, 24)).lines
             lines = card_lines(
                 dossier,
@@ -535,15 +534,7 @@ def show_card(
                 full=full,
             )
             if rows + len(lines) + 2 <= screen_rows:
-                print("\n" * rows, end="")
-                sys.stdout.write("\x1b7")  # DECSC: the card's cursor position
-                sys.stdout.write(f"\x1b[{rows}A")  # up to the block's top
-                sys.stdout.flush()
-                _place_cover(prepared)
-                sys.stdout.write("\x1b8")  # DECRC: card starts here
-                sys.stdout.flush()
-            sys.stdout.write("\x1b8")  # DECRC: back down, card starts here
-            sys.stdout.flush()
+                place_image_block(payload, columns=columns, rows=rows, format=100)
     lines = card_lines(
         dossier,
         settings,
