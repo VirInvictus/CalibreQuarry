@@ -89,7 +89,7 @@ class TestGateNotice(unittest.TestCase):
         import io
         import os
 
-        from cquarry_cli.modes.card import _place_cover
+        from cquarry_cli.modes.card import _prepare_cover
 
         with tempfile.TemporaryDirectory() as td:
             db = mock.Mock()
@@ -98,7 +98,8 @@ class TestGateNotice(unittest.TestCase):
             with mock.patch.dict(os.environ, {"VIR_TUI_IMAGES": "0"}):
                 buffer = io.StringIO()
                 with contextlib.redirect_stderr(buffer):
-                    rows = _place_cover(db, 1, notice=True)
+                    prepared = _prepare_cover(db, 1, notice=True)
+                    rows = prepared[2] if prepared is not None else 0
             self.assertEqual(rows, 0)
             self.assertIn("VIR_TUI_IMAGES=1 is not set", buffer.getvalue())
 
