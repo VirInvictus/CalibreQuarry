@@ -31,6 +31,7 @@ from vir_tui import (
     notify,
     prompt_out,
     prompt_path,
+    review_queue,
     tui_page,
 )
 
@@ -44,7 +45,6 @@ from cquarry_cli.tui_common import (
     authorize,
     choose,
     menu,
-    run_review,
     run_command,
     shorten,
 )
@@ -291,7 +291,7 @@ class _Batch:
                 f"{len(stray)} decision(s) name no file in this manifest. Correct "
                 f"them in {self.manifest}."
             )
-        results = run_review(
+        results = review_queue(
             "Review the files",
             items,
             sort_key=lambda item: item.id not in questions,
@@ -623,7 +623,7 @@ class _Plan:
             Decision.DEFER: "defer",
             Decision.REJECT: None,
         }
-        results = run_review("Metadata", items)
+        results = review_queue("Metadata", items)
         chosen = [r for r in results or () if r.decision in rest]
         if not chosen:
             notify("Nothing was changed.")
