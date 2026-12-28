@@ -50,6 +50,7 @@ from cquarry_cli.modes.annotations import (
     run_annotations_search,
 )
 from cquarry_cli.modes.audit import run_audit, show_health
+from cquarry_cli.modes.epub_quality import show_epub_quality
 from cquarry_cli.modes.catalog import (
     run_all_saved_searches,
     write_all_wings,
@@ -330,6 +331,19 @@ def _mode_all_saved_searches(db, args) -> int:
 def _mode_stats(db, args) -> int:
     show_stats(db, quiet=args.quiet, fmt=args.format, output=args.output)
     return 0
+
+
+def _mode_epub_quality(db, args) -> int:
+    book_ids = None
+    if getattr(args, "id", None):
+        book_ids = [int(x) for x in str(args.id).split(",") if x.strip().isdigit()]
+    return show_epub_quality(
+        db,
+        book_ids=book_ids,
+        fmt=args.format,
+        output=args.output,
+        force_refresh=getattr(args, "epub_quality_refresh", False),
+    )
 
 
 def _mode_analytics(db, args) -> int:
@@ -802,6 +816,15 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         handler=_mode_stats,
     ),
     _ReadModeSpec(
+        key="epub-quality",
+        dest="epub_quality",
+        flag="--epub-quality",
+        value_mode=False,
+        formats=("json",),
+        output="json",
+        handler=_mode_epub_quality,
+    ),
+    _ReadModeSpec(
         key="analytics",
         dest="analytics",
         flag="--analytics",
@@ -1106,6 +1129,18 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     ("--ignore-names", "ignore_names", "--health", lambda a, m: a.health),
     ("--check", "check", "--health/--audit", lambda a, m: m in ("health", "audit")),
     ("--counts", "counts", "--wings", lambda a, m: a.wings),
+    (
+        "--epub-quality-refresh",
+        "epub_quality_refresh",
+        "--epub-quality",
+        lambda a, m: a.epub_quality,
+    ),
+    (
+        "--epub-quality-details",
+        "epub_quality_details",
+        "--epub-quality",
+        lambda a, m: a.epub_quality,
+    ),
     ("--pick-field", "pick_field", "--pick", lambda a, m: a.pick),
     (
         "--template",

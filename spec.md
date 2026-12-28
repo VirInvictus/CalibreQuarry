@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.19.1
+**Version:** 5.20.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.6.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -232,6 +232,29 @@ Cancelling changes nothing.
 | Run: maintain | `run maintain` | Vacuum/analyze/integrity-check the library database and its FTS sidecar through cquarry's `maintain()`: `--no-vacuum`, `--no-analyze`, `--integrity-check` (the PRAGMA check at `--apply`), `--no-fts`; defaults vacuum and analyze on, FTS included when the sidecar exists. The dry run is a read-only report over plain `mode=ro` connections (integrity rows, page and free-list counts with the reclaimable bytes, the actions an `--apply` would run), exits 0 with findings as report content. `--apply` takes the full rails (VACUUM rewrites the database file, so the out-of-tree backup is mandatory) and runs OUTSIDE `batch()`: VACUUM cannot run in a transaction and the engine refuses `batch()` for `maintain()` itself, the one recorded deviation from the one-batch rail -- the engine call IS this verb's transaction boundary. `--format json` emits the read-only report plus the engine's outcome dict |
 | Run: annotations | `run annotations` | Import, remove, or reindex e-reader annotations (calibredb parity), exactly one action: `--import-book BOOK_ID --import-format FORMAT --import-file FILE` (a collection v1 object validated with the engine's own import validator, or a raw annotation array; `-` reads stdin; the doors refuse a half-specified import, an unknown book, or a malformed payload, exit 2), `--remove-ids ID[,ID...]` (annotation row ids; unknown ids refuse), or `--reindex` (over both FTS tables; without `--ids` the rebuild is library-wide. `--ids BOOK_ID[,ID...]` scopes the work on engines that scope the rebuild themselves (cquarry 2.17+) and always limits the reported count; on older floors the rebuild stays library-wide and `--ids` limits only the count, and the dry-run plan names which shape apply will run). The dry run plans read-only over a `mode=ro` connection; `--apply` takes the full rails and runs ONE engine call (`merge_annotations`/`delete_annotations`/`reindex_annotations`; the engine's typed refusals exit 1) |
 | Run: notes | `run notes` | Set or remove one entity note through the native notes seam (4.21.0's `NotesWriteOp` path: the engine dispatches through Calibre's own interpreter behind a whole-tree `.calnotes/` snapshot): `--set-note FIELD ITEM_ID FILE` (`-` reads stdin) or `--remove-note FIELD ITEM_ID` (the engine's empty-doc delete-and-retire), exactly one. The dry run renders the engine's preview rows; `--apply` demands `--backup-dir` at the verb door (the snapshot lands there) behind the closed-Calibre guard; a FORBIDDEN_COLUMNS label refuses at the door, exit 2 |
+
+### 3.0.1 The EPUB quality mode (#374, 5.20.0)
+
+`--epub-quality` reports each scoped book's EPUB technical quality
+from Bindery's versioned rubric (bindery >= 1.43.0's
+`bindery audit quality`), worst first: grade, score, profile,
+confidence, per-dimension evidence, and recommendations. Read-only --
+it never writes ratings, tags, comments, taxonomy, virtual libraries,
+EPUBs, metadata.db, or custom columns merely to show a grade.
+
+Honesty rules: a missing `bindery` binary degrades every row to
+`unavailable (bindery not on PATH)`; an old bindery without the
+quality verb or an unreadable report is unavailable too -- never a
+clean grade. Reports cache OUTSIDE the book tree
+(`<library>/.cq-quality-cache/`), keyed by the EPUB's content SHA-256
+plus the report's rubric version, so changed bytes or a rubric bump
+invalidate stale results by key (mtime alone is never proof).
+`--epub-quality-refresh` ignores the cache; `--epub-quality-details`
+adds per-dimension evidence keys and recommendations; `--format json`
+emits the stable machine payload. A book without an EPUB format
+reports `non-epub`; a missing catalogued file reports `unknown`. The
+review queue's split handoff (plan/check/split through bindery's
+reviewed verbs) is a later slice.
 
 ### 3.1 Modifiers
 
