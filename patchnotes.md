@@ -1,3 +1,5 @@
+# CalibreQuarry Patch Notes
+
 # 5.16.1 (2026-12-27): Drop the review-queue screen-reopen workaround
 
 Housekeeping (#471, filed from the 2026-12-27 ecosystem unlock cascade): vir-tui 2.10.1 fixed `review_queue`'s session bug (it used to end in `curses.wrapper`, whose finally block runs `endwin()` on the live session; it now routes through `_with_screen()` and leaves the session active), so this repo's reopen-after-each-queue workaround is dead weight.
@@ -5,8 +7,6 @@ Housekeeping (#471, filed from the 2026-12-27 ecosystem unlock cascade): vir-tui
 - **Fix:** `tui_common.run_review` is gone. It existed only to reopen the menu's screen after each queue call; the two batch review call sites now call `review_queue` directly, which draws into the open session and leaves it active as it found it.
 - **Floor:** `vir-tui>=2.10.1` (the dropped workaround is what made pre-2.10.1 queues usable inside the menu; the floor now carries the dependency the code actually has).
 - **Tests:** the existing batch review flows cover the direct call; no behavior change beyond the session lifecycle the fixed library now owns.
-
-# CalibreQuarry Patch Notes
 
 # 5.16.0 (2026-12-27): Record preservation receipts from write workflows
 
