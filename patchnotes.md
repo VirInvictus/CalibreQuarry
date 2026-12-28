@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.18.0 (2026-12-28): The cover sits beside the card
+
+The mock-up layout for #362's image slice: on a terminal wide enough for the card plus the cover, the cover floats in the right margin at the same rows as the text (Brandon's sketch), instead of only above it.
+
+- **Beside first, block as the narrow fallback, text-only last.** When `width + 2 + cover_columns` fits the terminal, `mark_cursor()` parks a DECSC mark at the card's first line, the card prints in the left columns, and `place_image_beside(..., col_offset=width + 2)` restores to the mark, moves right, and places with `C=1` so the cursor never leaves the text. Narrow terminals keep the 5.17.2 reserved-block-above layout. The floor moves to `vir-tui>=2.13.0` (the beside API).
+- **Fields you asked about** (ISBN, LOC, pages, and the rest) were already in the card: `--card-fields publisher,pages,identifiers` for one run, or the `book_card.fields` section of the config to keep them. LOC/LCC renders under `identifiers` when it is in the book's identifier map.
+- **Tests:** targeted card and cover suites green; CI runs the full battery.
+
 # 5.17.2 (2026-12-28): Size the cover to the card and floor vir-tui at the dimension fix
 
 From Brandon's live cover smoke (the render came out a full-screen giant occupying space without showing the cover properly): two fixes.
