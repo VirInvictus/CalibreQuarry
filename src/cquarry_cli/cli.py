@@ -51,6 +51,7 @@ from cquarry_cli.modes.annotations import (
 )
 from cquarry_cli.modes.audit import run_audit, show_health
 from cquarry_cli.modes.epub_quality import plan_epub_split, show_epub_quality
+from cquarry_cli.modes.relations import show_relations
 from cquarry_cli.modes.catalog import (
     run_all_saved_searches,
     write_all_wings,
@@ -357,6 +358,16 @@ def _mode_epub_quality(db, args) -> int:
         csv_path=getattr(args, "epub_quality_csv", None),
         limit=getattr(args, "epub_quality_limit", None),
         offset=getattr(args, "epub_quality_offset", 0),
+    )
+
+
+def _mode_relations(db, args) -> int:
+    book_id = getattr(args, "relations_book", None)
+    return show_relations(
+        db,
+        fmt=args.format,
+        output=args.output,
+        book_id=int(book_id) if book_id else None,
     )
 
 
@@ -839,6 +850,15 @@ _READ_MODE_SPECS: tuple[_ReadModeSpec, ...] = (
         handler=_mode_epub_quality,
     ),
     _ReadModeSpec(
+        key="relations",
+        dest="relations",
+        flag="--relations",
+        value_mode=False,
+        formats=("json",),
+        output="json",
+        handler=_mode_relations,
+    ),
+    _ReadModeSpec(
         key="analytics",
         dest="analytics",
         flag="--analytics",
@@ -1178,6 +1198,12 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         "epub_quality_status",
         "--epub-quality",
         lambda a, m: a.epub_quality,
+    ),
+    (
+        "--relations-book",
+        "relations_book",
+        "--relations",
+        lambda a, m: a.relations,
     ),
     (
         "--epub-quality-csv",

@@ -30,6 +30,11 @@ modes (pick exactly one):
                             grade, dimensions, recommendations), worst first; requires
                             the optional bindery CLI, caches reports by content digest
                             outside the book tree, and never writes
+  --relations               Project cquarry's opt-in bibliographic relationship
+                            catalogue (the .relations sidecar): store identity, the
+                            bounded graph, and per-book dossiers with --relations-book.
+                            Read-only; reviewed relationships are written by cquarry's
+                            own verbs, never here
   --analytics {author,pace,tags,genres,overlap,reading}
       Extended analytics and visualizations (reading: status funnel and finish dates
       from #reading_status/#date_read; read-only)
