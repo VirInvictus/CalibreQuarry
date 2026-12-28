@@ -261,6 +261,10 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
                 "notes",
                 "set or remove entity notes through the native notes seam",
             ),
+            (
+                "versions",
+                "the opt-in version repository: retained masters, copies, candidates",
+            ),
         ),
     ),
     (
@@ -630,6 +634,26 @@ VERB_PROSE: dict[str, str] = {
         "the engine's own preview, read-only. --apply needs --backup-dir\n"
         "(outside the library): the mandatory snapshot lands there, and\n"
         "the closed-Calibre guard holds."
+    ),
+    "versions": (
+        "The opt-in version repository over cquarry.versionrepo (#389):\n"
+        "retained representations for stewardship -- immutable masters\n"
+        "(as acquired, never a claim of publisher authenticity),\n"
+        "accepted reading copies, derived alternatives, and\n"
+        "held/rejected candidates. Exactly one action: --init (create\n"
+        "the repository at --versions-root, refused inside a library),\n"
+        "--acquire BOOK_ID (--object-format, default EPUB, under --role;\n"
+        "a digest-verified private copy, identical bytes deduplicated\n"
+        "within the root, the live file never hardlinked), --history\n"
+        "BOOK_ID, --verify [BOOK_ID] (re-reads actual bytes; defects\n"
+        "exit 1), --retention [BOOK_ID] (a DRY RUN: sharing, unique\n"
+        "recoverable copies and bytes; this verb never deletes), --diff\n"
+        "A B (byte identity only), --set-role VERSION ROLE (recorded in\n"
+        "the manifest's role history; master and rejected terminal), or\n"
+        "--restore VERSION --into DIR (NEW digest-verified files into an\n"
+        "empty target; a live representation switch is a separate,\n"
+        "gated decision). The library is only ever read: Calibre may\n"
+        "stay open, and every write lands in the versions root."
     ),
     "restore-database": (
         "Rebuild a metadata.db from the library's stored OPFs into --target\n"

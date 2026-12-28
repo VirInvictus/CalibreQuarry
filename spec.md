@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.21.0
+**Version:** 5.22.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 3.6.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 3.12.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,7 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 3.6.0`. A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 3.12.0`. A test pins the floor against `pyproject.toml`.
 The frontend uses `normalize_rating()` to convert catalogue ratings to stars.
 Search, facets, LibraryThing export with a search, and `--restrict` compile
 expressions before evaluating book rows. A restricted search evaluates over
@@ -53,6 +53,9 @@ the IDs in that view.
 - **3.5.0** (#459): the recovery journal also covers covers, book folder
   moves, trash, added books and sidecar OPFs. File work left over after a
   commit is finished by `run recover --apply`.
+- **3.12.0** (#389 engine): `cquarry.versionrepo` lands the opt-in version
+  repository this frontend drives through `run versions` (masters, reading
+  copies, candidates, dry-run retention, restore into new copies).
 - **3.6.0** (#469): the recovery types are public (`RecoveryPendingError`
   from `cquarry.write`/`cquarry.recovery`; the preflight import moves off
   the private module). **3.4.0** (#460): `cquarry.preservation` lands the
