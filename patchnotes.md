@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 5.17.1 (2026-12-28): Place the cover in its own rows and name closed gates
+
+From the first live smoke test (2026-12-28): the cover's image data reached the terminal (Kitty ACKed the placement), but two placement bugs kept it invisible and noisy, both fixed here.
+
+- **The card prints below the image.** The Kitty cursor does not advance after a placement, so the card text landed on the image's cells. `_place_cover` now returns the placed row count and `show_card` reserves that many lines, so the card starts under the cover.
+- **The gate notice.** When `cover=auto` on an interactive run and something closed a gate, one stderr line names it: `VIR_TUI_IMAGES=1 is not set`, a non-interactive stdout, the missing Pillow adapter (with the install command), no cover file, or an adapter that produced nothing. A silently text-only card is never a mystery again; the notice is stderr-only and never reaches `--output` files.
+- **Floor:** `vir-tui>=2.12.2` (the quiet placement head; without it the terminal's ACK echoed into the shell after the process exited).
+- **Tests:** suite grew by 1: the env-gate notice names the exact gate on stderr and reserves no rows.
+
 # 5.17.0 (2026-12-28): Render the book card's local cover on Kitty-graphics terminals
 
 The image slice of #362, unblocked by vir-tui 2.12.0/2.12.1's optional Kitty graphics backend (#59): on a terminal that said yes, `--show-card` renders the book's actual local cover above the card.

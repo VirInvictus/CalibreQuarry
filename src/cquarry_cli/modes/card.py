@@ -409,26 +409,78 @@ def _cover_png_bytes(cover_path) -> tuple[bytes, int, int] | None:
     return payload, columns, rows
 
 
-def _place_cover(db: CalibreDB, book_id: int) -> None:
+def _gate_reason(db: CalibreDB, book_id: int) -> str | None:
+    """Why cover=auto would not render on this run, for the one-line
+    stderr notice (#362's discoverability): the env gate, a missing
+    Pillow adapter, or no cover file. None when nothing blocks a
+    graphics-capable render."""
+    import os as _os
+
+    if _os.environ.get("VIR_TUI_IMAGES") != "1":
+        return "VIR_TUI_IMAGES=1 is not set (the graphics opt-in)"
+    if not images_enabled():
+        return "stdout is not an interactive terminal (or a curses session owns it)"
+    try:
+        from PIL import Image
+
+        del Image
+    except ImportError:
+        return (
+            "the optional Pillow adapter is missing; install with "
+            "`uv tool install calibrequarry --with Pillow --force`"
+        )
+    try:
+        if not db.get_cover_path(book_id):
+            return "this book has no cover file"
+    except OSError:
+        return "the cover file could not be read"
+    return None
+
+
+def _place_cover(db: CalibreDB, book_id: int, *, notice: bool = False) -> int:
     """Render the book's local cover above the card when the terminal
     said yes (vir_tui.graphics' own gates: VIR_TUI_IMAGES=1, interactive
-    stdout, no curses session). The placed image persists deliberately --
+    stdout, no curses session). Returns the placed row count so the card
+    prints BELOW the image -- the Kitty cursor does not advance after a
+    placement, and text printed at the same cells lands on top of it
+    (observed live 2026-12-28). The placed image persists deliberately --
     this is a one-shot viewer, so the cover stays until the terminal
     scrolls or clears it; hosts that own loops pair with delete_image
-    instead. Every unavailable state is a quiet no-op."""
+    instead. When ``notice`` is set and a gate closed, one stderr line
+    names it, so a silent text-only card is never a mystery."""
     if not images_enabled():
-        return
+        if notice:
+            reason = _gate_reason(db, book_id)
+            if reason:
+                print(f"note: cover not rendered: {reason}", file=sys.stderr)
+        return 0
     try:
         cover_path = db.get_cover_path(book_id)
         if not cover_path:
-            return
+            if notice:
+                print(
+                    "note: cover not rendered: this book has no cover file",
+                    file=sys.stderr,
+                )
+            return 0
         prepared = _cover_png_bytes(Path(cover_path))
         if prepared is None:
-            return
+            if notice:
+                print(
+                    "note: cover not rendered: the image adapter produced "
+                    "nothing (Pillow missing or the payload exceeded the bound)",
+                    file=sys.stderr,
+                )
+            return 0
         payload, columns, rows = prepared
-        place_image(payload, columns=columns, rows=rows, format=100)
+        placed = place_image(payload, columns=columns, rows=rows, format=100)
+        if placed is None:
+            return 0
+        # The Kitty cursor does not advance after a placement; the rows
+        # of newlines reserve the image's cells so the card starts below.
+        return rows
     except OSError:
-        return
+        return 0
 
 
 def show_card(
@@ -458,8 +510,12 @@ def show_card(
         width = min(width, shutil.get_terminal_size((80, 24)).columns)
     if terminal and settings.cover == "auto":
         # Above the card (the narrow-screen layout #362 describes); the
-        # beside-the-info layout is the wide-screen follow-up.
-        _place_cover(db, book_id)
+        # beside-the-info layout is the wide-screen follow-up. The
+        # returned row count reserves the image's cells; the notice is
+        # stderr-only on an interactive run, never in --output files.
+        rows = _place_cover(db, book_id, notice=True)
+        if rows:
+            print("\n" * rows)
     lines = card_lines(
         dossier,
         settings,
