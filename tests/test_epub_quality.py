@@ -249,6 +249,50 @@ class TestMonolithSurfacing(unittest.TestCase):
             payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
         self.assertNotIn("suspected_monolith", payload["books"][0])
 
+    def test_forced_refresh_regrades_never_grades_the_false(self):
+        """--epub-quality-refresh with a warm cache used to grade the
+        bool `False` (cached = dir and not refresh and lookup) and
+        crash on False.get -- the qualification lane's first catch."""
+        from cquarry_cli.modes.epub_quality import CACHE_DIR, show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            report = {
+                "grade": "A",
+                "score": 96.0,
+                "profile": "reflowable",
+                "confidence": 0.95,
+                "rubric_version": 1,
+                "dimensions": {"structure": {"score": 98.0, "known": True}},
+                "recommendations": [],
+            }
+            # warm the cache the way a first sweep would
+            (Path(td) / CACHE_DIR).mkdir(parents=True)
+            from cquarry_cli.modes.epub_quality import (
+                _cache_store,
+                _sha256_file,
+            )
+
+            _cache_store(Path(td) / CACHE_DIR, _sha256_file(epub), dict(report))
+            with mock.patch(
+                "cquarry_cli.modes.epub_quality._bindery_quality",
+                return_value=(report, None),
+            ) as bridge:
+                code = show_epub_quality(
+                    db,
+                    fmt="json",
+                    output=str(Path(td) / "out.json"),
+                    force_refresh=True,
+                    bindery_binary="bindery-stub",
+                )
+            self.assertEqual(code, 0)
+            payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
+            self.assertEqual(payload["books"][0]["status"], "graded")
+            self.assertEqual(payload["counts"]["graded"], 1)
+            # the forced refresh really re-graded through the bridge
+            bridge.assert_called_once()
+
 
 class TestStatusFilter(unittest.TestCase):
     def _db(self, td):

@@ -1,3 +1,22 @@
+# 5.22.1 (2026-12-28): The qualification lane's first catch
+
+`--epub-quality --epub-quality-refresh` crashed on every second run:
+the cache lookup expression yields `False` (not None) under a forced
+refresh, the `is not None` miss-guard read that bool as a cache hit,
+and the mode graded `False` -- AttributeError on the row build. A
+forced refresh now re-grades, always. Found by the new #391
+qualification lane (tests/test_qualification.py), which drives the
+installed release artifacts end to end over a synthetic library:
+the `run versions` retention chain, the EPUB quality sweep with the
+absent-bindery fault injection, and the reviewed split handoff
+(draft -> per-boundary human approval -> check -> split), holding the
+library's database digest constant across every read-only stage and
+exercising Unicode-and-space paths. The suite is optional by design
+(#391): it skips naming the missing surface, and CI's new
+`qualification` job pins the released PyPI artifacts rather than this
+PR's wheel, reporting without blocking until the coverage is stable
+enough to promote to a release gate.
+
 # 5.22.0 (2026-12-28): The version repository surface (#389 consumer)
 
 `cquarry run versions` drives cquarry 3.12.0's opt-in version
