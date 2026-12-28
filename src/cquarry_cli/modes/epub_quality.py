@@ -394,7 +394,9 @@ def show_epub_quality(
         cached = (
             cache_dir and not force_refresh and _cache_lookup(cache_dir, digest, None)
         )
-        if cached is not None:
+        # `cached` is False (not None) under --epub-quality-refresh: a
+        # forced refresh must re-grade, never grade the bool
+        if cached:
             report = cached
             counts["cached"] += 1
         elif bindery_missing:
