@@ -10,13 +10,10 @@ from collections.abc import Callable, Sequence
 
 from vir_tui import (
     CancelledError,
-    ReviewItem,
     capture_output,
     confirm,
     notify,
-    open_screen,
     prompt_path,
-    review_queue,
     session_screen,
     text_mode,
     tui_page,
@@ -118,17 +115,6 @@ def menu(
             notify("Cancelled. Nothing was changed.")
         except (OutputRefusedError, OSError, ValueError) as exc:
             notify(f"That didn't work: {exc}")
-
-
-def run_review(title: str, items: Sequence[ReviewItem], **options) -> list | None:
-    """``review_queue`` inside the menu. It runs its own curses session and
-    leaves the terminal in line mode, so the menu's screen is opened again."""
-    session = session_screen() is not None
-    try:
-        return review_queue(title, items, **options)
-    finally:
-        if session:
-            open_screen()
 
 
 def authorize(title: str, facts: Sequence[str], question: str) -> bool:
