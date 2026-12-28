@@ -63,7 +63,7 @@ class TestCacheKeying(unittest.TestCase):
 
 class TestBinderyBridge(unittest.TestCase):
     def test_missing_binary_is_explicit_unavailable(self):
-        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as td2:
+        with tempfile.TemporaryDirectory() as td:
             epub = Path(td) / "a.epub"
             epub.write_bytes(b"x")
             report, reason = _bindery_quality(epub, "bindery-not-on-path-xyz")
