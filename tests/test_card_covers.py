@@ -58,8 +58,10 @@ class TestCoverAdapter(unittest.TestCase):
             prepared = _cover_png_bytes(cover)
             self.assertIsNotNone(prepared)
             payload, columns, rows = prepared
-            self.assertEqual(columns, 24)
-            self.assertEqual(rows, 36)  # 600x900 at 24 columns keeps 2:3
+            self.assertEqual(columns, 26)
+            # 600x900 at 26 columns: 19 rows folds in the ~2:1 cell shape
+            # (26 * 1.5 * 0.5), landing near 250px wide per the smoke review.
+            self.assertEqual(rows, 20)
             self.assertLessEqual(len(payload), 8 * 1024 * 1024)
 
     def test_adapter_survives_garbage_and_oversize(self):
@@ -87,7 +89,7 @@ class TestGateNotice(unittest.TestCase):
         import io
         import os
 
-        from cquarry_cli.modes.card import _place_cover
+        from cquarry_cli.modes.card import _prepare_cover
 
         with tempfile.TemporaryDirectory() as td:
             db = mock.Mock()
@@ -96,7 +98,8 @@ class TestGateNotice(unittest.TestCase):
             with mock.patch.dict(os.environ, {"VIR_TUI_IMAGES": "0"}):
                 buffer = io.StringIO()
                 with contextlib.redirect_stderr(buffer):
-                    rows = _place_cover(db, 1, notice=True)
+                    prepared = _prepare_cover(db, 1, notice=True)
+                    rows = prepared[2] if prepared is not None else 0
             self.assertEqual(rows, 0)
             self.assertIn("VIR_TUI_IMAGES=1 is not set", buffer.getvalue())
 

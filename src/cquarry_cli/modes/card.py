@@ -34,7 +34,7 @@ from vir_tui import (
     Span,
     html_to_document,
     images_enabled,
-    place_image,
+    place_image_block,
     render_document,
 )
 
@@ -379,7 +379,8 @@ def card_lines(
 
 # The rendered cover targets about a third of a normal card width, capped:
 # big enough to recognize, never the whole terminal.
-_COVER_COLUMNS = 24
+_COVER_COLUMNS = 26
+_CELL_ASPECT = 0.5  # terminal cells are ~twice as tall as wide
 _MAX_COVER_PAYLOAD = 8 * 1024 * 1024  # vir_tui.graphics' bound
 
 
@@ -405,7 +406,15 @@ def _cover_png_bytes(cover_path) -> tuple[bytes, int, int] | None:
     if not payload or len(payload) > _MAX_COVER_PAYLOAD:
         return None
     columns = min(_COVER_COLUMNS, max(1, width))
-    rows = max(1, round(columns * height / width)) if width else 1
+    # Terminal cells are roughly twice as tall as they are wide: the
+    # image's raw pixel aspect against bare column counts produced a
+    # reservation (and display) twice the intended height (live smoke
+    # 2026-12-28). The 0.5 factor folds that cell shape in; 26 columns
+    # lands the cover near 250px wide, inside the reviewed size band.
+    rows = max(
+        1,
+        round(columns * (height / width) * _CELL_ASPECT) if width else 1,
+    )
     return payload, columns, rows
 
 
@@ -437,23 +446,17 @@ def _gate_reason(db: CalibreDB, book_id: int) -> str | None:
     return None
 
 
-def _place_cover(db: CalibreDB, book_id: int, *, notice: bool = False) -> int:
-    """Render the book's local cover above the card when the terminal
-    said yes (vir_tui.graphics' own gates: VIR_TUI_IMAGES=1, interactive
-    stdout, no curses session). Returns the placed row count so the card
-    prints BELOW the image -- the Kitty cursor does not advance after a
-    placement, and text printed at the same cells lands on top of it
-    (observed live 2026-12-28). The placed image persists deliberately --
-    this is a one-shot viewer, so the cover stays until the terminal
-    scrolls or clears it; hosts that own loops pair with delete_image
-    instead. When ``notice`` is set and a gate closed, one stderr line
-    names it, so a silent text-only card is never a mystery."""
+def _prepare_cover(db: CalibreDB, book_id: int, *, notice: bool = False):
+    """The prepared cover (payload, columns, rows) or None when nothing
+    will render. One decode pass, shared by the reservation and the
+    placement. The stderr notice names whichever gate closed, so a
+    silently text-only card is never a mystery."""
     if not images_enabled():
         if notice:
             reason = _gate_reason(db, book_id)
             if reason:
                 print(f"note: cover not rendered: {reason}", file=sys.stderr)
-        return 0
+        return None
     try:
         cover_path = db.get_cover_path(book_id)
         if not cover_path:
@@ -462,7 +465,7 @@ def _place_cover(db: CalibreDB, book_id: int, *, notice: bool = False) -> int:
                     "note: cover not rendered: this book has no cover file",
                     file=sys.stderr,
                 )
-            return 0
+            return None
         prepared = _cover_png_bytes(Path(cover_path))
         if prepared is None:
             if notice:
@@ -471,16 +474,18 @@ def _place_cover(db: CalibreDB, book_id: int, *, notice: bool = False) -> int:
                     "nothing (Pillow missing or the payload exceeded the bound)",
                     file=sys.stderr,
                 )
-            return 0
-        payload, columns, rows = prepared
-        placed = place_image(payload, columns=columns, rows=rows, format=100)
-        if placed is None:
-            return 0
-        # The Kitty cursor does not advance after a placement; the rows
-        # of newlines reserve the image's cells so the card starts below.
-        return rows
+            return None
+        return prepared
     except OSError:
-        return 0
+        return None
+
+
+def _place_cover(prepared: tuple[bytes, int, int]) -> None:
+    """Place the prepared cover into a block it reserves itself
+    (vir-tui 2.12.5's place_image_block): the reserve-scroll-place dance
+    lives in vir-tui so this package carries no raw cursor codes."""
+    payload, columns, rows = prepared
+    place_image_block(payload, columns=columns, rows=rows, format=100)
 
 
 def show_card(
@@ -509,13 +514,27 @@ def show_card(
     if terminal:
         width = min(width, shutil.get_terminal_size((80, 24)).columns)
     if terminal and settings.cover == "auto":
-        # Above the card (the narrow-screen layout #362 describes); the
-        # beside-the-info layout is the wide-screen follow-up. The
-        # returned row count reserves the image's cells; the notice is
-        # stderr-only on an interactive run, never in --output files.
-        rows = _place_cover(db, book_id, notice=True)
-        if rows:
-            print("\n" * rows)
+        # Above the card (the narrow-screen layout #362 describes). The
+        # reserve-scroll-place dance lives in vir-tui's place_image_block
+        # (2.12.5): the host never touches cursor codes, keeping this
+        # package free of raw ANSI (the adoption tripwire). A
+        # grid-anchored image scrolls with content, so when the reserved
+        # block plus the card would exceed the window the cover stays
+        # text-only instead of being pushed offscreen. The notice is
+        # stderr-only, never in --output files.
+        prepared = _prepare_cover(db, book_id, notice=True)
+        if prepared is not None:
+            payload, columns, rows = prepared
+            screen_rows = shutil.get_terminal_size((80, 24)).lines
+            lines = card_lines(
+                dossier,
+                settings,
+                width=max(width, _MIN_WIDTH),
+                ansi=output is None and style.use_color(),
+                full=full,
+            )
+            if rows + len(lines) + 2 <= screen_rows:
+                place_image_block(payload, columns=columns, rows=rows, format=100)
     lines = card_lines(
         dossier,
         settings,

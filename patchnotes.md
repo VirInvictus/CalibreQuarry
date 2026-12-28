@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 5.17.2 (2026-12-28): Size the cover to the card and floor vir-tui at the dimension fix
+
+From Brandon's live cover smoke (the render came out a full-screen giant occupying space without showing the cover properly): two fixes.
+
+- **Upstream:** vir-tui 2.12.3 fixes the placement head — the payload's byte length went into the Kitty protocol's pixel-width field (`s`), so Ghostty scaled a 24-column cover to the whole screen. PNG placements now send no pixel fields at all (the terminal decodes them); raw RGBA requires `pixel_size=(width, height)`. The floor moves to `vir-tui>=2.12.5`, which carries three live-smoke corrections this slice needed: the restored `f=` comma (2.12.4 — an edit had dropped it, the head read `f=100c=26`, and Ghostty rejected the whole transmission silently under `q=2`), the `a=T` display action (2.12.5 — without the protocol's action key the image is stored but never displayed, exactly the "took up space but didn't show" symptom), and `place_image_block`, which owns the reserve-scroll-place dance so this package carries no raw cursor codes (the adoption tripwire stays green).
+- **Here:** the row math folded the cell shape in — terminal cells are roughly twice as tall as they are wide, so the image's raw 2:3 pixel ratio against bare column counts reserved (and rendered) twice the intended height. The cover now renders at 26 columns x 20 rows (near 250px wide, inside the reviewed 250-500px band), and the card starts below it.
+- **The placement dance and the scroll guard.** The cover anchors to the grid at the cursor, and newlines printed after a placement scroll the image away before the card draws — so the flow reserves the rows first, parks a DECSC mark, moves up, places into the block, and DECRC restores the card's start. A second live finding: a grid-anchored image scrolls with content, so when the reserved block plus the card would exceed the window the cover stays text-only instead of being pushed offscreen. The cover is prepared once (one Pillow decode shared by the reservation and the placement; the gate notice unchanged).
+- **Root cause of the invisible render** (found by byte-dumping the wire): an earlier edit had dropped the comma after the protocol's `f=` key — the head read `f=100c=26`, one malformed token, and Ghostty rejected the whole transmission silently under `q=2`. The comma is restored and pinned by a byte-exact head assertion; the RGBA height key is also corrected to `v` (`h` is the crop height per the protocol).
+
 # 5.17.1 (2026-12-28): Place the cover in its own rows and name closed gates
 
 From the first live smoke test (2026-12-28): the cover's image data reached the terminal (Kitty ACKed the placement), but two placement bugs kept it invisible and noisy, both fixed here.
