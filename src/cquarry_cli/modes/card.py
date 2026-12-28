@@ -34,10 +34,10 @@ from vir_tui import (
     Span,
     html_to_document,
     images_enabled,
-    mark_cursor,
     place_image_beside,
     place_image_block,
     render_document,
+    reserve_rows,
 )
 
 from cquarry_cli import style
@@ -527,16 +527,17 @@ def show_card(
         # The beside layout first (the mock-up: text left, cover in the
         # right margin at the same rows), the reserved block above the
         # card on narrow terminals, and text-only as the last resort.
-        # The notice is stderr-only, never in --output files.
+        # The beside reservation happens BEFORE the card prints (live
+        # smoke 2026-12-28: reserving after the text anchored the image
+        # to a pre-scroll grid row, ~20 rows above the card). The notice
+        # is stderr-only, never in --output files.
         prepared = _prepare_cover(db, book_id, notice=True)
+        beside = None
         if prepared is not None:
             payload, cover_columns, cover_rows = prepared
             term_cols, term_rows = shutil.get_terminal_size((80, 24))
             if width + 2 + cover_columns <= term_cols:
-                # Text keeps the left columns; the cover floats in the
-                # right margin at the same rows. Mark before the text
-                # prints, beside after it draws.
-                mark_cursor()
+                reserve_rows(cover_rows)
                 beside = payload, cover_columns, cover_rows
             elif cover_rows + len(lines) + 2 <= term_rows:
                 place_image_block(
