@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 5.19.0 (2026-12-28): The cover renders inside the card layout
+
+The final architecture for #362's image slice, after the cursor-anchored placements failed their live smokes (the image anchored at stale grid rows, drew over the card text, and fought scrolling — three distinct failures over three attempts, each confirmed at the byte level by the four-agent wave). The Kitty protocol's `U=1` Unicode-placeholder mode is the correct primitive: the image transmits, then the card layout itself carries placeholder cells that render the cover as part of the text flow.
+
+- **Beside-in-flow layout.** Each output row is the card line padded to card width, followed by that cover row's placeholder cells (U+10EEEE with row diacritics, the image id in 24-bit SGR foreground). The cover occupies cells IN the text flow: it scrolls with content, cannot cover text, needs no cursor codes, and the card lines keep their columns. Narrow terminals fall back to text-only (the reserved-block layout is gone — it was the approach that kept failing).
+- **The placeholder cells** are emitted by vir-tui 2.14.0's `placeholder_lines`/`transmit_image_placeholders`; the cover is prepared once (one Pillow decode) and the transmission is skipped cleanly when images are unavailable (env unset, non-interactive, curses session) — text-only card, gate notice on stderr.
+- **Floor:** `vir-tui>=2.14.0`.
+- **Tests:** targeted card/cover/adoption suites green; the placeholder grid's diacritics, id-color, and gating are pinned in vir-tui's own suite.
+
 # 5.18.2 (2026-12-28): The cover sits beside the card
 
 The mock-up layout for #362's image slice: on a terminal wide enough for the card plus the cover, the cover floats in the right margin at the same rows as the text (Brandon's sketch), instead of only above it.
