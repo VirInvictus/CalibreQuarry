@@ -1,3 +1,14 @@
+# 5.19.1 (2026-12-28): The cover fixes ride the vir-tui floor
+
+Dependency floor bump, no CalibreQuarry code changes: `vir-tui>=2.14.1`
+picks up the two live-smoke fixes for the placeholder cover grid --
+kitty's real 297-entry row-diacritic table (a 7-character cycling stub
+rendered covers as corrupted strips, rows 8+ re-decoded as rows 1-7)
+and urandom-seeded Kitty image ids (the counter restarted at 1 per
+process, so a second `--show-card` run replaced the first run's cover).
+With this floor, `uv tool upgrade --all` pulls both fixes into the
+installed tool.
+
 # CalibreQuarry Patch Notes
 
 # 5.19.0 (2026-12-28): The cover renders inside the card layout
