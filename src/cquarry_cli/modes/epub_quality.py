@@ -28,12 +28,14 @@ approves, splits, or installs anything itself.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import posixpath
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
@@ -345,8 +347,17 @@ def show_epub_quality(
     bindery_binary: str | None = None,
     details: bool = False,
     status_filter: str = "all",
+    csv_path: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> int:
-    """Report scoped books' EPUB technical quality, worst first."""
+    """Report scoped books' EPUB technical quality, worst first.
+
+    ``csv_path`` exports the full filtered row set as CSV (pagination is
+    display-only: the export is the artifact, the window is the view);
+    ``limit``/``offset`` page the worst-first order for text and JSON
+    rows while every count and the grade distribution stay whole-sweep.
+    """
     bindery = bindery_binary or shutil.which("bindery")
     bindery_missing = bindery is None
     books = db.get_all_books()
@@ -455,19 +466,91 @@ def show_epub_quality(
         if isinstance(grade, str):
             distribution[grade] = distribution.get(grade, 0) + 1
 
+    # Pagination (display-only) with the house refusal contract: the
+    # window rides the worst-first order, every count above stays
+    # whole-sweep (#374).
+    if limit is not None and limit < 0:
+        print("error: --epub-quality-limit must be >= 0.", file=sys.stderr)
+        return 2
+    if offset < 0:
+        print("error: --epub-quality-offset must be >= 0.", file=sys.stderr)
+        return 2
+    total_filtered = len(rows)
+    window = rows[offset:] if offset else list(rows)
+    if limit is not None:
+        window = window[:limit]
+
+    # The CSV export always covers the FULL filtered set -- pagination
+    # is the view, the export is the artifact (#374).
+    csv_block: dict[str, Any] | None = None
+    if csv_path:
+        out_csv = Path(csv_path).expanduser()
+        if out_csv.is_dir() or not out_csv.parent.is_dir():
+            print(
+                f"error: --epub-quality-csv {out_csv} is not a writable file path.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            with out_csv.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(
+                    [
+                        "id",
+                        "title",
+                        "authors",
+                        "status",
+                        "grade",
+                        "score",
+                        "confidence",
+                        "profile",
+                        "epub_sha256",
+                        "suspected_monolith",
+                        "reason",
+                    ]
+                )
+                for row in rows:
+                    writer.writerow(
+                        [
+                            row["id"],
+                            row["title"],
+                            "; ".join(row.get("authors") or []),
+                            row.get("status", ""),
+                            row.get("grade") or "",
+                            "" if row.get("score") is None else row["score"],
+                            "" if row.get("confidence") is None else row["confidence"],
+                            row.get("profile") or "",
+                            row.get("epub_sha256") or "",
+                            "yes" if row.get("suspected_monolith") else "",
+                            row.get("reason") or "",
+                        ]
+                    )
+        except OSError as exc:
+            print(f"error: cannot write {out_csv}: {exc}", file=sys.stderr)
+            return 2
+        csv_block = {"path": str(out_csv), "rows_written": len(rows)}
+
     payload = {
         "tool": "calibrequarry",
         "mode": "epub-quality",
         "counts": counts,
         "grade_distribution": distribution,
         "bindery_available": not bindery_missing,
-        "books": rows,
+        "books": window,
+        "pagination": {
+            "offset": offset,
+            "limit": limit,
+            "total_after_filter": total_filtered,
+            "returned": len(window),
+        },
         "notes": [
             "grades come from Bindery's rubric and are not EPUBCheck "
             "certification or literary judgment",
             "a missing grade is unknown or unavailable, never clean",
         ],
     }
+    if csv_block is not None:
+        payload["csv"] = csv_block
     if fmt == "json":
         emit_json(payload, output, db.db_path)
         return 0
@@ -478,6 +561,14 @@ def show_epub_quality(
     )
     if status_filter != "all":
         print(f"  showing {len(rows)} of {scoped_total} rows (status={status_filter})")
+    if limit is not None or offset:
+        print(
+            f"  rows {offset + 1}-{offset + len(window)} of {total_filtered}"
+            if window
+            else f"  rows beyond {offset} of {total_filtered} (empty window)"
+        )
+    if csv_block is not None:
+        print(f"  csv: {csv_block['path']} ({csv_block['rows_written']} rows)")
     if distribution:
         histogram = ", ".join(f"{g}: {n}" for g, n in sorted(distribution.items()))
         print(f"  grades: {histogram}")
