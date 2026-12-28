@@ -2,6 +2,7 @@
 content digest, the bindery bridge's explicit unavailability, and the
 worst-first ordering. Bindery itself is stubbed at subprocess level."""
 
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -103,6 +104,343 @@ class TestBinderyBridge(unittest.TestCase):
                 report, reason = _bindery_quality(epub, "bindery")
         self.assertIsNone(reason)
         self.assertEqual(report["grade"], "A")
+
+
+CONTAINER_XML = (
+    '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:'
+    'xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/'
+    'content.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+    "</container>"
+)
+
+OPF_TEMPLATE = (
+    '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" '
+    'version="3.0" unique-identifier="id"><metadata/><manifest>{items}'
+    "</manifest><spine>{spine}</spine></package>"
+)
+
+
+def _build_epub(path: Path, docs: list[str]) -> Path:
+    """A synthetic two-entry EPUB: container, OPF, and one stub doc per
+    spine entry (never a real book)."""
+    import zipfile
+
+    items = "".join(
+        f'<item id="d{n}" href="{name}" media-type="application/xhtml+xml"/>'
+        for n, name in enumerate(docs)
+    )
+    spine = "".join(f'<itemref idref="d{n}"/>' for n in range(len(docs)))
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("META-INF/container.xml", CONTAINER_XML)
+        archive.writestr(
+            "OEBPS/content.opf", OPF_TEMPLATE.format(items=items, spine=spine)
+        )
+        for n, name in enumerate(docs):
+            archive.writestr(f"OEBPS/{name}", "<html><body><p>x</p></body></html>")
+    return path
+
+
+class _FakeDB:
+    """Just the three surfaces the quality modes touch."""
+
+    def __init__(self, books, formats, root):
+        self._books = books
+        self._formats = formats
+        self.db_path = str(Path(root) / "metadata.db")
+
+    def get_all_books(self):
+        return self._books
+
+    def get_format_path(self, book_id, fmt, verify=True):
+        found = self._formats.get((book_id, fmt))
+        if found is None:
+            raise ValueError("no such format")
+        return found
+
+
+def _book(book_id, title="T", formats=("EPUB",)):
+    return {
+        "id": book_id,
+        "title": title,
+        "authors": ["Author"],
+        "formats": list(formats),
+    }
+
+
+class TestMonolithSurfacing(unittest.TestCase):
+    def test_monolith_evidence_marks_the_row(self):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            report = {
+                "grade": "B",
+                "score": 82.0,
+                "profile": "reflowable",
+                "confidence": 0.9,
+                "rubric_version": 1,
+                "dimensions": {
+                    "structure": {
+                        "score": 60.0,
+                        "known": True,
+                        "evidence": ["monolithic", "no-chapter-structure"],
+                        "reasons": ["largest document holds 90000 visible chars"],
+                        "fatal": False,
+                    }
+                },
+                "recommendations": ["manual review: monolith"],
+            }
+            with (
+                mock.patch.object(
+                    subprocess,
+                    "run",
+                    side_effect=AssertionError("no subprocess in tests"),
+                ),
+                mock.patch(
+                    "cquarry_cli.modes.epub_quality._bindery_quality",
+                    return_value=(report, None),
+                ),
+            ):
+                code = show_epub_quality(
+                    db, fmt="json", output=str(Path(td) / "out.json")
+                )
+            self.assertEqual(code, 0)
+            payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
+        row = payload["books"][0]
+        self.assertTrue(row["suspected_monolith"])
+        self.assertEqual(row["monolith_evidence"], ["monolithic"])
+        self.assertEqual(
+            row["dimensions"]["structure"]["reasons"],
+            ["largest document holds 90000 visible chars"],
+        )
+        self.assertEqual(payload["grade_distribution"], {"B": 1})
+
+    def test_clean_report_carries_no_monolith_marker(self):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            report = {
+                "grade": "A",
+                "score": 96.0,
+                "profile": "reflowable",
+                "confidence": 0.95,
+                "rubric_version": 1,
+                "dimensions": {
+                    "structure": {"score": 98.0, "known": True, "evidence": []}
+                },
+                "recommendations": ["none: no actionable finding at this profile"],
+            }
+            with mock.patch(
+                "cquarry_cli.modes.epub_quality._bindery_quality",
+                return_value=(report, None),
+            ):
+                show_epub_quality(db, fmt="json", output=str(Path(td) / "out.json"))
+            payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
+        self.assertNotIn("suspected_monolith", payload["books"][0])
+
+
+class TestStatusFilter(unittest.TestCase):
+    def _db(self, td):
+        epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+        return _FakeDB(
+            [_book(1), _book(2, formats=("MOBI",))],
+            {(1, "EPUB"): str(epub)},
+            td,
+        )
+
+    def test_filtered_rows_keep_full_counts(self):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td)
+            with mock.patch(
+                "cquarry_cli.modes.epub_quality._bindery_quality",
+                return_value=({"grade": "C", "score": 60.0, "dimensions": {}}, None),
+            ):
+                code = show_epub_quality(
+                    db,
+                    fmt="json",
+                    output=str(Path(td) / "out.json"),
+                    status_filter="graded",
+                )
+            self.assertEqual(code, 0)
+            payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
+        self.assertEqual([b["id"] for b in payload["books"]], [1])
+        self.assertEqual(payload["counts"]["non_epub"], 1)
+
+    def test_unknown_filter_keeps_only_unknown(self):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            db = _FakeDB(
+                [_book(1)],
+                {(1, "EPUB"): str(Path(td) / "gone.epub")},
+                td,
+            )
+            with mock.patch(
+                "cquarry_cli.modes.epub_quality._bindery_quality",
+                return_value=(None, None),
+            ):
+                code = show_epub_quality(
+                    db,
+                    fmt="json",
+                    output=str(Path(td) / "out.json"),
+                    status_filter="unknown",
+                )
+            self.assertEqual(code, 0)
+            payload = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))
+        self.assertEqual(payload["books"][0]["status"], "unknown")
+
+
+class TestSpineDocs(unittest.TestCase):
+    def test_spine_order_and_paths(self):
+        from cquarry_cli.modes.epub_quality import _spine_docs
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c2.xhtml", "c1.xhtml"])
+            self.assertEqual(_spine_docs(epub), ["OEBPS/c2.xhtml", "OEBPS/c1.xhtml"])
+
+    def test_unreadable_archive_is_empty_not_a_guess(self):
+        from cquarry_cli.modes.epub_quality import _spine_docs
+
+        with tempfile.TemporaryDirectory() as td:
+            junk = Path(td) / "junk.epub"
+            junk.write_bytes(b"not a zip")
+            self.assertEqual(_spine_docs(junk), [])
+
+
+class TestPlanVerb(unittest.TestCase):
+    """The review queue (#374): drafting is CQ's job, everything else
+    stays the human's own bindery commands."""
+
+    def _db(self, td, docs=("c1.xhtml", "c2.xhtml"), formats=("EPUB",)):
+        epub = _build_epub(Path(td) / "a.epub", list(docs))
+        return _FakeDB([_book(7, formats=formats)], {(7, "EPUB"): str(epub)}, td)
+
+    def test_draft_writes_the_plan_and_prints_the_handoff(self):
+        from cquarry_cli.modes.epub_quality import WORK_DIR, plan_epub_split
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td, docs=("solo.xhtml",))
+            seen = {}
+
+            def fake_run(cmd, **kwargs):
+                seen["cmd"] = cmd
+                Path(cmd[cmd.index("--json") + 1]).write_text("{}", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                code = plan_epub_split(
+                    db, book_id=7, reviewer="brandon", bindery_binary="bindery-stub"
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("plan", seen["cmd"])
+            self.assertIn("--doc", seen["cmd"])
+            self.assertTrue(seen["cmd"][3].endswith("a.epub"))
+            self.assertEqual(
+                seen["cmd"][seen["cmd"].index("--doc") + 1], "OEBPS/solo.xhtml"
+            )
+            self.assertEqual(
+                seen["cmd"][seen["cmd"].index("--reviewer") + 1], "brandon"
+            )
+            plans = list((Path(td) / WORK_DIR / "plans").glob("book7-*.plan.json"))
+            self.assertEqual(len(plans), 1)
+
+    def test_multi_doc_without_doc_refuses_and_lists(self):
+        from cquarry_cli.modes.epub_quality import plan_epub_split
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td)
+            with mock.patch.object(
+                subprocess, "run", side_effect=AssertionError("must refuse first")
+            ):
+                code = plan_epub_split(db, book_id=7, bindery_binary="bindery-stub")
+            self.assertEqual(code, 2)
+
+    def test_doc_outside_the_spine_refuses(self):
+        from cquarry_cli.modes.epub_quality import plan_epub_split
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td)
+            with mock.patch.object(
+                subprocess, "run", side_effect=AssertionError("must refuse first")
+            ):
+                code = plan_epub_split(
+                    db,
+                    book_id=7,
+                    doc="elsewhere.xhtml",
+                    bindery_binary="bindery-stub",
+                )
+            self.assertEqual(code, 2)
+
+    def test_existing_plan_is_never_overwritten(self):
+        from cquarry_cli.modes.epub_quality import WORK_DIR, plan_epub_split
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td, docs=("solo.xhtml",))
+            digest8 = hashlib.sha256(
+                Path(db._formats[(7, "EPUB")]).read_bytes()
+            ).hexdigest()[:8]
+            plans = Path(td) / WORK_DIR / "plans"
+            plans.mkdir(parents=True)
+            human_edit = plans / f"book7-{digest8}.plan.json"
+            human_edit.write_text('{"edited": true}', encoding="utf-8")
+            with mock.patch.object(
+                subprocess, "run", side_effect=AssertionError("must refuse first")
+            ):
+                code = plan_epub_split(
+                    db,
+                    book_id=7,
+                    doc="solo.xhtml",
+                    bindery_binary="bindery-stub",
+                )
+            self.assertEqual(code, 2)
+            self.assertEqual(human_edit.read_text(encoding="utf-8"), '{"edited": true}')
+
+    def test_bindery_failure_refuses_with_its_tail(self):
+        from cquarry_cli.modes.epub_quality import plan_epub_split
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td, docs=("solo.xhtml",))
+
+            def failing_run(cmd, **kwargs):
+                return subprocess.CompletedProcess(cmd, 3, stderr="boom: bad doc")
+
+            with mock.patch.object(subprocess, "run", side_effect=failing_run):
+                code = plan_epub_split(
+                    db,
+                    book_id=7,
+                    doc="solo.xhtml",
+                    bindery_binary="bindery-stub",
+                )
+            self.assertEqual(code, 2)
+
+    def test_missing_bindery_refuses(self):
+        from cquarry_cli.modes.epub_quality import plan_epub_split
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td, docs=("solo.xhtml",))
+            with mock.patch(
+                "cquarry_cli.modes.epub_quality.shutil.which", return_value=None
+            ):
+                code = plan_epub_split(db, book_id=7, doc="solo.xhtml")
+        self.assertEqual(code, 2)
+
+    def test_unknown_book_and_non_epub_refuse(self):
+        from cquarry_cli.modes.epub_quality import plan_epub_split
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td)
+            self.assertEqual(
+                plan_epub_split(db, book_id=99, bindery_binary="bindery-stub"), 2
+            )
+            db2 = _FakeDB([_book(7, formats=("MOBI",))], {}, td)
+            self.assertEqual(
+                plan_epub_split(db2, book_id=7, bindery_binary="bindery-stub"), 2
+            )
 
 
 if __name__ == "__main__":

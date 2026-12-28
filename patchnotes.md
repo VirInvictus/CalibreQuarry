@@ -1,3 +1,29 @@
+# 5.21.0 (2026-12-28): The review queue (#374 slice 2)
+
+`--epub-quality` grows the stewardship half of the EPUB quality
+report. `--epub-quality-status {all,graded,unknown,unavailable,
+non-epub}` filters the report's rows (header counts always cover the
+whole sweep); the machine payload gains a `grade_distribution`; and
+graded rows whose structure dimension carries Bindery's monolith
+evidence (`monolithic*`, `multi-chapter-docs`) are marked
+`suspected_monolith` -- a candidate for a human or agent to author a
+split plan against, never an automatic split. `--epub-quality-details`
+now renders per-dimension reasons and recommendations in text output.
+
+`--epub-quality-plan BOOK_ID` is the review queue: it drafts Bindery's
+UNAPPROVED split plan for one book through `bindery plan draft`
+(bindery >= 1.44.0, optional as ever), stores it under
+`.cq-quality-work/plans/` (content-bound name, never overwritten --
+human boundary edits are protected), and prints the reviewed handoff:
+the exact `bindery plan check` and `bindery split --output` commands
+against a staged candidate under `.cq-quality-work/candidates/`. The
+verb never checks, approves, splits, or installs anything; a
+multi-document EPUB refuses and lists its spine documents (path
+listing only, never a guess about which to split); every refusal is
+exit 2 with a stated reason. Installing a candidate stays a separate,
+gated decision in the library's own write path, and
+`--epub-quality-refresh` re-grades afterwards.
+
 # 5.20.0 (2026-12-28): The EPUB technical-quality report (#374 core)
 
 `cquarry --epub-quality` reports each scoped book's EPUB technical

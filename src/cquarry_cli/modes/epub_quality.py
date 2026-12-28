@@ -18,18 +18,25 @@ keyed by the EPUB's content SHA-256 plus the rubric/tool versions the
 report carries, so a changed file, a rubric bump, or a bindery
 upgrade invalidates stale results by key (mtime alone is never
 proof). A missing or unparseable report is ``unknown``, never zero
-findings. Nothing here writes metadata.db, EPUBs, or sidecars; the
-review queue's split handoff is a later slice (bindery's own
-plan/check/split verbs are the reviewed path, already shipped).
+findings. Nothing here writes metadata.db, EPUBs, or sidecars. The
+review queue (``--epub-quality-plan``) drafts Bindery's UNAPPROVED
+split plan for one book and prints the reviewed handoff -- ``bindery
+plan check`` and ``bindery split`` stay the human's own commands, the
+candidate lands outside the book tree, and this module never checks,
+approves, splits, or installs anything itself.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
+import shlex
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +47,11 @@ from cquarry_cli.modes.common import emit_json
 CACHE_DIR = ".cq-quality-cache"
 CACHE_SCHEMA_VERSION = 1
 _CACHE_MISS = object()
+# The review queue's workspace (#374 slice 2): drafted plans and split
+# candidates live OUTSIDE the book tree, beside the report cache, and
+# nothing in the library itself is ever touched.
+WORK_DIR = ".cq-quality-work"
+PLAN_DRAFT_TIMEOUT = 120
 
 
 def _sha256_file(path: Path) -> str:
@@ -127,6 +139,202 @@ def _bindery_quality(
         return grade, None
 
 
+def _monolith_keys(report: dict[str, Any]) -> list[str]:
+    """The structure-dimension evidence keys that mark a monolith
+    candidate (#292's restructuring evidence). Surfaced for a human or
+    agent to author a plan against -- never an automatic split."""
+    dims = report.get("dimensions") or {}
+    structure = dims.get("structure") or {}
+    evidence = structure.get("evidence") or []
+    return [
+        key
+        for key in evidence
+        if isinstance(key, str)
+        and (key.startswith("monolithic") or key == "multi-chapter-docs")
+    ]
+
+
+def _spine_docs(epub_path: Path) -> list[str]:
+    """The spine document archive paths, in spine order. Path listing
+    only -- Bindery owns every analyzer; this never reads document
+    content, never grades, never judges which document to split."""
+    try:
+        with zipfile.ZipFile(epub_path) as archive:
+            names = set(archive.namelist())
+            container = ET.fromstring(archive.read("META-INF/container.xml"))
+            rootfile = container.find(".//{*}rootfile")
+            opf_path = rootfile.get("full-path") if rootfile is not None else None
+            if not opf_path or opf_path not in names:
+                return []
+            opf = ET.fromstring(archive.read(opf_path))
+    except OSError, KeyError, zipfile.BadZipFile, ET.ParseError:
+        return []
+    ns = "{" + opf.tag[1:].partition("}")[0] + "}"
+    hrefs = {item.get("id"): item.get("href") or "" for item in opf.iter(ns + "item")}
+    base = posixpath.dirname(opf_path)
+    docs: list[str] = []
+    for itemref in opf.iter(ns + "itemref"):
+        href = hrefs.get(itemref.get("idref") or "")
+        if not href:
+            continue
+        doc = posixpath.normpath(posixpath.join(base, href)) if base else href
+        docs.append(doc)
+    return docs
+
+
+def plan_epub_split(
+    db: CalibreDB,
+    *,
+    book_id: int,
+    doc: str | None = None,
+    reviewer: str = "",
+    fmt: str | None = None,
+    output: str | None = None,
+    bindery_binary: str | None = None,
+) -> int:
+    """The review queue (#374): draft Bindery's UNAPPROVED split plan
+    for one book and print the reviewed handoff. Refusal is exit 2 with
+    a stated reason; a drafted plan is exit 0. This verb never checks a
+    plan, never approves a boundary, and never splits anything."""
+    bindery = bindery_binary or shutil.which("bindery")
+
+    def refuse(reason: str, *, spine: list[str] | None = None) -> int:
+        payload: dict[str, Any] = {
+            "tool": "calibrequarry",
+            "mode": "epub-quality-plan",
+            "book_id": book_id,
+            "refused": reason,
+            "notes": [
+                "a refusal never grades, splits, or writes anything",
+            ],
+        }
+        if spine is not None:
+            payload["spine_docs"] = spine
+        if fmt == "json":
+            emit_json(payload, output, db.db_path)
+        else:
+            print(f"epub quality plan: refused -- {reason}")
+            if spine:
+                for name in spine:
+                    print(f"  {name}")
+        return 2
+
+    books = db.get_all_books()
+    by_id = {b["id"]: b for b in books}
+    book = by_id.get(book_id)
+    if book is None:
+        return refuse(f"book {book_id} is not in this library")
+    if "EPUB" not in (book["formats"] or []):
+        return refuse(f"book {book_id} has no EPUB format to plan against")
+    try:
+        epub_path = Path(db.get_format_path(book_id, "EPUB", verify=True))
+    except OSError, ValueError:
+        epub_path = None
+    if epub_path is None or not epub_path.is_file():
+        return refuse("the catalogued EPUB file is missing on disk")
+    digest = _sha256_file(epub_path)
+    spine = _spine_docs(epub_path)
+    if not spine:
+        return refuse(
+            "the EPUB's spine could not be read (container or OPF unreadable)"
+        )
+    if doc is None and len(spine) > 1:
+        return refuse(
+            "this EPUB carries several spine documents; name one with "
+            "--epub-quality-plan-doc (the quality report's monolith "
+            "evidence points at the culprit)",
+            spine=spine,
+        )
+    if doc is None:
+        doc = spine[0]
+    if doc not in spine:
+        return refuse(f"{doc} is not a spine document of this EPUB", spine=spine)
+    if bindery is None:
+        return refuse("unavailable (bindery not on PATH); install bindery-cli")
+
+    library_dir = Path(db.db_path).resolve().parent
+    plans_dir = library_dir / WORK_DIR / "plans"
+    candidates_dir = library_dir / WORK_DIR / "candidates"
+    short = digest[:8]
+    plan_file = plans_dir / f"book{book_id}-{short}.plan.json"
+    if plan_file.is_file():
+        return refuse(
+            f"{plan_file} already exists and may carry human boundary "
+            "edits; move or delete it before redrafting"
+        )
+    try:
+        plans_dir.mkdir(parents=True, exist_ok=True)
+        candidates_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return refuse(f"the workspace under {WORK_DIR}/ could not be created ({e})")
+    command = [bindery, "plan", "draft", str(epub_path), "--doc", doc]
+    if reviewer:
+        command += ["--reviewer", reviewer]
+    command += ["--json", str(plan_file)]
+    candidate = candidates_dir / f"book{book_id}-{short}-split.epub"
+    try:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=PLAN_DRAFT_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return refuse(f"unavailable ({type(e).__name__} from bindery plan draft)")
+    if proc.returncode != 0 or not plan_file.is_file():
+        lines = (proc.stderr or proc.stdout or "").strip().splitlines()
+        tail = lines[-1] if lines else f"bindery exit {proc.returncode}"
+        return refuse(f"bindery plan draft failed: {tail}")
+
+    check_command = (
+        f"bindery plan check {shlex.quote(str(plan_file))} "
+        f"{shlex.quote(str(epub_path))}"
+    )
+    split_command = (
+        f"bindery split --plan {shlex.quote(str(plan_file))} "
+        f"{shlex.quote(str(epub_path))} --output {shlex.quote(str(candidate))}"
+    )
+    payload = {
+        "tool": "calibrequarry",
+        "mode": "epub-quality-plan",
+        "book_id": book_id,
+        "title": book["title"],
+        "epub_sha256": digest,
+        "doc": doc,
+        "reviewer": reviewer or None,
+        "plan_path": str(plan_file),
+        "candidate_path": str(candidate),
+        "runbook": [check_command, split_command],
+        "notes": [
+            "the draft plan is UNAPPROVED: review every boundary and set "
+            "each boundary's approved flag and approver by hand",
+            "bindery split writes a NEW candidate EPUB and never touches "
+            "the library; installing a candidate is a separate, gated "
+            "decision outside this verb",
+            "re-grade afterwards with cquarry --epub-quality --epub-quality-refresh",
+        ],
+    }
+    if fmt == "json":
+        emit_json(payload, output, db.db_path)
+        return 0
+    print(
+        f'review queue: book {book_id} "{book["title"][:60]}" '
+        f"(epub {short}, spine doc {doc})"
+    )
+    print(f"  plan drafted: {plan_file}")
+    print("  the draft is UNAPPROVED: review every boundary and set each")
+    print("  boundary's approved flag and approver by hand, then run, yourself:")
+    print(f"    {check_command}")
+    print(f"    {split_command}")
+    print(f"  the candidate lands beside this plan under {WORK_DIR}/; nothing")
+    print("  in the library changes until you install it through the")
+    print("  library's own gated write path, then re-grade with")
+    print("  --epub-quality-refresh")
+    return 0
+
+
 def show_epub_quality(
     db: CalibreDB,
     *,
@@ -135,6 +343,8 @@ def show_epub_quality(
     output: str | None = None,
     force_refresh: bool = False,
     bindery_binary: str | None = None,
+    details: bool = False,
+    status_filter: str = "all",
 ) -> int:
     """Report scoped books' EPUB technical quality, worst first."""
     bindery = bindery_binary or shutil.which("bindery")
@@ -217,22 +427,37 @@ def show_epub_quality(
                 "score": d.get("score"),
                 "known": d.get("known"),
                 "evidence": d.get("evidence"),
+                "reasons": d.get("reasons"),
+                "fatal": d.get("fatal"),
             }
             for name, d in dims.items()
         }
         row["recommendations"] = report.get("recommendations")
+        monolith = _monolith_keys(report)
+        if monolith:
+            row["suspected_monolith"] = True
+            row["monolith_evidence"] = monolith
         rows.append(row)
 
+    scoped_total = len(rows)
+    if status_filter != "all":
+        rows = [r for r in rows if r.get("status") == status_filter]
     graded_rows = [r for r in rows if r.get("grade")]
     graded_rows.sort(
         key=lambda r: r.get("score") if r.get("score") is not None else 101
     )
     rows = graded_rows + [r for r in rows if not r.get("grade")]
+    distribution: dict[str, int] = {}
+    for row in graded_rows:
+        grade = row.get("grade")
+        if isinstance(grade, str):
+            distribution[grade] = distribution.get(grade, 0) + 1
 
     payload = {
         "tool": "calibrequarry",
         "mode": "epub-quality",
         "counts": counts,
+        "grade_distribution": distribution,
         "bindery_available": not bindery_missing,
         "books": rows,
         "notes": [
@@ -249,6 +474,11 @@ def show_epub_quality(
         f"{counts['non_epub']} non-epub, {counts['unknown']} unknown, "
         f"{counts['unavailable']} unavailable"
     )
+    if status_filter != "all":
+        print(f"  showing {len(rows)} of {scoped_total} rows (status={status_filter})")
+    if distribution:
+        histogram = ", ".join(f"{g}: {n}" for g, n in sorted(distribution.items()))
+        print(f"  grades: {histogram}")
     if bindery_missing:
         print(
             "  bindery is not on PATH: grades are unavailable (install "
@@ -256,11 +486,20 @@ def show_epub_quality(
         )
     for row in rows:
         if row.get("grade"):
-            print(
+            line = (
                 f"  [{row['id']}] {row['title'][:50]}: grade {row['grade']} "
                 f"({row['score']:.1f}, {row['profile']}, "
                 f"confidence {row['confidence']:.2f})"
             )
+            if row.get("suspected_monolith"):
+                line += " [monolith candidate]"
+            print(line)
+            if details:
+                for name, d in (row.get("dimensions") or {}).items():
+                    for reason in d.get("reasons") or []:
+                        print(f"    {name}: {reason}")
+                for rec in row.get("recommendations") or []:
+                    print(f"    recommendation: {rec}")
         else:
             print(
                 f"  [{row['id']}] {row['title'][:50]}: {row['status']}"

@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.20.0
+**Version:** 5.21.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.6.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -252,9 +252,34 @@ invalidate stale results by key (mtime alone is never proof).
 `--epub-quality-refresh` ignores the cache; `--epub-quality-details`
 adds per-dimension evidence keys and recommendations; `--format json`
 emits the stable machine payload. A book without an EPUB format
-reports `non-epub`; a missing catalogued file reports `unknown`. The
-review queue's split handoff (plan/check/split through bindery's
-reviewed verbs) is a later slice.
+reports `non-epub`; a missing catalogued file reports `unknown`.
+
+### 3.0.2 The review queue (#374, 5.21.0)
+
+`--epub-quality` grows four modifiers. `--epub-quality-status {all,
+graded, unknown, unavailable, non-epub}` filters the report's rows
+(the header counts always cover the whole sweep); the payload gains a
+`grade_distribution`; graded rows whose structure dimension carries
+Bindery's monolith evidence (`monolithic*`, `multi-chapter-docs`) are
+marked `suspected_monolith` with the evidence keys -- a candidate for
+a human or agent to author a plan against, never an automatic split.
+
+`--epub-quality-plan BOOK_ID [--epub-quality-plan-doc DOC]
+[--epub-quality-reviewer NAME]` is the review queue: it drafts
+Bindery's UNAPPROVED split plan for one book via `bindery plan draft`
+(bindery >= 1.44.0), stores it under `<library>/.cq-quality-work/
+plans/book<id>-<sha8>.plan.json`, and prints the reviewed handoff --
+the exact `bindery plan check` and `bindery split --output` commands
+with a staged candidate path under `.cq-quality-work/candidates/`.
+Contract rules: the verb never checks a plan, never approves a
+boundary, never splits, and never installs; a plan file is never
+overwritten (human boundary edits are protected); a multi-document
+EPUB refuses without `--epub-quality-plan-doc` and lists the spine
+documents (path listing only; Bindery owns every analyzer, so CQ
+never picks the document for you); every refusal is exit 2 with a
+stated reason. Installing a candidate remains a separate, gated
+decision in the library's own write path, and `--epub-quality-refresh`
+re-grades after any such install.
 
 ### 3.1 Modifiers
 
