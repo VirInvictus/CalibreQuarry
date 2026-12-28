@@ -58,6 +58,7 @@ next to `db_path`. This example has every setting at its default. Change
       "id": false
     },
     "columns": [],
+    "cover": "auto",
     "width": 78,
     "description_lines": 20
   }
@@ -74,3 +75,17 @@ next to `db_path`. This example has every setting at its default. Change
 A setting that can't be used stops the command with exit code 2 and a message
 that names it. `--card-fields` replaces the configured fields and columns for
 that run; `none` shows only the core card.
+
+## The optional terminal cover
+
+On a Kitty-graphics terminal (Ghostty and Kitty), `--show-card` can render the
+book's actual local cover above the card. The `cover` setting is `auto` by
+default: the cover renders when the terminal said yes -- vir-tui's gates
+require the explicit `VIR_TUI_IMAGES=1` enable, an interactive stdout, and no
+live curses session -- and stay text-only everywhere else. Set `"cover":
+"off"` to never render. The image is placed once and left to the terminal
+(it is a one-shot view; scrolling or clearing removes it). Covers travel as
+PNG through vir-tui's Kitty backend; converting the library's JPEG cover is
+done by an optional Pillow adapter -- without Pillow installed the card
+quietly stays text-only. Covers are never fetched and the book is never
+modified.

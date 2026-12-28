@@ -155,7 +155,7 @@ class TestCard(CardCase):
     def test_settings_that_cannot_be_used(self):
         for section in (
             [],
-            {"cover": "auto"},
+            {"cover": "beside"},
             {"fields": ["tags"]},
             {"fields": {"tags": "yes"}},
             {"fields": {"nope": True}},
@@ -303,7 +303,9 @@ class TestCard(CardCase):
 class TestDocumentation(unittest.TestCase):
     def test_the_example_configuration_lists_every_setting(self):
         doc = Path(__file__).parents[1] / "docs" / "book-card.md"
-        example = json.loads(re.search(r"```json\n(.*?)```", doc.read_text(), re.S)[1])
+        example = json.loads(
+            re.search(r"```json\n(.*?)```", doc.read_text(), re.DOTALL)[1]
+        )
         section = example["book_card"]
         self.assertEqual(list(section["fields"]), list(card.FIELDS))
         self.assertFalse(any(section["fields"].values()))

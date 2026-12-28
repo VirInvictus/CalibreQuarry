@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.17.0 (2026-12-28): Render the book card's local cover on Kitty-graphics terminals
+
+The image slice of #362, unblocked by vir-tui 2.12.0/2.12.1's optional Kitty graphics backend (#59): on a terminal that said yes, `--show-card` renders the book's actual local cover above the card.
+
+- **The `cover` setting.** `auto` (default) renders when vir_tui.graphics' own gates pass -- the explicit `VIR_TUI_IMAGES=1` enable, an interactive stdout, and no live curses session -- and stays text-only everywhere else (pipes, redirects, CI, unset environments); `off` never renders. Unknown values are refused with the card's other settings.
+- **The optional adapter.** Covers travel as PNG through vir-tui's `place_image(format=100)`; converting the library's JPEG cover is the documented optional Pillow adapter, lazy-imported -- without Pillow, an unreadable cover, or an over-bound conversion, the card quietly stays text-only. Covers are never fetched and the book is never modified.
+- **Placement shape.** Above the card (the narrow-screen layout #362 describes; the beside-the-info wide layout is the follow-up), sized to 24 columns keeping the cover's aspect. The placed image persists deliberately -- a one-shot viewer leaves the cover to the terminal (scrolling or clearing removes it); hosts that own loops pair with `delete_image`.
+- **Floor:** `vir-tui>=2.12.1` (the wire-format parameter the adapter needs).
+- **Tests:** suite grew by 6 (test_card_covers.py): the setting's default and refusal, choose_fields preserving it, the adapter's Pillow-missing fallback, a real JPEG conversion with the aspect math (24 columns from 600x900 to 36 rows), and the garbage/oversize quiet fallbacks.
+
 # 5.16.1 (2026-12-27): Drop the review-queue screen-reopen workaround
 
 Housekeeping (#471, filed from the 2026-12-27 ecosystem unlock cascade): vir-tui 2.10.1 fixed `review_queue`'s session bug (it used to end in `curses.wrapper`, whose finally block runs `endwin()` on the live session; it now routes through `_with_screen()` and leaves the session active), so this repo's reopen-after-each-queue workaround is dead weight.
