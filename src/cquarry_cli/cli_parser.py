@@ -2676,6 +2676,131 @@ def _build_run_subparser(sub) -> None:
         "note's resources are garbage-collected)",
     )
 
+    versions_p = rsub.add_parser(
+        "versions",
+        parents=[common_p],
+        allow_abbrev=False,
+        help="the opt-in version repository: retained masters, copies, candidates",
+        description="The #389 version repository surface over cquarry's "
+        "versionrepo: acquire retained representations (immutable masters "
+        "as acquired, accepted reading copies, derived alternatives, "
+        "held/rejected candidates), inspect history and byte diffs, run "
+        "the retention DRY RUN (never deletes), and restore a version "
+        "into NEW files. The repository root is an explicit "
+        "--versions-root (never inside the library); the library is "
+        "only ever read, so Calibre may stay open. Every refusal is "
+        "exit 2 with a stated reason; verify with defects exits 1.",
+    )
+    vactions = versions_p.add_mutually_exclusive_group(required=True)
+    vactions.add_argument(
+        "--init",
+        dest="versions_init",
+        action="store_true",
+        help="create the repository at --versions-root (refuses a "
+        "non-empty directory and any root at or directly inside a "
+        "Calibre library)",
+    )
+    vactions.add_argument(
+        "--acquire",
+        dest="versions_acquire",
+        metavar="BOOK_ID",
+        default=None,
+        help="copy one book's --object-format file into the repository "
+        "under --role (default master): a read-only, digest-verified "
+        "private copy; identical bytes deduplicate within the root",
+    )
+    vactions.add_argument(
+        "--history",
+        dest="versions_history",
+        metavar="BOOK_ID",
+        default=None,
+        help="list a book's retained versions, newest first",
+    )
+    vactions.add_argument(
+        "--verify",
+        dest="versions_verify",
+        nargs="?",
+        const="__all__",
+        default=None,
+        metavar="BOOK_ID",
+        help="re-read actual bytes for every referenced object (whole "
+        "repository, or one book's scope) and report missing, corrupted, "
+        "and unreferenced objects; defects exit 1",
+    )
+    vactions.add_argument(
+        "--retention",
+        dest="versions_retention",
+        nargs="?",
+        const="__all__",
+        default=None,
+        metavar="BOOK_ID",
+        help="the retention DRY RUN: per-version object sharing, unique "
+        "recoverable copies and bytes; this verb never deletes",
+    )
+    vactions.add_argument(
+        "--diff",
+        dest="versions_diff",
+        nargs=2,
+        default=None,
+        metavar=("VERSION_A", "VERSION_B"),
+        help="byte-level object diff between two versions of one book",
+    )
+    vactions.add_argument(
+        "--set-role",
+        dest="versions_set_role",
+        nargs=2,
+        default=None,
+        metavar=("VERSION_ID", "ROLE"),
+        help="move a version's role (held->accepted/rejected, "
+        "derived->accepted/rejected, accepted->held; master and "
+        "rejected are terminal); the move is recorded in the "
+        "manifest's role history",
+    )
+    vactions.add_argument(
+        "--restore",
+        dest="versions_restore",
+        metavar="VERSION_ID",
+        default=None,
+        help="write the version's objects as NEW digest-verified files "
+        "into --into DIR (which must be empty); a live representation "
+        "switch is a separate, gated decision",
+    )
+    versions_p.add_argument(
+        "--versions-root",
+        dest="versions_root",
+        metavar="DIR",
+        default=None,
+        help="the repository root (required; created by --init)",
+    )
+    versions_p.add_argument(
+        "--object-format",
+        dest="object_format",
+        metavar="FMT",
+        default=None,
+        help="with --acquire: which format to acquire (default EPUB)",
+    )
+    versions_p.add_argument(
+        "--role",
+        dest="role",
+        choices=["master", "accepted", "derived", "held", "rejected"],
+        default=None,
+        help="with --acquire: the new version's role (default master)",
+    )
+    versions_p.add_argument(
+        "--note",
+        dest="note",
+        metavar="TEXT",
+        default="",
+        help="with --acquire/--set-role: a short recorded note",
+    )
+    versions_p.add_argument(
+        "--into",
+        dest="into",
+        metavar="DIR",
+        default=None,
+        help="with --restore: the empty target directory for the new copies",
+    )
+
     # -- headless calibre verbs (Phase 20 parity) --------------------------
     bmeta = rsub.add_parser(
         "backup-metadata",

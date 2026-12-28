@@ -1,3 +1,23 @@
+# 5.22.0 (2026-12-28): The version repository surface (#389 consumer)
+
+`cquarry run versions` drives cquarry 3.12.0's opt-in version
+repository (the floor moves to `cquarry >= 3.12.0`): exactly one of
+`--init`, `--acquire BOOK_ID` (a digest-verified private copy under
+`--role`; identical bytes deduplicate within the root and the live
+file is never hardlinked), `--history BOOK_ID`, `--verify [BOOK_ID]`
+(re-reads actual bytes; defect-class findings exit 1, unreferenced
+objects are prune-candidate coverage), `--retention [BOOK_ID]` (a DRY
+RUN: sharing, unique recoverable copies and bytes -- this verb never
+deletes; prune execution stays separately authorized consumer work),
+`--diff A B` (byte identity only), `--set-role VERSION ROLE` (recorded
+in the manifest's role history; master and rejected are terminal), or
+`--restore VERSION --into DIR` (NEW digest-verified files into an
+empty target). The repository root is always an explicit
+`--versions-root` (never inside the library; nothing is guessed); the
+library is only ever read, so Calibre may stay open. Every refusal is
+exit 2 with a stated reason; a live representation switch after a
+restore is a separate, gated decision outside this verb.
+
 # 5.21.0 (2026-12-28): The review queue (#374 slice 2)
 
 `--epub-quality` grows the stewardship half of the EPUB quality

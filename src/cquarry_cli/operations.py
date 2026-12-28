@@ -80,6 +80,7 @@ RUN_EFFECTS = {
     "recover": (_R, _W),
     "annotations": (_R, _W),
     "notes": (_R, _W),
+    "versions": (_R, _F),
     "backup-metadata": (_R, _W),
     "restore-database": (_R, _W),
     "clone": (_R, _F),

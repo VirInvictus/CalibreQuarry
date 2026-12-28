@@ -177,6 +177,13 @@ def dispatch_run(args) -> int:
         from cquarry_cli.run_edit import dispatch_edit
 
         return dispatch_edit(args)
+    if args.phase == "versions":
+        # The version-repository verb (#389): routes before the library
+        # resolution because most of its actions run without one, and
+        # the actions that read the library do their own find_db.
+        from cquarry_cli.run_versions import dispatch_versions
+
+        return dispatch_versions(args)
     if args.phase == "maintain":
         from cquarry_cli.db_ops import run_maintain
 
