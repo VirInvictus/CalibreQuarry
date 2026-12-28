@@ -1,6 +1,6 @@
 # CalibreQuarry Patch Notes
 
-# 5.18.1 (2026-12-28): The cover sits beside the card
+# 5.18.2 (2026-12-28): The cover sits beside the card
 
 The mock-up layout for #362's image slice: on a terminal wide enough for the card plus the cover, the cover floats in the right margin at the same rows as the text (Brandon's sketch), instead of only above it.
 
