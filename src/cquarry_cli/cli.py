@@ -50,7 +50,7 @@ from cquarry_cli.modes.annotations import (
     run_annotations_search,
 )
 from cquarry_cli.modes.audit import run_audit, show_health
-from cquarry_cli.modes.epub_quality import show_epub_quality
+from cquarry_cli.modes.epub_quality import plan_epub_split, show_epub_quality
 from cquarry_cli.modes.catalog import (
     run_all_saved_searches,
     write_all_wings,
@@ -337,12 +337,23 @@ def _mode_epub_quality(db, args) -> int:
     book_ids = None
     if getattr(args, "id", None):
         book_ids = [int(x) for x in str(args.id).split(",") if x.strip().isdigit()]
+    if getattr(args, "epub_quality_plan", None):
+        return plan_epub_split(
+            db,
+            book_id=int(args.epub_quality_plan),
+            doc=getattr(args, "epub_quality_plan_doc", None),
+            reviewer=getattr(args, "epub_quality_reviewer", "") or "",
+            fmt=args.format,
+            output=args.output,
+        )
     return show_epub_quality(
         db,
         book_ids=book_ids,
         fmt=args.format,
         output=args.output,
         force_refresh=getattr(args, "epub_quality_refresh", False),
+        details=getattr(args, "epub_quality_details", False),
+        status_filter=getattr(args, "epub_quality_status", "all"),
     )
 
 
@@ -1141,6 +1152,30 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         "--epub-quality",
         lambda a, m: a.epub_quality,
     ),
+    (
+        "--epub-quality-plan",
+        "epub_quality_plan",
+        "--epub-quality",
+        lambda a, m: a.epub_quality,
+    ),
+    (
+        "--epub-quality-plan-doc",
+        "epub_quality_plan_doc",
+        "--epub-quality-plan",
+        lambda a, m: getattr(a, "epub_quality_plan", None) is not None,
+    ),
+    (
+        "--epub-quality-reviewer",
+        "epub_quality_reviewer",
+        "--epub-quality-plan",
+        lambda a, m: getattr(a, "epub_quality_plan", None) is not None,
+    ),
+    (
+        "--epub-quality-status",
+        "epub_quality_status",
+        "--epub-quality",
+        lambda a, m: a.epub_quality,
+    ),
     ("--pick-field", "pick_field", "--pick", lambda a, m: a.pick),
     (
         "--template",
@@ -1445,6 +1480,8 @@ _DEFAULT_VALUED_MODS = {
     "category_sort",
     "vl_group",
     "fts_max_books",
+    "epub_quality_reviewer",
+    "epub_quality_status",
 }
 #: Modes a bare flag selects: --book needs --untagged, --vl-report takes all.
 _EMPTY_LIST_MODES = ("book", "vl_report")

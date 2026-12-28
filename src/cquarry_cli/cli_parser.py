@@ -177,6 +177,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --epub-quality: show per-dimension evidence keys and "
         "recommendations per book",
     )
+    mods.add_argument(
+        "--epub-quality-plan",
+        dest="epub_quality_plan",
+        metavar="BOOK_ID",
+        default=None,
+        help="With --epub-quality: the review queue -- draft Bindery's "
+        "UNAPPROVED split plan for this one book, store it under "
+        ".cq-quality-work/, and print the reviewed handoff (plan check, "
+        "split to a staged candidate); never executes a repair and "
+        "never writes the library",
+    )
+    mods.add_argument(
+        "--epub-quality-plan-doc",
+        dest="epub_quality_plan_doc",
+        metavar="DOC",
+        default=None,
+        help="With --epub-quality-plan: the spine document to split "
+        "(archive path); required when the EPUB carries several",
+    )
+    mods.add_argument(
+        "--epub-quality-reviewer",
+        dest="epub_quality_reviewer",
+        metavar="NAME",
+        default="",
+        help="With --epub-quality-plan: who is authoring the plan "
+        "(recorded in the draft; bindery never self-approves)",
+    )
+    mods.add_argument(
+        "--epub-quality-status",
+        dest="epub_quality_status",
+        choices=["all", "graded", "unknown", "unavailable", "non-epub"],
+        default="all",
+        help="With --epub-quality: keep only rows in this state",
+    )
     group.add_argument(
         "--analytics",
         choices=["author", "pace", "tags", "genres", "overlap", "reading"],
