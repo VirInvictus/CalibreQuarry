@@ -252,6 +252,7 @@ class TestModifierRulesParity(unittest.TestCase):
                 "--limit",
                 "--offset",
                 "--ids-only",
+                "--summarize",
                 "--count",
                 "--fields",
                 "--facet-fields",

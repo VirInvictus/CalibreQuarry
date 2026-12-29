@@ -78,6 +78,8 @@ cquarry --db "$db" --search 'series:true' --sort-by=series --limit 20
 | --- | --- |
 | See one book at a glance | `--show-card ID` |
 | Find gaps in series | `--series` |
+| See what a group of books has in common | `--search QUERY --summarize` |
+| Grade your EPUB files with Bindery | `--epub-quality` |
 | List virtual libraries or make a catalog for each | `--list-all-vls` or `--all-wings --outdir ./catalogs` |
 | Inspect, compare, or check coverage of virtual libraries | `--vl-info "Wing Name"`, `--vl-compare A B`, or `--vl-report` |
 | Run a saved search | `--search 'search:"Search Name"'` |
@@ -86,6 +88,7 @@ cquarry --db "$db" --search 'series:true' --sort-by=series --limit 20
 | Browse metadata values and counts | `--facets` or `--categories` |
 | Export highlights and notes | `--export-annotations --format md --output highlights.md` |
 | Search highlights by their text | `--search-annotations QUERY --snippets` |
+| See recorded relationships between books | `--relations` |
 | Read the notes Calibre attaches to authors and tags | `--notes`, then `--notes-show FIELD ITEM_ID`; the [annotations and notes walkthrough](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/search-and-reporting.md#annotations-and-entity-notes) covers ids, exports, and edits |
 
 A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag and its dotted children; `tags:=Fic.Fantasy` matches only that tag. For a custom column, use its lookup name, for example `#reading_status:=Read`. That exact match excludes `Reading` and `To Read`. Calibre's template searches aren't evaluated here.
@@ -97,6 +100,9 @@ A couple of search details worth knowing: `tags:Fic.Fantasy` matches that tag an
 - **To give many books their own values**, export them with `run edit --export plan.json`, edit the file, and preview or apply it with `run edit --plan plan.json`. See [Edit many books from a file](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/library-maintenance.md#edit-many-books-from-a-file).
 - **For conversion, file operations, and imports**, check the specific command's help. The acquisition workflow uses a reviewed, signed manifest for import rather than an `--apply` switch. Use `run approve` to rebuild the approved set from reviewed verdicts before signing. Review changed source files in a fresh manifest. Keep the import receipt beside the manifest for curation, and supply an out-of-library backup directory to phase 2 and phase 3. See `cquarry --help run` for the sequence and the [intake guide](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/companion-scripts.md) for setup and file checks.
 
+- **To rename a tag or build a value from other fields** on some of your books, use `--batch-rename-tag OLD NEW` or `--batch-set-template FIELD TEMPLATE`, with the same preview.
+- **To merge two copies of a book**, use `run merge`. Add `--merge-missing` to keep the tags, identifiers and other details that only the duplicate has.
+- **To keep old versions of your files**, use [`run versions`](https://github.com/VirInvictus/CalibreQuarry/blob/main/docs/library-maintenance.md#keep-versions-of-a-books-files). `--preservation-store FILE` on `run phase2`, `run flush` and `run recover` records each change with checksums.
 - **To manage book files**, use `run data-files` for supplemental files. Use `run trash` to inspect entries, copy them out with `--copy-to`, restore with `--restore`, or delete with `--delete`. Conversion and polishing support `--save-original` and `--restore-original`.
 
 ## Intake tools

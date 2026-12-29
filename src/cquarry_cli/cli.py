@@ -75,6 +75,7 @@ from cquarry_cli.modes.librarything import run_librarything_export
 from cquarry_cli.modes.notes import run_notes_list, run_notes_search, run_notes_show
 from cquarry_cli.modes.stats import show_format_stats, show_stats
 from cquarry_cli.modes.tags import show_tag_dump
+from cquarry_cli.modes.summarize import conflict as summary_conflict, show_summary
 from cquarry_cli.modes.template import TemplateError, from_args as template_from_args
 from cquarry_cli.modes.trash import show_trash
 from cquarry_cli.modes.virtual import (
@@ -497,6 +498,15 @@ def _mode_export(db, args) -> int:
 
 
 def _mode_search(db, args) -> int:
+    if args.summarize:
+        return show_summary(
+            db,
+            args.search,
+            show_custom=args.show_custom,
+            fmt=args.format,
+            output=args.output,
+            quiet=args.quiet,
+        )
     # No --output: stream to stdout. --format selects a structured
     # form (json/csv/ai); otherwise a plain-text listing. A
     # parse failure exits 1, matching --exportlt --search.
@@ -1310,6 +1320,7 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
     ("--limit", "limit", "--search", lambda a, m: m == "search"),
     ("--offset", "offset", "--search", lambda a, m: m == "search"),
     ("--ids-only", "ids_only", "--search", lambda a, m: m == "search"),
+    ("--summarize", "summarize", "--search", lambda a, m: m == "search"),
     ("--count", "count_only", "--search", lambda a, m: m == "search"),
     ("--fields", "fields", "--search", lambda a, m: m == "search"),
     ("--facet-fields", "facet_fields", "--facets", lambda a, m: m == "facets"),
@@ -1997,6 +2008,9 @@ def _main(argv: list[str] | None = None) -> int:
             except TemplateError as e:
                 print(f"ERROR: --template: {e}.", file=sys.stderr)
                 return 2
+        if args.summarize and (problem := summary_conflict(args)):
+            print(f"ERROR: {problem}", file=sys.stderr)
+            return 2
         if read_mode is None and not writes:
             print(paint(overview(parser)))
             return 2

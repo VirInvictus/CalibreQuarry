@@ -243,7 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="relations",
         action="store_true",
         help="Project cquarry's opt-in bibliographic relationship "
-        "catalogue (the .relations sidecar): store identity, the "
+        "catalogue (the .calrelations sidecar): store identity, the "
         "bounded graph, and per-book dossiers with --relations-book. "
         "Read-only; reviewed relationships are written by cquarry's "
         "own verbs, never here",
@@ -431,6 +431,12 @@ def build_parser() -> argparse.ArgumentParser:
         dest="ids_only",
         action="store_true",
         help="With --search: print only matching book IDs (one per line, or JSON array)",
+    )
+    mods.add_argument(
+        "--summarize",
+        action="store_true",
+        help="With --search: print what the matching books have in common, one "
+        "line per field, instead of the books (add columns with --show-custom)",
     )
     mods.add_argument(
         "--template",
@@ -1656,6 +1662,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Remove a tag from every targeted book (repeatable)",
     )
     s.add_argument(
+        "--batch-rename-tag",
+        dest="batch_rename_tag",
+        action="append",
+        nargs=2,
+        metavar=("OLD", "NEW"),
+        default=None,
+        help="Swap tag OLD for NEW on the targeted books that carry OLD "
+        "(repeatable; --rename-entity renames a tag everywhere)",
+    )
+    s.add_argument(
         "--batch-clear-tags",
         dest="batch_clear_tags",
         action="store_true",
@@ -1677,6 +1693,27 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Write a custom-column value on every targeted book "
         "(repeatable; #reading_status/#status/#date_read are refused)",
+    )
+    s.add_argument(
+        "--batch-set-template",
+        dest="batch_set_template",
+        action="append",
+        nargs=2,
+        metavar=("FIELD", "TEMPLATE"),
+        default=None,
+        help="Set FIELD on each targeted book from its own values, e.g. "
+        "title '{series}: {title}' (repeatable; the fields are those of "
+        "--template). A book that lacks a named value is left as it is",
+    )
+    s.add_argument(
+        "--batch-set-column-template",
+        dest="batch_set_column_template",
+        action="append",
+        nargs=2,
+        metavar=("LABEL", "TEMPLATE"),
+        default=None,
+        help="Set a custom column the same way, e.g. '#decade' '{pubyear}' "
+        "(repeatable; the --batch-set-column refusals apply)",
     )
     s.add_argument(
         "--batch-clear-column",
@@ -2286,6 +2323,13 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="ID",
         help="the book folded into the keeper (lands in the trash)",
+    )
+    mrg.add_argument(
+        "--merge-missing",
+        dest="merge_missing",
+        action="store_true",
+        help="also copy the publisher, date, series, languages, comments and "
+        "cover the keeper lacks, and add the duplicate's tags and identifiers",
     )
 
     fls = rsub.add_parser(

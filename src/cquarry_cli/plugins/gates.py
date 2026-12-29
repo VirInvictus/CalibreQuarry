@@ -597,6 +597,30 @@ class PlanGate:
         )
         return f"create {title!r} in {series!r} #{index:g}", action
 
+    def plan_create_book(
+        self,
+        title: str,
+        authors: list[str],
+        *,
+        pubdate: str | None = None,
+        tags: list[str] | None = None,
+        identifiers: dict[str, str] | None = None,
+        columns: dict[str, object] | None = None,
+        quiet: bool = False,
+    ) -> tuple[str, object]:
+        """One empty book with no formats (#510). Its id doesn't exist until
+        the write runs, so the metadata it starts with goes in here."""
+        action = writeops.action_create_book(
+            title,
+            authors,
+            pubdate=pubdate,
+            tags=tags,
+            identifiers=identifiers,
+            columns=columns,
+            quiet=quiet,
+        )
+        return f"create {title!r}", action
+
     def plan_clear_series(
         self, book_id: int, *, quiet: bool = False
     ) -> tuple[str, object]:

@@ -75,7 +75,10 @@ SET_MODE_SOURCES: tuple[str, ...] = (
 BATCH_VALUE_DESTS: tuple[str, ...] = (
     "batch_add_tag",
     "batch_remove_tag",
+    "batch_rename_tag",
     "batch_set_column",
+    "batch_set_template",
+    "batch_set_column_template",
     "batch_clear_column",
     "batch_add_column_value",
     "batch_set_title",

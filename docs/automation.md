@@ -115,6 +115,7 @@ No match is a successful search. These all exit 0:
 | --- | --- |
 | `--count` | `0` |
 | `--ids-only`, `--template` | no output |
+| `--summarize --format json` | `"books": 0` and an empty `fields` |
 | `--ids-only --format json`, `--format json` | `[]` |
 | `--format csv` | the header row on stdout or in the output file, and a message on stderr |
 | text, Markdown | no output on stdout, and a message on stderr |

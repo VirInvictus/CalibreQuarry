@@ -88,6 +88,26 @@ cquarry --db "$db" --vl-compare "Sci-Fi Wing" "Fantasy Wing" --format json
 
 The TUI's Virtual Libraries screen opens one library to browse, search and report on. Its name and book count stay in every title until you clear the scope. To change definitions, see [Virtual libraries](library-maintenance.md#virtual-libraries).
 
+## Quality of your EPUBs
+
+`--epub-quality` grades EPUB files with [Bindery](https://github.com/VirInvictus/bindery-cli), worst first. It needs the `bindery` command, version 1.43.0 or newer, and changes nothing in the library.
+
+```bash
+cquarry --db "$db" --epub-quality --restrict 'tags:Cooking'
+cquarry --db "$db" --epub-quality --epub-quality-status graded --epub-quality-limit 20 --epub-quality-details
+cquarry --db "$db" --epub-quality --epub-quality-csv quality.csv
+cquarry --db "$db" --epub-quality --id 42 --epub-quality-refresh
+```
+
+- A book that couldn't be graded says so, with the reason. It never counts as good.
+- Grades are kept in `.cq-quality-cache` in the library folder and reused while the file stays the same. After you update Bindery, add `--epub-quality-refresh`.
+- `--epub-quality-limit` and `--epub-quality-offset` page the list. The CSV always holds every row that `--epub-quality-status` lets through.
+- A book marked as a suspected monolith may have all its chapters in one file. `--epub-quality-plan ID` drafts a split for you to review and prints the Bindery commands to run (Bindery 1.44.0 or newer). It doesn't split anything itself.
+
+## Relationships between books
+
+`cquarry --db "$db" --relations` shows the relationship catalogue that programs using the [cquarry library](https://github.com/VirInvictus/cquarry) can keep, such as which books are editions of one work. `--relations-book ID` shows one book's entries. Most libraries have no catalogue, and the report then says it is absent.
+
 ### Reading the results
 
 A catalog is useful for browsing or feeding other tools; the book IDs it prints refer to this library. The stats report groups formats, ratings, authors, and tags. The series report lists titles by series position and flags gaps. A gap is a prompt to check the series, not proof that a book is missing from your collection.
@@ -119,6 +139,25 @@ book's stored comments: JSON and CSV carry the HTML as stored, and the
 default text listing carries one line of plain text. A drafting agent
 calibrating against reference rewrites can run
 `cquarry --db "$db" --search 'id:42' --format json --fields id,title,comments`.
+
+Before you edit a group of books, `--summarize` shows what they have in common:
+
+```bash
+cquarry --db "$db" --search 'series:"=Hainish Cycle"' --summarize --show-custom '#audience'
+```
+
+```text
+=== Summary for 'series:"=Hainish Cycle"' (8 books) ===
+
+authors    Ursula K. Le Guin
+publisher  [various] (3 distinct) Ace (4), Harper (2), Gollancz (1) [missing: 1/8]
+pubdate    [various] (8 distinct) 1966-01-01 to 2000-09-01
+has_cover  yes
+```
+
+A shared value is printed as it is. Otherwise you see how many different values
+there are and how many books have each, or the range for dates and numbers. Add
+`--format json` for a script.
 
 To lay out each line yourself, use `--template`, for example
 `--template '{title} by {authors}, {pages} pages'`. The

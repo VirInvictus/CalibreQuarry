@@ -24,10 +24,25 @@ cquarry --db "$db" --ids 42,43 --batch-add-tag "Needs Review" --apply --backup-d
 
 Other selectors include `--from-search`, `--from-untagged`, and `--from-manifest`. `--from-pick` opens the book picker, and `--ids -` reads the IDs from a pipe. Bulk changes normally use one transaction. With `--commit-per-book`, successful books can commit even if another book fails. The report distinguishes applied, already-correct, and failed changes; use `--format json` to save or process the report. Bulk rating clears are restricted to books imported by an approved, sealed manifest. The protected reading-status fields aren't editable through these commands.
 
+To rename a tag on some books only, use `--batch-rename-tag`. Books that don't have the old tag aren't changed. `--rename-entity tags OLD NEW` renames it in the whole library.
+
+```bash
+cquarry --db "$db" --from-search 'vl:"Sci-Fi Wing"' --batch-rename-tag Scifi "Science Fiction" --preview
+```
+
+To fill a field from each book's other fields, use `--batch-set-template` or, for a custom column, `--batch-set-column-template`:
+
+```bash
+cquarry --db "$db" --from-search 'series:true' --batch-set-template title '{series} {series_index}: {title}' --preview
+cquarry --db "$db" --from-search 'pubdate:true' --batch-set-column-template '#decade' '{pubyear:.3}0s' --preview
+```
+
+The names in braces are those of [`--template`](automation.md#print-your-own-line-for-each-book). A book without a value for one of them is left as it is, and its ID is listed.
+
 To decide book by book, add `--select` to `--apply`. It shows what would change in each book and asks, and only then writes the books you kept:
 
 ```bash
-cquarry --db "$db" --from-search 'tags:=Scifi' --batch-add-tag "Science Fiction" --batch-remove-tag Scifi --apply --backup-dir "$backup" --select
+cquarry --db "$db" --from-search 'tags:=Scifi' --batch-rename-tag Scifi "Science Fiction" --apply --backup-dir "$backup" --select
 ```
 
 Answer `y` or `n` for each book, `a` to accept the rest, or `q` to write nothing. Books that wouldn't change aren't asked about. Calibre keeps one spelling of each tag, author, series and publisher, so a book you leave out can still change when the edit re-spells a name it shares. In that case nothing is written, and the message names the book.
@@ -133,7 +148,7 @@ cquarry run trash --db "$db"
 | Fill missing metadata | `run backfill --fields publisher,isbn` previews the selected fields. Applying fetches metadata and needs Calibre closed and an out-of-library `--backup-dir`. |
 | Manage supplemental files | `run data-files --book ID` lists a book's `data/` files. Use `--add`, `--rename`, or `--remove` to preview changes. `--apply` changes the files with Calibre closed. Add `--auto-rename` to preserve an existing file when adding a conflicting path. `--get NAME --output FILE` immediately copies the file outside the library, with overwrite permitted by `--replace`. |
 | Find missing covers | `run cover-source` previews candidates from embedded covers, PDF or DJVU renderings, or a covered sibling where applicable. Its offline preview helps you see where the candidates come from. |
-| Merge duplicates | `run merge` previews moving unique formats to the keeper. An applied merge moves the duplicate to the library's trash; inspect it before expiring anything. |
+| Merge duplicates | `run merge` previews moving unique formats to the keeper. Add `--merge-missing` to also copy the publisher, date, series, languages, comments and cover the keeper lacks, and to add the duplicate's tags and identifiers. The preview lists what is copied, where the two books differ, and what stays behind: ratings and custom columns are never copied. An applied merge moves the duplicate to the library's trash; inspect it before expiring anything. |
 | Sync changed metadata | `run flush` updates the metadata inside the files of queued books. It works on copies and replaces a file only when its content is unchanged. Originals and a receipt stay in `--backup-dir`, so allow space for them; `run backup-metadata` works on per-book `metadata.opf` sidecars. A plain run previews. `run backup-metadata --all` widens the selection beyond the queue. |
 | Finish an interrupted write | If cquarry reports that an earlier write was interrupted, `run recover` lists it. `--apply` with `--backup-dir` puts the earlier file back, or finishes the file work if the database had already saved the change. If a record still needs a decision, check the file it names, then retire it with `--acknowledge TX`. |
 | Rebuild or clone | `run restore-database --target DIR` rebuilds from the OPFs; it can't recover items like saved searches, plugboards, or conversion overrides. Back up first; overwriting an existing database requires `--force`. `run clone --target DIR` copies the library schema and settings, not books. |
@@ -309,8 +324,31 @@ resolve that discrepancy against the backups before further curation.
 The [intake guide](companion-scripts.md) covers individual commands such as `screen`, `check pdf`, `check pdf-pair`, `reconcile`, and `validate`, the old-script migration map, and the optional tools needed for particular formats. For EPUB repairs outside this workflow, see [bindery-cli](https://github.com/VirInvictus/bindery-cli).
 
 
+### Keep versions of a book's files
+
+`run versions` keeps checked copies of a book's files in a folder you choose, outside the library. Your library is only read, so Calibre can stay open.
+
+```bash
+versions="$HOME/book-versions"
+cquarry run versions --versions-root "$versions" --init
+cquarry run versions --db "$db" --versions-root "$versions" --acquire 42
+cquarry run versions --versions-root "$versions" --history 42
+cquarry run versions --versions-root "$versions" --verify
+cquarry run versions --versions-root "$versions" --restore VERSION --into ./restored
+```
+
+`--verify` reads every copy again and exits 1 if one is damaged. `--retention` shows what is stored twice and never deletes anything. `--restore` writes to an empty folder; putting the file back in Calibre is up to you.
+
+### Record what changed
+
+`run phase2`, `run flush` and `run recover` take `--preservation-store FILE`. Each adds a line of JSON to that file for every book it imported, changed or repaired, with the file's checksums. Use a new file, or one made this way before; any other file is refused.
+
 ### Native library maintenance
 
+- `cquarry run maintain` checks the database and shows how much space it can
+  free. Add `--integrity-check` for a full check. `--apply` compacts the
+  database and its full-text index, with Calibre closed and an out-of-library
+  `--backup-dir`.
 - `cquarry run create-library --target DIR --apply` initializes a new or
   empty directory. `run clone` copies schema and preferences from a source
   library into an empty destination.

@@ -7,6 +7,20 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **`run merge --merge-missing` (5.26.0, #511).** `plan_metadata()` decides
+  everything and the apply step only runs its answer, so the plan can't promise
+  something else. Ratings and custom columns are listed under `not_copied` and
+  never written; that is what keeps the protected columns out. Without the flag
+  the plan has no `metadata` key.
+- **Templates that write (5.26.0, #512).** `setwrite._FromTemplate` reads every
+  value before the writer opens, so verbs in one pass don't see each other's
+  changes. A book lacking a named value is skipped, never given half a value.
+  `_RenameTag` takes the library's own spelling of the new tag, because adding
+  another spelling changes every book that has it.
+- **`--summarize` (5.26.0, #513).** `summarize_field()` compares lists whole and
+  counts them by item. `False` and `0` are values, not gaps.
+- **`plan_create_book` (5.26.0, #510).** The new id is unknown until the write
+  runs, so anything else the book needs must be an argument of the plan.
 - **Reading an EPUB's package (5.25.0, #508).** Read-only code calls
   `epub_archive.read_package()`, which takes the first declared package and
   bounds every read. Code that goes on to write calls `package_member()`, which
@@ -43,6 +57,26 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
   those verdicts and passes them on.
 - **Plugin payloads (5.24.1, #499).** Only `.pyc` and `.pyo` files directly in a
   `__pycache__` folder, and `.git` internals, stay out of `payload_hash()`.
+- **`--relations` (5.24.0, #388).** It only reads. A missing `.calrelations`
+  sidecar is an answer (`absent`), not an error, and no claim in the catalogue
+  doesn't mean the books are unrelated.
+- **The EPUB quality cache (5.20.0 to 5.23.0, #374).** Reports are keyed by the
+  file's SHA-256 only, so a new Bindery needs `--epub-quality-refresh`. The cache
+  and `.cq-quality-work/` sit in the library folder but outside every book. A
+  drafted plan is never overwritten, and this repo never approves or splits.
+  Counts and the CSV cover the whole sweep; only the rows are paged.
+- **The qualification tests (5.22.1, #391).** `tests/test_qualification.py` runs
+  the installed commands, never this tree's code, so its subprocesses must not
+  inherit `PYTHONPATH`. In CI it reports without blocking.
+- **`run versions` (5.22.0, #389).** The folder always comes from
+  `--versions-root`. The verb only reads the library, never deletes a version,
+  and restores into an empty folder.
+- **Covers on the card (5.19.0, #362).** The cover is text: vir-tui sends the
+  image once and each output row ends in placeholder cells. Don't move the
+  cursor. Never write one to an `--output` file.
+- **Preservation receipts (5.16.0, #460).** `preserve.py` appends a receipt only
+  after the work has committed. A receipt that can't be written prints an
+  `ERROR` line and leaves the exit code alone.
 - **Standard input as ids (5.15.0, #454).** `parse_ids()` reads it, so a verb
   resolves its targets once. The parser never reads it, because `main()` can
   parse the arguments twice. A door that asks questions refuses `--ids -`.

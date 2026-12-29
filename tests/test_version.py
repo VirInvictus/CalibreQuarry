@@ -108,6 +108,15 @@ class TestVersionSync(unittest.TestCase):
             "spec.md's cquarry floor does not match pyproject.toml's",
         )
 
+    def test_spec_vir_tui_floor_matches_pyproject(self):
+        """The other floor on that line sat four releases behind (#504)."""
+        root = Path(__file__).resolve().parent.parent
+        floor = re.search(r'"vir-tui>=([\d.]+)"', (root / "pyproject.toml").read_text())
+        named = re.search(r"`vir-tui` \(>= ([\d.]+)\)", (root / "spec.md").read_text())
+        self.assertIsNotNone(floor)
+        self.assertIsNotNone(named)
+        self.assertEqual(named.group(1), floor.group(1))
+
     def test_spec_prose_floor_sentence_matches_pyproject(self):
         """Section 2.1's prose floor sentence is a floor carrier the
         Dependencies-line guard above never saw: it went stale a fourth
