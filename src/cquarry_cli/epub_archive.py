@@ -114,7 +114,15 @@ def read_xml(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> bytes:
         raise EpubInspectionError(
             "xml_limit", f"unsupported EPUB XML member: {member.filename!r}"
         )
-    return archive.read(member)
+    # The declared size is only a claim, so the read itself stops at the limit
+    # (#502).
+    with archive.open(member) as stream:
+        data = stream.read(MAX_XML_BYTES + 1)
+    if len(data) > MAX_XML_BYTES:
+        raise EpubInspectionError(
+            "xml_limit", f"unsupported EPUB XML member: {member.filename!r}"
+        )
+    return data
 
 
 def package_member(

@@ -155,6 +155,15 @@ def receipt_path(path: str) -> Path:
     return Path(f"{path}.receipt.json")
 
 
+def last_catalogue(receipt) -> str | None:
+    """The catalogue digest a receipt ends at: its last recorded stage's, or
+    the import's when no stage has recorded one (#501)."""
+    return next(
+        (e["after"] for e in reversed(receipt["history"]) if "after" in e),
+        (receipt.get("catalogue") or {}).get("after"),
+    )
+
+
 def save_receipt(path: Path, receipt: dict) -> None:
     body = {key: value for key, value in receipt.items() if key != "digest"}
     atomic_json(path, {**body, "digest": json_digest(body)})

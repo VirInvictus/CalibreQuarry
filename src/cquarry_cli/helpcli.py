@@ -1362,14 +1362,17 @@ def _walk_options(parser, argv: list[str]):
         else:
             values = []
             arity = action.nargs
-            while index < len(argv) and parser._parse_optional(argv[index]) is None:
-                if arity is None or arity == "?":
-                    if values:
+            if isinstance(arity, int):
+                # argparse takes fixed-arity values as they are, dashes
+                # included (#500).
+                values = argv[index : index + arity]
+                index += len(values)
+            else:
+                while index < len(argv) and parser._parse_optional(argv[index]) is None:
+                    if values and (arity is None or arity == "?"):
                         break
-                elif isinstance(arity, int) and len(values) >= arity:
-                    break
-                values.append(argv[index])
-                index += 1
+                    values.append(argv[index])
+                    index += 1
         if explicit is None and (
             (arity is None and not values)
             or (isinstance(arity, int) and len(values) != arity)
@@ -1458,11 +1461,6 @@ def handle_help(argv: list[str], *, parser=None) -> tuple[int, str] | None:
         rest = argv[index + 1 :]
         hi = next((i for i, token in enumerate(rest) if token in ("--help", "-h")), -1)
         if hi >= 0:
-            if hi + 1 < len(rest) and not rest[hi + 1].startswith("-"):
-                candidate = rest[hi + 1]
-                if candidate in RUN_VERBS:
-                    return 0, paint(verb_page(candidate))
-                return 2, _unknown_verb(candidate)
             verb_index = first_positional_index(subparsers.choices["run"], rest[:hi])
             if verb_index is not None:
                 if rest[verb_index] in RUN_VERBS:
@@ -1470,6 +1468,11 @@ def handle_help(argv: list[str], *, parser=None) -> tuple[int, str] | None:
                 # #316: a named-but-unknown verb before --help is the
                 # unknown-verb error, never the run overview.
                 return 2, _unknown_verb(rest[verb_index])
+            if hi + 1 < len(rest) and not rest[hi + 1].startswith("-"):
+                candidate = rest[hi + 1]
+                if candidate in RUN_VERBS:
+                    return 0, paint(verb_page(candidate))
+                return 2, _unknown_verb(candidate)
             return 0, paint(run_overview())
     if help_i + 1 < len(argv) and not argv[help_i + 1].startswith("-"):
         topic = argv[help_i + 1]

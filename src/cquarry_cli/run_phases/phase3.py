@@ -350,7 +350,8 @@ def _recover_reconcile(manifest_path, db_path, database_backup, *, quiet):
         covers = _covers(db, ids)
     last = next((e for e in reversed(receipt["history"]) if "after" in e), {})
     interrupted = (receipt.get("running") or {}).get("phase") == "reconcile"
-    if files_match and last.get("after") == catalogue:
+    recorded_catalogue = acquisition.last_catalogue(receipt)
+    if files_match and recorded_catalogue == catalogue:
         if not quiet:
             print("The receipt already matches the library; nothing to recover.")
         return 0
@@ -365,10 +366,13 @@ def _recover_reconcile(manifest_path, db_path, database_backup, *, quiet):
     with CalibreDB(str(backup)) as saved:
         before = capture_catalogue(saved)
         expiry = acquisition.trash_expiry(saved)
-    if before.digest != last["after"]:
+    if recorded_catalogue is None:
+        raise ValueError("the receipt records no catalogue to compare the backup with")
+    if before.digest != recorded_catalogue:
         raise ValueError(
             "the database backup does not match the catalogue recorded after "
-            "the Bindery stage; use the backup that reconcile reported"
+            f"{last.get('phase') or 'the import'}; use the backup that reconcile "
+            "reported"
         )
     recorded = {
         row["book_id"]: row["artifacts"].get("@cover")

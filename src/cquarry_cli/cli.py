@@ -87,6 +87,7 @@ from cquarry_cli.output import OutputRefusedError
 from cquarry_cli.restrict import RestrictedView, evaluate_search, restrict_refusal
 from cquarry_cli.schemawrite import dispatch_schema_write
 from cquarry_cli.setwrite import dispatch_set_write
+from cquarry_cli.targets import parse_book_id
 from cquarry_cli.tui import interactive_menu
 from cquarry_cli.writeops import dispatch_write
 
@@ -165,16 +166,16 @@ def _mode_export_annotations(db, args) -> int:
     resolved, rc = _resolve_annotation_args(db, args)
     if resolved is None:
         return rc
-    user_type, user_name, matching_ids = resolved
+    _, _, matching_ids = resolved
     return run_annotations_export(
         db,
         args.book_id,
         args.output,
-        user=user_name,
+        user=args.annot_user,
         kind=args.annot_kind,
         style=args.annot_style,
         sort_by_cfi=args.sort_by_cfi,
-        user_type=user_type,
+        user_type=args.annot_user_type,
         matching_ids=matching_ids,
         collection=args.annot_collection,
         discovery=_annotations_discovery(args),
@@ -335,13 +336,21 @@ def _mode_stats(db, args) -> int:
 
 
 def _mode_epub_quality(db, args) -> int:
-    book_ids = None
-    if getattr(args, "id", None):
-        book_ids = [int(x) for x in str(args.id).split(",") if x.strip().isdigit()]
-    if getattr(args, "epub_quality_plan", None):
+    if args.epub_quality_plan is not None:
+        if args.book_id is not None:
+            print(
+                "ERROR: --epub-quality-plan names its own book. Remove --id.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            plan_id = parse_book_id(args.epub_quality_plan, "--epub-quality-plan")
+        except ValueError as e:
+            print(f"ERROR: {e}.", file=sys.stderr)
+            return 2
         return plan_epub_split(
             db,
-            book_id=int(args.epub_quality_plan),
+            book_id=plan_id,
             doc=getattr(args, "epub_quality_plan_doc", None),
             reviewer=getattr(args, "epub_quality_reviewer", "") or "",
             fmt=args.format,
@@ -349,7 +358,7 @@ def _mode_epub_quality(db, args) -> int:
         )
     return show_epub_quality(
         db,
-        book_ids=book_ids,
+        book_ids=None if args.book_id is None else [args.book_id],
         fmt=args.format,
         output=args.output,
         force_refresh=getattr(args, "epub_quality_refresh", False),
@@ -362,12 +371,18 @@ def _mode_epub_quality(db, args) -> int:
 
 
 def _mode_relations(db, args) -> int:
-    book_id = getattr(args, "relations_book", None)
+    book_id = None
+    if args.relations_book is not None:
+        try:
+            book_id = parse_book_id(args.relations_book, "--relations-book")
+        except ValueError as e:
+            print(f"ERROR: {e}.", file=sys.stderr)
+            return 2
     return show_relations(
         db,
         fmt=args.format,
         output=args.output,
-        book_id=int(book_id) if book_id else None,
+        book_id=book_id,
     )
 
 
@@ -1317,6 +1332,12 @@ _MODIFIER_RULES: tuple[tuple[str, str, str, Callable[[Any, str | None], bool]], 
         lambda a, m: m == "analytics" and a.analytics == "genres",
     ),
     (
+        "--id",
+        "book_id",
+        "--export-annotations/--search-annotations/--epub-quality",
+        lambda a, m: m in ("export_annotations", "search_annotations", "epub-quality"),
+    ),
+    (
         "--user",
         "annot_user",
         "--export-annotations/--search-annotations",
@@ -1728,6 +1749,8 @@ def _main(argv: list[str] | None = None) -> int:
                 if (
                     dest not in permitted
                     or option is None
+                    # reconcile's --format picks a book format, not JSON output.
+                    or (command == "reconcile" and dest == "format")
                     or (
                         option.choices is not None
                         and getattr(root_args, dest) not in option.choices

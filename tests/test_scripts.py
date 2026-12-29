@@ -14,7 +14,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -3707,6 +3709,52 @@ class TestStampEpubMain(unittest.TestCase):
             [row["status"] for row in rows], ["stamp_failed", "left_unstamped"]
         )
         self.assertIn("timed out", rows[0]["error"])
+
+    def test_an_unreadable_isbn_readback_is_a_failed_stamp(self):
+        # Issue #501: the read-back opens the archive itself, so damage there
+        # settles the file instead of ending in a traceback.
+        second = self.dir / "second" / self.epub.name
+        second.parent.mkdir()
+        second.write_bytes(b"unstamped")
+        self.addCleanup(shutil.rmtree, self.backup, True)
+        original = self.epub.read_bytes()
+        done = subprocess.CompletedProcess(["ebook-meta"], 0, "", "")
+        for n, error in enumerate(
+            (
+                zipfile.BadZipFile("bad CRC"),
+                zlib.error("invalid stream"),
+                ET.ParseError("mismatched tag"),
+                KeyError("no container"),
+                EOFError(),
+            )
+        ):
+            report = self.dir / f"report{n}.json"
+            with (
+                self.subTest(type(error).__name__),
+                mock.patch.object(stamp_epub.shutil, "which", return_value="/tool"),
+                mock.patch.object(stamp_epub, "_run_ebook_meta", return_value=done),
+                mock.patch.object(stamp_epub, "_read_ebook_meta", return_value={}),
+                mock.patch.object(
+                    stamp_epub, "_opf_identifier_candidates", side_effect=error
+                ),
+            ):
+                rc, out = self._run_main(
+                    "--isbn",
+                    "9781101218631",
+                    "--apply",
+                    "--backup-dir",
+                    str(self.backup),
+                    "--json",
+                    str(report),
+                    files=[self.epub, second],
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn("STAMP_FAILED: could not read the ISBN back", out)
+                rows = json.loads(report.read_text())["files"]
+                self.assertEqual(
+                    [row["status"] for row in rows], ["stamp_failed", "left_unstamped"]
+                )
+                self.assertEqual(self.epub.read_bytes(), original)
 
     def test_invalid_isbn_is_refused(self):
         # The tool-boundary checksum guard, same shape as stamp_pdf 3.52.0.

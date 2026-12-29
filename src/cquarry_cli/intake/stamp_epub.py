@@ -73,6 +73,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 
 
@@ -325,7 +326,22 @@ def _stage_and_verify(
             )
             return False
         readback = _read_ebook_meta(candidate)
-        identifiers = _opf_identifier_candidates(candidate) if args.isbn else ()
+        try:
+            identifiers = _opf_identifier_candidates(candidate) if args.isbn else ()
+        except (
+            OSError,
+            LookupError,
+            RuntimeError,
+            ValueError,
+            EOFError,
+            zlib.error,
+            zipfile.BadZipFile,
+            ET.ParseError,
+        ) as e:
+            error = f"could not read the ISBN back from the stamped file: {e}"
+            print(f"  STAMP_FAILED: {error}", file=sys.stderr)
+            report.update(status="stamp_failed", error=error, failed_fields=["isbn"])
+            return False
         failed_fields = _verify(
             readback, identifiers, args.title, args.author, args.publisher, args.isbn
         )

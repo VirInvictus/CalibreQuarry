@@ -12,6 +12,7 @@ fabricated graph.
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -55,26 +56,30 @@ def show_relations(
         ],
     }
     if book_id is not None:
-        uuid_row = db.conn.execute(
-            "SELECT uuid FROM books WHERE id = ?", (book_id,)
-        ).fetchone()
-        if uuid_row is None or not uuid_row["uuid"]:
-            print(f"error: book {book_id} has no catalogued UUID.", file=sys.stderr)
+        book = db.get_book(book_id)
+        if book is None:
+            print(f"ERROR: book {book_id} is not in this library.", file=sys.stderr)
+            return 2
+        if not book["uuid"]:
+            print(f"ERROR: book {book_id} has no catalogued UUID.", file=sys.stderr)
             return 2
         payload["book_id"] = book_id
-        payload["book_uuid"] = uuid_row["uuid"]
-        if present:
-            with RelationStore(str(Path(db.db_path).parent)) as store:
-                payload["dossier"] = store.dossier(uuid_row["uuid"])
-        else:
-            payload["dossier"] = None
-    elif present:
-        with RelationStore(str(Path(db.db_path).parent)) as store:
-            payload["identity"] = store.store_identity()
-            payload["graph"] = store.graph()
+        payload["book_uuid"] = book["uuid"]
+        payload["dossier"] = None
     else:
         payload["identity"] = None
         payload["graph"] = None
+    if present:
+        try:
+            with RelationStore(str(Path(db.db_path).parent)) as store:
+                if book_id is not None:
+                    payload["dossier"] = store.dossier(payload["book_uuid"])
+                else:
+                    payload["identity"] = store.store_identity()
+                    payload["graph"] = store.graph()
+        except (OSError, ValueError, sqlite3.Error) as e:
+            print(f"ERROR: could not read {sidecar}: {e}", file=sys.stderr)
+            return 1
     payload = _jsonable(payload)
     if fmt == "json":
         emit_json(payload, output, db.db_path)
@@ -86,14 +91,6 @@ def show_relations(
             "write reviewed relationships with cquarry's own verbs)"
         )
         return 0
-    graph = payload.get("graph") or {}
-    counts = graph.get("counts") or {}
-    print(
-        f"relations: {counts.get('entities', '?')} entities, "
-        f"{counts.get('relationships', '?')} relationships, "
-        f"{counts.get('candidates', '?')} candidates "
-        f"({counts.get('bindings', '?')} bindings)"
-    )
     if payload.get("dossier") is not None:
         dossier = payload["dossier"]
         coverage = dossier.get("coverage") or {}
@@ -105,7 +102,15 @@ def show_relations(
         )
         for entity in dossier.get("entities") or []:
             print(f"  {entity['entity_id']}: {entity['level']}")
-    elif graph:
+    else:
+        graph = payload["graph"]
+        counts = graph["counts"]
+        print(
+            f"relations: {counts['entities']} entities, "
+            f"{counts['relationships']} relationships, "
+            f"{counts['candidates']} candidates "
+            f"({counts['bindings']} bindings)"
+        )
         for entity in (graph.get("entities") or [])[:20]:
             print(f"  {entity['entity_id']}: {entity['level']}")
     return 0

@@ -133,7 +133,7 @@ scoping:
                             expression (or `vl:Name` for a virtual library): stats,
                             audit, analytics, exports, catalogs, and the rest compute
                             over the restricted set only. Refused with write verbs, the
-                            run verbs, and --book/--id
+                            run verbs, --relations, and --book/--id
   --wing WING               Catalog a virtual library wing (other read modes use
                             --restrict)
 

@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from _fixtures import build_library, seed_acquisition_receipt
+from cquarry.catalogue import capture_catalogue
 from cquarry.db import CalibreDB
 
 from cquarry_cli import acquisition, manifest
@@ -269,6 +270,51 @@ class TestTrashExpiryEvidence(RecoveryCase):
         )
         self.assertEqual(code, 2)
         self.assertIn("next phase 3 run", err)
+
+
+class TestRecoveryAfterImport(RecoveryCase):
+    """A batch of PDFs skips Bindery, so an interrupted reconcile may be the
+    first stage after the import (#501)."""
+
+    def setUp(self):
+        super().setUp()
+        build_library(
+            self.db_path,
+            [{"book_id": 1, "title": "Import", "formats": [("PDF", "Import", 7)]}],
+        )
+        self._seed()
+        self.backup = make_backup(self.db_path, str(self.backups))
+        next(self.library.rglob("*.pdf")).write_bytes(b"embedded")
+        with CalibreDB(self.db_path) as db:
+            digest = capture_catalogue(db).digest
+        self._edit(running={"phase": "reconcile"}, catalogue={"after": digest})
+        self.enterContext(
+            mock.patch(
+                "cquarry_cli.run.capture",
+                return_value=_result(stdout="checked 1 file(s): 1 in sync"),
+            )
+        )
+
+    def _edit(self, **changes):
+        path = acquisition.receipt_path(self.manifest)
+        acquisition.save_receipt(path, self._receipt() | changes)
+
+    def test_the_backup_is_checked_against_the_import(self):
+        code, _out, err = self._recover(self.backup)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._phases(), ["reconcile"])
+
+    def test_another_backup_is_refused(self):
+        _set_preference(self.backup, "changed", 1)
+        code, _out, err = self._recover(self.backup)
+        self.assertEqual(code, 2)
+        self.assertIn("recorded after the import", err)
+
+    def test_a_receipt_without_a_catalogue_is_refused(self):
+        self._edit(catalogue={})
+        code, _out, err = self._recover(self.backup)
+        self.assertEqual(code, 2)
+        self.assertIn("records no catalogue", err)
 
 
 @unittest.skipUnless(_HAVE_TOOLS, "needs Calibre, exiftool, qpdf and djvused")

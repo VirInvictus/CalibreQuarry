@@ -75,6 +75,7 @@ import posixpath
 import re
 import tempfile
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 from html import unescape
 from pathlib import Path
@@ -302,7 +303,13 @@ def _norm_ident(value: str | None) -> str:
     """The comparison form for one identifier type or value: XML entities
     decoded, whitespace collapsed, case-folded. The same shape the read-back
     diff compares (it lowercases ebook-meta's line and the database rows)."""
-    return re.sub(r"\s+", " ", unescape(value or "")).strip().lower()
+    return _fold_ident(unescape(value or ""))
+
+
+def _fold_ident(value: str | None) -> str:
+    """The comparison form of an identifier the database holds. It is plain
+    text, so an "&amp;" in it is part of the value (#502)."""
+    return re.sub(r"\s+", " ", value or "").strip().lower()
 
 
 def _opening_tag(span_text: str) -> str:
@@ -555,12 +562,12 @@ def canonical_dc_identifiers(
     block = opf_text[block_m.start() : block_m.end()]
     active_block = block_m.group()
     target = {
-        _norm_ident(k): _norm_ident(v)
+        _fold_ident(k): _fold_ident(v)
         for k, v in (identifiers or {}).items()
-        if _norm_ident(k) and _norm_ident(v)
+        if _fold_ident(k) and _fold_ident(v)
     }
     uuid = (uuid or "").strip()
-    slot_uuid = _norm_ident(uuid)
+    slot_uuid = _fold_ident(uuid)
     unique_id = _package_attr(markup, "unique-identifier")
     spans = list(_DC_IDENTIFIER_SPAN.finditer(active_block))
     epub3 = _is_epub3_package(markup)
@@ -1123,6 +1130,16 @@ def normalize_epub(
     )
 
 
+def _member_bytes(zin: zipfile.ZipFile, name: str) -> tuple[bytes | None, str | None]:
+    """One member's bytes, or why it can't be read."""
+    try:
+        return zin.read(name), None
+    except KeyError:
+        return None, "absent from the archive"
+    except (OSError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error) as e:
+        return None, f"can't be read: {e or type(e).__name__}"
+
+
 def epub_parse_errors(path: Path) -> list[tuple[str, str]]:
     """Strict well-formedness scan of one EPUB's embed-writable XML
     surfaces: the OPF and the NCX the embed writer (and the passes above)
@@ -1130,7 +1147,8 @@ def epub_parse_errors(path: Path) -> list[tuple[str, str]]:
     — the unbound-prefix embed scars calibre's OPF writer leaves (an
     ns0:scheme attribute or a dc:date element whose prefix nothing binds),
     which no field diff ever sees because the metadata inside still
-    compares clean. Empty when every document parses. A file that is not a
+    compares clean. A document whose bytes can't be decompressed gets a row
+    too (#502). Empty when every document parses. A file that is not a
     readable zip comes back empty too: the read-back re-diff already owns
     that class (its `<unreadable after embed>` residual), and the scanner
     never double-reports. Only the three entries it judges are read
@@ -1138,42 +1156,41 @@ def epub_parse_errors(path: Path) -> list[tuple[str, str]]:
     parser stops at a document's first well-formedness error, so a
     multiply-scarred document reports one row here; the follow-up bindery
     probe enumerates the rest."""
-    opf_name = opf_bytes = ncx_name = ncx_bytes = None
     try:
-        with zipfile.ZipFile(path, "r", strict_timestamps=False) as zin:
-            names = {info.filename for info in zin.infolist()}
-            try:
-                container = zin.read("META-INF/container.xml").decode("utf-8-sig")
-            except KeyError:
-                return [("META-INF/container.xml", "absent from the archive")]
-            except UnicodeDecodeError:
-                return [("META-INF/container.xml", "is not valid UTF-8 text")]
-            try:
-                opf_name = _container_opf_name(container)
-            except ET.ParseError as e:
-                return [("META-INF/container.xml", str(e))]
-            if not opf_name:
-                return [("META-INF/container.xml", "no rootfile entry")]
-            try:
-                opf_bytes = zin.read(opf_name)
-            except KeyError:
-                return [(opf_name, "absent from the archive")]
-            # The decode only feeds the NCX locator; the parser reads the
-            # bytes and honors the XML declaration itself, so a non-UTF-8
-            # OPF is still scanned, it just names no NCX.
-            try:
-                opf_text = opf_bytes.decode("utf-8-sig")
-            except UnicodeDecodeError:
-                opf_text = None
-            if opf_text is not None:
-                ncx_name = _ncx_entry_name(opf_text, opf_name, names)
-            if ncx_name is not None:
-                try:
-                    ncx_bytes = zin.read(ncx_name)
-                except KeyError:
-                    ncx_bytes = None  # declared, absent: nothing to parse
+        zin = zipfile.ZipFile(path, "r", strict_timestamps=False)
     except Exception:
         return []
+    ncx_name = ncx_bytes = None
+    with zin:
+        names = {info.filename for info in zin.infolist()}
+        container_bytes, problem = _member_bytes(zin, "META-INF/container.xml")
+        if problem:
+            return [("META-INF/container.xml", problem)]
+        try:
+            opf_name = _container_opf_name(container_bytes.decode("utf-8-sig"))
+        except UnicodeDecodeError:
+            return [("META-INF/container.xml", "is not valid UTF-8 text")]
+        except ET.ParseError as e:
+            return [("META-INF/container.xml", str(e))]
+        if not opf_name:
+            return [("META-INF/container.xml", "no rootfile entry")]
+        if opf_name not in names and unquote(opf_name) in names:
+            opf_name = unquote(opf_name)
+        opf_bytes, problem = _member_bytes(zin, opf_name)
+        if problem:
+            return [(opf_name, problem)]
+        # The decode only feeds the NCX locator; the parser reads the
+        # bytes and honors the XML declaration itself, so a non-UTF-8
+        # OPF is still scanned, it just names no NCX.
+        try:
+            opf_text = opf_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            opf_text = None
+        if opf_text is not None:
+            ncx_name = _ncx_entry_name(opf_text, opf_name, names)
+        ncx_problem = None
+        if ncx_name in names:  # declared but absent: nothing to parse
+            ncx_bytes, ncx_problem = _member_bytes(zin, ncx_name)
     errors: list[tuple[str, str]] = []
     for name, payload in ((opf_name, opf_bytes), (ncx_name, ncx_bytes)):
         if payload is None:
@@ -1182,4 +1199,6 @@ def epub_parse_errors(path: Path) -> list[tuple[str, str]]:
             ET.fromstring(payload)
         except (ET.ParseError, LookupError, ValueError) as e:
             errors.append((name, str(e)))
+    if ncx_problem:
+        errors.append((ncx_name, ncx_problem))
     return errors
