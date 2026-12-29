@@ -48,6 +48,17 @@ def parse_ids(raw: str, flag: str = "--ids", what: str = "book") -> list[int]:
     return list(dict.fromkeys(ids))
 
 
+def parse_book_id(raw: str, flag: str) -> int:
+    """The one book id a flag names, or a ValueError that names the flag."""
+    try:
+        book_id = int(raw)
+    except ValueError:
+        book_id = 0
+    if book_id < 1:
+        raise ValueError(f"{flag} takes one book id (1 or higher), got {raw!r}")
+    return book_id
+
+
 def pick_targets(db) -> list[int]:
     """The books chosen in the picker, sorted; none when Esc cancels it.
 

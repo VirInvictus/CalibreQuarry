@@ -4,6 +4,7 @@ The writers are stand-ins, so the suite runs without Calibre. Real Calibre
 output is covered by the class at the end when the tools are installed."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -694,6 +695,34 @@ class TestRecovery(Library):
         self.assertEqual(code, 0, out + err)
         self.assert_untouched()
         self.assertEqual(self.run_cli()[:2], (0, "No interrupted writes.\n"))
+
+    def test_the_restoration_receipt_names_the_restored_file(self):
+        # #492: through the verb, the engine reports both directions alike.
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            con.execute("CREATE TABLE library_id (id INTEGER PRIMARY KEY, uuid TEXT)")
+            con.execute("INSERT INTO library_id (uuid) VALUES ('lib-uuid')")
+            con.commit()
+        self.crash()
+        store = self.root / "ledger.jsonl"
+        code, out, err = self.run_cli(
+            "--apply",
+            "--backup-dir",
+            str(self.backups),
+            "--preservation-store",
+            str(store),
+        )
+        self.assertEqual(code, 0, out + err)
+        receipt = json.loads(store.read_text())
+        content = self.before[self.epub]
+        (restored,) = receipt["objects"]
+        self.assertEqual(
+            (receipt["outcome"], receipt["facts"]["verdict"]),
+            ("completed", "converged_before"),
+        )
+        self.assertEqual(
+            (restored["digest"], restored["size"]),
+            (hashlib.sha256(content).hexdigest(), len(content)),
+        )
 
     def test_a_record_that_fits_neither_state_waits_for_a_decision(self):
         self.crash()

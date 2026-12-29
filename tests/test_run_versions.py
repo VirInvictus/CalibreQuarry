@@ -5,13 +5,19 @@ matrix lives in cquarry's test_versionrepo; these tests pin the CLI
 surface."""
 
 import argparse
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from _fixtures import build_library
 
+from cquarry.db import CalibreDB
+
+from cquarry_cli.output import OutputRefusedError
 from cquarry_cli.run_versions import dispatch_versions
 
 EPUB_PAYLOAD = b"original monolith bytes"
@@ -215,12 +221,89 @@ class TestVerifyDiffRetentionRestore(_VersionsCase):
         object_file.chmod(0o644)  # stored objects land read-only
         original = object_file.read_bytes()
         object_file.write_bytes(b"tampered")
-        code = dispatch_versions(self.args(versions_verify="__all__"))
+        report = self.root / "verify.json"
+        text, machine = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(text):
+            code = dispatch_versions(self.args(versions_verify="__all__"))
+        with contextlib.redirect_stdout(machine):
+            codes = [
+                dispatch_versions(
+                    self.args(versions_verify="__all__", format="json", output=output)
+                )
+                for output in (None, str(report))
+            ]
         # put the bytes back: a corrupt object left behind would make the
         # next acquire's verify-before-sharing dedup refuse, which is the
         # engine's own contract
         object_file.write_bytes(original)
-        self.assertEqual(code, 1)
+        # #493: the findings were dropped whenever there were any.
+        self.assertEqual([code, *codes], [1, 1, 1])
+        self.assertIn("OBJECT-CORRUPT", text.getvalue())
+        for written in (machine.getvalue(), report.read_text()):
+            self.assertIn(
+                "OBJECT-CORRUPT", [f["code"] for f in json.loads(written)["findings"]]
+            )
+
+    def test_a_bad_book_id_is_refused(self):
+        for flag in (
+            "versions_acquire",
+            "versions_history",
+            "versions_verify",
+            "versions_retention",
+        ):
+            for value in ("abc", "0", "-1", "1.5"):
+                err = io.StringIO()
+                with (
+                    self.subTest(flag=flag, value=value),
+                    contextlib.redirect_stderr(err),
+                ):
+                    self.assertEqual(dispatch_versions(self.args(**{flag: value})), 2)
+                    self.assertIn("ERROR: --", err.getvalue())
+
+    def test_the_library_is_closed_on_every_path(self):
+        opened = []
+
+        class Tracked(CalibreDB):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.closed = False
+                opened.append(self)
+
+            def close(self):
+                self.closed = True
+                super().close()
+
+        with (
+            mock.patch("cquarry.db.CalibreDB", Tracked),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            for action in (
+                {"versions_acquire": "1"},
+                {"versions_acquire": "99"},
+                {"versions_acquire": "1", "object_format": "MOBI"},
+                {"versions_history": "1"},
+                {"versions_history": "99"},
+                {"versions_verify": "1"},
+                {"versions_retention": "99"},
+            ):
+                dispatch_versions(self.args(**action))
+        self.assertEqual([db.closed for db in opened], [True] * 7)
+
+    def test_a_report_never_replaces_the_database(self):
+        before = self.db_path.read_bytes()
+        for action in (
+            {"versions_verify": "__all__"},
+            {"versions_retention": "__all__"},
+            {"versions_history": "1"},
+        ):
+            for db in (str(self.db_path), None):
+                with self.subTest(action=action, db=db):
+                    args = self.args(format="json", output=str(self.db_path), **action)
+                    args.db = db
+                    with self.assertRaises(OutputRefusedError):
+                        dispatch_versions(args)
+        self.assertEqual(self.db_path.read_bytes(), before)
 
     def test_verify_scoped_to_one_book(self):
         self.assertEqual(

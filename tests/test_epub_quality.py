@@ -2,8 +2,10 @@
 content digest, the bindery bridge's explicit unavailability, and the
 worst-first ordering. Bindery itself is stubbed at subprocess level."""
 
+import contextlib
 import csv
 import hashlib
+import io
 import json
 import subprocess
 import tempfile
@@ -569,7 +571,9 @@ class TestCsvAndPagination(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             db = self._graded_db(td)
             out = Path(td) / "out.json"
-            csv_file = Path(td) / "report.csv"
+            reports = tempfile.TemporaryDirectory()
+            self.addCleanup(reports.cleanup)
+            csv_file = Path(reports.name) / "report.csv"
             code = self._run(db, output=str(out), csv_path=str(csv_file), limit=1)
             self.assertEqual(code, 0)
             payload = json.loads(out.read_text(encoding="utf-8"))
@@ -584,12 +588,52 @@ class TestCsvAndPagination(unittest.TestCase):
             self.assertEqual([r[0] for r in text_rows[1:]], ["1", "2", "3"])
 
     def test_csv_refuses_unwritable_path_with_exit_2(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as out:
             db = self._graded_db(td)
-            self.assertEqual(self._run(db, csv_path=str(Path(td))), 2)
-            self.assertEqual(
-                self._run(db, csv_path=str(Path(td) / "missing" / "r.csv")), 2
-            )
+            self.assertEqual(self._run(db, csv_path=out), 2)
+            self.assertEqual(self._run(db, csv_path=str(Path(out, "gone", "r.csv"))), 2)
+            self.assertFalse(Path(out, "gone").exists())
+
+    def test_csv_never_replaces_a_library_file(self):
+        # #491: this read mode wrote its CSV over metadata.db and exited 0.
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as out:
+            library = Path(td, "library")
+            library.mkdir()
+            database = library / "metadata.db"
+            database.write_bytes(b"the database")
+            link = Path(out, "link.csv")
+            link.symlink_to(database)
+            db = self._graded_db(library)
+            book = library / "b1.epub"
+            before = book.read_bytes()
+            for target in (
+                database,
+                link,
+                book,
+                library / "report.csv",
+                library / "metadata.db-wal",
+            ):
+                err = io.StringIO()
+                with self.subTest(target=target), contextlib.redirect_stderr(err):
+                    self.assertEqual(self._run(db, csv_path=str(target)), 2)
+                    self.assertIn("--epub-quality-csv", err.getvalue())
+            self.assertEqual(database.read_bytes(), b"the database")
+            self.assertEqual(book.read_bytes(), before)
+            self.assertFalse((library / "report.csv").exists())
+
+    def test_csv_and_output_must_be_two_files(self):
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as out:
+            db = self._graded_db(td)
+            report = Path(out, "report")
+            report.write_bytes(b"earlier")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = self._run(
+                    db, output=str(report), csv_path=str(Path(out, ".", "report"))
+                )
+            self.assertEqual(code, 2)
+            self.assertIn("also the --output file", err.getvalue())
+            self.assertEqual(report.read_bytes(), b"earlier")
 
 
 if __name__ == "__main__":

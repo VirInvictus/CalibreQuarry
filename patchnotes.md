@@ -1,3 +1,13 @@
+# 5.24.1 (2026-12-29): Keep reports and receipts from overwriting the library
+
+- `--epub-quality-csv` could replace `metadata.db` or a book with CSV text and exit 0. It now refuses any path inside the library, links that lead there, and the file named by `--output`. It exits 2 before the books are read (#491).
+- `run versions --format json --output` could replace the database in the same way, for the actions that don't open the library. It refuses that before the action runs (#491).
+- `--preservation-store` could append receipts to `metadata.db`, to a book, or to any other file. It now takes only a new file, an empty file, or an existing ledger. `run phase2`, `run flush` and `run recover` check it before they start and exit 2 (#496).
+- `run recover --apply --preservation-store` recorded the wrong file after it put an earlier one back: the receipt named the discarded bytes. It also marked every settled record as `unknown`. A receipt now names the file that is really there, says which way the record was settled, and names no file when nothing was settled. Receipts written by 5.16.0 to 5.24.0 keep the old values (#492).
+- `run versions --verify` printed nothing when it found a damaged or missing file. The findings now reach the screen, `--format json` and `--output`, and the exit code is still 1 (#493).
+- A book ID that isn't a whole number of 1 or more is a clear error in `run versions` instead of a Python traceback (#493).
+- **Plugins:** an approved plugin has to be approved again when anything but Python's own cache files is added to its `__pycache__` folder, or when a `.pyc` file is added outside one. Links there are refused. Approvals of unchanged plugins stay valid (#499).
+
 # 5.24.0 (2026-12-29): The relations mode (#388 consumer)
 
 `--relations` projects cquarry's opt-in bibliographic relationship

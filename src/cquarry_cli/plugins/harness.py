@@ -40,10 +40,12 @@ def payload_hash(plugin_dir: Path) -> str:
 
     Every file's relative path and bytes feed the digest, sorted, so any
     payload change re-gates and an unchanged payload keeps its approval.
-    Git internals (``.git/``) and bytecode caches are not payload: a
-    fetch that grows the object database without touching a tracked file
-    must never re-gate the plugin, and a rolled-back tree must re-match
-    its install-time hash. The payload must use regular files and directories.
+    Git internals (``.git/``) and the bytecode files in ``__pycache__/`` are
+    not payload: a fetch that grows the object database without touching a
+    tracked file must never re-gate the plugin, and a rolled-back tree must
+    re-match its install-time hash. Anything else in ``__pycache__/`` counts,
+    because Python can import it (#499). The payload must use regular files
+    and directories.
     """
     plugin_dir = Path(plugin_dir)
     if plugin_dir.is_symlink():
@@ -51,15 +53,15 @@ def payload_hash(plugin_dir: Path) -> str:
     digest = hashlib.sha256()
     for path in sorted(plugin_dir.rglob("*")):
         relative = path.relative_to(plugin_dir)
-        if {".git", "__pycache__"}.intersection(relative.parts[:-1]):
+        if ".git" in relative.parts[:-1]:
             continue
         if path.is_symlink():
             raise ManifestError(f"plugin payload contains a symbolic link: {relative}")
-        if (
-            path.is_file()
-            and relative.name not in (".git", "__pycache__")
-            and path.suffix not in (".pyc", ".pyo")
-        ):
+        cached_bytecode = path.parent.name == "__pycache__" and path.suffix in (
+            ".pyc",
+            ".pyo",
+        )
+        if path.is_file() and relative.name != ".git" and not cached_bytecode:
             digest.update(relative.as_posix().encode("utf-8"))
             digest.update(b"\0")
             digest.update(path.read_bytes())

@@ -182,6 +182,8 @@ def run_phase2(
     quiet: bool = False,
     preservation_store: str | None = None,
 ) -> int:
+    if preserve.refuse_store(preservation_store, db_path):
+        return 2
     try:
         with (
             acquisition.batch_lock(manifest_path),
@@ -552,6 +554,7 @@ def _run_phase2(
             library_uuid=library_uuid,
             rows=preserve_rows,
             library_root=os.path.dirname(db_path),
+            db_path=db_path,
         )
 
     deferrals = {

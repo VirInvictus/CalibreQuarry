@@ -7,6 +7,15 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Preservation stores (5.24.1, #496).** The engine's store appends to any file
+  it is given. A verb with `--preservation-store` calls `preserve.refuse_store()`
+  before it does anything, and `emit_receipt()` checks again.
+- **Restoration receipts (5.24.1, #492).** `recover_interrupted()` reports every
+  settled journal as `recovered`. Which bytes survived is known only from the
+  verdict `interrupted_transactions()` gave before that, so `run recover` keeps
+  those verdicts and passes them on.
+- **Plugin payloads (5.24.1, #499).** Only `.pyc` and `.pyo` files directly in a
+  `__pycache__` folder, and `.git` internals, stay out of `payload_hash()`.
 - **Standard input as ids (5.15.0, #454).** `parse_ids()` reads it, so a verb
   resolves its targets once. The parser never reads it, because `main()` can
   parse the arguments twice. A door that asks questions refuses `--ids -`.
