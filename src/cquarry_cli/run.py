@@ -185,23 +185,23 @@ def dispatch_run(args) -> int:
 
         return dispatch_versions(args)
     if args.phase == "maintain":
-        from cquarry_cli.db_ops import run_maintain
+        from cquarry_cli.db_maintain import run_maintain
 
         return run_maintain(args)
     if args.phase == "refresh-sizes":
-        from cquarry_cli.db_ops import run_refresh_sizes
+        from cquarry_cli.db_maintain import run_refresh_sizes
 
         return run_refresh_sizes(args)
     if args.phase == "recover":
-        from cquarry_cli.db_ops import run_recover
+        from cquarry_cli.db_maintain import run_recover
 
         return run_recover(args)
     if args.phase == "annotations":
-        from cquarry_cli.db_ops import run_annotations_verbs
+        from cquarry_cli.db_annotations_notes import run_annotations_verbs
 
         return run_annotations_verbs(args)
     if args.phase == "notes":
-        from cquarry_cli.db_ops import run_notes_verbs
+        from cquarry_cli.db_annotations_notes import run_notes_verbs
 
         return run_notes_verbs(args)
     db_path = find_db(getattr(args, "db", None))

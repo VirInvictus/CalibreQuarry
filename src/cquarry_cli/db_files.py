@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import shutil
@@ -11,6 +10,7 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
+from cquarry_cli.db_ops_common import emit_verb_json
 from cquarry_cli.targets import parse_ids
 
 
@@ -117,12 +117,7 @@ def _copy_trash(db_path: str, args, entries: list[dict], *, apply: bool) -> int:
             print(f"ERROR: trash export failed: {exc}", file=sys.stderr)
             return 1
     if getattr(args, "format", None) == "json":
-        print(
-            json.dumps(
-                {"destination": str(target), "entries": plan, "applied": apply},
-                indent=2,
-            )
-        )
+        emit_verb_json({"destination": str(target), "entries": plan, "applied": apply})
     else:
         print(
             f"{'Copied' if apply else 'Would copy'} {len(plan)} trash entr{'y' if len(plan) == 1 else 'ies'} to {target}."
@@ -300,13 +295,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
 
         if not apply:
             if as_json:
-                print(
-                    json.dumps(
-                        {"plan": {"mode": "restore", "items": plan_items}},
-                        indent=2,
-                        ensure_ascii=False,
-                    )
-                )
+                emit_verb_json({"plan": {"mode": "restore", "items": plan_items}})
             else:
                 print(f"Trash restore plan ({len(plan_items)} item(s)):")
                 for item in plan_items:
@@ -350,17 +339,13 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
                 results.append(rec)
 
         if as_json:
-            print(
-                json.dumps(
-                    {
-                        "plan": {"mode": "restore", "items": plan_items},
-                        "results": results,
-                        "applied": applied,
-                        "failed": failed,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
+            emit_verb_json(
+                {
+                    "plan": {"mode": "restore", "items": plan_items},
+                    "results": results,
+                    "applied": applied,
+                    "failed": failed,
+                }
             )
         else:
             print(f"Restored {applied}, failed {failed}.")
@@ -390,13 +375,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
 
         if not apply:
             if as_json:
-                print(
-                    json.dumps(
-                        {"plan": {"mode": "delete", "items": plan_items}},
-                        indent=2,
-                        ensure_ascii=False,
-                    )
-                )
+                emit_verb_json({"plan": {"mode": "delete", "items": plan_items}})
             else:
                 print(f"Trash delete plan ({len(plan_items)} item(s)):")
                 for item in plan_items:
@@ -431,17 +410,13 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
                 results.append(rec)
 
         if as_json:
-            print(
-                json.dumps(
-                    {
-                        "plan": {"mode": "delete", "items": plan_items},
-                        "results": results,
-                        "removed": removed,
-                        "failed": failed,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
+            emit_verb_json(
+                {
+                    "plan": {"mode": "delete", "items": plan_items},
+                    "results": results,
+                    "removed": removed,
+                    "failed": failed,
+                }
             )
         else:
             print(f"Deleted {removed} trash entry(ies), {failed} not found.")
@@ -457,19 +432,15 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
     executing = apply and mode != "list"
     if not executing:
         if as_json:
-            print(
-                json.dumps(
-                    {
-                        "plan": {
-                            "mode": mode,
-                            "entries": len(entries),
-                            "would_remove": len(planned),
-                        },
-                        "items": entries,
+            emit_verb_json(
+                {
+                    "plan": {
+                        "mode": mode,
+                        "entries": len(entries),
+                        "would_remove": len(planned),
                     },
-                    indent=2,
-                    ensure_ascii=False,
-                )
+                    "items": entries,
+                }
             )
             return 0
         if not entries:
@@ -508,18 +479,15 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
         else:
             removed = wdb.expire_trash(days * 86400)
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "plan": {
-                        "mode": mode,
-                        "entries": len(entries),
-                        "would_remove": len(planned),
-                    },
-                    "results": {"removed": removed},
+        emit_verb_json(
+            {
+                "plan": {
+                    "mode": mode,
+                    "entries": len(entries),
+                    "would_remove": len(planned),
                 },
-                indent=1,
-            )
+                "results": {"removed": removed},
+            }
         )
     else:
         print(f"Removed {removed} trash entry(ies).")
@@ -528,13 +496,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
 
 def _data_file_conflict(plan: dict, detail: str, *, as_json: bool) -> int:
     if as_json:
-        print(
-            json.dumps(
-                {"plan": plan, "result": "failed", "detail": detail},
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+        emit_verb_json({"plan": plan, "result": "failed", "detail": detail})
     print(f"ERROR: {detail}", file=sys.stderr)
     return 1
 
@@ -611,7 +573,7 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
             print(f"ERROR: could not export data file: {exc}", file=sys.stderr)
             return 1
         if as_json:
-            print(json.dumps({"book": book_id, "relpath": get_file, "output": copied}))
+            emit_verb_json({"book": book_id, "relpath": get_file, "output": copied})
         elif not getattr(args, "quiet", False):
             print(f"Copied data/{get_file} to {copied}.")
         return 0
@@ -621,13 +583,7 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
 
     if ops == 0:
         if as_json:
-            print(
-                json.dumps(
-                    {"book": book_id, "data_files": existing},
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
+            emit_verb_json({"book": book_id, "data_files": existing})
         elif not existing:
             print(f"No extra data/ files for book #{book_id}.")
         else:
@@ -655,7 +611,7 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
             plan["auto_rename"] = True
         if not apply:
             if as_json:
-                print(json.dumps({"plan": plan}, indent=2, ensure_ascii=False))
+                emit_verb_json({"plan": plan})
             else:
                 note = (
                     " (exists; would overwrite)"
@@ -705,13 +661,7 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
                 as_json=as_json,
             )
         if as_json:
-            print(
-                json.dumps(
-                    {"plan": plan, "result": "applied", "relpath": written},
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
+            emit_verb_json({"plan": plan, "result": "applied", "relpath": written})
         else:
             print(f"Added data/{written} to book #{book_id}.")
         return 0
@@ -729,7 +679,7 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
         }
         if not apply:
             if as_json:
-                print(json.dumps({"plan": plan}, indent=2, ensure_ascii=False))
+                emit_verb_json({"plan": plan})
             else:
                 print(
                     f"data-files plan: book #{book_id} rename data/{old_rel} -> data/{new_rel}"
@@ -760,13 +710,7 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
                 as_json=as_json,
             )
         if as_json:
-            print(
-                json.dumps(
-                    {"plan": plan, "result": "applied"},
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
+            emit_verb_json({"plan": plan, "result": "applied"})
         else:
             print(f"Renamed data/{old_rel} -> data/{new_rel} on book #{book_id}.")
         return 0
@@ -780,7 +724,7 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
     }
     if not apply:
         if as_json:
-            print(json.dumps({"plan": plan}, indent=2, ensure_ascii=False))
+            emit_verb_json({"plan": plan})
         else:
             print(f"data-files plan: book #{book_id} remove {len(targets)} file(s):")
             for item in plan["relpaths"]:
@@ -810,17 +754,13 @@ def run_data_files(db, args, *, apply: bool, before_apply=None) -> int:
             results.append({"relpath": rel, "result": "failed", "detail": str(exc)})
             failed += 1
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "plan": plan,
-                    "results": results,
-                    "removed": removed,
-                    "failed": failed,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
+        emit_verb_json(
+            {
+                "plan": plan,
+                "results": results,
+                "removed": removed,
+                "failed": failed,
+            }
         )
     else:
         print(f"Removed {removed} data file(s), failed {failed}.")

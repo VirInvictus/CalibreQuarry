@@ -79,7 +79,8 @@ class _TempDBCase(unittest.TestCase):
         con.execute("INSERT INTO books_ratings_link (book, rating) VALUES (1, 1)")
         con.execute(
             "INSERT INTO custom_columns (id, label, name, datatype, is_multiple, "
-            "editable, display) VALUES (1, 'audience', 'Audience', 'text', 1, 1, NULL)"
+            "editable, display, normalized) "
+            "VALUES (1, 'audience', 'Audience', 'text', 1, 1, '{}', 1)"
         )
         con.commit()
         con.close()
@@ -132,8 +133,8 @@ class TestRepeatableEdits(_TempDBCase):
 
         with closing(sqlite3.connect(self.db_path)) as con, con:
             con.executescript("""
-                INSERT INTO custom_columns (id,label,name,datatype,is_multiple,editable)
-                VALUES (2,'shelf','Shelf','text',1,1);
+                INSERT INTO custom_columns (id,label,name,datatype,is_multiple,editable,normalized)
+                VALUES (2,'shelf','Shelf','text',1,1,1);
                 CREATE TABLE custom_column_2 (id INTEGER PRIMARY KEY, value TEXT);
                 CREATE TABLE books_custom_column_2_link
                     (id INTEGER PRIMARY KEY, book INT, value INT, UNIQUE (book, value));

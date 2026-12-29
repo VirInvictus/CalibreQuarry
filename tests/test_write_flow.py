@@ -665,20 +665,6 @@ class TestRenameEntityAndSortSetters(_TempDBCase):
         self.assertIn("cannot be combined", err.getvalue())
 
 
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    try:
-        from importlib.metadata import version
-
-        parts = tuple(int(p) for p in version("cquarry").split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
-
-
-@unittest.skipUnless(
-    _cquarry_at_least(1, 26, 3),
-    "needs cquarry >= 1.26.3 (the piped-author row resolution)",
-)
 class TestSetAuthorsPipedRowParity(_TempDBCase):
     """Issue #12, the cquarry 1.26.3 adoption: run.py's import path feeds
     verbatim creator strings to wdb.set_authors, so a comma-bearing byline
@@ -731,10 +717,6 @@ class TestSetAuthorsPipedRowParity(_TempDBCase):
             con.close()
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(1, 27, 0),
-    "needs cquarry >= 1.27.0 (the author display-form resolution)",
-)
 class TestRenameEntityDisplayFormParity(_TempDBCase):
     """The cquarry 1.27.0 adoption (the author display-form parity wave,
     the three issue-#5 follow-ups): --rename-entity is the one frontend
@@ -813,10 +795,6 @@ class TestRenameEntityDisplayFormParity(_TempDBCase):
             con.close()
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(1, 28, 0),
-    "needs cquarry >= 1.28.0 (the entity case-change write)",
-)
 class TestSetPublisherCaseChangeParity(_TempDBCase):
     """The cquarry 1.28.0 adoption (the entity case-change wave, cquarry
     issue #6): a name matching an existing entity row only by CASE is a
@@ -880,10 +858,6 @@ class TestSetPublisherCaseChangeParity(_TempDBCase):
             con.close()
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(1, 28, 1),
-    "needs cquarry >= 1.28.1 (the NBSP-preserving text adapters)",
-)
 class TestSetColumnNbspParity(_TempDBCase):
     """Issue #35, the cquarry 1.28.1 adoption: Calibre 9.17 shipped
     normalize_whitespace after users hit the corruption class where
@@ -904,7 +878,7 @@ class TestSetColumnNbspParity(_TempDBCase):
         con.execute(
             "INSERT INTO custom_columns (id, label, name, datatype, "
             "is_multiple, editable, display, normalized) "
-            "VALUES (1, 'notes', 'Notes', 'text', 0, 1, NULL, 0)"
+            "VALUES (1, 'notes', 'Notes', 'text', 0, 1, '{}', 1)"
         )
         con.execute("CREATE TABLE custom_column_1 (id INTEGER PRIMARY KEY, value TEXT)")
         con.execute(
@@ -934,10 +908,6 @@ class TestSetColumnNbspParity(_TempDBCase):
         self.assertEqual(stored, "Poems\u00a0of\u2007W.\u202fB. Yeats")
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(1, 28, 2),
-    "needs cquarry >= 1.28.2 (the format-row extension refusal)",
-)
 class TestAddFormatExtensionRefusal(_TempDBCase):
     """Issue #42, the cquarry 1.28.2 adoption: the format-row setters
     refuse an extension-carrying `name` before any SQL (cquarry issue #9:
@@ -998,10 +968,6 @@ class TestAddFormatExtensionRefusal(_TempDBCase):
             con.close()
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(1, 29, 1),
-    "needs cquarry >= 1.29.1 (the author_sort flip assembly fix)",
-)
 class TestImportAuthorSortFlipParity(_TempDBCase):
     """Issue #52, the cquarry 1.29.1 adoption: the phase-2 verb import is
     the add_book path that surfaced upstream's flawed flip assembly (the
@@ -1056,10 +1022,6 @@ class TestImportAuthorSortFlipParity(_TempDBCase):
             con.close()
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(1, 29, 2),
-    "needs cquarry >= 1.29.2 (set_series/set_publisher clear on empty names)",
-)
 class TestSetSeriesPublisherEmptyNameClears(_TempDBCase):
     """Issue #66, the cquarry 1.29.2 adoption (the audit-fix wave,
     cquarry issue #15): an empty or whitespace-only name CLEARS the
@@ -1517,8 +1479,8 @@ class TestMetadataSetterVerbs(_TempDBCase):
         # A text column: the engine refuses it as not-a-series (exit 1).
         self._seed(
             "INSERT INTO custom_columns (id, label, name, datatype,"
-            " is_multiple, editable, display) VALUES"
-            " (5, 'label5', 'Col Five', 'text', 0, 1, '{}')"
+            " is_multiple, editable, display, normalized) VALUES"
+            " (5, 'label5', 'Col Five', 'text', 0, 1, '{}', 1)"
         )
         self._seed("CREATE TABLE custom_column_5 (id INTEGER PRIMARY KEY, value TEXT)")
         self._seed(
@@ -1649,8 +1611,8 @@ class TestEntityScopingVerbs(_TempDBCase):
             con.executescript(
                 """
                 INSERT INTO custom_columns (id, label, name, datatype,
-                    is_multiple, editable, display) VALUES
-                    (9, 'shelfx', 'Shelf X', 'text', 0, 1, '{}');
+                    is_multiple, editable, display, normalized) VALUES
+                    (9, 'shelfx', 'Shelf X', 'text', 0, 1, '{}', 1);
                 CREATE TABLE custom_column_9 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
                 CREATE TABLE books_custom_column_9_link (id INTEGER PRIMARY KEY,
                     book INT, value INT, UNIQUE (book, value));

@@ -336,8 +336,8 @@ class TestSavedSearchWrites(_SchemaWriteCase):
     def test_add_column_duplicate_label_fails_at_apply(self):
         con = sqlite3.connect(self.db_path)
         con.execute(
-            "INSERT INTO custom_columns (label, name, datatype) "
-            "VALUES ('taken', 'Taken', 'text')"
+            "INSERT INTO custom_columns (label, name, datatype, normalized) "
+            "VALUES ('taken', 'Taken', 'text', 1)"
         )
         con.commit()
         con.close()
@@ -369,8 +369,8 @@ class TestSavedSearchWrites(_SchemaWriteCase):
     def test_remove_column_dry_run_names_the_purge_semantics(self):
         con = sqlite3.connect(self.db_path)
         con.execute(
-            "INSERT INTO custom_columns (label, name, datatype) "
-            "VALUES ('old', 'Old', 'text')"
+            "INSERT INTO custom_columns (label, name, datatype, normalized) "
+            "VALUES ('old', 'Old', 'text', 1)"
         )
         con.commit()
         con.close()
@@ -384,8 +384,8 @@ class TestSavedSearchWrites(_SchemaWriteCase):
     def test_remove_column_apply_flags_it(self):
         con = sqlite3.connect(self.db_path)
         con.execute(
-            "INSERT INTO custom_columns (label, name, datatype) "
-            "VALUES ('old', 'Old', 'text')"
+            "INSERT INTO custom_columns (label, name, datatype, normalized) "
+            "VALUES ('old', 'Old', 'text', 1)"
         )
         con.commit()
         con.close()

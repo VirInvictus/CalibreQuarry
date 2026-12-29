@@ -29,7 +29,6 @@ approves, splits, or installs anything itself.
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import os
 import posixpath
@@ -38,15 +37,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 import zipfile
-import zlib
 from pathlib import Path
 from typing import Any
 
 from cquarry.db import CalibreDB
 from cquarry.helpers import unpipe_author
 
+from cquarry_cli.epub_archive import EpubInspectionError, member_name, read_package
 from cquarry_cli.modes.common import emit_json
 from cquarry_cli.output import (
     OutputRefusedError,
@@ -54,6 +52,7 @@ from cquarry_cli.output import (
     outside_library_target,
     validate_output_file,
 )
+from cquarry_cli.streams import sha256_file
 
 CACHE_DIR = ".cq-quality-cache"
 CACHE_SCHEMA_VERSION = 1
@@ -63,14 +62,6 @@ _CACHE_MISS = object()
 # nothing in the library itself is ever touched.
 WORK_DIR = ".cq-quality-work"
 PLAN_DRAFT_TIMEOUT = 120
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _cache_lookup(
@@ -176,33 +167,17 @@ def _spine_docs(epub_path: Path) -> list[str]:
     content, never grades, never judges which document to split."""
     try:
         with zipfile.ZipFile(epub_path) as archive:
-            names = set(archive.namelist())
-            container = ET.fromstring(archive.read("META-INF/container.xml"))
-            rootfile = container.find(".//{*}rootfile")
-            opf_path = rootfile.get("full-path") if rootfile is not None else None
-            if not opf_path or opf_path not in names:
-                return []
-            opf = ET.fromstring(archive.read(opf_path))
-    except (
-        OSError,
-        KeyError,
-        RuntimeError,  # an encrypted member
-        EOFError,
-        zlib.error,
-        zipfile.BadZipFile,
-        ET.ParseError,
-    ):
+            opf_path, opf = read_package(archive)
+    except OSError, EpubInspectionError, zipfile.BadZipFile:
         return []
-    ns = "{" + opf.tag[1:].partition("}")[0] + "}"
-    hrefs = {item.get("id"): item.get("href") or "" for item in opf.iter(ns + "item")}
+    hrefs = {
+        item.get("id"): item.get("href") or "" for item in opf.iterfind(".//{*}item")
+    }
     base = posixpath.dirname(opf_path)
     docs: list[str] = []
-    for itemref in opf.iter(ns + "itemref"):
-        href = hrefs.get(itemref.get("idref") or "")
-        if not href:
-            continue
-        doc = posixpath.normpath(posixpath.join(base, href)) if base else href
-        docs.append(doc)
+    for itemref in opf.iterfind(".//{*}itemref"):
+        if doc := member_name(hrefs.get(itemref.get("idref") or "", ""), base):
+            docs.append(doc)
     return docs
 
 
@@ -256,7 +231,7 @@ def plan_epub_split(
         epub_path = None
     if epub_path is None or not epub_path.is_file():
         return refuse("the catalogued EPUB file is missing on disk")
-    digest = _sha256_file(epub_path)
+    digest = sha256_file(epub_path)
     spine = _spine_docs(epub_path)
     if not spine:
         return refuse(
@@ -440,7 +415,7 @@ def show_epub_quality(
             counts["unknown"] += 1
             rows.append(row)
             continue
-        digest = _sha256_file(epub_path)
+        digest = sha256_file(epub_path)
         row["epub_sha256"] = digest
 
         cached = (

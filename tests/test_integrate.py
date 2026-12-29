@@ -47,10 +47,8 @@ def _build(tmpdir: Path) -> Path:
             f"({bid},'{title}','{title}','S','2024-01-01','2024-01-01',0,"
             f"'2024-01-02 00:00:00',1.0,'{rel}','uuid-{bid}')"
         )
-        con.execute(f"INSERT INTO authors (id,name,sort) VALUES ({bid},'A','S')")
-        con.execute(
-            f"INSERT INTO books_authors_link (book,author) VALUES ({bid},{bid})"
-        )
+        con.execute("INSERT OR IGNORE INTO authors (id,name,sort) VALUES (1,'A','S')")
+        con.execute(f"INSERT INTO books_authors_link (book,author) VALUES ({bid},1)")
     # Book 1: EPUB; book 2 (the duplicate): PDF + EPUB; book 3: EPUB.
     for bid, fmts in ((1, ["EPUB"]), (2, ["PDF", "EPUB"]), (3, ["EPUB"])):
         for n, fmt in enumerate(fmts):
@@ -3029,7 +3027,7 @@ class TestVerbFailureArms(_IntegrateCase):
         self.assertIn("rename or remove that column in Calibre", err)
 
     def test_legacy_index_hint_stays_quiet_for_other_refusals(self):
-        from cquarry_cli.db_ops import _legacy_index_hint
+        from cquarry_cli.db_lifecycle import _legacy_index_hint
 
         for text in (
             "cannot clone",

@@ -1,6 +1,8 @@
 """Read-only checks shared by EPUB inspection and metadata mutation."""
 
 from pathlib import Path
+import lzma
+import posixpath
 import stat
 from urllib.parse import unquote, urlsplit
 import unicodedata
@@ -123,6 +125,77 @@ def read_xml(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> bytes:
             "xml_limit", f"unsupported EPUB XML member: {member.filename!r}"
         )
     return data
+
+
+def read_member(
+    archive: zipfile.ZipFile, name: str, *, limit: int | None = None
+) -> bytes:
+    """One member's bytes, at most ``limit`` of them (the XML limit by
+    default). Whatever makes it unreadable is an EpubInspectionError."""
+    limit = MAX_XML_BYTES if limit is None else limit
+    data = b""
+    try:
+        info = archive.getinfo(name)
+        if info.file_size <= limit:
+            with archive.open(info) as stream:
+                data = stream.read(limit + 1)
+    except KeyError:
+        raise EpubInspectionError("missing_member", "absent from the archive") from None
+    except (
+        OSError,
+        EOFError,
+        RuntimeError,  # an encrypted member
+        ValueError,
+        zipfile.BadZipFile,
+        zlib.error,
+        lzma.LZMAError,
+    ) as exc:
+        raise EpubInspectionError(
+            "unreadable_member", f"can't be read: {exc or type(exc).__name__}"
+        ) from exc
+    if info.file_size > limit or len(data) > limit:
+        raise EpubInspectionError("member_limit", f"is over the {limit}-byte limit")
+    return data
+
+
+def parse_xml(data: bytes) -> ET.Element:
+    """Parsed XML, or an EpubInspectionError that says what is malformed."""
+    try:
+        return ET.fromstring(data)
+    except (ET.ParseError, LookupError, ValueError) as exc:
+        raise EpubInspectionError("malformed_xml", str(exc)) from exc
+
+
+def declared_package(archive: zipfile.ZipFile) -> str:
+    """The name of the package document a reader should open.
+
+    ``package_member`` guards writes and refuses anything ambiguous. This one
+    serves the read-only reports, which can still say something useful about an
+    imperfect book: it takes the first declared rootfile, whatever else is
+    declared, and decodes the path only when no member has it as written."""
+    root = parse_xml(read_member(archive, CONTAINER_PATH))
+    for element in root.iter():
+        name = element.get("full-path")
+        if name and element.tag.rsplit("}", 1)[-1] == "rootfile":
+            members = archive.namelist()
+            decoded = unquote(name)
+            return decoded if name not in members and decoded in members else name
+    raise EpubInspectionError("missing_package", "no rootfile entry")
+
+
+def read_package(archive: zipfile.ZipFile) -> tuple[str, ET.Element]:
+    """The declared package document's name and its parsed XML."""
+    name = declared_package(archive)
+    return name, parse_xml(read_member(archive, name))
+
+
+def member_name(href: str, base: str) -> str:
+    """The archive name a package document's href points at, or "": without its
+    fragment, percent-decoded, resolved against the ``base`` folder."""
+    rel = unquote(href.partition("#")[0].strip())
+    if not rel:
+        return ""
+    return posixpath.normpath(posixpath.join(base, rel)).lstrip("/")
 
 
 def package_member(

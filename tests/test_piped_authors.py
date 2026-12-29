@@ -23,7 +23,6 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from importlib.metadata import version as _dist_version
 
 from cquarry.db import CalibreDB
 
@@ -31,18 +30,6 @@ from _fixtures import build_library
 from cquarry_cli import run as _run
 
 
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    try:
-        parts = tuple(int(p) for p in _dist_version("cquarry").split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
-
-
-@unittest.skipUnless(
-    _cquarry_at_least(1, 29, 5),
-    "needs cquarry >= 1.29.5 (piped comma authors answer on read surfaces)",
-)
 class TestPipedAuthorReadSurfaces(unittest.TestCase):
     """Three books: two by the same piped comma author (one tagged,
     one not) and one by a second piped author, so the positive search

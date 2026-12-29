@@ -77,7 +77,7 @@ import zlib
 from pathlib import Path
 
 
-from cquarry_cli.epub_archive import inspect_metadata_edit
+from cquarry_cli.epub_archive import inspect_metadata_edit, read_package
 from cquarry_cli.epubdates import restore_resources
 from cquarry_cli.intake.common import (
     stamp_derive_from_filename as _derive_from_filename,
@@ -145,15 +145,7 @@ def _opf_identifier_candidates(path: Path) -> list[str]:
     missing container/OPF entry or malformed XML; the caller treats that
     as an unverifiable ISBN."""
     with zipfile.ZipFile(path) as z:
-        container = ET.fromstring(z.read("META-INF/container.xml"))
-        opf_name = None
-        for el in container.iter():
-            if el.tag.split("}")[-1] == "rootfile" and el.get("full-path"):
-                opf_name = el.get("full-path")
-                break
-        if opf_name is None:
-            raise ValueError(f"no rootfile in {path}/META-INF/container.xml")
-        opf = ET.fromstring(z.read(opf_name))
+        _name, opf = read_package(z)
     candidates: list[str] = []
     for el in opf.iter():
         if el.tag.split("}")[-1] != "identifier":

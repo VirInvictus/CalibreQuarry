@@ -15,7 +15,6 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from importlib.metadata import version as _dist_version
 
 from cquarry.db import CalibreDB
 from cquarry.search import ParseException
@@ -23,18 +22,6 @@ from cquarry.search import ParseException
 from _fixtures import SCHEMA as _SCHEMA, seed_book
 
 
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    try:
-        parts = tuple(int(p) for p in _dist_version("cquarry").split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
-
-
-@unittest.skipUnless(
-    _cquarry_at_least(1, 29, 6),
-    "needs cquarry >= 1.29.6 (quoted operands bind, integer exact compare)",
-)
 class TestQuotedOperatorSearch(unittest.TestCase):
     """Two books whose ids differ by one above 2^53 and whose titles
     discriminate the regex: the quoted operand must bind its operator

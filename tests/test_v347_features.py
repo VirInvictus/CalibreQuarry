@@ -28,11 +28,12 @@ class DuplicatePredicateAdoptionTests(_TempDBCase):
             f"'2024-01-01',0,'2024-01-02 00:00:00',1.0,'p/{book_id}','u{book_id}')"
         )
         con.execute(
-            f"INSERT INTO authors (id,name,sort) VALUES "
-            f"({book_id},'{author_name}','{author_sort}')"
+            "INSERT OR IGNORE INTO authors (name,sort) VALUES "
+            f"('{author_name}','{author_sort}')"
         )
         con.execute(
-            f"INSERT INTO books_authors_link (book,author) VALUES ({book_id},{book_id})"
+            "INSERT INTO books_authors_link (book,author) "
+            f"SELECT {book_id}, id FROM authors WHERE name='{author_name}'"
         )
         con.commit()
         con.close()

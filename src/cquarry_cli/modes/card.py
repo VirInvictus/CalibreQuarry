@@ -481,16 +481,6 @@ def _prepare_cover(db: CalibreDB, book_id: int, *, notice: bool = False):
         return None
 
 
-def _place_cover(prepared: tuple[bytes, int, int]) -> None:
-    """Place the prepared cover into a block it reserves itself
-    (vir-tui 2.12.5's place_image_block): the reserve-scroll-place dance
-    lives in vir-tui so this package carries no raw cursor codes."""
-    payload, columns, rows = prepared
-    from vir_tui import place_image_block
-
-    place_image_block(payload, columns=columns, rows=rows, format=100)
-
-
 def show_card(
     db: CalibreDB,
     book_id: int,
@@ -558,5 +548,4 @@ def show_card(
         if encoding := getattr(stream, "encoding", None):
             text = text.encode(encoding, "replace").decode(encoding)
         print(text, file=stream)
-    return 0
     return 0

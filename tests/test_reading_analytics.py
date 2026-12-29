@@ -55,14 +55,14 @@ def _build(db_path, with_columns=True):
     if with_columns:
         con.execute(
             "INSERT INTO custom_columns (id,label,name,datatype,is_multiple,"
-            "editable,display) VALUES (1,'reading_status','Status',"
+            "editable,display,normalized) VALUES (1,'reading_status','Status',"
             '\'enumeration\',0,1,\'{"enum_values": ["Wish", "Active", '
-            '"Done"]}\')'
+            '"Done"]}\',1)'
         )
         con.execute(
             "INSERT INTO custom_columns (id,label,name,datatype,is_multiple,"
-            "editable,display) VALUES (2,'date_read','Date Read',"
-            "'datetime',0,1,'{}')"
+            "editable,display,normalized) VALUES (2,'date_read','Date Read',"
+            "'datetime',0,1,'{}',0)"
         )
         # Enum values live in the normalized value table + link table.
         con.execute("INSERT INTO custom_column_1 VALUES (1,'Done')")

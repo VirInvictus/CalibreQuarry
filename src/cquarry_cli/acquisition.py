@@ -13,6 +13,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from cquarry_cli.streams import sha256_stream
+
 
 RECEIPT_SCHEMA = "acquisition-receipt/1"
 _HEX = frozenset("0123456789abcdef")
@@ -35,20 +37,16 @@ def fingerprint(path: str | Path, *, copy_to: Path | None = None) -> dict:
     """Hash a stable regular file, optionally copying the exact inspected bytes."""
     source = Path(path).absolute()
     resolved = source.resolve(strict=True)
-    digest = hashlib.sha256()
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(source, flags), "rb") as stream:
         initial = os.fstat(stream.fileno())
         if not stat.S_ISREG(initial.st_mode):
             raise ValueError(f"not a regular input file: {source}")
         if copy_to is None:
-            while chunk := stream.read(1024 * 1024):
-                digest.update(chunk)
+            digest = sha256_stream(stream)
         else:
             with copy_to.open("xb") as candidate:
-                while chunk := stream.read(1024 * 1024):
-                    digest.update(chunk)
-                    candidate.write(chunk)
+                digest = sha256_stream(stream, candidate.write)
         if (
             _file_state(initial) != _file_state(os.fstat(stream.fileno()))
             or _file_state(initial) != _file_state(source.stat(follow_symlinks=False))
@@ -60,7 +58,7 @@ def fingerprint(path: str | Path, *, copy_to: Path | None = None) -> dict:
         "device": initial.st_dev,
         "inode": initial.st_ino,
         "size": initial.st_size,
-        "sha256": digest.hexdigest(),
+        "sha256": digest,
     }
 
 

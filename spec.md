@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.24.2
+**Version:** 5.25.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.12.0), `vir-tui` (>= 2.10.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -103,12 +103,13 @@ the IDs in that view.
 | `setreview.py` / `textdiff.py` | The `--select` questions, and how a changed value is shown. |
 | `modes/template.py` / `run_config.py` | `--template`, and `run config`. |
 | `news.py` / `coversource.py` | News downloads through Calibre's recipes, and the cover search for books without one. |
-| `epub_archive.py` / `epubdates.py` | EPUB inspection, and the date, identifier and NCX cleanup after a metadata write. |
+| `streams.py` | Chunked reading and hashing, for every tier. |
+| `epub_archive.py` / `epubdates.py` | The shared EPUB readers and checks, and the date, identifier and NCX cleanup after a metadata write. |
 | `backups.py` / `dests.py` | Database snapshots, and checks on where files may be written. |
 | `intake/` | The installed `audit`, `check`, `screen`, `stage`, `stamp`, `reconcile` and `validate` commands (§5). |
 | `plugins/` | The plugin host (§6). |
 | `guards.py` | Consolidated closed-Calibre probe (`pgrep ^calibre`), preflight write rails, and SQLite lock-error formatting. |
-| `headless.py` / `db_ops.py` / `opf_apply.py` | Split headless Calibre verbs, DB/trash lifecycle verbs (a compatibility facade over the `db_lifecycle`/`db_fts`/`db_files`/`db_maintain`/`db_annotations_notes` domain modules since 4.31.0), and shared OPF metadata applier. |
+| `headless.py` / `db_*.py` / `opf_apply.py` | Headless Calibre verbs, library maintenance verbs (`db_lifecycle`, `db_fts`, `db_files`, `db_maintain`, `db_annotations_notes`), and the shared OPF metadata applier. |
 | `run_add.py` / `run_edit.py` / `run_editplan.py` | The direct book-add verb (#186), the `$EDITOR` metadata-curation verb (#330), and its file form: `--export` writes a baseline and an editable copy, `--plan` previews on the engine's snapshot and applies one batch that re-reads the baseline under the write lock (#373). |
 | `content_proof.py` / `stagedwrite.py` | The staged file-write boundary (#386): `stagedwrite` runs external writers on copies and installs proven ones; `content_proof` decides whether a copy still holds its original's reading content. |
 | `picker.py` | The interactive book picker (reads, never writes). |

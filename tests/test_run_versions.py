@@ -125,6 +125,20 @@ class TestInitAction(_VersionsCase):
 
 
 class TestAcquireAndHistory(_VersionsCase):
+    def test_the_format_is_read_in_any_case(self):
+        for fmt in ("epub", " Epub "):
+            with self.subTest(fmt):
+                args = self.args(versions_acquire="1", object_format=fmt)
+                self.assertEqual(dispatch_versions(args), 0)
+
+    def test_a_blank_format_is_refused(self):
+        for fmt in ("", "  "):
+            err = io.StringIO()
+            with self.subTest(fmt), contextlib.redirect_stderr(err):
+                args = self.args(versions_acquire="1", object_format=fmt)
+                self.assertEqual(dispatch_versions(args), 2)
+            self.assertIn("--object-format is blank", err.getvalue())
+
     def test_acquire_then_history(self):
         before = {v["version_id"] for v in self._history_json()["versions"]}
         code = dispatch_versions(self.args(versions_acquire="1", role="master"))

@@ -75,7 +75,6 @@ import posixpath
 import re
 import tempfile
 import zipfile
-import zlib
 import xml.etree.ElementTree as ET
 from html import unescape
 from pathlib import Path
@@ -86,9 +85,14 @@ from xml.sax.saxutils import escape as xml_escape
 from cquarry.helpers import SENTINEL_DATE_PREFIXES
 
 from cquarry_cli.epub_archive import (
+    CONTAINER_PATH,
+    EpubInspectionError,
     archive_members,
+    declared_package,
     open_archive,
     package_member,
+    parse_xml,
+    read_member,
     read_xml,
     refuse_protected_members,
 )
@@ -798,11 +802,6 @@ def _opf_prefix_of(opf_text: str) -> str | None:
     return None
 
 
-def _container_opf_name(container: str) -> str | None:
-    rootfile = ET.fromstring(container).find("./{*}rootfiles/{*}rootfile")
-    return rootfile.get("full-path") if rootfile is not None else None
-
-
 def _rewrite_archive(path: Path, infos, payloads, comment: bytes) -> bool:
     """Write the whole archive back through a temp file + os.replace, entry
     order and per-entry zip metadata preserved, so a crash never leaves a
@@ -1130,16 +1129,6 @@ def normalize_epub(
     )
 
 
-def _member_bytes(zin: zipfile.ZipFile, name: str) -> tuple[bytes | None, str | None]:
-    """One member's bytes, or why it can't be read."""
-    try:
-        return zin.read(name), None
-    except KeyError:
-        return None, "absent from the archive"
-    except (OSError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error) as e:
-        return None, f"can't be read: {e or type(e).__name__}"
-
-
 def epub_parse_errors(path: Path) -> list[tuple[str, str]]:
     """Strict well-formedness scan of one EPUB's embed-writable XML
     surfaces: the OPF and the NCX the embed writer (and the passes above)
@@ -1163,22 +1152,14 @@ def epub_parse_errors(path: Path) -> list[tuple[str, str]]:
     ncx_name = ncx_bytes = None
     with zin:
         names = {info.filename for info in zin.infolist()}
-        container_bytes, problem = _member_bytes(zin, "META-INF/container.xml")
-        if problem:
-            return [("META-INF/container.xml", problem)]
         try:
-            opf_name = _container_opf_name(container_bytes.decode("utf-8-sig"))
-        except UnicodeDecodeError:
-            return [("META-INF/container.xml", "is not valid UTF-8 text")]
-        except ET.ParseError as e:
-            return [("META-INF/container.xml", str(e))]
-        if not opf_name:
-            return [("META-INF/container.xml", "no rootfile entry")]
-        if opf_name not in names and unquote(opf_name) in names:
-            opf_name = unquote(opf_name)
-        opf_bytes, problem = _member_bytes(zin, opf_name)
-        if problem:
-            return [(opf_name, problem)]
+            opf_name = declared_package(zin)
+        except EpubInspectionError as e:
+            return [(CONTAINER_PATH, str(e))]
+        try:
+            opf_bytes = read_member(zin, opf_name)
+        except EpubInspectionError as e:
+            return [(opf_name, str(e))]
         # The decode only feeds the NCX locator; the parser reads the
         # bytes and honors the XML declaration itself, so a non-UTF-8
         # OPF is still scanned, it just names no NCX.
@@ -1190,14 +1171,17 @@ def epub_parse_errors(path: Path) -> list[tuple[str, str]]:
             ncx_name = _ncx_entry_name(opf_text, opf_name, names)
         ncx_problem = None
         if ncx_name in names:  # declared but absent: nothing to parse
-            ncx_bytes, ncx_problem = _member_bytes(zin, ncx_name)
+            try:
+                ncx_bytes = read_member(zin, ncx_name)
+            except EpubInspectionError as e:
+                ncx_problem = str(e)
     errors: list[tuple[str, str]] = []
     for name, payload in ((opf_name, opf_bytes), (ncx_name, ncx_bytes)):
         if payload is None:
             continue
         try:
-            ET.fromstring(payload)
-        except (ET.ParseError, LookupError, ValueError) as e:
+            parse_xml(payload)
+        except EpubInspectionError as e:
             errors.append((name, str(e)))
     if ncx_problem:
         errors.append((ncx_name, ncx_problem))

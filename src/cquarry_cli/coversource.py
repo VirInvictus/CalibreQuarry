@@ -648,6 +648,13 @@ def _parse_urls(raw_urls: list[str], db) -> dict[int, str]:
         book = int(bid)
         if book not in known:
             raise ValueError(f"unknown book id {book} (--url {raw!r})")
+        try:
+            parts = urllib.parse.urlsplit(url.strip())
+            usable = parts.scheme.lower() in ("http", "https") and parts.hostname
+        except ValueError:
+            usable = False
+        if not usable:
+            raise ValueError(f"--url wants an http or https address, got {raw!r}")
         out[book] = url.strip()
     return out
 

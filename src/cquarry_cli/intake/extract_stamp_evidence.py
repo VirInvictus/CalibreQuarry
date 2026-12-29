@@ -78,7 +78,13 @@ from html import unescape
 from pathlib import Path
 
 from cquarry.helpers import isbn_check_digit_is_valid
-from cquarry_cli.epubdates import _container_opf_name
+from cquarry_cli.epub_archive import (
+    CONTAINER_PATH,
+    EpubInspectionError,
+    declared_package,
+    parse_xml,
+    read_member,
+)
 from cquarry_cli.intake.common import (
     file_operand,
     invoke,
@@ -248,18 +254,21 @@ def _local_name(el: ET.Element) -> str:
 
 def _read_epub_opf(archive: zipfile.ZipFile) -> tuple[str, ET.Element]:
     """Locate and parse the embedded package document without reading the spine."""
-    container = archive.read("META-INF/container.xml").decode("utf-8", "replace")
     try:
-        opf_name = _container_opf_name(container)
-    except ET.ParseError:
-        opf_name = None
-    if not opf_name:
+        opf_name = declared_package(archive)
+    except EpubInspectionError as e:
+        if e.code not in ("malformed_xml", "missing_package"):
+            raise EpubInspectionError(e.code, f"{CONTAINER_PATH} {e}") from None
         opfs = [n for n in archive.namelist() if n.endswith(".opf")]
         if not opfs:
-            raise ValueError("no rootfile in container.xml and no .opf member")
+            raise ValueError(
+                "no rootfile in container.xml and no .opf member"
+            ) from None
         opf_name = opfs[0]
-    opf = ET.fromstring(archive.read(opf_name))
-    return opf_name, opf
+    try:
+        return opf_name, parse_xml(read_member(archive, opf_name))
+    except EpubInspectionError as e:
+        raise EpubInspectionError(e.code, f"{opf_name}: {e}") from None
 
 
 def _is_copyright_page(text: str) -> bool:

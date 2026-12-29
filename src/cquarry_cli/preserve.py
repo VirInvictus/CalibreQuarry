@@ -35,6 +35,7 @@ from cquarry.preservation import PreservationStore
 
 from cquarry_cli import VERSION
 from cquarry_cli.output import refused_target
+from cquarry_cli.streams import feed
 
 #: The tool record every CalibreQuarry receipt carries.
 TOOL = {"name": "calibrequarry", "version": VERSION}
@@ -91,12 +92,9 @@ def object_for_path(
 ) -> EventObject | None:
     """Hash one on-disk object into an EventObject, or None if unreadable."""
     digest = hashlib.sha256()
-    size = 0
     try:
         with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                digest.update(chunk)
-                size += len(chunk)
+            size = feed(fh, digest.update)
     except OSError as e:
         print(f"ERROR: preservation object {path}: {e}", file=sys.stderr)
         return None

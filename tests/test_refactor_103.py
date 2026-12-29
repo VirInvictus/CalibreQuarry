@@ -26,7 +26,9 @@ from _fixtures import SCHEMA, seed_book
 from cquarry.db import CalibreDB
 
 from cquarry_cli import (
-    db_ops,
+    db_files,
+    db_fts,
+    db_lifecycle,
     guards,
     headless,
     helpcli,
@@ -133,11 +135,11 @@ class TestRunSubparserDecomposition(unittest.TestCase):
         self.assertTrue(callable(headless.run_customize))
         self.assertTrue(callable(headless.run_debug_tools))
         self.assertTrue(callable(headless.run_device))
-        self.assertTrue(callable(db_ops.run_trash))
-        self.assertTrue(callable(db_ops.run_clone))
-        self.assertTrue(callable(db_ops.run_restore_database))
-        self.assertTrue(callable(db_ops.run_backup_metadata))
-        self.assertTrue(callable(db_ops.run_fts_index))
+        self.assertTrue(callable(db_files.run_trash))
+        self.assertTrue(callable(db_lifecycle.run_clone))
+        self.assertTrue(callable(db_lifecycle.run_restore_database))
+        self.assertTrue(callable(db_lifecycle.run_backup_metadata))
+        self.assertTrue(callable(db_fts.run_fts_index))
         self.assertTrue(callable(opf_apply.apply_opf_metadata))
 
 

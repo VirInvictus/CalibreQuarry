@@ -98,9 +98,8 @@ def _make_library(root: Path, *, with_files: bool = False) -> Path:
     )
     # Seed page metadata for book 1
     con.execute(
-        "INSERT INTO books_pages_link (book, pages, algorithm, format, format_size, timestamp, needs_scan) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (1, 412, 1, "EPUB", 12, "2025-01-16T00:00:00+00:00", 0),
+        "UPDATE books_pages_link SET pages=412, algorithm=1, format='EPUB', "
+        "format_size=12, timestamp='2025-01-16T00:00:00+00:00' WHERE book=1"
     )
     # Seed reading position for book 1
     con.execute(
@@ -375,7 +374,7 @@ class TestSearchListParity(unittest.TestCase):
             db_path = _make_library(Path(tmp))
             with contextlib.closing(sqlite3.connect(db_path)) as con, con:
                 con.execute(
-                    "INSERT INTO custom_columns (id,label,name,datatype,is_multiple) "
+                    "INSERT INTO custom_columns (id,label,name,datatype,normalized) "
                     "VALUES (1,'flag','Flag','int',0)"
                 )
                 con.execute("CREATE TABLE custom_column_1 (book INT, value INT)")
@@ -384,10 +383,7 @@ class TestSearchListParity(unittest.TestCase):
                     "UPDATE authors SET sort = 'Gibson, William' WHERE name = 'William Gibson'"
                 )
                 con.execute(
-                    "CREATE TABLE books_plugin_data (book INT, name TEXT, val TEXT)"
-                )
-                con.execute(
-                    "INSERT INTO books_plugin_data VALUES (3, 'fixture', 'value')"
+                    "INSERT INTO books_plugin_data (book, name, val) VALUES (3, 'fixture', 'value')"
                 )
             with contextlib.chdir(tmp):
                 rc, out, err = _run_cli(
@@ -440,10 +436,7 @@ class TestSearchListParity(unittest.TestCase):
                     (json.dumps({"SF": "tags:Fic.SciFi"}),),
                 )
                 con.execute(
-                    "CREATE TABLE books_plugin_data (book INT, name TEXT, val TEXT)"
-                )
-                con.execute(
-                    "INSERT INTO books_plugin_data VALUES (1, 'fixture', 'value')"
+                    "INSERT INTO books_plugin_data (book, name, val) VALUES (1, 'fixture', 'value')"
                 )
             for flag, filename in (
                 ("--all-wings", "SciFi_Library.txt"),
@@ -483,16 +476,13 @@ class TestSearchListParity(unittest.TestCase):
             db_path = _make_library(Path(tmp))
             _seed_fts_sidecar(db_path)
             with contextlib.closing(sqlite3.connect(db_path)) as con, con:
-                con.execute(
-                    "CREATE TABLE conversion_options (book INT, format TEXT, data BLOB)"
-                )
                 con.executemany(
-                    "INSERT INTO conversion_options VALUES (?, 'EPUB', X'01')",
+                    "INSERT INTO conversion_options (book, format, data) VALUES (?, 'EPUB', X'01')",
                     [(1,), (2,), (3,)],
                 )
                 con.executemany(
-                    "INSERT INTO last_read_positions (book,format,user,device,epoch,pos_frac) "
-                    "VALUES (?, ?, ?, 'fixture', ?, 0.5)",
+                    "INSERT INTO last_read_positions (book,format,user,device,cfi,epoch,pos_frac) "
+                    "VALUES (?, ?, ?, 'fixture', '', ?, 0.5)",
                     [
                         (1, "PDF", "other", 4),
                         (2, "EPUB", "fixture", 5),
@@ -579,7 +569,17 @@ class TestSearchListParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = _make_library(Path(tmp))
             with contextlib.closing(sqlite3.connect(db_path)) as con, con:
-                con.execute("UPDATE ratings SET rating=NULL WHERE rating=8")
+                # Calibre's own ratings table, unlike the engine's, allows NULL.
+                con.executescript(
+                    """
+                    CREATE TEMP TABLE kept AS SELECT id, rating FROM ratings;
+                    DROP TABLE ratings;
+                    CREATE TABLE ratings (id INTEGER PRIMARY KEY, rating INTEGER,
+                        link TEXT NOT NULL DEFAULT '');
+                    INSERT INTO ratings (id, rating)
+                        SELECT id, NULLIF(rating, 8) FROM kept;
+                    """
+                )
             base = ["--db", str(db_path)]
             rc, out, err = _run_cli([*base, "--entities", "ratings"])
             self.assertEqual(rc, 0, err)

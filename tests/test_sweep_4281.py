@@ -307,20 +307,19 @@ class TestPhase2SummaryNamesTheOnDiskBackup(unittest.TestCase):
             BEGIN
                 UPDATE books SET uuid = lower(hex(randomblob(16))) WHERE id = NEW.id;
             END;
-            CREATE TABLE IF NOT EXISTS library_id (uuid TEXT NOT NULL);
-            INSERT INTO library_id SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM library_id);
+            INSERT INTO library_id (uuid) VALUES (lower(hex(randomblob(16))));
             CREATE TABLE custom_column_10 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
             CREATE TABLE books_custom_column_10_link (book INTEGER, value INTEGER,
                 UNIQUE(book, value));
             INSERT INTO custom_columns (id, label, name, datatype, is_multiple,
-                editable, display) VALUES (10, 'source', 'Source', 'enumeration',
-                0, 1, '{"enum_values": ["Standard Ebooks"]}');
+                editable, display, normalized) VALUES (10, 'source', 'Source',
+                'enumeration', 0, 1, '{"enum_values": ["Standard Ebooks"]}', 1);
             CREATE TABLE custom_column_11 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
             CREATE TABLE books_custom_column_11_link (book INTEGER, value INTEGER,
                 UNIQUE(book, value));
             INSERT INTO custom_columns (id, label, name, datatype, is_multiple,
-                editable, display) VALUES (11, 'audience', 'Audience', 'text',
-                1, 1, '{}');
+                editable, display, normalized) VALUES (11, 'audience', 'Audience', 'text',
+                1, 1, '{}', 1);
             """
         )
         con.commit()
@@ -1440,20 +1439,19 @@ class Test320PhaseHardening(_CliCase):
         con = sqlite3.connect(self.db_path)
         con.executescript(
             """
-            CREATE TABLE library_id (uuid TEXT NOT NULL);
-            INSERT INTO library_id VALUES (lower(hex(randomblob(16))));
+            INSERT INTO library_id (uuid) VALUES (lower(hex(randomblob(16))));
             CREATE TABLE custom_column_10 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
             CREATE TABLE books_custom_column_10_link (book INTEGER, value INTEGER,
                 UNIQUE(book, value));
             INSERT INTO custom_columns (id, label, name, datatype, is_multiple,
-                editable, display) VALUES (10, 'source', 'Source', 'enumeration',
-                0, 1, '{"enum_values": ["Standard Ebooks"]}');
+                editable, display, normalized) VALUES (10, 'source', 'Source',
+                'enumeration', 0, 1, '{"enum_values": ["Standard Ebooks"]}', 1);
             CREATE TABLE custom_column_11 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
             CREATE TABLE books_custom_column_11_link (book INTEGER, value INTEGER,
                 UNIQUE(book, value));
             INSERT INTO custom_columns (id, label, name, datatype, is_multiple,
-                editable, display) VALUES (11, 'audience', 'Audience', 'text',
-                1, 1, '{}');
+                editable, display, normalized) VALUES (11, 'audience', 'Audience', 'text',
+                1, 1, '{}', 1);
             """
         )
         con.commit()
@@ -1735,7 +1733,8 @@ class Test318RemainingPins(_CliCase):
         con = sqlite3.connect(self.db_path)
         con.execute(
             "INSERT INTO custom_columns (id, label, name, datatype, is_multiple,"
-            " editable, display) VALUES (1, 'genre', 'Genre', 'text', 0, 1, '{}')"
+            " editable, display, normalized) "
+            "VALUES (1, 'genre', 'Genre', 'text', 0, 1, '{}', 1)"
         )
         con.commit()
         con.close()

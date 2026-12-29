@@ -422,23 +422,6 @@ class TestRestrictModes(_TempDBCase):
         self.assertIn("0 books", out)
 
 
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    import cquarry
-
-    raw = getattr(cquarry, "__version__", None)
-    if not raw:
-        return False
-    try:
-        parts = tuple(int(p) for p in str(raw).split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
-
-
-@unittest.skipUnless(
-    _cquarry_at_least(2, 18, 0),
-    "needs cquarry >= 2.18.0 (the annotation_search_count scope keywords)",
-)
 class TestRestrictAnnotationsCount(_TempDBCase):
     """The restricted view's scoped COUNT (#283): the engine's
     annotation_search_count gained the row search's scope keywords in
@@ -447,14 +430,6 @@ class TestRestrictAnnotationsCount(_TempDBCase):
 
     def _seed_annotations(self):
         con = sqlite3.connect(self.db_path)
-        con.executescript(
-            """
-            CREATE VIRTUAL TABLE annotations_fts USING fts5(
-                annotations_id UNINDEXED, text, tokenize='unicode61');
-            CREATE VIRTUAL TABLE annotations_fts_stemmed USING fts5(
-                annotations_id UNINDEXED, text, tokenize='porter unicode61');
-            """
-        )
         rows = [
             (
                 1,
@@ -489,15 +464,10 @@ class TestRestrictAnnotationsCount(_TempDBCase):
         ]
         con.executemany(
             "INSERT INTO annotations (book, format, user_type, user, timestamp, "
-            "annot_id, annot_type, annot_data) VALUES (?,?,?,?,?,?,?,?)",
-            rows,
+            "annot_id, annot_type, annot_data, searchable_text) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            [(*r, json.loads(r[7])["highlighted_text"]) for r in rows],
         )
-        for r in rows:
-            for table in ("annotations_fts", "annotations_fts_stemmed"):
-                con.execute(
-                    f"INSERT INTO {table}(annotations_id, text) VALUES (?,?)",
-                    (r[5], r[7]),
-                )
         con.commit()
         con.close()
 

@@ -73,9 +73,6 @@ class CatalogFlagTests(_TempDBCase):
     def test_plugin_data_appends_the_named_value(self):
         con = sqlite3.connect(self.db_path)
         con.execute(
-            "CREATE TABLE books_plugin_data (id INTEGER PRIMARY KEY, book INT, name TEXT, val TEXT)"
-        )
-        con.execute(
             "INSERT INTO books_plugin_data (book,name,val) VALUES (1,'goodreads_id','12345')"
         )
         con.commit()

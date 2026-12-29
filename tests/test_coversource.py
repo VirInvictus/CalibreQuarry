@@ -195,9 +195,12 @@ def _build(tmpdir: Path) -> Path:
             f"({bid},'{title}','{title}','S','2024-01-01','2024-01-01',0,"
             f"'2024-01-02 00:00:00',1.0,'{rel}','uuid-{bid}')"
         )
-        con.execute(f"INSERT INTO authors (id,name,sort) VALUES ({bid},'{author}','S')")
         con.execute(
-            f"INSERT INTO books_authors_link (book,author) VALUES ({bid},{bid})"
+            f"INSERT OR IGNORE INTO authors (name,sort) VALUES ('{author}','S')"
+        )
+        con.execute(
+            "INSERT INTO books_authors_link (book,author) "
+            f"SELECT {bid}, id FROM authors WHERE name='{author}'"
         )
         for n, (fmt, stem) in enumerate(fmts):
             con.execute(
@@ -323,20 +326,6 @@ class CoverSourceCase(unittest.TestCase):
 # --- the cover.jpg naming contract (cquarry 1.28.3) --------------------
 
 
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    try:
-        from importlib.metadata import version
-
-        parts = tuple(int(p) for p in version("cquarry").split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
-
-
-@unittest.skipUnless(
-    _cquarry_at_least(1, 28, 3),
-    "needs cquarry >= 1.28.3 (covers are cover.jpg-only)",
-)
 class TestCoverJpgNaming(CoverSourceCase):
     """Issue #46, the cquarry 1.28.3 adoption: upstream aligned both
     sides of its cover surface with Calibre itself, which reads ONLY
@@ -466,6 +455,29 @@ class TestTargets(CoverSourceCase):
         self.assertEqual(code, 2)
         self.assertIn("--url wants ID=URL", err)
 
+    def test_an_address_that_is_not_http_refuses_before_any_backup(self):
+        for url in (
+            "file:///etc/passwd",
+            "not-a-url",
+            "ftp://x/a.png",
+            "https://",
+            "http://[::1/a.png",
+        ):
+            for apply in ((), ("--apply", "--backup-dir", str(self.backups))):
+                with self.subTest(url=url, apply=bool(apply)):
+                    code, _out, err = self.cover(
+                        "run",
+                        "cover-source",
+                        "--url",
+                        f"2={url}",
+                        "--db",
+                        str(self.db_path),
+                        *apply,
+                    )
+                    self.assertEqual(code, 2)
+                    self.assertIn("--url wants an http or https address", err)
+        self.assertEqual(list(self.backups.glob("*")), [])
+
     def test_url_adds_a_covered_book_as_an_override_target(self):
         self.set_cover(2, _busy_png(32))
         _code, out, _ = self.cover(
@@ -525,11 +537,9 @@ class TestDeclaredEpubRung(CoverSourceCase):
         with zipfile.ZipFile(path, "a") as archive:
             archive.writestr("OEBPS/cover.png", fallback)
         self.assertGreater(len(primary), len(fallback))
-        with mock.patch(
-            "cquarry_cli.coverfind._IMAGE_LIMIT", len(fallback), create=True
-        ):
+        with mock.patch("cquarry_cli.coverfind._IMAGE_LIMIT", len(fallback)):
             self.assertEqual(declared_epub_cover(str(path)), fallback)
-        with mock.patch("cquarry_cli.coverfind._XML_LIMIT", 64, create=True):
+        with mock.patch("cquarry_cli.epub_archive.MAX_XML_BYTES", 64):
             self.assertIsNone(declared_epub_cover(str(path)))
 
     def test_apply_writes_the_declared_cover(self):

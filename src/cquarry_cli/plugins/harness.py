@@ -33,6 +33,7 @@ from cquarry_cli.plugins.manifest import (
     load_manifest,
 )
 from cquarry_cli.plugins.scratch import build_verification_library
+from cquarry_cli.streams import feed
 
 
 def payload_hash(plugin_dir: Path) -> str:
@@ -64,7 +65,8 @@ def payload_hash(plugin_dir: Path) -> str:
         if path.is_file() and relative.name != ".git" and not cached_bytecode:
             digest.update(relative.as_posix().encode("utf-8"))
             digest.update(b"\0")
-            digest.update(path.read_bytes())
+            with path.open("rb") as stream:
+                feed(stream, digest.update)
             digest.update(b"\0")
     return digest.hexdigest()
 
