@@ -50,12 +50,14 @@ read modes never import it.
 
 import json
 import math
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from cquarry_cli import guards, setreview, writeops
 from cquarry_cli.dests import BATCH_BOOL_DESTS, BATCH_VALUE_DESTS, SET_MODE_SOURCES
+from cquarry_cli.modes.template import BookTemplate, TemplateError
 from cquarry_cli.preview import (
     preview_pass,
     preview_summary_counts as preview_summary_counts,
@@ -178,6 +180,101 @@ def _check_forbidden_label(label: str, flag: str) -> None:
         )
 
 
+def _split_authors(value: str) -> list[str]:
+    # {authors} joins names with "&"; --batch-set-authors splits on ";".
+    return [name.strip() for name in re.split("[&;]", value) if name.strip()]
+
+
+def _split_list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _index(value: str) -> float:
+    try:
+        index = float(value)
+    except ValueError:
+        index = math.nan
+    if not math.isfinite(index):
+        raise ValueError(f"series index must be a number, got {value!r}")
+    return index
+
+
+#: What --batch-set-template can set, and how the text becomes the action.
+_TEMPLATE_FIELDS = {
+    "title": writeops.action_set_title,
+    "authors": lambda bid, v, **kw: writeops.action_set_authors(
+        bid, _split_authors(v), **kw
+    ),
+    "series": writeops.action_set_series,
+    "series_index": lambda bid, v, **kw: writeops.action_set_series_index(
+        bid, _index(v), **kw
+    ),
+    "publisher": writeops.action_set_publisher,
+    "pubdate": writeops.action_set_pubdate,
+    "languages": writeops.action_set_languages,
+    "tags": lambda bid, v, **kw: writeops.action_set_tags(bid, _split_list(v), **kw),
+}
+
+
+class _FromTemplate:
+    """One template verb. Values are read once, before anything is written."""
+
+    def __init__(self, flag: str, name: str, template: str, build):
+        try:
+            self._template = BookTemplate(template)
+        except TemplateError as e:
+            raise _UsageError(f"{flag} {name}: {e}.") from None
+        self._flag, self._name, self._build = flag, name, build
+        self._values: dict[int, str] = {}
+        self.lacking: list[int] = []
+        self.label = f"set {name} from {template!r}"
+
+    def bind(self, db, ids: list[int]) -> None:
+        try:
+            self._template.bind(db)
+        except TemplateError as e:
+            raise _UsageError(f"{self._flag} {self._name}: {e}.") from None
+        for book in db.list_books(ids=ids, sort="id"):
+            if self._template.missing(book):
+                self.lacking.append(book["id"])
+            else:
+                self._values[book["id"]] = " ".join(self._template.render(book).split())
+
+    def __call__(self, book_id: int):
+        def _do(wdb):
+            if book_id not in self._values:
+                return 0, "already-so"
+            return self._build(book_id, self._values[book_id], quiet=True)(wdb)
+
+        return _do
+
+
+class _RenameTag:
+    """One --batch-rename-tag. NEW takes the spelling the library already
+    has: tags ignore case, so another spelling would change every book that
+    carries it, chosen or not."""
+
+    lacking = ()
+
+    def __init__(self, old: str, new: str):
+        self._old, self._new = old.strip(), new.strip()
+        if self._old.casefold() == self._new.casefold():
+            raise _UsageError(
+                f"--batch-rename-tag: {old!r} and {new!r} are the same tag. "
+                "Letter case belongs to the tag, not to a book; change it "
+                "everywhere with --rename-entity."
+            )
+        self.label = f"rename tag {self._old!r} to {self._new!r}"
+
+    def bind(self, db, ids: list[int]) -> None:
+        for name in db.get_all_tags():
+            if name.casefold() == self._new.casefold():
+                self._new = name
+
+    def __call__(self, book_id: int):
+        return writeops.action_rename_tag(book_id, self._old, self._new, quiet=True)
+
+
 def _collect_verbs(args) -> list[tuple[str, str, object]]:
     """One (verb, label, make) per flag occurrence; make(book_id) returns
     the writeops action closure for one book, quiet because the run
@@ -208,6 +305,9 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
         ("--batch-set-column", args.batch_set_column),
         ("--batch-add-column-value", args.batch_add_column_value),
         ("--batch-set-identifier", args.batch_set_identifier),
+        ("--batch-rename-tag", args.batch_rename_tag),
+        ("--batch-set-template", args.batch_set_template),
+        ("--batch-set-column-template", args.batch_set_column_template),
     ):
         for pair in pairs or ():
             _reject_empty(pair, flag)
@@ -215,6 +315,10 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
         ("--batch-set-column", [p[0] for p in args.batch_set_column or ()]),
         ("--batch-add-column-value", [p[0] for p in args.batch_add_column_value or ()]),
         ("--batch-clear-column", args.batch_clear_column or ()),
+        (
+            "--batch-set-column-template",
+            [p[0] for p in args.batch_set_column_template or ()],
+        ),
     ):
         # a bare "#" names no column after the prefix strips off
         if any(not label.strip().lstrip("#").strip() for label in labels):
@@ -243,6 +347,9 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
                     lambda bid, t=tag: writeops.action_remove_tag(bid, [t], quiet=True),
                 )
             )
+    for old, new in args.batch_rename_tag or ():
+        rename = _RenameTag(old, new)
+        specs.append(("rename-tag", rename.label, rename))
     if args.batch_clear_tags:
         specs.append(
             (
@@ -270,6 +377,29 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
                 ),
             )
         )
+    for field, template in args.batch_set_template or ():
+        name = field.strip().casefold()
+        if name not in _TEMPLATE_FIELDS:
+            raise _UsageError(
+                f"--batch-set-template can't set {field!r}; use one of "
+                + ", ".join(_TEMPLATE_FIELDS)
+                + ". --batch-set-column-template sets a custom column."
+            )
+        made = _FromTemplate(
+            "--batch-set-template", name, template, _TEMPLATE_FIELDS[name]
+        )
+        specs.append(("set-template", made.label, made))
+    for label, template in args.batch_set_column_template or ():
+        _check_forbidden_label(label, "--batch-set-column-template")
+        made = _FromTemplate(
+            "--batch-set-column-template",
+            f"#{label.strip().lstrip('#')}",
+            template,
+            lambda bid, value, lbl=label, **kw: writeops.action_set_column(
+                bid, lbl, value, **kw
+            ),
+        )
+        specs.append(("set-column-template", made.label, made))
     for label in args.batch_clear_column or ():
         _check_forbidden_label(label, "--batch-clear-column")
         specs.append(
@@ -857,6 +987,11 @@ def dispatch_set_write(args, db_path: str) -> int | None:
                 target = f"--from-manifest {args.from_manifest}"
             else:
                 ids, target = _resolve_targets(args, db)
+            derived = [
+                s[2] for s in specs if isinstance(s[2], _FromTemplate | _RenameTag)
+            ]
+            for verb in derived:
+                verb.bind(db, ids)
         except _UsageError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2
@@ -868,6 +1003,17 @@ def dispatch_set_write(args, db_path: str) -> int | None:
     # --batch-add-tag flags must stay distinguishable); the machine name
     # in the specs tuples is only internal.
     verbs = list(dict.fromkeys(spec[1] for spec in specs))
+
+    if not args.quiet:
+        for verb in derived:
+            if verb.lacking:
+                shown = ", ".join(map(str, verb.lacking[:8]))
+                more = " ..." if len(verb.lacking) > 8 else ""
+                print(
+                    f"{verb.label}: {len(verb.lacking)} book(s) lack a value it "
+                    f"names and stay as they are: {shown}{more}",
+                    file=sys.stderr,
+                )
 
     left_out: list[int] | None = None
     nothing = args.from_pick and not ids

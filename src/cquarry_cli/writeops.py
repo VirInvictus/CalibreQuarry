@@ -565,6 +565,21 @@ def action_remove_tag(book_id, tags, *, quiet=False):
     return _do
 
 
+def action_rename_tag(book_id, old, new, *, quiet=False):
+    """Swap one tag for another on a book that carries it."""
+
+    def _do(wdb):
+        renamed = wdb.remove_tag(book_id, old)
+        if renamed:
+            wdb.add_tag(book_id, new)
+        if not quiet:
+            state = "Renamed" if renamed else "Not present:"
+            print(f"{state} tag {old!r} on book {book_id}.")
+        return 0, "applied" if renamed else "already-so"
+
+    return _do
+
+
 def action_set_identifier(book_id, id_type, value, *, quiet=False):
     value = (value or "").strip()
 
@@ -702,6 +717,46 @@ def action_create_series_book(
         else:
             wdb.set_custom_column(book_id, label, series)
             wdb.set_custom_series_index(book_id, label, index)
+        return 0, "applied"
+
+    return _do
+
+
+def action_create_book(
+    title,
+    authors,
+    *,
+    pubdate=None,
+    tags=None,
+    identifiers=None,
+    columns=None,
+    quiet=False,
+):
+    """One empty book, and the metadata it starts with, in one action."""
+    if not str(title or "").strip():
+        raise ValueError("a new book needs a title")
+    if isinstance(authors, (str, bytes)):
+        raise TypeError("authors must be a list of names, not a string")
+    if isinstance(tags, (str, bytes)):
+        raise TypeError("tags must be a list of names, not a string")
+    authors, tags = list(authors), list(tags or ())
+    identifiers, columns = dict(identifiers or {}), dict(columns or {})
+    for label in columns:
+        _refuse_forbidden_column(label)
+
+    def _do(wdb):
+        book_id = wdb.add_book(
+            title,
+            authors,
+            pubdate=pubdate,
+            tags=tags or None,
+            identifiers=identifiers or None,
+            apply_defaults=False,
+        )
+        for label, value in columns.items():
+            wdb.set_custom_column(book_id, label, value)
+        if not quiet:
+            print(f"Created book {book_id}: {title}.")
         return 0, "applied"
 
     return _do

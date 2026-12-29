@@ -14,10 +14,9 @@ touches ratings/tags/metadata.db.
 Honesty rules: a missing ``bindery`` binary degrades every row to an
 explicit ``unavailable (bindery not on PATH)`` -- it never becomes a
 clean grade. Report artifacts are cached OUTSIDE the book tree,
-keyed by the EPUB's content SHA-256 plus the rubric/tool versions the
-report carries, so a changed file, a rubric bump, or a bindery
-upgrade invalidates stale results by key (mtime alone is never
-proof). A missing or unparseable report is ``unknown``, never zero
+keyed by the EPUB's content SHA-256, so a changed file is graded again
+(mtime alone is never proof). A Bindery upgrade or a new rubric is not
+noticed: ``--epub-quality-refresh`` grades those books again. A missing or unparseable report is ``unknown``, never zero
 findings. Nothing here writes metadata.db, EPUBs, or sidecars. The
 review queue (``--epub-quality-plan``) drafts Bindery's UNAPPROVED
 split plan for one book and prints the reviewed handoff -- ``bindery

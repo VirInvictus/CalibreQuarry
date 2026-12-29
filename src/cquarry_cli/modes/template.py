@@ -171,6 +171,14 @@ class BookTemplate:
                 value = _joined(value)
         return "" if value is None else _one_line(value)
 
+    def missing(self, book: dict) -> list[str]:
+        """The named fields this book has no value for."""
+        return [
+            field
+            for _, field, _ in self._parts
+            if field and not self._value(book, field).strip()
+        ]
+
     def render(self, book: dict) -> str:
         return "".join(
             text + (format(self._value(book, field), spec) if field else "")
@@ -188,6 +196,7 @@ _REPLACED = (
     ("fields", "--fields"),
     ("count_only", "--count"),
     ("ids_only", "--ids-only"),
+    ("summarize", "--summarize"),
     ("show_id", "--show-id"),
     ("show_tags", "--show-tags"),
     ("show_custom", "--show-custom"),

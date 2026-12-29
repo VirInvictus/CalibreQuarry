@@ -1,3 +1,16 @@
+# CalibreQuarry Patch Notes
+
+# 5.26.0 (2026-12-29): Merge missing metadata, rename tags in a set and summarize searches
+
+- `run merge --merge-missing` copies the publisher, date, series, languages, comments and cover that the keeper lacks, and adds the duplicate's tags and identifiers. The preview lists every copy and every difference. The keeper's own values stay, and ratings and custom columns are never copied. Without the flag, `run merge` works as before (#511).
+- `--batch-rename-tag OLD NEW` renames a tag on the chosen books that have it. `--rename-entity` still renames it everywhere (#512).
+- `--batch-set-template FIELD TEMPLATE` and `--batch-set-column-template LABEL TEMPLATE` set a field from each book's own values, such as `'{series}: {title}'`. A book that lacks one of the values is left as it is and listed. `--preview` and `--select` show each new value (#512).
+- `--search QUERY --summarize` shows what the matching books have in common, field by field, and how many lack a value. It works with `--restrict`, `--show-custom`, `--format json` and `--output` (#513).
+- Plugins can plan one empty book without a series, with its date, tags, identifiers and custom columns, through `PlanGate.plan_create_book()` (#510).
+- The specification, card guide, README and guides now cover everything shipped since 5.16.0. The card guide no longer says covers aren't shown, and the help names the `.calrelations` folder correctly. A test keeps the vir-tui version in the specification in step with the package (#504).
+- The specification said a new Bindery rubric makes `--epub-quality` grade books again. It doesn't: use `--epub-quality-refresh` after you update Bindery (#504).
+- The title of these patch notes is back on the first line, a repeated bullet in 5.18.2 is gone, and the dashes in 5.17.2 and 5.19.0 are replaced. The tags for those releases keep their original text (#505).
+
 # 5.25.0 (2026-12-29): Quiet run verbs, early URL checks and shared EPUB reading
 
 - `--quiet` works on `run versions` and `run recover`. They print only what you asked for, such as a history or the defects a check found. `run recover --quiet` prints nothing and exits 1 when interrupted writes exist. `run config --quiet` keeps its report and drops the remark about `NO_COLOR` (#506).
@@ -77,6 +90,7 @@ so a spreadsheet pass can shortlist monolith candidates for the
 
 Suite: 2561 local (+ 5 new CSV/pagination tests); CI installs the
 package and is the merge gate.
+
 # 5.22.1 (2026-12-28): The qualification lane's first catch
 
 `--epub-quality --epub-quality-refresh` crashed on every second run:
@@ -181,14 +195,12 @@ process, so a second `--show-card` run replaced the first run's cover).
 With this floor, `uv tool upgrade --all` pulls both fixes into the
 installed tool.
 
-# CalibreQuarry Patch Notes
-
 # 5.19.0 (2026-12-28): The cover renders inside the card layout
 
-The final architecture for #362's image slice, after the cursor-anchored placements failed their live smokes (the image anchored at stale grid rows, drew over the card text, and fought scrolling — three distinct failures over three attempts, each confirmed at the byte level by the four-agent wave). The Kitty protocol's `U=1` Unicode-placeholder mode is the correct primitive: the image transmits, then the card layout itself carries placeholder cells that render the cover as part of the text flow.
+The final architecture for #362's image slice, after the cursor-anchored placements failed their live smokes (the image anchored at stale grid rows, drew over the card text, and fought scrolling: three distinct failures over three attempts, each confirmed at the byte level by the four-agent wave). The Kitty protocol's `U=1` Unicode-placeholder mode is the correct primitive: the image transmits, then the card layout itself carries placeholder cells that render the cover as part of the text flow.
 
-- **Beside-in-flow layout.** Each output row is the card line padded to card width, followed by that cover row's placeholder cells (U+10EEEE with row diacritics, the image id in 24-bit SGR foreground). The cover occupies cells IN the text flow: it scrolls with content, cannot cover text, needs no cursor codes, and the card lines keep their columns. Narrow terminals fall back to text-only (the reserved-block layout is gone — it was the approach that kept failing).
-- **The placeholder cells** are emitted by vir-tui 2.14.0's `placeholder_lines`/`transmit_image_placeholders`; the cover is prepared once (one Pillow decode) and the transmission is skipped cleanly when images are unavailable (env unset, non-interactive, curses session) — text-only card, gate notice on stderr.
+- **Beside-in-flow layout.** Each output row is the card line padded to card width, followed by that cover row's placeholder cells (U+10EEEE with row diacritics, the image id in 24-bit SGR foreground). The cover occupies cells IN the text flow: it scrolls with content, cannot cover text, needs no cursor codes, and the card lines keep their columns. Narrow terminals fall back to text-only (the reserved-block layout is gone; it was the approach that kept failing).
+- **The placeholder cells** are emitted by vir-tui 2.14.0's `placeholder_lines`/`transmit_image_placeholders`; the cover is prepared once (one Pillow decode) and the transmission is skipped cleanly when images are unavailable (env unset, non-interactive, curses session): text-only card, gate notice on stderr.
 - **Floor:** `vir-tui>=2.14.0`.
 - **Tests:** targeted card/cover/adoption suites green; the placeholder grid's diacritics, id-color, and gating are pinned in vir-tui's own suite.
 
@@ -198,17 +210,16 @@ The mock-up layout for #362's image slice: on a terminal wide enough for the car
 
 - **Beside first, block as the narrow fallback, text-only last.** When `width + 2 + cover_columns` fits the terminal, the cover floats in the right margin at the same rows as the text. The reservation happens BEFORE the card prints (vir-tui 2.13.1's `reserve_rows`): the first beside smoke showed that reserving after the text anchored the image to a pre-scroll grid row, ~20 rows above the card. Narrow terminals keep the 5.17.2 reserved-block-above layout. The floor moves to `vir-tui>=2.13.1`.
 - **Fields you asked about** (ISBN, LOC, pages, and the rest) were already in the card: `--card-fields publisher,pages,identifiers` for one run, or the `book_card.fields` section of the config to keep them. LOC/LCC renders under `identifiers` when it is in the book's identifier map.
-- **Fields you asked about** (ISBN, LOC, pages, and the rest) were already in the card: `--card-fields publisher,pages,identifiers` for one run, or the `book_card.fields` section of the config to keep them. LOC/LCC renders under `identifiers` when it is in the book's identifier map.
 - **Tests:** targeted card and cover suites green; CI runs the full battery.
 
 # 5.17.2 (2026-12-28): Size the cover to the card and floor vir-tui at the dimension fix
 
 From Brandon's live cover smoke (the render came out a full-screen giant occupying space without showing the cover properly): two fixes.
 
-- **Upstream:** vir-tui 2.12.3 fixes the placement head — the payload's byte length went into the Kitty protocol's pixel-width field (`s`), so Ghostty scaled a 24-column cover to the whole screen. PNG placements now send no pixel fields at all (the terminal decodes them); raw RGBA requires `pixel_size=(width, height)`. The floor moves to `vir-tui>=2.13.1`, which carries the live-smoke corrections this slice needed: the restored `f=` comma (2.12.4 — an edit had dropped it, the head read `f=100c=26`, and Ghostty rejected the whole transmission silently under `q=2`), the `a=T` display action (2.12.5 — without the protocol's action key the image is stored but never displayed, exactly the "took up space but didn't show" symptom), and `place_image_block`, which owns the reserve-scroll-place dance so this package carries no raw cursor codes (the adoption tripwire stays green).
-- **Here:** the row math folded the cell shape in — terminal cells are roughly twice as tall as they are wide, so the image's raw 2:3 pixel ratio against bare column counts reserved (and rendered) twice the intended height. The cover now renders at 26 columns x 20 rows (near 250px wide, inside the reviewed 250-500px band), and the card starts below it.
-- **The placement dance and the scroll guard.** The cover anchors to the grid at the cursor, and newlines printed after a placement scroll the image away before the card draws — so the flow reserves the rows first, parks a DECSC mark, moves up, places into the block, and DECRC restores the card's start. A second live finding: a grid-anchored image scrolls with content, so when the reserved block plus the card would exceed the window the cover stays text-only instead of being pushed offscreen. The cover is prepared once (one Pillow decode shared by the reservation and the placement; the gate notice unchanged).
-- **Root cause of the invisible render** (found by byte-dumping the wire): an earlier edit had dropped the comma after the protocol's `f=` key — the head read `f=100c=26`, one malformed token, and Ghostty rejected the whole transmission silently under `q=2`. The comma is restored and pinned by a byte-exact head assertion; the RGBA height key is also corrected to `v` (`h` is the crop height per the protocol).
+- **Upstream:** vir-tui 2.12.3 fixes the placement head: the payload's byte length went into the Kitty protocol's pixel-width field (`s`), so Ghostty scaled a 24-column cover to the whole screen. PNG placements now send no pixel fields at all (the terminal decodes them); raw RGBA requires `pixel_size=(width, height)`. The floor moves to `vir-tui>=2.13.1`, which carries the live-smoke corrections this slice needed: the restored `f=` comma (2.12.4: an edit had dropped it, the head read `f=100c=26`, and Ghostty rejected the whole transmission silently under `q=2`), the `a=T` display action (2.12.5: without the protocol's action key the image is stored but never displayed, exactly the "took up space but didn't show" symptom), and `place_image_block`, which owns the reserve-scroll-place dance so this package carries no raw cursor codes (the adoption tripwire stays green).
+- **Here:** the row math folded the cell shape in: terminal cells are roughly twice as tall as they are wide, so the image's raw 2:3 pixel ratio against bare column counts reserved (and rendered) twice the intended height. The cover now renders at 26 columns x 20 rows (near 250px wide, inside the reviewed 250-500px band), and the card starts below it.
+- **The placement dance and the scroll guard.** The cover anchors to the grid at the cursor, and newlines printed after a placement scroll the image away before the card draws, so the flow reserves the rows first, parks a DECSC mark, moves up, places into the block, and DECRC restores the card's start. A second live finding: a grid-anchored image scrolls with content, so when the reserved block plus the card would exceed the window the cover stays text-only instead of being pushed offscreen. The cover is prepared once (one Pillow decode shared by the reservation and the placement; the gate notice unchanged).
+- **Root cause of the invisible render** (found by byte-dumping the wire): an earlier edit had dropped the comma after the protocol's `f=` key: the head read `f=100c=26`, one malformed token, and Ghostty rejected the whole transmission silently under `q=2`. The comma is restored and pinned by a byte-exact head assertion; the RGBA height key is also corrected to `v` (`h` is the crop height per the protocol).
 
 # 5.17.1 (2026-12-28): Place the cover in its own rows and name closed gates
 

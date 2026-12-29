@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.25.0.
+What's done, what's next. Updated as of v5.26.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -67,6 +67,9 @@ Standing rules, unchanged:
 | Verified files | PDF comparison, staged file writes, staged intake, curation plans, batch status and resume, the book card, workflows in the menu, scoped reads and typed operations (#362, #377-#404) | 2026-12-27 | v5.6.0-v5.13.0 |
 | Fixes and recovery | Exact selections, safer paths and reports, crash recovery for every file change, quiet run verbs, shared book selection, and corrected docs (#427-#459) | 2026-12-27 | v5.13.1-v5.14.1 |
 | Pick, review and format | Ids from a pipe and the picker, `--select`, line templates, `run config`, the built-in field list (#448, #449, #451, #454) | 2026-12-27 | v5.15.0 |
+| Receipts, covers and quality | `--preservation-store`, covers on the book card, `--epub-quality` with its review queue and CSV, `run versions`, the qualification tests, `--relations` (first parts of #362, #374, #388, #389, #391, and #460, #469, #471) | 2026-12-27..29 | v5.16.0-v5.24.0 |
+| Audit fixes, round two | Reports and receipts that can't overwrite the library, clean refusals, quiet run verbs, one EPUB reader, real-schema test fixtures (#491-#503, #506-#509) | 2026-12-29 | v5.24.1-v5.25.0 |
+| Merge, rename and summarize | `run merge --merge-missing`, tag renames and templates for a set, `--search --summarize`, `plan_create_book`, current docs (#504, #505, #510-#513) | 2026-12-29 | v5.26.0 |
 
 ## Open work
 

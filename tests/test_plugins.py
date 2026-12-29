@@ -1945,6 +1945,89 @@ class TestPortWriteActions(unittest.TestCase):
                 self.assertEqual(book["formats"], [])
 
 
+class TestCreateBook(unittest.TestCase):
+    """#510: one plan makes a standalone empty book with its metadata."""
+
+    def setUp(self) -> None:
+        from unittest.mock import patch
+
+        from cquarry.write import WritableCalibreDB
+
+        from cquarry_cli.plugins.gates import PluginContext
+
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.db_path = build_scratch(self.root / "library")
+        with WritableCalibreDB(str(self.db_path)) as writer:
+            for label in ("shelf", "reading_status"):
+                writer.create_custom_column(
+                    label, label.title(), "text", is_multiple=False, editable=True
+                )
+        self.enterContext(
+            patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
+        self.context = self.enterContext(
+            PluginContext(
+                plugin_name="import_list",
+                capabilities=("read", "write"),
+                dry_run=False,
+                db_path=str(self.db_path),
+            )
+        )
+
+    def apply(self, *actions) -> int:
+        return self.context.write.apply(
+            str(self.db_path), list(actions), backup_dir=self.root / "backup"
+        )
+
+    def titles(self) -> list[str]:
+        from cquarry.db import CalibreDB
+
+        with CalibreDB(str(self.db_path)) as db:
+            return [book["title"] for book in db.get_all_books()]
+
+    def test_the_book_and_its_metadata_land_together(self) -> None:
+        label, action = self.context.plan.plan_create_book(
+            "The Dispossessed",
+            ["Ursula K. Le Guin"],
+            pubdate="1974-05-01",
+            tags=["Wanted"],
+            identifiers={"isbn": "9780061054884"},
+            columns={"#shelf": "List"},
+        )
+        self.assertEqual(label, "create 'The Dispossessed'")
+        self.assertEqual(self.apply((label, action)), 0)
+        (book,) = [
+            b
+            for b in self.context.db.get_all_books()
+            if b["title"] == "The Dispossessed"
+        ]
+        self.assertEqual(book["authors"], ["Ursula K. Le Guin"])
+        self.assertEqual(book["pubdate"][:10], "1974-05-01")
+        self.assertEqual(book["tags"], ["Wanted"])
+        self.assertEqual(book["identifiers"], {"isbn": "9780061054884"})
+        self.assertEqual((book["series"], book["formats"]), (None, []))
+        self.assertEqual(self.context.db.field(book["id"], "#shelf"), "List")
+        self.assertTrue(list((self.root / "backup").rglob("*.db")))
+
+    def test_a_failed_column_leaves_no_book(self) -> None:
+        plan = self.context.plan
+        self.assertNotEqual(
+            self.apply(plan.plan_create_book("Half", ["A"], columns={"#nope": "x"})), 0
+        )
+        self.assertNotIn("Half", self.titles())
+
+    def test_bad_input_is_refused_while_planning(self) -> None:
+        plan = self.context.plan
+        for args, extra, error in (
+            (("", ["A"]), {}, ValueError),
+            (("T", "One Author"), {}, TypeError),
+            (("T", ["A"]), {"tags": "one, two"}, TypeError),
+            (("T", ["A"]), {"columns": {"#reading_status": "Read"}}, Exception),
+        ):
+            with self.subTest(args=args, extra=extra), self.assertRaises(error):
+                plan.plan_create_book(*args, **extra)
+
+
 class TestContextLifecycle(unittest.TestCase):
     """Issue #81/#102 part 4: the read handle closes; library_dir exists."""
 

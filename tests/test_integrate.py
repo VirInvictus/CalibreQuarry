@@ -356,6 +356,144 @@ class TestConvertVerb(_IntegrateCase):
         self.assertNotIn("Traceback", err)
 
 
+class TestMergeMissing(_IntegrateCase):
+    """#511: --merge-missing fills what the keeper lacks, and nothing else."""
+
+    JPEG = b"\xff\xd8\xff\xe0" + b"cover bytes" * 4
+
+    def setUp(self):
+        super().setUp()
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.db_path)) as wdb:
+            for label, kind in (
+                ("reading_status", "text"),
+                ("date_read", "datetime"),
+                ("shelf", "text"),
+            ):
+                wdb.create_custom_column(
+                    label, label.title(), kind, is_multiple=False, editable=True
+                )
+            wdb.set_publisher(1, "Keeper Press")
+            wdb.set_pubdate(1, None)
+            wdb.set_tags(1, ["Fiction", "Mine"])
+            wdb.set_identifier(1, "isbn", "111")
+            wdb.set_publisher(2, "Other Press")
+            wdb.set_pubdate(2, "1969-03-01")
+            wdb.set_series(2, "Hainish Cycle", 4)
+            wdb.set_languages(2, ["eng"])
+            wdb.set_comments(2, "<p>About it</p>")
+            wdb.set_tags(2, ["fiction", "Classic"])
+            wdb.set_identifiers(2, {"isbn": "222", "goodreads": "5"})
+            wdb.set_rating(2, 4)
+            wdb.set_custom_column(2, "reading_status", "Read")
+            wdb.set_custom_column(2, "date_read", "2026-01-01")
+            wdb.set_custom_column(2, "shelf", "Attic")
+            wdb.set_cover(2, self.JPEG)
+
+    def merge(self, *extra):
+        return self.run_cli(
+            "run", "merge", "--keeper", "1", "--duplicate", "2",
+            "--db", str(self.db_path), *extra,
+        )  # fmt: skip
+
+    def apply(self, *extra):
+        return self.merge(*extra, "--apply", "--backup-dir", str(self.backups))
+
+    def test_the_plan_lists_every_copy_and_every_difference(self):
+        before = self.db_path.read_bytes()
+        code, out, err = self.merge("--merge-missing", "--format", "json")
+        self.assertEqual(code, 0, err)
+        metadata = json.loads(out)["plan"][0]["metadata"]
+        self.assertEqual(
+            sorted(metadata["fill"]), ["comments", "languages", "pubdate", "series"]
+        )
+        self.assertEqual(
+            metadata["fill"]["series"], {"name": "Hainish Cycle", "index": 4.0}
+        )
+        self.assertEqual(metadata["tags"], ["Classic"])
+        self.assertEqual(metadata["identifiers"], {"goodreads": "5"})
+        self.assertTrue(metadata["cover"].endswith("cover.jpg"))
+        self.assertEqual(
+            [(c["field"], c["keeper"], c["duplicate"]) for c in metadata["conflicts"]],
+            [
+                ("publisher", "Keeper Press", "Other Press"),
+                ("identifier isbn", "111", "222"),
+            ],
+        )
+        self.assertEqual(
+            sorted(metadata["not_copied"]),
+            ["#date_read", "#reading_status", "#shelf", "rating"],
+        )
+        code, out, _err = self.merge("--merge-missing")
+        self.assertIn("set series: Hainish Cycle #4", out)
+        self.assertIn(
+            "keep publisher: Keeper Press (the duplicate has Other Press)", out
+        )
+        self.assertIn("not copied: rating, #reading_status, #date_read, #shelf", out)
+        self.assertEqual(self.db_path.read_bytes(), before)
+
+    def test_apply_copies_what_was_missing_and_keeps_the_rest(self):
+        code, out, err = self.apply("--merge-missing")
+        self.assertEqual(code, 0, out + err)
+        with CalibreDB(str(self.db_path)) as db:
+            book = db.get_book(1, include_comments=True)
+            self.assertNotIn(2, db.all_ids())
+            self.assertEqual(book["publisher"], "Keeper Press")
+            self.assertEqual(book["pubdate"][:10], "1969-03-01")
+            self.assertEqual(
+                (book["series"], book["series_index"]), ("Hainish Cycle", 4)
+            )
+            self.assertEqual(book["languages"], ["eng"])
+            self.assertEqual(book["comments"], "<p>About it</p>")
+            self.assertEqual(
+                sorted(tag.casefold() for tag in book["tags"]),
+                ["classic", "fiction", "mine"],
+            )
+            self.assertEqual(book["identifiers"], {"isbn": "111", "goodreads": "5"})
+            self.assertEqual(db.get_cover_bytes(1), self.JPEG)
+            self.assertIsNone(book["rating"])
+            for column in ("#reading_status", "#date_read", "#shelf"):
+                self.assertNotIn(1, db.load_custom_column(column))
+            self.assertIn("PDF", db.get_formats(1))
+
+    def test_without_the_flag_the_metadata_is_not_mentioned_or_copied(self):
+        code, out, _err = self.merge("--format", "json")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            sorted(json.loads(out)["plan"][0]), ["action", "book", "duplicate", "moves"]
+        )
+        self.assertEqual(self.apply()[0], 0)
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertNotIn("Classic", db.get_book(1)["tags"])
+            self.assertIsNone(db.get_book(1)["series"])
+
+    def test_a_refused_value_keeps_both_books_as_they_were(self):
+        with mock.patch(
+            "cquarry.write.WritableCalibreDB.set_languages",
+            side_effect=ValueError("no such language"),
+        ):
+            code, out, _err = self.apply("--merge-missing")
+        self.assertEqual(code, 1)
+        self.assertIn("metadata: no such language", out)
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertEqual(db.all_ids(), {1, 2, 3})
+            self.assertIsNone(db.get_book(1)["series"])
+            self.assertEqual(sorted(db.get_formats(1)), ["EPUB"])
+            self.assertIsNone(db.get_cover_path(1))
+        self.assertEqual(
+            sorted(p.name for p in (self.tmpdir / "Auth A/Keeper Book (1)").iterdir()),
+            ["Book1.epub"],
+        )
+
+    def test_an_unusable_cover_is_named_and_left(self):
+        (self.tmpdir / "Auth A/Duplicate Book (2)/cover.jpg").write_bytes(b"not one")
+        code, out, _err = self.merge("--merge-missing")
+        self.assertEqual(code, 0)
+        self.assertIn("cover (its file is missing or not an image)", out)
+        self.assertEqual(self.apply("--merge-missing")[0], 0)
+
+
 class TestMergeVerb(_IntegrateCase):
     def test_dry_run_shows_the_moves(self):
         code, out, _ = self.run_cli(
