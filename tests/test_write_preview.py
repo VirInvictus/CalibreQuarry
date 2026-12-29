@@ -91,7 +91,8 @@ class _TempDBCase(unittest.TestCase):
         )
         con.execute(
             "INSERT INTO custom_columns (id, label, name, datatype, is_multiple, "
-            "editable, display) VALUES (1, 'audience', 'Audience', 'text', 1, 1, NULL)"
+            "editable, display, normalized) "
+            "VALUES (1, 'audience', 'Audience', 'text', 1, 1, '{}', 1)"
         )
         con.commit()
         con.close()

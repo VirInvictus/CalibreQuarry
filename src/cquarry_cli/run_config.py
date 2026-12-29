@@ -15,6 +15,7 @@ from pathlib import Path
 from vir_tui import available_themes
 
 from cquarry_cli import style
+from cquarry_cli.db_ops_common import emit_verb_json
 
 SCHEMA = "cquarry-config/1"
 
@@ -126,7 +127,7 @@ def report(db: str | None, theme: str | None) -> dict:
 def run_config(args) -> int:
     found = report(getattr(args, "db", None), getattr(args, "theme", None))
     if getattr(args, "format", None) == "json":
-        print(json.dumps(found, indent=2, ensure_ascii=False))
+        emit_verb_json(found)
         return 0
     library, plugins, theme = found["library"], found["plugins"], found["theme"]
     editor = found["editor"]
@@ -145,7 +146,12 @@ def run_config(args) -> int:
         ),
         ("theme", theme["name"] + because(theme["source"])),
         ("", theme["problem"]),
-        ("", "NO_COLOR is set, so nothing is colored" if theme["no_color"] else None),
+        (
+            "",
+            "NO_COLOR is set, so nothing is colored"
+            if theme["no_color"] and not getattr(args, "quiet", False)
+            else None,
+        ),
         ("editor", (editor["command"] or "none") + because(editor["source"])),
         ("versions", ", ".join(f"{k} {v}" for k, v in found["versions"].items() if v)),
     ]

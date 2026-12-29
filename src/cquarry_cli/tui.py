@@ -1006,7 +1006,7 @@ def _action_categories(db: CalibreDB, _db_path: str) -> None:
 
 
 def _action_data_files(db: CalibreDB, _db_path: str) -> None:
-    from cquarry_cli.db_ops import run_data_files
+    from cquarry_cli.db_files import run_data_files
 
     bid = _pick_one_book(db, "Book ID for data files")
     if bid is not None:

@@ -6,7 +6,7 @@ import json
 import sys
 from datetime import datetime
 
-from cquarry_cli.db_ops_common import _readonly_connect
+from cquarry_cli.db_ops_common import _readonly_connect, emit_verb_json
 from cquarry_cli.targets import parse_ids
 
 
@@ -178,7 +178,7 @@ def _annotations_import(con, db_path, args, *, as_json: bool, quiet: bool) -> in
             "kinds": kinds,
         }
         if as_json:
-            print(json.dumps({"plan": plan}, indent=2, ensure_ascii=False))
+            emit_verb_json({"plan": plan})
         elif not quiet:
             print(
                 f"run annotations import plan: {len(annotations)} annotation(s) "
@@ -213,9 +213,7 @@ def _annotations_import(con, db_path, args, *, as_json: bool, quiet: bool) -> in
         print(f"ERROR: the engine refused the import: {e}", file=sys.stderr)
         return 1
     if as_json:
-        print(
-            json.dumps({"book": book_id, "format": fmt, "outcome": outcome}, indent=2)
-        )
+        emit_verb_json({"book": book_id, "format": fmt, "outcome": outcome})
     elif not quiet:
         skipped_note = (
             f", {outcome.get('skipped', 0)} skipped" if outcome.get("skipped") else ""
@@ -279,7 +277,7 @@ def _annotations_remove(con, db_path, args, *, as_json: bool, quiet: bool) -> in
             for r in rows
         ]
         if as_json:
-            print(json.dumps({"plan": plan, "count": len(plan)}, indent=2))
+            emit_verb_json({"plan": plan, "count": len(plan)})
         elif not quiet:
             print(f"run annotations remove plan: {len(plan)} annotation(s):")
             for r in rows:
@@ -313,7 +311,7 @@ def _annotations_remove(con, db_path, args, *, as_json: bool, quiet: bool) -> in
         print(f"ERROR: the engine refused the removal: {e}", file=sys.stderr)
         return 1
     if as_json:
-        print(json.dumps({"removed": removed}, indent=2))
+        emit_verb_json({"removed": removed})
     elif not quiet:
         print(f"Removed {removed} annotation(s).")
     return 0
@@ -369,7 +367,7 @@ def _annotations_reindex(con, db_path, args, *, as_json: bool, quiet: bool) -> i
             "rebuild_scope": "books" if book_ids is not None else "library-wide",
         }
         if as_json:
-            print(json.dumps({"plan": plan}, indent=2))
+            emit_verb_json({"plan": plan})
         elif not quiet:
             if book_ids is not None:
                 head = (
@@ -413,7 +411,7 @@ def _annotations_reindex(con, db_path, args, *, as_json: bool, quiet: bool) -> i
         print(f"ERROR: the engine refused the reindex: {e}", file=sys.stderr)
         return 1
     if as_json:
-        print(json.dumps({"reindexed": reindexed}, indent=2))
+        emit_verb_json({"reindexed": reindexed})
     elif not quiet:
         print(f"Reindexed {reindexed} annotation(s).")
     return 0
@@ -544,7 +542,7 @@ def run_notes_verbs(args) -> int:
             print(f"ERROR: {e}", file=sys.stderr)
             return 1
         if as_json:
-            print(json.dumps({"plan": rows}, indent=2, ensure_ascii=False))
+            emit_verb_json({"plan": rows})
         elif not quiet:
             action = "set" if set_note is not None else "remove"
             print(f"run notes {action} plan ({len(rows)} op row(s)):")
@@ -570,17 +568,12 @@ def run_notes_verbs(args) -> int:
         # #307: --quiet silences chatter, never the JSON payload (the
         # dry-run branch above already emits under --quiet).
         if rc == 0:
-            print(
-                json.dumps(
-                    {
-                        "op": "set" if set_note is not None else "remove",
-                        "ops": rows,
-                        "applied": True,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                    default=str,
-                )
+            emit_verb_json(
+                {
+                    "op": "set" if set_note is not None else "remove",
+                    "ops": rows,
+                    "applied": True,
+                }
             )
         return rc
 

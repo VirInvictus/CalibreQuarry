@@ -272,12 +272,10 @@ class TestMonolithSurfacing(unittest.TestCase):
             }
             # warm the cache the way a first sweep would
             (Path(td) / CACHE_DIR).mkdir(parents=True)
-            from cquarry_cli.modes.epub_quality import (
-                _cache_store,
-                _sha256_file,
-            )
+            from cquarry_cli.modes.epub_quality import _cache_store
+            from cquarry_cli.streams import sha256_file
 
-            _cache_store(Path(td) / CACHE_DIR, _sha256_file(epub), dict(report))
+            _cache_store(Path(td) / CACHE_DIR, sha256_file(epub), dict(report))
             with mock.patch(
                 "cquarry_cli.modes.epub_quality._bindery_quality",
                 return_value=(report, None),

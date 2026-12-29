@@ -18,19 +18,10 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import date
-from importlib.metadata import version as _dist_version
 
 from cquarry.db import CalibreDB
 
 from _fixtures import SCHEMA as _SCHEMA
-
-
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    try:
-        parts = tuple(int(p) for p in _dist_version("cquarry").split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
 
 
 def _years_back(n: int) -> str:
@@ -41,10 +32,6 @@ def _years_back(n: int) -> str:
         return today.replace(year=today.year - n, day=28).isoformat()
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(1, 29, 0),
-    "needs cquarry >= 1.29.0 (the Calibre 9.18 date-search vocabulary)",
-)
 class TestDateSearchVocabulary(unittest.TestCase):
     """Two books at fixed relative offsets: the fresh one carries today
     as its added date (and pubdate), the old one sits 3 years back, past
@@ -66,11 +53,11 @@ class TestDateSearchVocabulary(unittest.TestCase):
                 f"'{ts} 00:00:00',1.0,'a/b','uuid-{bid}')"
             )
             con.execute(
-                f"INSERT INTO authors (id,name,sort,link) VALUES "
-                f"({bid},'A, Writer','A, Writer','https://example.com/{bid}')"
+                "INSERT OR IGNORE INTO authors (id,name,sort) "
+                "VALUES (1,'A, Writer','A, Writer')"
             )
             con.execute(
-                f"INSERT INTO books_authors_link (book,author) VALUES ({bid},{bid})"
+                f"INSERT INTO books_authors_link (book,author) VALUES ({bid},1)"
             )
         con.commit()
         con.close()

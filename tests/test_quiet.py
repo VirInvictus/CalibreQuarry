@@ -106,6 +106,55 @@ class TestQuiet(unittest.TestCase):
                     (0, "tool output\n", ""),
                 )
 
+    def versions(self, *argv, fmt=()):
+        return self.run_verb(
+            "versions", "--versions-root", self.root / "repo", *argv, "--quiet", *fmt
+        )
+
+    def test_versions_keeps_only_what_was_asked_for(self):
+        self.assertEqual(self.versions("--init"), (0, "", ""))
+        self.assertEqual(self.versions("--acquire", "1", "--role", "held"), (0, "", ""))
+        code, out, _ = self.versions("--history", "1", fmt=("--format", "json"))
+        version = json.loads(out)["versions"][0]["version_id"]
+        code, out, err = self.versions("--history", "1")
+        self.assertEqual((code, err, len(out.splitlines())), (0, "", 1))
+        self.assertIn(version[:12], out)
+        self.assertEqual(self.versions("--verify"), (0, "", ""))
+        self.assertEqual(self.versions("--set-role", version, "accepted"), (0, "", ""))
+        into = self.root / "out"
+        self.assertEqual(
+            self.versions("--restore", version, "--into", into), (0, "", "")
+        )
+        self.assertTrue(any(p.is_file() for p in into.rglob("*")))
+        code, out, err = self.versions("--acquire", "9")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("not in this library", err)
+
+    def test_versions_still_prints_defects(self):
+        self.versions("--init")
+        self.versions("--acquire", "1")
+        for path in (self.root / "repo").rglob("*"):
+            if path.is_file() and path.read_bytes() == b"epub":
+                path.chmod(0o644)
+                path.write_bytes(b"bad!")
+        code, out, _ = self.versions("--verify")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"^  [A-Z-]+: ")
+        self.assertNotIn("defect(s)", out)
+
+    def test_config_keeps_its_report(self):
+        with mock.patch.dict("os.environ", {"NO_COLOR": "1"}):
+            loud = self.run_verb("config")[1]
+            code, out, err = self.run_verb("config", "--quiet")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("library:", out)
+        self.assertIn("nothing is colored", loud)
+        self.assertNotIn("nothing is colored", out)
+
+    def test_recover(self):
+        self.check("recover")
+        self.check("recover", *self.apply)
+
     def test_failures_move_to_stderr(self):
         failed = subprocess.CompletedProcess([], 1, "", "it broke")
         with mock.patch.object(integrate.subprocess, "run", return_value=failed):

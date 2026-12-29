@@ -84,7 +84,7 @@ def _build(db_path):
         (json.dumps({"Favourites": [["Dune", "books"]]}),),
     )
     con.execute(
-        "INSERT INTO custom_columns (id,label,name,datatype,is_multiple) "
+        "INSERT INTO custom_columns (id,label,name,datatype,normalized) "
         "VALUES (1,'read','Read','bool',0)"
     )
     con.execute("INSERT INTO custom_column_1 (book,value) VALUES (1,'1')")
@@ -598,7 +598,7 @@ class TestReadSurfaceExitCodes(_TempDBCase):
         with redirect_stdout(out), redirect_stderr(err):
             rc = main(["--reading-progress", "--db", self.db_path])
         self.assertEqual(rc, 0)
-        self.assertIn("1725888000000?", out.getvalue())
+        self.assertIn("1725888000000.0?", out.getvalue())
 
 
 class TestOutputGuard(_TempDBCase):
@@ -777,8 +777,8 @@ class TestExportltRowShape(unittest.TestCase):
             (4, "date_read", "Date Read"),
         ):
             con.execute(
-                "INSERT INTO custom_columns (id,label,name,datatype,is_multiple) "
-                "VALUES (?,?,?,?,?)",
+                "INSERT INTO custom_columns (id,label,name,datatype,is_multiple,"
+                "normalized) VALUES (?,?,?,?,?,0)",
                 (cid, label, name, "text", 1 if label == "translators" else 0),
             )
             con.execute(
@@ -833,7 +833,7 @@ class TestExportltRowShape(unittest.TestCase):
         )
         con.execute("INSERT INTO tags (id,name) VALUES (1,'Fic.SciFi')")
         con.execute("INSERT INTO books_tags_link (book,tag) VALUES (1,1)")
-        con.execute("INSERT INTO books_pages_link (book,pages) VALUES (1,412)")
+        con.execute("UPDATE books_pages_link SET pages=412 WHERE book=1")
         con.execute("INSERT INTO custom_column_2 (book,value) VALUES (1,'Read')")
         con.execute(
             "INSERT INTO custom_column_3 (book,value) VALUES "
@@ -961,7 +961,7 @@ class TestRepeatableShowCustom(_TempDBCase):
         # values differ from book 1's, so a swapped or merged column shows.
         with closing(sqlite3.connect(self.db_path)) as con, con:
             con.execute(
-                "INSERT INTO custom_columns (id,label,name,datatype,is_multiple) "
+                "INSERT INTO custom_columns (id,label,name,datatype,normalized) "
                 "VALUES (2,'signed','Signed','bool',0)"
             )
             con.execute(
@@ -1078,8 +1078,8 @@ class TestRepeatableShowCustom(_TempDBCase):
         # its values back as one native list per book.
         with closing(sqlite3.connect(self.db_path)) as con, con:
             con.execute(
-                "INSERT INTO custom_columns (id,label,name,datatype,is_multiple) "
-                "VALUES (3,'genres','Genres','text',1)"
+                "INSERT INTO custom_columns (id,label,name,datatype,is_multiple,"
+                "normalized) VALUES (3,'genres','Genres','text',1,1)"
             )
             con.execute(
                 "CREATE TABLE custom_column_3 (id INTEGER PRIMARY KEY, "

@@ -7,6 +7,22 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Reading an EPUB's package (5.25.0, #508).** Read-only code calls
+  `epub_archive.read_package()`, which takes the first declared package and
+  bounds every read. Code that goes on to write calls `package_member()`, which
+  refuses an ambiguous book. Both raise only `EpubInspectionError` for bad
+  content. Resolve an href with `member_name()`.
+- **Hashing (5.25.0, #508).** `streams.py` holds the only chunked read loop.
+  Every tier may import it, so it must never import another module of ours.
+- **JSON from the maintenance verbs (5.25.0, #508).** `db_*.py` and
+  `run_config.py` print it with `db_ops_common.emit_verb_json()`.
+- **Test fixtures (5.25.0, #507).** `tests/_fixtures.SCHEMA` is read from
+  `create_library()`. It leaves out four triggers that need the engine's SQL
+  functions. Don't create a Calibre table in a test: it already exists.
+- **Read and write modules (5.25.0, #507).** `tests/test_suite_hygiene.py` holds
+  the list of write modules. A new one goes on it.
+- **`run versions` output (5.25.0, #506).** `_summary` lines say what an action
+  did and `--quiet` drops them. `_lines` hold what was asked for.
 - **One book id from a flag (5.24.2, #494).** Use `targets.parse_book_id()`. It
   refuses text, blanks and numbers below 1 with a message that names the flag.
 - **Dry plans that need a writer (5.24.2, #501).** Use `backups.planning_writer()`.

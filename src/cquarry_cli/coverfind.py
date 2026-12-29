@@ -32,16 +32,20 @@ from __future__ import annotations
 import posixpath
 import zipfile
 import xml.etree.ElementTree as ET
-import zlib
-from urllib.parse import unquote
 
 from cquarry.helpers import sniff_image_format
+
+from cquarry_cli.epub_archive import (
+    EpubInspectionError,
+    member_name,
+    read_member,
+    read_package,
+)
 
 #: The raster extensions the named-cover fallback considers. An SVG named
 #: cover.svg is a real shape in EPUB3 land and add_book refuses it
 #: sniff-or-raise, so it is not a candidate here either.
 _IMAGE_EXTS = (".jpg", ".jpeg", ".png")
-_XML_LIMIT = 8 * 1024 * 1024
 _IMAGE_LIMIT = 32 * 1024 * 1024
 
 
@@ -91,16 +95,6 @@ def _candidate_names(opf: ET.Element, items: list[dict[str, str]]) -> list[str]:
     return names
 
 
-def _resolve_name(href: str, opf_dir: str) -> str:
-    """An OPF href as an archive entry name: fragment-stripped, percent-
-    decoded, resolved against the OPF's directory inside the zip."""
-    rel = unquote(href.split("#")[0].strip())
-    if not rel:
-        return ""
-    joined = posixpath.normpath(posixpath.join(opf_dir, rel))
-    return joined.lstrip("/")
-
-
 def declared_epub_cover(path: str) -> bytes | None:
     """The EPUB's declared cover image bytes, or None.
 
@@ -110,21 +104,7 @@ def declared_epub_cover(path: str) -> bytes | None:
     """
     try:
         with zipfile.ZipFile(path) as z:
-            container_bytes = _read_member(z, "META-INF/container.xml", _XML_LIMIT)
-            if container_bytes is None:
-                return None
-            container = ET.fromstring(container_bytes)
-            opf_name = None
-            for el in container.iter():
-                if _local(el.tag) == "rootfile" and el.get("full-path"):
-                    opf_name = el.get("full-path")
-                    break
-            if opf_name is None:
-                return None
-            opf_bytes = _read_member(z, opf_name, _XML_LIMIT)
-            if opf_bytes is None:
-                return None
-            opf = ET.fromstring(opf_bytes)
+            opf_name, opf = read_package(z)
             items = _opf_items(opf)
             opf_dir = posixpath.dirname(opf_name)
             # The declared tiers are preference-ordered, not size-ordered:
@@ -132,7 +112,7 @@ def declared_epub_cover(path: str) -> bytes | None:
             # matter how small. Each candidate falls through on a missing
             # entry or non-JPEG/PNG bytes (the declared-SVG shape).
             for href in _candidate_names(opf, items):
-                data = _entry_bytes(z, _resolve_name(href, opf_dir))
+                data = _entry_bytes(z, member_name(href, opf_dir))
                 if data is not None:
                     return data
             best: tuple[int, bytes] | None = None
@@ -156,22 +136,13 @@ def _entry_bytes(z: zipfile.ZipFile, name: str) -> bytes | None:
     else None (a declared path absent from the archive, an SVG, junk, a
     damaged or encrypted member — the per-candidate catch keeps the
     later tiers alive instead of discarding the whole file)."""
-    data = _read_member(z, name, _IMAGE_LIMIT)
-    return data if data is not None and sniff_image_format(data) is not None else None
-
-
-def _read_member(z: zipfile.ZipFile, name: str, limit: int) -> bytes | None:
     if not name:
         return None
     try:
-        entry = z.getinfo(name)
-        if entry.file_size > limit:
-            return None
-        with z.open(entry) as member:
-            data = member.read(limit + 1)
-        return data if len(data) <= limit else None
-    except KeyError, OSError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error:
+        data = read_member(z, name, limit=_IMAGE_LIMIT)
+    except EpubInspectionError:
         return None
+    return data if sniff_image_format(data) is not None else None
 
 
 def _is_named_cover(name: str) -> bool:

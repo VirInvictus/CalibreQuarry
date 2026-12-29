@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 import sys
 from pathlib import Path
 
-from cquarry_cli.db_ops_common import _readonly_connect
+from cquarry_cli.db_ops_common import _readonly_connect, emit_verb_json
 
 
 def run_maintain(args) -> int:
@@ -71,13 +70,7 @@ def run_maintain(args) -> int:
             "include_fts": want_fts,
         }
         if as_json:
-            print(
-                json.dumps(
-                    {"db": main_report, "fts": fts_report, "plan": plan},
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
+            emit_verb_json({"db": main_report, "fts": fts_report, "plan": plan})
         elif not quiet:
             print("run maintain plan (read-only report, nothing executed):")
             print(
@@ -162,13 +155,7 @@ def run_maintain(args) -> int:
         return 1
 
     if as_json:
-        print(
-            json.dumps(
-                {"results": outcome, "db": main_report, "fts": fts_report},
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+        emit_verb_json({"results": outcome, "db": main_report, "fts": fts_report})
     elif not quiet:
         ran = []
         if outcome.get("vacuumed"):
@@ -229,23 +216,19 @@ def run_refresh_sizes(args) -> int:
     if not getattr(args, "apply", False):
         plan = {"mismatched": len(mismatches), "rows": len(rows)}
         if getattr(args, "format", None) == "json":
-            print(
-                json.dumps(
-                    {
-                        "plan": plan,
-                        "mismatches": [
-                            {
-                                "path": rel,
-                                "format": fmt,
-                                "stored": stored,
-                                "actual": actual,
-                            }
-                            for rel, fmt, name, stored, actual in mismatches
-                        ],
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
+            emit_verb_json(
+                {
+                    "plan": plan,
+                    "mismatches": [
+                        {
+                            "path": rel,
+                            "format": fmt,
+                            "stored": stored,
+                            "actual": actual,
+                        }
+                        for rel, fmt, name, stored, actual in mismatches
+                    ],
+                }
             )
         elif not getattr(args, "quiet", False):
             print(
@@ -282,7 +265,7 @@ def run_refresh_sizes(args) -> int:
     # #307: JSON mode owns stdout alone (the sibling verbs' as_json
     # shape); the human summary rides text mode only.
     if getattr(args, "format", None) == "json":
-        print(json.dumps({"refreshed": refreshed}, indent=2))
+        emit_verb_json({"refreshed": refreshed})
     elif not getattr(args, "quiet", False):
         print(f"Refreshed {refreshed} format size(s).")
     return 0
@@ -326,6 +309,7 @@ def run_recover(args) -> int:
 
     db_path = find_db(getattr(args, "db", None))
     as_json = getattr(args, "format", None) == "json"
+    quiet = getattr(args, "quiet", False)
     wanted = getattr(args, "acknowledge", None)
     store_path = getattr(args, "preservation_store", None)
     if preserve.refuse_store(store_path, db_path):
@@ -344,7 +328,9 @@ def run_recover(args) -> int:
 
     if not getattr(args, "apply", False):
         if as_json:
-            print(json.dumps({"interrupted": rows}, indent=2, ensure_ascii=False))
+            emit_verb_json({"interrupted": rows})
+        elif quiet:
+            pass  # the exit code says whether anything was interrupted
         elif not rows:
             print("No interrupted writes.")
         else:
@@ -391,17 +377,16 @@ def run_recover(args) -> int:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "results": rows,
-                    "acknowledged": wanted,
-                    "still_interrupted": [row["tx_id"] for row in waiting],
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
+        emit_verb_json(
+            {
+                "results": rows,
+                "acknowledged": wanted,
+                "still_interrupted": [row["tx_id"] for row in waiting],
+            }
         )
+    elif quiet:
+        if waiting:
+            print("\n".join(_recovery_lines(waiting)), file=sys.stderr)
     elif not rows:
         print("No interrupted writes.")
     elif wanted is not None:

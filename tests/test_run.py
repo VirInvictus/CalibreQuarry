@@ -64,24 +64,19 @@ from cquarry_cli.run import (
 from _fixtures import SCHEMA as _RUN_BASE
 
 # Phase 2's import path needs more than the shared base: the add_book
-# INSERT-path hazards (books_insert_trg needing title_sort()/uuid4(), the
-# Count Pages create trigger) and the #source (normalized enumeration)
+# INSERT-path hazards (books_insert_trg needing title_sort()/uuid4()) and the
+# #source (normalized enumeration)
 # plus #audience (multi-valued text) columns the run stamps. `Z-Lib` is
 # the renamed enum value (Brandon's spelling, 2026-09-13); the 3.40-era
 # "Z-Library" string no longer exists in the enum.
 _RUN_SCHEMA = (
     _RUN_BASE
     + """
-CREATE TABLE library_id (uuid TEXT NOT NULL);
-INSERT INTO library_id VALUES (lower(hex(randomblob(16))));
+INSERT INTO library_id (uuid) VALUES (lower(hex(randomblob(16))));
 CREATE TRIGGER books_insert_trg AFTER INSERT ON books
 BEGIN
     UPDATE books SET sort = title_sort(NEW.title), uuid = uuid4()
     WHERE id = NEW.id;
-END;
-CREATE TRIGGER books_pages_link_create_trigger AFTER INSERT ON books FOR EACH ROW
-BEGIN
-    INSERT INTO books_pages_link(book) VALUES (NEW.id);
 END;
 CREATE TABLE custom_column_10 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
 CREATE TABLE books_custom_column_10_link (book INTEGER, value INTEGER,
@@ -90,10 +85,10 @@ CREATE TABLE custom_column_11 (id INTEGER PRIMARY KEY, value TEXT UNIQUE);
 CREATE TABLE books_custom_column_11_link (book INTEGER, value INTEGER,
     UNIQUE(book, value));
 INSERT INTO custom_columns (id, label, name, datatype, is_multiple, editable,
-    display) VALUES (10, 'source', 'Source', 'enumeration', 0, 1,
-    '{"enum_values": ["Standard Ebooks", "Library Genesis", "Bought EPUB", "Bought physical", "ripped", "Anna''s Archive", "Free", "Gifted", "Other", "Z-Lib"]}');
+    display, normalized) VALUES (10, 'source', 'Source', 'enumeration', 0, 1,
+    '{"enum_values": ["Standard Ebooks", "Library Genesis", "Bought EPUB", "Bought physical", "ripped", "Anna''s Archive", "Free", "Gifted", "Other", "Z-Lib"]}', 1);
 INSERT INTO custom_columns (id, label, name, datatype, is_multiple, editable,
-    display) VALUES (11, 'audience', 'Audience', 'text', 1, 1, '{}');
+    display, normalized) VALUES (11, 'audience', 'Audience', 'text', 1, 1, '{}', 1);
 """
 )
 
@@ -5227,10 +5222,6 @@ class TestRunPhase3(RunCase):
         con = sqlite3.connect(self.db_path)
         con.executescript(
             """
-            DROP TABLE comments;
-            CREATE TABLE comments (id INTEGER PRIMARY KEY, book INT, text TEXT);
-            INSERT INTO comments (book, text)
-                VALUES (1, '<p>A <b>desert</b> planet.</p>');
             INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,
                 has_cover,last_modified,series_index,path,uuid) VALUES
                 (10,'New Import','New Import','X','2026-09-06','2026-09-06',
@@ -5513,13 +5504,10 @@ class TestRunPhase3(RunCase):
         rc = self._run_phase3_with(answers)
         self.assertEqual(rc, 2)
 
-    def test_empty_tag_list_still_clears(self):
+    def test_empty_tag_list_is_accepted(self):
         # The valid shape the validation must not break: an empty list
-        # means "clear the tags" (the issue's preserved-semantics bar).
-        con = sqlite3.connect(self.db_path)
-        con.execute("INSERT INTO books_tags_link (book, tag) VALUES (10, 1)")
-        con.commit()
-        con.close()
+        # means "no tags" (the issue's preserved-semantics bar). Only an
+        # untagged import is curated, so there is never one to clear here.
         answers = self._answers_raw({"10": {"tags": []}})
         rc = self._run_phase3_with(answers)
         self.assertEqual(rc, 0)

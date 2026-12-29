@@ -647,6 +647,15 @@ class TestRecovery(Library):
         )
         self.assertEqual(done.returncode, 97, done.stderr)
 
+    def test_quiet_recovery_leaves_the_exit_code(self):
+        self.crash()
+        self.assertEqual(self.run_cli("--quiet"), (1, "", ""))
+        code, out, err = self.run_cli("--quiet", "--format", "json")
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(len(json.loads(out)["interrupted"]), 1)
+        apply = ("--apply", "--backup-dir", str(self.backups), "--quiet")
+        self.assertEqual(self.run_cli(*apply)[:2], (0, ""))
+
     def test_a_committed_move_is_finished(self):
         # 5.14.0 (#459): cquarry 3.5 journals file work after the commit too.
         self.crash_in("db.update_title(1, 'Renamed')", "queue_relayout_0")
@@ -699,7 +708,6 @@ class TestRecovery(Library):
     def test_the_restoration_receipt_names_the_restored_file(self):
         # #492: through the verb, the engine reports both directions alike.
         with contextlib.closing(sqlite3.connect(self.db_path)) as con:
-            con.execute("CREATE TABLE library_id (id INTEGER PRIMARY KEY, uuid TEXT)")
             con.execute("INSERT INTO library_id (uuid) VALUES ('lib-uuid')")
             con.commit()
         self.crash()

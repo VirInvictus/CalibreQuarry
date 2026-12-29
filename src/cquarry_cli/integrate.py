@@ -49,14 +49,13 @@ def dispatch_integrate(args) -> int:
     from cquarry.db import CalibreDB
     from cquarry_cli.cli import find_db
     from cquarry_cli.coversource import run_cover_source
-    from cquarry_cli.db_ops import (
+    from cquarry_cli.db_files import run_data_files, run_trash
+    from cquarry_cli.db_fts import run_fts_index
+    from cquarry_cli.db_lifecycle import (
         run_backup_metadata,
         run_clone,
         run_create_library,
-        run_data_files,
-        run_fts_index,
         run_restore_database,
-        run_trash,
     )
     from cquarry_cli.integrate_verbs.backfill import run_backfill
     from cquarry_cli.integrate_verbs.export import run_catalog, run_export

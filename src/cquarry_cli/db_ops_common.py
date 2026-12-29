@@ -1,4 +1,4 @@
-"""Shared plumbing for the db_ops domain modules (#327): the read-only
+"""Shared plumbing for the db_* verb modules (#327): the read-only
 connection helper the maintain, refresh-sizes, and annotations/notes
 verbs all open."""
 

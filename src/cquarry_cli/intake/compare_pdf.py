@@ -46,6 +46,7 @@ from cquarry_cli.intake.common import (
     resolve_db_path,
 )
 from cquarry_cli.output import open_output
+from cquarry_cli.streams import CHUNK_BYTES, feed
 
 SCHEMA = "pdf-comparison/1"
 
@@ -112,18 +113,20 @@ def _stream_digest(entry: dict) -> str:
     filters = list(filters or [])
     raw, plain = hashlib.sha256(), hashlib.sha256()
     inflate = zlib.decompressobj() if filters == ["/FlateDecode"] else None
+
+    def unpack(chunk: bytes) -> None:
+        nonlocal inflate
+        try:
+            # Bounded, so a hostile stream can't fill memory.
+            while chunk and inflate is not None:
+                plain.update(inflate.decompress(chunk, CHUNK_BYTES))
+                chunk = inflate.unconsumed_tail
+        except zlib.error:
+            inflate = None
+
     try:
         with open(entry["datafile"], "rb") as stream:
-            while chunk := stream.read(1024 * 1024):
-                raw.update(chunk)
-                if inflate is not None:
-                    try:
-                        # Bounded, so a hostile stream can't fill memory.
-                        while chunk:
-                            plain.update(inflate.decompress(chunk, 1024 * 1024))
-                            chunk = inflate.unconsumed_tail
-                    except zlib.error:
-                        inflate = None
+            feed(stream, raw.update, unpack)
     except (OSError, KeyError) as exc:
         raise Unavailable(f"stream data is missing: {exc}") from exc
     if inflate is not None and inflate.eof:

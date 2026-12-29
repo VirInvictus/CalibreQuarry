@@ -22,22 +22,10 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-import cquarry
 
 from cquarry_cli.guards import CalibreProbeFailure
 from cquarry_cli.plugins.gates import _PLAN_GATE, _WRITE_GATE
 from cquarry_cli.writeops import notes_write_op
-
-
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    raw = getattr(cquarry, "__version__", None)
-    if not raw:
-        return False
-    try:
-        parts = tuple(int(p) for p in str(raw).split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
 
 
 class TestNotesDoor(unittest.TestCase):
@@ -106,10 +94,6 @@ _SIDE = """
     """
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(2, 15, 0),
-    "needs cquarry >= 2.15.0 (the cquarry.writenotes tier)",
-)
 class _NotesSidecar(unittest.TestCase):
     """A metadata.db the engine can plan against plus a trigger-free
     sidecar; the backup anchor sits OUTSIDE the library directory like a

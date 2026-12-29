@@ -1,39 +1,60 @@
-"""One shared fixture module for the suite: the canonical Calibre-shaped
-schema every temp-library test builds, plus a small builder over it.
+"""One shared fixture module for the suite: Calibre's own schema, plus a small
+builder over it.
 
-Before 3.61.0 every test file carried its own ``_SCHEMA`` DDL copy (19 of
-them by the 2026-10-07 count), drifted in both directions: the write-path
-shapes (the id + UNIQUE(book, type) identifiers table cquarry's set_identifier
-documents, the id-bearing comments table, the preferences UNIQUE(key) the
-3.53 fixture trap pins) were missing from copies that later grew tests
-needing them, and one copy carried ``custom_column_1 (book, value)``, a
-shape real Calibre never had. This file is the ONE copy. Test modules
-import it (``from _fixtures import SCHEMA, build_library``) and append
-only their genuinely local extras (the FTS sidecar, schema-verb shapes)
-after the import. ``tests/`` is on sys.path under unittest discover and
+``SCHEMA`` is read from a library that ``cquarry.write.create_library()`` just
+made, so the tables, columns, constraints and most triggers cannot drift from
+the ones a real library has (#507). Test modules import it
+(``from _fixtures import SCHEMA, build_library``) and append only their local
+extras after the import. ``tests/`` is on sys.path under unittest discover and
 under direct file runs, so the plain import works both ways.
 
-Constraint choices: UNIQUE carries only what the code under test relies
-on or a recorded fixture trap pins (link-table pairs, identifiers
-(book, type), comments (book), preferences (key), metadata_dirtied
-(book), custom_columns.label). Entity tables stay loose on purpose:
-authors/tags/ratings name uniqueness is Calibre's code-level job
-(cquarry's _resolve_or_create), and several fixtures legitimately seed
-repeated display rows.
+``_LEFT_OUT`` names what the fixtures do without, and why.
 
-The custom-column value/link tables (custom_column_N,
-books_custom_column_N_link) are deliberately NOT here: their ids and
-labels are fixture-specific (audience in one file, read in another,
-source/audience enumerations in a third), and shipping an unregistered
-value table would be a state no real library is in -- cquarry's
---add-custom-column allocates the next id and collides with it. A file
-that needs value tables appends them after the import, beside the
-registry rows it seeds.
+The custom-column value and link tables (custom_column_N,
+books_custom_column_N_link) are not here: their ids and labels are
+fixture-specific, and an unregistered value table is a state no real library is
+in. A file that needs them appends them beside the registry rows it seeds.
 """
 
+import contextlib
 import sqlite3
+import tempfile
+from pathlib import Path
 
-from cquarry_cli.plugins.scratch import SCRATCH_SCHEMA as SCHEMA
+from cquarry.write import create_library
+
+_LEFT_OUT = (
+    # These call title_sort() and uuid4(), which only the engine's connections
+    # register, and they would overwrite the sort and uuid a test seeds.
+    "books_insert_trg",
+    "books_update_trg",
+    "series_insert_trg",
+    "series_update_trg",
+)
+
+
+def _engine_schema() -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = create_library(Path(tmp) / "library")
+        with contextlib.closing(sqlite3.connect(path)) as con:
+            rows = con.execute(
+                "SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY rowid"
+            ).fetchall()
+    # The tables behind an FTS5 index are made by the index itself.
+    virtual = [name for name, sql in rows if sql.startswith("CREATE VIRTUAL")]
+    return "".join(
+        f"{sql};\n"
+        for name, sql in rows
+        if name not in _LEFT_OUT
+        and not any(
+            name in (f"{v}_{part}" for part in ("data", "idx", "docsize", "config"))
+            for v in virtual
+        )
+    )
+
+
+SCHEMA = _engine_schema()
 
 
 def _entity_id(con, table, column, value, extra=""):
@@ -161,15 +182,11 @@ def build_library(path, books=()):
 
 def seed_acquisition_receipt(db_path, manifest_path, data):
     """Model an already committed import without invoking external tools."""
-    import contextlib
-    from pathlib import Path
-
     from cquarry.db import CalibreDB
 
     from cquarry_cli import acquisition, manifest
 
     with contextlib.closing(sqlite3.connect(db_path)) as con:
-        con.execute("CREATE TABLE IF NOT EXISTS library_id (uuid TEXT NOT NULL)")
         con.execute(
             "INSERT INTO library_id (uuid) SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM library_id)"
         )

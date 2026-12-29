@@ -15,24 +15,12 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-import cquarry
 from cquarry.db import CalibreDB
 
 from cquarry_cli.cli import main
 from cquarry_cli.modes.analytics import show_genre_breakdown
 
 from _fixtures import SCHEMA as _SCHEMA
-
-
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    raw = getattr(cquarry, "__version__", None)
-    if not raw:
-        return False
-    try:
-        parts = tuple(int(p) for p in str(raw).split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
 
 
 def _build(db_path):
@@ -173,21 +161,6 @@ class TestGenreBreakdown(_TempDBCase):
         self.assertEqual(ctx.exception.code, 2)
 
 
-@unittest.skipUnless(
-    _cquarry_at_least(2, 18, 0),
-    "needs cquarry >= 2.18.0 (GenreDistribution attrs, the tags separator)",
-)
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    """The suite's floor-pin gate (module-local copy, the convention)."""
-    try:
-        from importlib.metadata import version
-
-        parts = tuple(int(p) for p in version("cquarry").split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
-
-
 class TestGenreAdoption(_TempDBCase):
     """The cquarry 2.17-2.18 adoption (#282/#283): the depth split
     follows the library's tags separator, and the synthetic no-tags
@@ -306,11 +279,8 @@ class TestGenreAdoption(_TempDBCase):
         # above anticipated, still one opaque row, never a fabricated
         # two-level path.
         raw_rows = [g for g in rows if g["path"] == "Fic .SciFi"]
-        if _cquarry_at_least(2, 19, 2):
-            self.assertEqual(len(raw_rows), 1)
-            self.assertEqual(raw_rows[0]["level"], 1)
-        else:
-            self.assertNotIn("Fic .SciFi", paths)
+        self.assertEqual(len(raw_rows), 1)
+        self.assertEqual(raw_rows[0]["level"], 1)
 
 
 if __name__ == "__main__":

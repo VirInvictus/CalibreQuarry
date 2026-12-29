@@ -28,8 +28,7 @@ from _fixtures import SCHEMA as _BASE
 from cquarry_cli.cli import main
 
 # run add's INSERT path rides the same add_book hazards as phase 2's
-# fixture (books_insert_trg needs title_sort()/uuid4(); the pages trigger
-# mirrors every real library). No custom columns: run add stamps none.
+# fixture (books_insert_trg needs title_sort()/uuid4()). No custom columns: run add stamps none.
 _ADD_SCHEMA = (
     _BASE
     + """
@@ -37,10 +36,6 @@ CREATE TRIGGER books_insert_trg AFTER INSERT ON books
 BEGIN
     UPDATE books SET sort = title_sort(NEW.title), uuid = uuid4()
     WHERE id = NEW.id;
-END;
-CREATE TRIGGER books_pages_link_create_trigger AFTER INSERT ON books FOR EACH ROW
-BEGIN
-    INSERT INTO books_pages_link(book) VALUES (NEW.id);
 END;
 """
 )

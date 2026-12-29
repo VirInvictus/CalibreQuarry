@@ -88,7 +88,7 @@ class TestOpfDiagnostics334(_CliCase):
         self.assertEqual(opf_drift_compare(clean, book), [])
 
     def test_restore_report_names_unrecognized_metadata(self):
-        from cquarry_cli.db_ops import _show_restore_unrecognized_meta
+        from cquarry_cli.db_lifecycle import _show_restore_unrecognized_meta
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -102,7 +102,7 @@ class TestOpfDiagnostics334(_CliCase):
         self.assertIn("not restored by tools", lines[1])
 
     def test_empty_report_prints_nothing(self):
-        from cquarry_cli.db_ops import _show_restore_unrecognized_meta
+        from cquarry_cli.db_lifecycle import _show_restore_unrecognized_meta
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):

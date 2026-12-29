@@ -30,10 +30,6 @@ from cquarry_cli.modes.catalog import write_all_wings, write_catalog
 
 from _fixtures import SCHEMA as _SCHEMA, seed_book
 
-_SCHEMA += """
-CREATE TABLE conversion_options (book INT, format TEXT, data BLOB);
-"""
-
 
 class TestCatalogCacheIsolation(unittest.TestCase):
     def setUp(self):
@@ -45,12 +41,13 @@ class TestCatalogCacheIsolation(unittest.TestCase):
             "INSERT INTO books (id,title,sort,author_sort,timestamp,pubdate,"
             "has_cover,last_modified,series_index,path,uuid) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             [
-                # BINARY order: 'Banks, A' < 'anders, Z'; folded order reverses.
+                # SQLite folds only ASCII case, so 'É, Z' < 'é, A'; the catalog's
+                # own order reverses them.
                 (
                     1,
                     "T1",
                     "T1",
-                    "anders, Z",
+                    "é, A",
                     "2024-01-01",
                     "2020-01-01",
                     0,
@@ -63,7 +60,7 @@ class TestCatalogCacheIsolation(unittest.TestCase):
                     2,
                     "T2",
                     "T2",
-                    "Banks, A",
+                    "É, Z",
                     "2024-01-01",
                     "2020-01-01",
                     0,
@@ -84,7 +81,7 @@ class TestCatalogCacheIsolation(unittest.TestCase):
 
     def test_write_catalog_does_not_reorder_books_cache(self):
         before = [b["id"] for b in self.db.get_all_books()]
-        self.assertEqual(before, [2, 1])  # SQL ORDER BY author_sort (BINARY)
+        self.assertEqual(before, [2, 1])  # SQL ORDER BY author_sort
         out = os.path.join(tempfile.gettempdir(), "cquarry_test_catalog.txt")
         try:
             write_catalog(self.db, out, quiet=True)
@@ -900,23 +897,6 @@ class TestJsonOutputPaths(unittest.TestCase):
         self.assertIn("author_links", payload[0])
 
 
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    import cquarry
-
-    raw = getattr(cquarry, "__version__", None)
-    if not raw:
-        return False
-    try:
-        parts = tuple(int(p) for p in str(raw).split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
-
-
-@unittest.skipUnless(
-    _cquarry_at_least(2, 18, 0),
-    "needs cquarry >= 2.18.0 (detect_series_gap_runs)",
-)
 class TestSeriesGapRuns(unittest.TestCase):
     """The cquarry 2.18 gap-runs adoption (#283): the series report's
     missing-index output carries compact runs with no 1000-entry cap.

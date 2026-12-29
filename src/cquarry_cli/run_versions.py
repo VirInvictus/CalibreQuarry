@@ -78,12 +78,17 @@ def _check_output(args) -> None:
 
 
 def _finish(payload: dict[str, Any], args, db=None) -> int:
+    """Print the result. ``_lines`` is what the action was asked to show;
+    ``_summary`` only says what it did, so ``--quiet`` drops it."""
     lines = payload.pop("_lines", [])
+    summary = payload.pop("_summary", [])
     if getattr(args, "format", None) == "json":
         from cquarry_cli.modes.common import emit_json
 
         emit_json(payload, getattr(args, "output", None), db.db_path if db else None)
         return 0
+    if not getattr(args, "quiet", False):
+        lines = [*summary, *lines]
     for line in lines:
         print(line)
     return 0
@@ -157,7 +162,7 @@ def _init(args) -> int:
             "verb": "run versions init",
             "root": str(root),
             "repository_uuid": repo.repository_uuid,
-            "_lines": [f"version repository initialized at {root}"],
+            "_summary": [f"version repository initialized at {root}"],
         },
         args,
     )
@@ -172,7 +177,10 @@ def _acquire(args) -> int:
         book = _resolve_book(db, book_id)
         if book is None:
             return _refuse(f"book {book_id} is not in this library")
-        fmt = getattr(args, "object_format", None) or "EPUB"
+        raw = getattr(args, "object_format", None)
+        fmt = "EPUB" if raw is None else raw.strip().upper()
+        if not fmt:
+            return _refuse("--object-format is blank")
         if fmt not in (book["formats"] or []):
             return _refuse(f"book {book_id} has no {fmt} format")
         try:
@@ -204,7 +212,7 @@ def _acquire(args) -> int:
                 "format": obj["format"],
                 "digest": obj["digest"],
                 "size": obj["size"],
-                "_lines": [
+                "_summary": [
                     f'book {book_id} "{book["title"][:60]}": {manifest["role"]} '
                     f"version {manifest['version_id'][:12]} ({obj['format']}, "
                     f"{obj['digest'][:12]}, {obj['size']} bytes)",
@@ -229,7 +237,7 @@ def _history(args) -> int:
             versions = repo.history(book["uuid"])
         except VersionRepoError as e:
             return _refuse(str(e))
-        lines = [f"book {book_id}: {len(versions)} retained version(s)"]
+        lines = []
         for manifest in versions:
             obj = (manifest.get("objects") or [{}])[0]
             lines.append(
@@ -245,6 +253,7 @@ def _history(args) -> int:
                 "book_uuid": book["uuid"],
                 "count": len(versions),
                 "versions": versions,
+                "_summary": [f"book {book_id}: {len(versions)} retained version(s)"],
                 "_lines": lines,
             },
             args,
@@ -280,19 +289,20 @@ def _verify(args) -> int:
     except VersionRepoError as e:
         return _refuse(str(e))
     defects = [f for f in report["findings"] if f["code"] in _DEFECT_CODES]
-    lines = [
+    summary = [
         f"verify [{report['scope']}]: {report['versions_scanned']} version(s), "
         f"{len(defects)} defect(s), "
         f"{sum(1 for f in report['findings'] if f['code'] == 'OBJECT-UNREFERENCED')} "
         "unreferenced object(s) (prune candidates, not defects)"
     ]
-    for finding in report["findings"]:
-        lines.append(
-            f"  {finding['code']}: {finding.get('storage_ref') or finding.get('path')}"
-        )
+    lines = [
+        f"  {finding['code']}: {finding.get('storage_ref') or finding.get('path')}"
+        for finding in report["findings"]
+    ]
     payload = report | {
         "tool": "calibrequarry",
         "verb": "run versions verify",
+        "_summary": summary,
         "_lines": lines,
     }
     return _finish(payload, args) or (1 if defects else 0)
@@ -310,11 +320,12 @@ def _retention(args) -> int:
         plan = repo.retention_plan(book_uuid=book_uuid)
     except VersionRepoError as e:
         return _refuse(str(e))
-    lines = [
+    summary = [
         f"retention dry run [{plan['scope']}]: {len(plan['versions'])} version(s), "
         f"{plan['reclaimable_bytes_if_pruned']} bytes uniquely reclaimable "
         "IF pruning were authorized -- this verb never deletes"
     ]
+    lines = []
     for row in plan["versions"]:
         lines.append(
             f"  {row['version_id'][:12]}  {row['role']:<8}  shared with "
@@ -323,6 +334,7 @@ def _retention(args) -> int:
     payload = plan | {
         "tool": "calibrequarry",
         "verb": "run versions retention",
+        "_summary": summary,
         "_lines": lines,
     }
     return _finish(payload, args)
@@ -337,10 +349,11 @@ def _diff(args) -> int:
         report = repo.diff(version_a, version_b)
     except VersionRepoError as e:
         return _refuse(str(e))
-    lines = [
+    summary = [
         f"diff {version_a[:12]} -> {version_b[:12]} "
         f"({report['role_a']} -> {report['role_b']})"
     ]
+    lines = []
     for row in report["objects"]:
         change = (
             (
@@ -354,6 +367,7 @@ def _diff(args) -> int:
     payload = report | {
         "tool": "calibrequarry",
         "verb": "run versions diff",
+        "_summary": summary,
         "_lines": lines,
     }
     return _finish(payload, args)
@@ -377,7 +391,7 @@ def _set_role(args) -> int:
             "version_id": manifest["version_id"],
             "role": manifest["role"],
             "role_history": manifest.get("role_history") or [],
-            "_lines": [f"{manifest['version_id'][:12]} is now {manifest['role']}"],
+            "_summary": [f"{manifest['version_id'][:12]} is now {manifest['role']}"],
         },
         args,
     )
@@ -410,7 +424,7 @@ def _restore(args) -> int:
             "version_id": args.versions_restore,
             "target": str(target),
             "written": [str(p) for p in written],
-            "_lines": lines,
+            "_summary": lines,
         },
         args,
     )

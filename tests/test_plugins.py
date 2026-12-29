@@ -1984,8 +1984,7 @@ class TestContextLifecycle(unittest.TestCase):
             root = Path(tmp)
             scratch = build_scratch(root / "library")
             with contextlib.closing(sqlite3.connect(scratch)) as con, con:
-                con.execute("CREATE TABLE library_id (uuid TEXT)")
-                con.execute("INSERT INTO library_id VALUES ('fixture-library-uuid')")
+                con.execute("UPDATE library_id SET uuid = 'fixture-library-uuid'")
             with (
                 mock.patch.dict(
                     os.environ, {"CQUARRY_PLUGIN_HOME": str(root / "plugins")}

@@ -40,9 +40,7 @@ class ScopedCase(unittest.TestCase):
         path = build_scratch(self.root / name)
         db = sqlite3.connect(path)
         with db:
-            db.execute("CREATE TABLE IF NOT EXISTS library_id (uuid TEXT NOT NULL)")
-            db.execute("DELETE FROM library_id")
-            db.execute("INSERT INTO library_id VALUES (?)", (f"identity of {name}",))
+            db.execute("UPDATE library_id SET uuid = ?", (f"identity of {name}",))
         db.close()
         return path
 
@@ -142,8 +140,8 @@ class TestReads(ScopedCase):
         ]
         self.assertEqual((first["next_offset"], second["next_offset"]), (1, None))
         titles = [b["fields"]["title"] for p in (first, second) for b in p["books"]]
-        # By sort title: "One, Scratch" comes before "Outside Sentinel".
-        self.assertEqual(titles, [SECRET, "Scratch One"])
+        # By sort title: "Outside Sentinel" comes before "Scratch One".
+        self.assertEqual(titles, ["Scratch One", SECRET])
         found = scope.run(
             "books.list", {"match": {"field": "title", "contains": "sentinel"}}
         )

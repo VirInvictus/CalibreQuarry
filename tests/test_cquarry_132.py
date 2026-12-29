@@ -16,7 +16,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import cquarry
 from cquarry import helpers
 from cquarry.db import CalibreDB
 from cquarry.write import WritableCalibreDB
@@ -24,21 +23,6 @@ from cquarry.write import WritableCalibreDB
 from _fixtures import SCHEMA as _SCHEMA, seed_book
 
 
-def _cquarry_at_least(major: int, minor: int, patch: int) -> bool:
-    raw = getattr(cquarry, "__version__", None)
-    if not raw:
-        return False
-    try:
-        parts = tuple(int(p) for p in str(raw).split(".")[:3])
-    except Exception:
-        return False
-    return parts >= (major, minor, patch)
-
-
-@unittest.skipUnless(
-    _cquarry_at_least(1, 32, 0),
-    "needs cquarry >= 1.32.0 (composite search, add_book defaults, NFKD, CFI)",
-)
 class TestCquarry132Seam(unittest.TestCase):
     def setUp(self):
         self.lib_dir = tempfile.mkdtemp(prefix="cquarry_132_")

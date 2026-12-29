@@ -20,9 +20,10 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from cquarry_cli.coverfind import _candidate_names, _opf_items, _resolve_name
+from cquarry_cli.coverfind import _candidate_names, _opf_items
 from cquarry_cli.epub_archive import (
     archive_members,
+    member_name,
     open_archive,
     package_member,
     read_xml,
@@ -32,6 +33,7 @@ from cquarry_cli.epubdates import (
     _ncx_with_synced_uid,
     _opf_unique_identifier_value,
 )
+from cquarry_cli.streams import sha256_stream
 
 EPUB_FORMATS = frozenset({"EPUB", "KEPUB"})
 MOBI_FORMATS = frozenset({"MOBI", "AZW", "AZW3", "AZW4", "PRC"})
@@ -145,11 +147,8 @@ def cover_regressed(old: bytes, new: bytes, library_cover: bytes | None) -> bool
 def _member_digests(archive: zipfile.ZipFile, members) -> dict[str, str]:
     digests = {}
     for name, info in members.items():
-        digest = hashlib.sha256()
         with archive.open(info) as stream:
-            while chunk := stream.read(1024 * 1024):
-                digest.update(chunk)
-        digests[name] = digest.hexdigest()
+            digests[name] = sha256_stream(stream)
     return digests
 
 
@@ -183,7 +182,7 @@ def _package_view(root: ET.Element, opf_dir: str) -> dict:
     manifest = {}
     for item in root.iterfind("./{*}manifest/{*}item"):
         attributes = dict(item.attrib)
-        attributes["href"] = _resolve_name(attributes.get("href", ""), opf_dir)
+        attributes["href"] = member_name(attributes.get("href", ""), opf_dir)
         attributes["properties"] = " ".join(
             sorted(set(attributes.get("properties", "").split()) - {"cover-image"})
         )
@@ -213,7 +212,7 @@ def _read_package(archive: zipfile.ZipFile, members) -> tuple[str, str, ET.Eleme
 
 def _covers(root: ET.Element, opf_dir: str) -> set[str]:
     names = _candidate_names(root, _opf_items(root))
-    return {_resolve_name(name, opf_dir) for name in names}
+    return {member_name(name, opf_dir) for name in names}
 
 
 def _prove_epub(original: Path, candidate: Path) -> dict:

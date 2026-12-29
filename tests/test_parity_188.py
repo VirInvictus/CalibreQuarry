@@ -38,19 +38,17 @@ def _run_cli(argv: list[str]) -> tuple[int, str, str]:
     return rc, out.getvalue(), err.getvalue()
 
 
-def _seed_annotations(db_path: Path) -> None:
-    """Two books' annotations plus the unicode61/porter FTS pair (the
-    tables Calibre 6+ builds; the fixture library never has them on its
-    own). One local highlight, one kobo bookmark."""
-    con = sqlite3.connect(db_path)
-    con.executescript(
-        """
-        CREATE VIRTUAL TABLE annotations_fts USING fts5(
-            annotations_id UNINDEXED, text, tokenize='unicode61');
-        CREATE VIRTUAL TABLE annotations_fts_stemmed USING fts5(
-            annotations_id UNINDEXED, text, tokenize='porter unicode61');
-        """
+def _searchable(annot_data: str) -> str:
+    data = json.loads(annot_data)
+    return "\n".join(
+        data[key] for key in ("highlighted_text", "notes", "title") if data.get(key)
     )
+
+
+def _seed_annotations(db_path: Path) -> None:
+    """Two books' annotations, indexed by the schema's own triggers. One local
+    highlight, one kobo bookmark."""
+    con = sqlite3.connect(db_path)
     annots = [
         (
             1,
@@ -114,18 +112,10 @@ def _seed_annotations(db_path: Path) -> None:
     ]
     con.executemany(
         "INSERT INTO annotations (book, format, user_type, user, timestamp, "
-        "annot_id, annot_type, annot_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        annots,
+        "annot_id, annot_type, annot_data, searchable_text) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [(*row, _searchable(row[7])) for row in annots],
     )
-    for row in annots:
-        con.execute(
-            "INSERT INTO annotations_fts(annotations_id, text) VALUES (?, ?)",
-            (row[5], row[7]),
-        )
-        con.execute(
-            "INSERT INTO annotations_fts_stemmed(annotations_id, text) VALUES (?, ?)",
-            (row[5], row[7]),
-        )
     con.commit()
     con.close()
 

@@ -8,11 +8,45 @@ the guards to file end; this pin keeps every guard below the last class
 so the bug class cannot return by appending a suite after a guard.
 """
 
+import ast
 import re
 import unittest
 from pathlib import Path
 
 _TESTS = Path(__file__).parent
+_PACKAGE = _TESTS.parent / "src" / "cquarry_cli"
+_WRITE_TIER = {
+    "cquarry.write",
+    "cquarry.writerelations",
+    "cquarry.writenotes",
+    *(
+        f"cquarry_cli.{name}"
+        for name in (
+            "writeops",
+            "setwrite",
+            "schemawrite",
+            "vlwrite",
+            "preserve",
+            "stagedwrite",
+        )
+    ),
+}
+
+
+def _imported(source: str, package: str) -> set[str]:
+    """Every module a source file imports, at any depth, by its full name."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parents = package.split(".")[: 1 - node.level or None]
+                base = ".".join([*parents, *filter(None, [base])])
+            found.add(base)
+            found.update(f"{base}.{alias.name}" for alias in node.names)
+    return found
 
 
 class TestUnittestMainGuardPosition(unittest.TestCase):
@@ -54,6 +88,40 @@ class TestUnittestMainGuardPosition(unittest.TestCase):
                     lines[-1].strip() == "unittest.main()",
                     f"{path.name} does not end with unittest.main()",
                 )
+
+
+class TestReadWriteSeparation(unittest.TestCase):
+    """Read code never imports the write tier, lazily or not (#507)."""
+
+    def test_read_modules_import_no_write_module(self):
+        readers = [
+            *sorted((_PACKAGE / "modes").glob("*.py")),
+            *(_PACKAGE / f"{name}.py" for name in ("output", "restrict", "scoped")),
+        ]
+        self.assertGreater(len(readers), 10)
+        for path in readers:
+            package = ".".join(path.relative_to(_PACKAGE.parent).parts[:-1])
+            with self.subTest(path.name):
+                source = path.read_text(encoding="utf-8")
+                self.assertEqual(_imported(source, package) & _WRITE_TIER, set())
+
+    def test_every_import_form_is_seen(self):
+        for line in (
+            "import cquarry_cli.writeops",
+            "import cquarry_cli.writeops as w",
+            "from cquarry_cli import writeops",
+            "from cquarry_cli.writeops import run_write",
+            "from ..writeops import run_write",
+            "from .. import writeops",
+            "def f():\n    from cquarry_cli import writeops",
+        ):
+            with self.subTest(line):
+                self.assertIn(
+                    "cquarry_cli.writeops", _imported(line, "cquarry_cli.modes")
+                )
+        self.assertIn(
+            "cquarry_cli.writeops", _imported("from . import writeops", "cquarry_cli")
+        )
 
 
 if __name__ == "__main__":

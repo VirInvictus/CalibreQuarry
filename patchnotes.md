@@ -1,3 +1,15 @@
+# 5.25.0 (2026-12-29): Quiet run verbs, early URL checks and shared EPUB reading
+
+- `--quiet` works on `run versions` and `run recover`. They print only what you asked for, such as a history or the defects a check found. `run recover --quiet` prints nothing and exits 1 when interrupted writes exist. `run config --quiet` keeps its report and drops the remark about `NO_COLOR` (#506).
+- `run versions --acquire 1 --object-format epub` works in any letter case. A blank format exits 2 (#506).
+- `run cover-source --url` refuses an address that isn't http or https before it makes a backup, in the dry run too (#506).
+- Cover search, stamping, the reconcile scan and `--epub-quality-plan` find the package file of an EPUB the same way. All of them now follow a path written with `%20`-style codes, and none reads more than 8 MiB of it (#508).
+- `--epub-quality-plan` gives Bindery the real file name when the EPUB writes a chapter's name with `%20`-style codes (#508).
+- JSON from `run trash`, `run data-files`, `run maintain`, `run annotations` and `run notes` always has the same layout. A few answers were on one line, or wrote `Ö` as `\u00d6`. The fields are the same (#508).
+- Tests use the schema of a real Calibre library, read from cquarry. A new test fails when read-only code imports a module that writes (#507).
+- Removed code nothing used: a cover helper and the `cquarry_cli.db_ops` module, which only passed names on. Import from `db_files`, `db_fts`, `db_lifecycle`, `db_maintain` or `db_annotations_notes` instead (#509).
+- `cquarry_cli.plugins.scratch.build_scratch()` stays for plugin tests. It now makes a real Calibre library, and `SCRATCH_SCHEMA` is gone (#507, #509).
+
 # 5.24.2 (2026-12-29): Refuse bad ids and unreadable files cleanly
 
 - `--id` works with `--epub-quality` and grades only that book. Every other mode that ignored it now exits 2 and names the modes that take it (#498).
