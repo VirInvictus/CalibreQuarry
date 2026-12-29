@@ -23,6 +23,7 @@ has already happened.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 from collections.abc import Iterable
@@ -33,6 +34,7 @@ from cquarry.preservation import EventObject, make_receipt
 from cquarry.preservation import PreservationStore
 
 from cquarry_cli import VERSION
+from cquarry_cli.output import refused_target
 
 #: The tool record every CalibreQuarry receipt carries.
 TOOL = {"name": "calibrequarry", "version": VERSION}
@@ -42,6 +44,46 @@ _FLUSH_OUTCOMES = {"changed": "completed", "held": "held", "failed": "failed"}
 
 #: Journal verdicts that mean the recorded work is on disk as recorded.
 _CONVERGED = ("converged_before", "converged_after")
+
+#: How much of an existing file is read to tell whether it is a ledger.
+_LEDGER_PROBE_BYTES = 1024 * 1024
+
+
+def store_problem(store_path: str, db_path: str | None) -> str | None:
+    """Why ``--preservation-store`` can't be appended to, or None (#496).
+
+    The engine's store skips lines it can't read and appends after them, so
+    any existing file would take a receipt: the database, or a book. Only a
+    missing or empty file, or one that already holds JSON lines, is a ledger."""
+    path = os.path.abspath(os.path.expanduser(store_path))
+    if reason := refused_target(path, db_path):
+        return reason
+    if not os.path.exists(path):
+        return None
+    if not os.path.isfile(path):
+        return f"{store_path} is not a regular file"
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(_LEDGER_PROBE_BYTES)
+    except OSError as e:
+        return f"{store_path} can't be read: {e}"
+    for line in head.splitlines():
+        try:
+            if isinstance(json.loads(line), dict):
+                return None
+        except ValueError:
+            continue
+    return f"{store_path} is not a preservation ledger" if head.strip() else None
+
+
+def refuse_store(store_path: str | None, db_path: str | None) -> bool:
+    """Report an unusable store before a verb changes anything."""
+    if store_path is None:
+        return False
+    problem = store_problem(store_path, db_path) if store_path else "it is blank"
+    if problem:
+        print(f"ERROR: --preservation-store: {problem}.", file=sys.stderr)
+    return problem is not None
 
 
 def object_for_path(
@@ -77,8 +119,12 @@ def emit_receipt(
     objects: Iterable[EventObject] = (),
     facts: dict[str, Any] | None = None,
     recovery_ref: str | None = None,
+    db_path: str | None = None,
 ) -> str | None:
     """Build and append one receipt; refusals are loud lines, not raises."""
+    if problem := store_problem(store_path, db_path):
+        print(f"ERROR: preservation store: {problem}.", file=sys.stderr)
+        return None
     if not library_uuid:
         print(
             "ERROR: preservation store needs the library UUID "
@@ -129,6 +175,7 @@ def import_receipts(
     library_uuid: str | None,
     rows: list[dict[str, Any]],
     library_root: str,
+    db_path: str | None = None,
 ) -> int:
     """One ``import`` receipt per phase-2 book from its verified identity.
 
@@ -156,6 +203,7 @@ def import_receipts(
                 outcome="completed",
                 objects=(obj,),
                 facts={"source": "acquisition manifest"},
+                db_path=db_path,
             )
             is not None
         ):
@@ -205,6 +253,7 @@ def flush_receipts(
                 outcome=outcome,
                 objects=(obj,),
                 facts=facts,
+                db_path=getattr(db, "db_path", None),
             )
             is not None
         ):
@@ -212,16 +261,66 @@ def flush_receipts(
     return written
 
 
-def restoration_receipts(store_path: str, db, reports) -> int:
-    """One ``restoration`` receipt per settled book per converged journal.
+def _settled_objects(ops, verdict: str, record_uuid: str, library_root: str | None):
+    """The files a settled journal left on disk, one object for each.
 
-    Byte identity comes from the journal's recorded ops (``new_sha256``/
-    ``new_size``/``target_rel``), never re-asserted; the journal's
-    ``tx_id`` rides as ``recovery_ref``. A held or unreadable journal
-    never settles here, so it never produces a receipt.
+    A rolled-back journal left the bytes from before its first operation on a
+    file, a committed one those from after its last. When the journal doesn't
+    record them whole, the file itself is hashed; a file that is gone, or that
+    isn't the one the journal describes, gives no object (#492)."""
+    before = verdict == "converged_before"
+    settled = {}
+    for op in ops:
+        if op.target_rel and not (before and op.target_rel in settled):
+            settled[op.target_rel] = op
+    objects = []
+    for target_rel, op in settled.items():
+        object_id = f"{record_uuid}:{op.fmt}" if op.fmt else record_uuid
+        digest = op.old_sha256 if before else op.new_sha256
+        size = op.old_size if before else op.new_size
+        if digest is not None and size is not None:
+            objects.append(
+                EventObject(
+                    object_id=object_id,
+                    digest=digest,
+                    size=size,
+                    storage_ref=target_rel,
+                    provenance="verified",
+                )
+            )
+            continue
+        path = os.path.join(library_root, target_rel) if library_root else ""
+        if not os.path.isfile(path):
+            continue
+        found = object_for_path(path, library_root, object_id)
+        if found is not None and digest in (None, found.digest):
+            objects.append(found)
+    return tuple(objects)
+
+
+def restoration_receipts(
+    store_path: str,
+    db,
+    reports,
+    *,
+    directions: dict[str, str] | None = None,
+    library_root: str | None = None,
+    db_path: str | None = None,
+) -> int:
+    """One ``restoration`` receipt per book per journal.
+
+    The engine reports every journal it settled as ``recovered``, whichever way
+    it went. ``directions`` maps each ``tx_id`` to the verdict it had before
+    that, which says whether the old or the new bytes survived. The journal's
+    ``tx_id`` rides as ``recovery_ref``. A journal that didn't settle proves
+    nothing about the files, so its receipt is ``unknown`` and names none.
     """
     written = 0
     for report in reports:
+        verdict = report.verdict
+        if verdict == "recovered":
+            verdict = (directions or {}).get(report.tx_id, verdict)
+        settled = verdict in _CONVERGED
         by_book: dict[int, list] = {}
         for op in report.ops:
             by_book.setdefault(op.book_id, []).append(op)
@@ -233,28 +332,19 @@ def restoration_receipts(store_path: str, db, reports) -> int:
                     file=sys.stderr,
                 )
                 continue
-            objects = tuple(
-                EventObject(
-                    object_id=f"{record_uuid}:{op.fmt}" if op.fmt else record_uuid,
-                    digest=op.new_sha256,
-                    size=op.new_size,
-                    storage_ref=op.target_rel,
-                    provenance="verified",
-                )
-                for op in ops
-                if op.target_rel
-            )
-            outcome = "completed" if report.verdict in _CONVERGED else "unknown"
             if (
                 emit_receipt(
                     store_path,
                     library_uuid=report.library_uuid,
                     record_uuid=record_uuid,
                     action="restoration",
-                    outcome=outcome,
-                    objects=objects,
-                    facts={"verdict": report.verdict, "ops": len(ops)},
+                    outcome="completed" if settled else "unknown",
+                    objects=_settled_objects(ops, verdict, record_uuid, library_root)
+                    if settled
+                    else (),
+                    facts={"verdict": verdict, "ops": len(ops)},
                     recovery_ref=report.tx_id,
+                    db_path=db_path,
                 )
                 is not None
             ):

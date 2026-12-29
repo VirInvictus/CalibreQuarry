@@ -27,6 +27,8 @@ from cquarry.versionrepo import (
     initialize_repository,
 )
 
+from cquarry_cli.targets import parse_book_id
+
 _ROLES = tuple(ROLES)
 _ALL = "__all__"
 _DEFECT_CODES = (
@@ -36,6 +38,17 @@ _DEFECT_CODES = (
     "MANIFEST-UNREADABLE",
     "MANIFEST-FOREIGN",
 )
+
+
+class _Refused(ValueError):
+    """A usage refusal raised below an action."""
+
+
+def _book_id(raw: str, flag: str) -> int:
+    try:
+        return parse_book_id(raw, flag)
+    except ValueError as e:
+        raise _Refused(str(e)) from None
 
 
 def _refuse(reason: str) -> int:
@@ -52,6 +65,16 @@ def _repo_from(args) -> VersionRepo | None:
         )
         return None
     return VersionRepo(root)
+
+
+def _check_output(args) -> None:
+    """Refuse a report over a library's database before any action runs. The
+    actions that open no library still know which one ``--db`` names."""
+    output = getattr(args, "output", None)
+    if output and getattr(args, "format", None) == "json":
+        from cquarry_cli.intake.common import report_db_path, resolve_db_path
+
+        report_db_path(output, resolve_db_path(getattr(args, "db", None)))
 
 
 def _finish(payload: dict[str, Any], args, db=None) -> int:
@@ -85,6 +108,14 @@ def dispatch_versions(args) -> int:
     """Route one `run versions` action. The library resolves only for
     the actions that read it; --init, --verify, --retention, --diff,
     --set-role and --restore run without one."""
+    try:
+        return _dispatch(args)
+    except _Refused as e:
+        return _refuse(str(e))
+
+
+def _dispatch(args) -> int:
+    _check_output(args)
     if getattr(args, "versions_init", False):
         return _init(args)
     if getattr(args, "versions_acquire", None):
@@ -136,99 +167,100 @@ def _acquire(args) -> int:
     repo = _repo_from(args)
     if repo is None:
         return 2
-    db = _find_db(args)
-    book_id = int(args.versions_acquire)
-    book = _resolve_book(db, book_id)
-    if book is None:
-        return _refuse(f"book {book_id} is not in this library")
-    fmt = getattr(args, "object_format", None) or "EPUB"
-    if fmt not in (book["formats"] or []):
-        return _refuse(f"book {book_id} has no {fmt} format")
-    try:
-        source = db.get_format_path(book_id, fmt, verify=True)
-    except (OSError, ValueError) as e:
-        return _refuse(f"the catalogued {fmt} file is unavailable ({e})")
-    role = getattr(args, "role", None) or "master"
-    try:
-        manifest = repo.acquire(
-            book_uuid=book["uuid"],
-            fmt=fmt,
-            source_path=source,
-            role=role,
-            library_uuid=db.get_library_uuid(),
-            note=getattr(args, "note", "") or "",
+    book_id = _book_id(args.versions_acquire, "--acquire")
+    with _find_db(args) as db:
+        book = _resolve_book(db, book_id)
+        if book is None:
+            return _refuse(f"book {book_id} is not in this library")
+        fmt = getattr(args, "object_format", None) or "EPUB"
+        if fmt not in (book["formats"] or []):
+            return _refuse(f"book {book_id} has no {fmt} format")
+        try:
+            source = db.get_format_path(book_id, fmt, verify=True)
+        except (OSError, ValueError) as e:
+            return _refuse(f"the catalogued {fmt} file is unavailable ({e})")
+        role = getattr(args, "role", None) or "master"
+        try:
+            manifest = repo.acquire(
+                book_uuid=book["uuid"],
+                fmt=fmt,
+                source_path=source,
+                role=role,
+                library_uuid=db.get_library_uuid(),
+                note=getattr(args, "note", "") or "",
+            )
+        except VersionRepoError as e:
+            return _refuse(str(e))
+        obj = manifest["objects"][0]
+        return _finish(
+            {
+                "tool": "calibrequarry",
+                "verb": "run versions acquire",
+                "book_id": book_id,
+                "title": book["title"],
+                "book_uuid": book["uuid"],
+                "version_id": manifest["version_id"],
+                "role": manifest["role"],
+                "format": obj["format"],
+                "digest": obj["digest"],
+                "size": obj["size"],
+                "_lines": [
+                    f'book {book_id} "{book["title"][:60]}": {manifest["role"]} '
+                    f"version {manifest['version_id'][:12]} ({obj['format']}, "
+                    f"{obj['digest'][:12]}, {obj['size']} bytes)",
+                    f"  bound to book uuid {book['uuid']}",
+                ],
+            },
+            args,
+            db,
         )
-    except VersionRepoError as e:
-        return _refuse(str(e))
-    obj = manifest["objects"][0]
-    return _finish(
-        {
-            "tool": "calibrequarry",
-            "verb": "run versions acquire",
-            "book_id": book_id,
-            "title": book["title"],
-            "book_uuid": book["uuid"],
-            "version_id": manifest["version_id"],
-            "role": manifest["role"],
-            "format": obj["format"],
-            "digest": obj["digest"],
-            "size": obj["size"],
-            "_lines": [
-                f'book {book_id} "{book["title"][:60]}": {manifest["role"]} '
-                f"version {manifest['version_id'][:12]} ({obj['format']}, "
-                f"{obj['digest'][:12]}, {obj['size']} bytes)",
-                f"  bound to book uuid {book['uuid']}",
-            ],
-        },
-        args,
-        db,
-    )
 
 
 def _history(args) -> int:
     repo = _repo_from(args)
     if repo is None:
         return 2
-    db = _find_db(args)
-    book_id = int(args.versions_history)
-    book = _resolve_book(db, book_id)
-    if book is None:
-        return _refuse(f"book {book_id} is not in this library")
-    try:
-        versions = repo.history(book["uuid"])
-    except VersionRepoError as e:
-        return _refuse(str(e))
-    lines = [f"book {book_id}: {len(versions)} retained version(s)"]
-    for manifest in versions:
-        obj = (manifest.get("objects") or [{}])[0]
-        lines.append(
-            f"  {manifest['version_id'][:12]}  {manifest['role']:<8}  "
-            f"{obj.get('format', '?')} {obj.get('digest', '?')[:12]} "
-            f"({manifest.get('created', '?')})"
+    book_id = _book_id(args.versions_history, "--history")
+    with _find_db(args) as db:
+        book = _resolve_book(db, book_id)
+        if book is None:
+            return _refuse(f"book {book_id} is not in this library")
+        try:
+            versions = repo.history(book["uuid"])
+        except VersionRepoError as e:
+            return _refuse(str(e))
+        lines = [f"book {book_id}: {len(versions)} retained version(s)"]
+        for manifest in versions:
+            obj = (manifest.get("objects") or [{}])[0]
+            lines.append(
+                f"  {manifest['version_id'][:12]}  {manifest['role']:<8}  "
+                f"{obj.get('format', '?')} {obj.get('digest', '?')[:12]} "
+                f"({manifest.get('created', '?')})"
+            )
+        return _finish(
+            {
+                "tool": "calibrequarry",
+                "verb": "run versions history",
+                "book_id": book_id,
+                "book_uuid": book["uuid"],
+                "count": len(versions),
+                "versions": versions,
+                "_lines": lines,
+            },
+            args,
+            db,
         )
-    return _finish(
-        {
-            "tool": "calibrequarry",
-            "verb": "run versions history",
-            "book_id": book_id,
-            "book_uuid": book["uuid"],
-            "count": len(versions),
-            "versions": versions,
-            "_lines": lines,
-        },
-        args,
-        db,
-    )
 
 
-def _scoped_uuid(args, attr: str) -> str | None:
+def _scoped_uuid(args, attr: str, flag: str) -> str | None:
     """The book uuid for a [BOOK_ID]-optional scope, _ALL, or None on
     refusal (the caller returns 2)."""
     scope = getattr(args, attr, None) or _ALL
     if scope == _ALL:
         return _ALL
-    db = _find_db(args)
-    book = _resolve_book(db, int(scope))
+    book_id = _book_id(scope, flag)
+    with _find_db(args) as db:
+        book = _resolve_book(db, book_id)
     if book is None:
         _refuse(f"book {scope} is not in this library")
         return None
@@ -239,7 +271,7 @@ def _verify(args) -> int:
     repo = _repo_from(args)
     if repo is None:
         return 2
-    scoped = _scoped_uuid(args, "versions_verify")
+    scoped = _scoped_uuid(args, "versions_verify", "--verify")
     if scoped is None:
         return 2
     book_uuid = None if scoped == _ALL else scoped
@@ -263,14 +295,14 @@ def _verify(args) -> int:
         "verb": "run versions verify",
         "_lines": lines,
     }
-    return 1 if defects else _finish(payload, args)
+    return _finish(payload, args) or (1 if defects else 0)
 
 
 def _retention(args) -> int:
     repo = _repo_from(args)
     if repo is None:
         return 2
-    scoped = _scoped_uuid(args, "versions_retention")
+    scoped = _scoped_uuid(args, "versions_retention", "--retention")
     if scoped is None:
         return 2
     book_uuid = None if scoped == _ALL else scoped

@@ -331,6 +331,33 @@ class TestPayloadHash(unittest.TestCase):
             (plugin / "example_plugin.py").write_text("# changed\n")
             self.assertNotEqual(first, payload_hash(plugin))
 
+    def test_only_bytecode_in_pycache_is_ignored(self):
+        # #499: a source file or link in __pycache__ kept the old approval.
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin = _write_plugin(Path(tmp), "cached")
+            first = payload_hash(plugin)
+            cache = plugin / "__pycache__"
+            cache.mkdir()
+            (cache / "example_plugin.cpython-314.pyc").write_bytes(b"bytecode")
+            (cache / "example_plugin.cpython-314.pyo").write_bytes(b"bytecode")
+            git = plugin / ".git"
+            git.mkdir()
+            (git / "HEAD").write_text("ref: refs/heads/main")
+            self.assertEqual(payload_hash(plugin), first)
+            for name in ("injected.py", "data.json"):
+                with self.subTest(name=name):
+                    (cache / name).write_text("x = 1\n")
+                    self.assertNotEqual(payload_hash(plugin), first)
+                    (cache / name).unlink()
+            self.assertEqual(payload_hash(plugin), first)
+            # Python imports a .pyc that stands where the source would.
+            (plugin / "helper.pyc").write_bytes(b"bytecode")
+            self.assertNotEqual(payload_hash(plugin), first)
+            (plugin / "helper.pyc").unlink()
+            (cache / "link.pyc").symlink_to("/etc/hosts")
+            with self.assertRaises(ManifestError):
+                payload_hash(plugin)
+
     def test_git_named_ancestor_does_not_hide_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

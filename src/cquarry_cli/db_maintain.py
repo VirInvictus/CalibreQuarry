@@ -328,9 +328,12 @@ def run_recover(args) -> int:
     as_json = getattr(args, "format", None) == "json"
     wanted = getattr(args, "acknowledge", None)
     store_path = getattr(args, "preservation_store", None)
+    if preserve.refuse_store(store_path, db_path):
+        return 2
     preservation_count = 0
     with CalibreDB(db_path) as db:
         rows = list(interrupted_transactions(db))
+    directions = {row["tx_id"]: row["verdict"] for row in rows}
     if wanted is not None:
         match = next((row for row in rows if row["tx_id"] == wanted), None)
         if match is None or match["verdict"] != "held":
@@ -374,7 +377,12 @@ def run_recover(args) -> int:
             waiting = list(interrupted_transactions(db))
             if store_path and reports:
                 preservation_count = preserve.restoration_receipts(
-                    store_path, db, reports
+                    store_path,
+                    db,
+                    reports,
+                    directions=directions,
+                    library_root=str(Path(db_path).resolve().parent),
+                    db_path=db_path,
                 )
     except _sqlite3.OperationalError as e:
         print(guards.format_lock_error(e), file=sys.stderr)

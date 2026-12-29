@@ -6,12 +6,14 @@ test names the behavior it pins."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from types import SimpleNamespace
 
 from cquarry.preservation import (
@@ -21,8 +23,10 @@ from cquarry.preservation import (
     synthetic_vectors,
 )
 from cquarry.recovery import RecoveryOp, RecoveryReport
+from cquarry.write import create_library
 
 from cquarry_cli import VERSION, guards, preserve
+from cquarry_cli.cli import main
 from cquarry_cli.cli_parser import build_parser
 from cquarry_cli.stagedwrite import FileOutcome
 
@@ -299,6 +303,173 @@ class TestRestorationReceipts(unittest.TestCase):
             )
             (row,) = _store_rows(store_path)
         self.assertEqual(row["outcome"], "unknown")
+
+    def _objects(self, *ops, verdict, root=None, directions=None):
+        report = RecoveryReport("tx-123", "lib-uuid", "", ops, verdict, ())
+        db = SimpleNamespace(get_book=lambda book_id: {"uuid": "book-uuid"})
+        with tempfile.TemporaryDirectory() as d:
+            store_path = os.path.join(d, "ledger.jsonl")
+            written = preserve.restoration_receipts(
+                store_path, db, [report], directions=directions, library_root=root
+            )
+            self.assertEqual(written, 1)
+            (row,) = _store_rows(store_path)
+        return row, [(o["digest"], o["size"]) for o in row["objects"]]
+
+    @staticmethod
+    def _swap(old=("11" * 32, 100), new=("22" * 32, 200), rel="A/T (1)/T.epub"):
+        return RecoveryOp(
+            kind="format_swap",
+            book_id=1,
+            fmt="EPUB",
+            target_rel=rel,
+            old_sha256=old[0],
+            old_size=old[1],
+            new_sha256=new[0],
+            new_size=new[1],
+        )
+
+    def test_the_receipt_names_the_bytes_that_survived(self):
+        # #492: a rolled-back journal was recorded with the discarded bytes.
+        for verdict, expected in (
+            ("converged_before", ("11" * 32, 100)),
+            ("converged_after", ("22" * 32, 200)),
+        ):
+            with self.subTest(verdict=verdict):
+                row, objects = self._objects(self._swap(), verdict=verdict)
+                self.assertEqual((row["outcome"], objects), ("completed", [expected]))
+                # The engine's own name for both once it has settled them.
+                row, objects = self._objects(
+                    self._swap(), verdict="recovered", directions={"tx-123": verdict}
+                )
+                self.assertEqual((row["outcome"], objects), ("completed", [expected]))
+                self.assertEqual(row["facts"]["verdict"], verdict)
+
+    def test_an_unsettled_journal_names_no_bytes(self):
+        for verdict in ("held", "recovered"):
+            row, objects = self._objects(self._swap(), verdict=verdict)
+            self.assertEqual((row["outcome"], objects), ("unknown", []))
+
+    def test_two_swaps_of_one_file_give_its_outer_state(self):
+        ops = (
+            self._swap(("11" * 32, 1), ("22" * 32, 2)),
+            self._swap(("22" * 32, 2), ("33" * 32, 3)),
+        )
+        for verdict, expected in (
+            ("converged_before", ("11" * 32, 1)),
+            ("converged_after", ("33" * 32, 3)),
+        ):
+            self.assertEqual(self._objects(*ops, verdict=verdict)[1], [expected])
+
+    def test_an_unrecorded_size_is_measured_or_left_out(self):
+        content = b"the restored file"
+        digest = hashlib.sha256(content).hexdigest()
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "T.epub"), "wb") as fh:
+                fh.write(content)
+            for op, expected in (
+                (self._swap((digest, None), rel="T.epub"), [(digest, len(content))]),
+                (self._swap((None, None), rel="T.epub"), [(digest, len(content))]),
+                # Not the file the journal describes, and one that is gone.
+                (self._swap(("11" * 32, None), rel="T.epub"), []),
+                (self._swap((digest, None), rel="gone.epub"), []),
+            ):
+                with self.subTest(op=op):
+                    _row, objects = self._objects(
+                        op, verdict="converged_before", root=root
+                    )
+                    self.assertEqual(objects, expected)
+
+
+class TestStoreGuard(unittest.TestCase):
+    """--preservation-store appends to ledgers only (#496)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db_path = create_library(self.root / "library")
+        self.before = Path(self.db_path).read_bytes()
+        self.link = self.root / "ledger.jsonl"
+        self.link.symlink_to(self.db_path)
+        self.book = self.root / "library" / "book.epub"
+        self.book.write_bytes(b"PK\x03\x04 not a ledger\n")
+
+    def test_every_verb_refuses_before_it_starts(self):
+        backups = self.root / "backups"
+        for store in (
+            self.db_path,
+            f"{self.db_path}-wal",
+            f"{self.db_path}-shm",
+            f"{self.db_path}-journal",
+            str(self.link),
+            str(self.book),
+            str(self.root),
+            "",
+        ):
+            for argv in (
+                ["phase2", "--manifest", str(self.root / "none.json")],
+                ["flush"],
+                ["flush", "--apply"],
+                ["recover"],
+                ["recover", "--apply"],
+            ):
+                err = io.StringIO()
+                with (
+                    self.subTest(store=store, argv=argv),
+                    redirect_stderr(err),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    code = main(
+                        [
+                            "run",
+                            *argv,
+                            "--db",
+                            self.db_path,
+                            "--backup-dir",
+                            str(backups),
+                            "--preservation-store",
+                            store,
+                        ]
+                    )
+                    self.assertEqual(code, 2)
+                    self.assertIn("--preservation-store", err.getvalue())
+        self.assertEqual(Path(self.db_path).read_bytes(), self.before)
+        self.assertEqual(self.book.read_bytes(), b"PK\x03\x04 not a ledger\n")
+        self.assertFalse(Path(f"{self.db_path}-wal").exists())
+        self.assertFalse(backups.exists())
+
+    def test_the_emitter_refuses_too(self):
+        for store, db_path in (
+            (self.db_path, None),
+            (f"{self.db_path}-wal", self.db_path),
+        ):
+            with redirect_stderr(io.StringIO()) as err:
+                event = preserve.emit_receipt(
+                    store,
+                    library_uuid="lib-uuid",
+                    record_uuid="rec",
+                    action="observation",
+                    outcome="completed",
+                    db_path=db_path,
+                )
+            self.assertIsNone(event)
+            self.assertIn("ERROR", err.getvalue())
+        self.assertEqual(Path(self.db_path).read_bytes(), self.before)
+        self.assertFalse(Path(f"{self.db_path}-wal").exists())
+
+    def test_ledgers_stay_usable(self):
+        for name, content in (
+            ("new", None),
+            ("empty", b""),
+            ("whole", b'{"event_id": "1"}\n'),
+            ("torn", b'{"event_id\n{"event_id": "1"}\n'),
+        ):
+            store = self.root / name
+            if content is not None:
+                store.write_bytes(content)
+            with self.subTest(name=name):
+                self.assertIsNone(preserve.store_problem(str(store), self.db_path))
 
 
 class TestImportReceipts(unittest.TestCase):

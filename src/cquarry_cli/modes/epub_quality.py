@@ -31,6 +31,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 import posixpath
 import shlex
 import shutil
@@ -45,6 +46,12 @@ from typing import Any
 from cquarry.db import CalibreDB
 
 from cquarry_cli.modes.common import emit_json
+from cquarry_cli.output import (
+    OutputRefusedError,
+    open_output,
+    outside_library_target,
+    validate_output_file,
+)
 
 CACHE_DIR = ".cq-quality-cache"
 CACHE_SCHEMA_VERSION = 1
@@ -337,6 +344,19 @@ def plan_epub_split(
     return 0
 
 
+def _check_csv_target(csv_path: str, output: str | None, db_path: str | None) -> str:
+    """Refuse a CSV destination in the library or on top of ``--output``,
+    before the sweep runs (#491)."""
+    target = outside_library_target(csv_path, db_path)
+    if output and os.path.realpath(target) == os.path.realpath(
+        os.path.expanduser(output)
+    ):
+        raise OutputRefusedError(f"{csv_path} is also the --output file")
+    if not Path(target).parent.is_dir():
+        raise OutputRefusedError(f"the folder of {csv_path} does not exist")
+    return validate_output_file(target, db_path, create_parent=False)
+
+
 def show_epub_quality(
     db: CalibreDB,
     *,
@@ -358,6 +378,12 @@ def show_epub_quality(
     ``limit``/``offset`` page the worst-first order for text and JSON
     rows while every count and the grade distribution stay whole-sweep.
     """
+    if csv_path:
+        try:
+            csv_path = _check_csv_target(csv_path, output, db.db_path)
+        except OutputRefusedError as e:
+            print(f"ERROR: --epub-quality-csv: {e}", file=sys.stderr)
+            return 2
     bindery = bindery_binary or shutil.which("bindery")
     bindery_missing = bindery is None
     books = db.get_all_books()
@@ -484,15 +510,8 @@ def show_epub_quality(
     # is the view, the export is the artifact (#374).
     csv_block: dict[str, Any] | None = None
     if csv_path:
-        out_csv = Path(csv_path).expanduser()
-        if out_csv.is_dir() or not out_csv.parent.is_dir():
-            print(
-                f"error: --epub-quality-csv {out_csv} is not a writable file path.",
-                file=sys.stderr,
-            )
-            return 2
         try:
-            with out_csv.open("w", newline="", encoding="utf-8") as handle:
+            with open_output(csv_path, db.db_path) as (handle, _):
                 writer = csv.writer(handle)
                 writer.writerow(
                     [
@@ -526,9 +545,9 @@ def show_epub_quality(
                         ]
                     )
         except OSError as exc:
-            print(f"error: cannot write {out_csv}: {exc}", file=sys.stderr)
+            print(f"ERROR: cannot write {csv_path}: {exc}", file=sys.stderr)
             return 2
-        csv_block = {"path": str(out_csv), "rows_written": len(rows)}
+        csv_block = {"path": csv_path, "rows_written": len(rows)}
 
     payload = {
         "tool": "calibrequarry",

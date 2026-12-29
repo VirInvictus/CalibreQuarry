@@ -2063,7 +2063,7 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="PATH",
         help="append a preservation-event receipt for each imported book "
-        "to this JSONL ledger (created on first receipt)",
+        "to this JSONL ledger (created on first receipt; never another file)",
     )
 
     p3 = rsub.add_parser(
@@ -2306,7 +2306,7 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="PATH",
         help="append a preservation-event receipt for each changed, held "
-        "or failed file to this JSONL ledger (created on first receipt)",
+        "or failed file to this JSONL ledger (created on first receipt; never another file)",
     )
 
     bkf = rsub.add_parser(
@@ -2635,7 +2635,7 @@ def _build_run_subparser(sub) -> None:
         default=None,
         metavar="PATH",
         help="with --apply, append a restoration receipt for each settled "
-        "book to this JSONL ledger (created on first receipt)",
+        "book to this JSONL ledger (created on first receipt; never another file)",
     )
 
     # -- annotations and notes writes (issue #188, calibredb parity) -------

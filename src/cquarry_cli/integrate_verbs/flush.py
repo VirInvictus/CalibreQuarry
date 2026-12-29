@@ -10,7 +10,7 @@ from pathlib import Path
 from cquarry_cli import content_proof, integrate
 from cquarry_cli.db_ops_common import emit_verb_json
 from cquarry_cli.epubdates import canonical_date_target
-from cquarry_cli.preserve import flush_receipts, preservation_line
+from cquarry_cli.preserve import flush_receipts, preservation_line, refuse_store
 from cquarry_cli.stagedwrite import StagedWrite
 from cquarry_cli.targets import resolve_targets
 
@@ -33,6 +33,8 @@ def run_flush(db, args, *, apply: bool, before_apply=None) -> int:
     ``stagedwrite`` compares each edited copy with its original before the
     library changes, so a failed, partial or unprovable edit leaves the
     library file as it was."""
+    if refuse_store(getattr(args, "preservation_store", None), db.db_path):
+        return 2
     ids = db.get_dirtied_books()
     queued = len(ids)
     as_json = getattr(args, "format", None) == "json"
