@@ -40,10 +40,12 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
 from cquarry.db import CalibreDB
+from cquarry.helpers import unpipe_author
 
 from cquarry_cli.modes.common import emit_json
 from cquarry_cli.output import (
@@ -163,6 +165,11 @@ def _monolith_keys(report: dict[str, Any]) -> list[str]:
     ]
 
 
+def _number(value: Any, places: int) -> str:
+    """A rubric number for text output; Bindery may leave one out."""
+    return f"{value:.{places}f}" if isinstance(value, (int, float)) else "unknown"
+
+
 def _spine_docs(epub_path: Path) -> list[str]:
     """The spine document archive paths, in spine order. Path listing
     only -- Bindery owns every analyzer; this never reads document
@@ -176,7 +183,15 @@ def _spine_docs(epub_path: Path) -> list[str]:
             if not opf_path or opf_path not in names:
                 return []
             opf = ET.fromstring(archive.read(opf_path))
-    except OSError, KeyError, zipfile.BadZipFile, ET.ParseError:
+    except (
+        OSError,
+        KeyError,
+        RuntimeError,  # an encrypted member
+        EOFError,
+        zlib.error,
+        zipfile.BadZipFile,
+        ET.ParseError,
+    ):
         return []
     ns = "{" + opf.tag[1:].partition("}")[0] + "}"
     hrefs = {item.get("id"): item.get("href") or "" for item in opf.iter(ns + "item")}
@@ -388,8 +403,11 @@ def show_epub_quality(
     bindery_missing = bindery is None
     books = db.get_all_books()
     by_id = {b["id"]: b for b in books}
-    if book_ids:
-        scoped = [by_id[i] for i in book_ids if i in by_id]
+    if book_ids is not None:
+        if unknown := [i for i in book_ids if i not in by_id]:
+            print(f"ERROR: book {unknown[0]} is not in this library.", file=sys.stderr)
+            return 2
+        scoped = [by_id[i] for i in book_ids]
     else:
         scoped = books
 
@@ -405,10 +423,7 @@ def show_epub_quality(
         row: dict[str, Any] = {
             "id": book_id,
             "title": book["title"],
-            "authors": [
-                a.split("|")[-1] if "|" in str(a) else str(a)
-                for a in (book["authors"] or [])
-            ],
+            "authors": [unpipe_author(a) for a in (book["authors"] or [])],
         }
         if "EPUB" not in (book["formats"] or []):
             row["status"] = "non-epub"
@@ -596,12 +611,12 @@ def show_epub_quality(
             "  bindery is not on PATH: grades are unavailable (install "
             "bindery-cli, or check PATH)"
         )
-    for row in rows:
+    for row in window:
         if row.get("grade"):
             line = (
                 f"  [{row['id']}] {row['title'][:50]}: grade {row['grade']} "
-                f"({row['score']:.1f}, {row['profile']}, "
-                f"confidence {row['confidence']:.2f})"
+                f"({_number(row['score'], 1)}, {row['profile']}, "
+                f"confidence {_number(row['confidence'], 2)})"
             )
             if row.get("suspected_monolith"):
                 line += " [monolith candidate]"

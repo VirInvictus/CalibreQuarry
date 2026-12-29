@@ -1,3 +1,21 @@
+# 5.24.2 (2026-12-29): Refuse bad ids and unreadable files cleanly
+
+- `--id` works with `--epub-quality` and grades only that book. Every other mode that ignored it now exits 2 and names the modes that take it (#498).
+- `--epub-quality-limit` and `--epub-quality-offset` apply to the text report, not only to JSON. Authors stored as `Le Guin| Ursula K.` keep both names. A grade without a score or confidence prints `unknown`, and an EPUB with damaged compressed data no longer ends the report (#494).
+- `--epub-quality-plan` and `--relations-book` refuse anything but a book ID of 1 or more. `--relations-book ""` used to show the whole library (#494, #495).
+- `--relations` refuses `--restrict`, because the relationship catalogue covers the whole library. The view of one book has no line of question marks above it (#495).
+- `--relations` exits 1 with an error when its catalogue is damaged or was made by a newer cquarry, instead of a Python traceback (#503).
+- `--export-annotations --user local:alice:bob` works for a user name with a colon in it (#497).
+- `--set-title 1 -Title run status` ran `run status` and dropped the title change. A value that starts with a dash no longer hides the command after it, and the mix is refused (#500).
+- `run add --help book.epub` shows the help for `run add`, and `run phase1 --help phase2` the help for `run phase1` (#500).
+- `--format json reconcile` is refused. It looked for books in a format called "json" (#500).
+- `run phase3 --recover-reconcile` works when no stage was recorded after the import, as with a batch of PDFs (#501).
+- `stamp epub --isbn` reports a stamped file it can't read back as failed, keeps the original and lists the files it didn't reach (#501).
+- The dry run of `run add` plans on a copy of the database, so it is safe while Calibre is open. A failed file copy during `--apply` is a clear error after the rollback (#501).
+- After an embed, `reconcile` reports EPUB metadata files it can't decompress. It used to count them as fine. It also follows package paths written with `%2F`-style codes (#502).
+- An identifier that contains text such as `&amp;` in the library is written to the EPUB as it is (#502).
+- The size limit for XML files inside an EPUB applies to what is really read, not to the size the archive claims (#502).
+
 # 5.24.1 (2026-12-29): Keep reports and receipts from overwriting the library
 
 - `--epub-quality-csv` could replace `metadata.db` or a book with CSV text and exit 0. It now refuses any path inside the library, links that lead there, and the file named by `--output`. It exits 2 before the books are read (#491).

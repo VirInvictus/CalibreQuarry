@@ -258,6 +258,7 @@ class TestModifierRulesParity(unittest.TestCase):
                 "--category-sort",
                 "--pace-granularity",
                 "--genre-depth",
+                "--id",
                 "--user",
                 "--kind",
                 "--style",

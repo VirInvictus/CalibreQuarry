@@ -45,6 +45,7 @@ from pathlib import Path
 from cquarry.db import CalibreDB
 
 from cquarry_cli import writeops
+from cquarry_cli.backups import planning_writer
 
 
 class _UsageError(ValueError):
@@ -333,8 +334,6 @@ def dispatch_add(args) -> int:
         # not advance, so the k-th book actually created shows base+k and
         # the id inside the predicted path is shifted the same way -- the
         # sequence a real pass would produce.
-        from cquarry_cli import guards
-
         planned = [
             r
             for r in rows
@@ -348,9 +347,7 @@ def dispatch_add(args) -> int:
             import sqlite3 as _sqlite3
 
             try:
-                from cquarry.write import WritableCalibreDB
-
-                with WritableCalibreDB(db_path) as wdb:
+                with planning_writer(db_path) as wdb:
                     offset = 0
                     for row in planned:
                         kwargs = _add_kwargs(row, args, for_apply=True)
@@ -374,8 +371,8 @@ def dispatch_add(args) -> int:
                             f"({base})", f"({base + offset})"
                         )
                         offset += 1
-            except _sqlite3.OperationalError as e:
-                print(guards.format_lock_error(e), file=sys.stderr)
+            except (OSError, _sqlite3.Error) as e:
+                print(f"ERROR: could not plan the import: {e}", file=sys.stderr)
                 return 1
         # Recomputed AFTER the dry plan: engine refusals fail rows here.
         failed = [r for r in rows if r["status"] == "failed"]
@@ -505,7 +502,7 @@ def _apply_pass(args, db_path: str, rows: list[dict], *, quiet: bool) -> int:
                 if getattr(args, "automerge", "disabled") != "disabled":
                     in_pass.setdefault(_identity_key(row), book_id)
                 results.append({**row, "status": "applied", "id": book_id})
-    except ValueError as e:
+    except (OSError, ValueError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         print(
             "Nothing was written: the whole import rolled back.",

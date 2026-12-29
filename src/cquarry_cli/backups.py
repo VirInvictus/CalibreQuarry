@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -94,6 +94,24 @@ def make_backup(db_path: str, backup_dir: str, *, sidecar: bool = False) -> str:
     except (OSError, sqlite3.Error, ValueError) as e:
         raise ValueError(f"could not write the backup: {e}") from None
     return str(dest)
+
+
+@contextmanager
+def planning_writer(db_path: str):
+    """A writer for dry plans, over a private copy of the catalogue.
+
+    It keeps the library's own path, so the engine checks the real folders,
+    and Calibre may stay open: no writable handle to the live database exists
+    (#501)."""
+    from cquarry.write import WritableCalibreDB
+
+    with tempfile.TemporaryDirectory(prefix="cquarry-plan-") as tmp:
+        copy = os.path.join(tmp, "metadata.db")
+        with CalibreDB(db_path) as db:
+            db.backup_to(copy)
+        with WritableCalibreDB(copy) as wdb:
+            wdb.db_path = os.path.abspath(db_path)
+            yield wdb
 
 
 def _backup_sidecar(db_path: str, destination: Path) -> None:

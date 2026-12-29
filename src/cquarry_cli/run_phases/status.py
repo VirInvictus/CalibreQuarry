@@ -367,9 +367,7 @@ def _interrupted(db, receipt, commands) -> dict:
     """What to do about a stage that started and never reported back."""
     running = receipt["running"]
     if running["phase"] == "reconcile":
-        after = next(
-            (e["after"] for e in reversed(receipt["history"]) if "after" in e), None
-        )
+        after = acquisition.last_catalogue(receipt)
         if (backup := _reconcile_backup(running, after)) is not None:
             return {
                 "next": f"{commands['phase3']} --recover-reconcile "

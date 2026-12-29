@@ -771,7 +771,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         metavar="BOOK_ID",
-        help="Scope --export-annotations to a single Calibre book id",
+        help="With --export-annotations, --search-annotations or --epub-quality: "
+        "only this book",
     )
     mods.add_argument(
         "--user",
@@ -882,7 +883,7 @@ def build_parser() -> argparse.ArgumentParser:
         "expression (or `vl:Name` for a virtual library): stats, audit, "
         "analytics, exports, catalogs, and the rest compute over the "
         "restricted set only. Refused with write verbs, the run verbs, "
-        "and --book/--id",
+        "--relations, and --book/--id",
     )
     scope.add_argument(
         "--wing",

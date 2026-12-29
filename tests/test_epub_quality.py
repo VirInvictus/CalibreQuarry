@@ -376,6 +376,17 @@ class TestPlanVerb(unittest.TestCase):
         epub = _build_epub(Path(td) / "a.epub", list(docs))
         return _FakeDB([_book(7, formats=formats)], {(7, "EPUB"): str(epub)}, td)
 
+    def _refusal(self, *args, **kwargs):
+        """The stated reason: every refusal is exit 2, so the code alone
+        can't tell which guard answered (#494)."""
+        from cquarry_cli.modes.epub_quality import plan_epub_split
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = plan_epub_split(*args, **kwargs)
+        self.assertEqual(code, 2)
+        return out.getvalue()
+
     def test_draft_writes_the_plan_and_prints_the_handoff(self):
         from cquarry_cli.modes.epub_quality import WORK_DIR, plan_epub_split
 
@@ -433,7 +444,7 @@ class TestPlanVerb(unittest.TestCase):
             self.assertEqual(code, 2)
 
     def test_existing_plan_is_never_overwritten(self):
-        from cquarry_cli.modes.epub_quality import WORK_DIR, plan_epub_split
+        from cquarry_cli.modes.epub_quality import WORK_DIR
 
         with tempfile.TemporaryDirectory() as td:
             db = self._db(td, docs=("solo.xhtml",))
@@ -447,18 +458,16 @@ class TestPlanVerb(unittest.TestCase):
             with mock.patch.object(
                 subprocess, "run", side_effect=AssertionError("must refuse first")
             ):
-                code = plan_epub_split(
+                reason = self._refusal(
                     db,
                     book_id=7,
-                    doc="solo.xhtml",
+                    doc="OEBPS/solo.xhtml",
                     bindery_binary="bindery-stub",
                 )
-            self.assertEqual(code, 2)
+            self.assertIn("already exists", reason)
             self.assertEqual(human_edit.read_text(encoding="utf-8"), '{"edited": true}')
 
     def test_bindery_failure_refuses_with_its_tail(self):
-        from cquarry_cli.modes.epub_quality import plan_epub_split
-
         with tempfile.TemporaryDirectory() as td:
             db = self._db(td, docs=("solo.xhtml",))
 
@@ -466,24 +475,22 @@ class TestPlanVerb(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 3, stderr="boom: bad doc")
 
             with mock.patch.object(subprocess, "run", side_effect=failing_run):
-                code = plan_epub_split(
+                reason = self._refusal(
                     db,
                     book_id=7,
-                    doc="solo.xhtml",
+                    doc="OEBPS/solo.xhtml",
                     bindery_binary="bindery-stub",
                 )
-            self.assertEqual(code, 2)
+            self.assertIn("bindery plan draft failed: boom: bad doc", reason)
 
     def test_missing_bindery_refuses(self):
-        from cquarry_cli.modes.epub_quality import plan_epub_split
-
         with tempfile.TemporaryDirectory() as td:
             db = self._db(td, docs=("solo.xhtml",))
             with mock.patch(
                 "cquarry_cli.modes.epub_quality.shutil.which", return_value=None
             ):
-                code = plan_epub_split(db, book_id=7, doc="solo.xhtml")
-        self.assertEqual(code, 2)
+                reason = self._refusal(db, book_id=7, doc="OEBPS/solo.xhtml")
+        self.assertIn("bindery not on PATH", reason)
 
     def test_unknown_book_and_non_epub_refuse(self):
         from cquarry_cli.modes.epub_quality import plan_epub_split
@@ -497,6 +504,28 @@ class TestPlanVerb(unittest.TestCase):
             self.assertEqual(
                 plan_epub_split(db2, book_id=7, bindery_binary="bindery-stub"), 2
             )
+
+
+class TestPartialGrades(unittest.TestCase):
+    def test_a_grade_without_numbers_still_prints(self):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            out = io.StringIO()
+            with (
+                mock.patch(
+                    "cquarry_cli.modes.epub_quality._bindery_quality",
+                    return_value=({"grade": "C", "profile": "reflowable"}, None),
+                ),
+                contextlib.redirect_stdout(out),
+            ):
+                code = show_epub_quality(db, bindery_binary="bindery-stub")
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "grade C (unknown, reflowable, confidence unknown)", out.getvalue()
+        )
 
 
 class TestCsvAndPagination(unittest.TestCase):

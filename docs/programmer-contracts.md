@@ -7,6 +7,17 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **One book id from a flag (5.24.2, #494).** Use `targets.parse_book_id()`. It
+  refuses text, blanks and numbers below 1 with a message that names the flag.
+- **Dry plans that need a writer (5.24.2, #501).** Use `backups.planning_writer()`.
+  It opens a copy of the database and keeps the library's path, so the engine
+  still checks the real folders.
+- **The end of a receipt (5.24.2, #501).** `acquisition.last_catalogue()` gives the
+  digest an import receipt ends at. A batch may skip curation and Bindery, so
+  the history can be empty.
+- **Identifiers from the database (5.24.2, #502).** `epubdates._fold_ident()` is
+  for library values, `_norm_ident()` for text from an OPF. Only the second one
+  decodes entities.
 - **Preservation stores (5.24.1, #496).** The engine's store appends to any file
   it is given. A verb with `--preservation-store` calls `preserve.refuse_store()`
   before it does anything, and `emit_receipt()` checks again.

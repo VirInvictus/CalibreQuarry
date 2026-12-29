@@ -226,6 +226,30 @@ class TestRunAddDryRun(AddCase):
         self.assertIn("Dry run: nothing executed.", out)
         self.assertEqual(self._count("books"), 0)
 
+    def test_the_plan_never_opens_the_live_database_for_writing(self):
+        # Issue #501: Calibre may be open during a dry run.
+        from cquarry.write import WritableCalibreDB
+
+        occupied = os.path.join(self.library, "A", "T (1)")
+        os.makedirs(occupied)
+        opened = []
+        real = WritableCalibreDB.__init__
+
+        def init(wdb, db_path):
+            opened.append(os.path.realpath(db_path))
+            real(wdb, db_path)
+
+        with (
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=True),
+            mock.patch.object(WritableCalibreDB, "__init__", init),
+        ):
+            code, _out, err = self._run("--empty", "--title", "T", "--authors", "A")
+        self.assertEqual(len(opened), 1)
+        self.assertNotEqual(opened[0], os.path.realpath(self.db_path))
+        # The plan still looks at the library's real folders.
+        self.assertEqual(code, 1)
+        self.assertIn("already occupied", err)
+
     def test_empty_plan_json_shape(self):
         code, out, _err = self._run(
             "--empty", "--title", "T", "--authors", "A", "--format", "json"
@@ -405,6 +429,18 @@ class TestRunAddApply(AddCase):
         finally:
             con.close()
         self.assertEqual(sorted(authors), ["A", "B"])
+
+    def test_a_failed_copy_rolls_everything_back(self):
+        path = self._make_file("book.epub")
+        with mock.patch(
+            "cquarry.write.WritableCalibreDB.add_book",
+            side_effect=OSError(28, "No space left on device"),
+        ):
+            code, _out, err = self._apply(path, "--title", "T", "--authors", "A")
+        self.assertEqual(code, 1)
+        self.assertIn("No space left on device", err)
+        self.assertIn("rolled back", err)
+        self.assertEqual(self._count("books"), 0)
 
     def test_file_applies_format_and_directory(self):
         path = self._make_file("book.epub")
