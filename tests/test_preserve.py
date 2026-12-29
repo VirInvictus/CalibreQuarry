@@ -18,7 +18,6 @@ from types import SimpleNamespace
 
 from cquarry.preservation import (
     PreservationStore,
-    _canonical,
     receipt_digest,
     synthetic_vectors,
 )
@@ -51,7 +50,7 @@ class TestPreservationVectorCanary(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as d:
             store = PreservationStore(os.path.join(d, "ledger.jsonl"))
-            blob = "\n".join(_canonical(v["receipt"]) for v in vectors)
+            blob = "\n".join(json.dumps(v["receipt"]) for v in vectors)
             events = store.import_events(blob, library_uuid="vector-library-uuid")
             self.assertEqual(len(events), 6)
             coverage = store.read(library_uuid="vector-library-uuid")
