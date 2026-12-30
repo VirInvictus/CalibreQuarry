@@ -72,6 +72,7 @@ Standing rules, unchanged:
 | Merge, rename and summarize | `run merge --merge-missing`, tag renames and templates for a set, `--search --summarize`, `plan_create_book`, current docs (#504, #505, #510-#513) | 2026-12-29 | v5.26.0 |
 | Data-safety refusals | `run status` reports refused over a library, `audit drm` refuses escaping catalogue rows, `run merge` refuses an unsafe keeper path, honest rollback rows, docs truth (#524, #528-#530) | 2026-12-29 | v5.26.1 |
 | Robustness ring | Real `run versions --output`, stricter ledger probe, epub-quality degradation and early refusals, piped authors everywhere, NaN-safe summarize, surrogate refusals, canonical rename-tag labels, internal-IP fetch discipline, TTY-proof diffs (#521-#523, #527, #531, #532, #534-#536, #542) | 2026-12-29 | v5.26.2 |
+| Plugin selectors | `plugin remove`, `update` and `run` refuse two selectors at once (#533, #550) | 2026-12-29 | v5.26.3 |
 
 ## Open work
 

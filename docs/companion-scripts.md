@@ -1,54 +1,17 @@
-# Intake commands and the 4.0 migration
+# Intake commands
 
 CalibreQuarry installs the intake commands with the CLI. Run
 `cquarry --help intake` for the list, or add `--help` to a command for its
 flags and exit codes. The acquisition phases call the same tools.
 
-## Retired script commands
-
-| Old path | Installed command |
-|----------|-------------------|
-| `scripts/audit_drm.py` | `cquarry audit drm` |
-| `scripts/check_pdf.py` | `cquarry check pdf` |
-| `scripts/screen_duplicate.py` | `cquarry screen` |
-| `scripts/reconcile_file_metadata.py` | `cquarry reconcile` |
-| `scripts/validate_metadata.py` | `cquarry validate` |
-| `scripts/extract_stamp_evidence.py` | `cquarry stamp evidence` |
-| `scripts/stamp_epub.py` | `cquarry stamp epub` |
-| `scripts/stamp_pdf.py` | `cquarry stamp pdf` |
-| `scripts/drive_stamps.py` | `cquarry stamp drive` |
-
-
-## Optional curation tools
-
-The following tools ship as [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins).
-Use `cquarry plugin list` to see your installed plugins. To install a
-missing one, register the source with
-`cquarry plugin add https://github.com/VirInvictus/cquarry-plugins --no-install`,
-then run `cquarry plugin install NAME`. Use `cquarry plugin run NAME --help`
-for that plugin's own arguments. Plugin writes require approval,
-`--apply`, an out-of-library backup directory, and Calibre closed.
-
-| Old path | Plugin name |
-|----------|-------------|
-| `scripts/fetch_library_codes.py` | `library_codes` |
-| `scripts/compress_pdf.py` | `compress_pdf` |
-| `scripts/audit_duplicates_content.py` | `content_duplicates` |
-| `scripts/audit_isbns.py` | `audit_isbns` |
-| `scripts/audit_cover_aspect.py` | `audit_cover_aspect` |
-| `scripts/audit_truncation.py` | `audit_truncation` |
-| `scripts/audit_conversion_overrides.py` | `conversion_overrides` |
-| `scripts/comments_census.py` | `comments_census` |
-| `scripts/spot_check.py` | `spot_check` |
-
-
-The shared checkout-only helpers `db_util.py` and `version_guard.py` have
-been retired. Existing library-code misses files can be kept as worklists.
-The plugin keeps new misses in its per-library cache.
+These commands check and prepare files. To take a batch from download to
+library, see [Review downloads before importing](library-maintenance.md#review-downloads-before-importing).
+If a script of yours still calls `scripts/*.py`, see
+[Commands that moved in 4.0](#commands-that-moved-in-40).
 
 ## Command reference
 
-### `cquarry audit drm` flag DRM-locked files across every format (read-only)
+### `cquarry audit drm`: flag DRM-locked files across every format (read-only)
 
 Scans library formats or loose ebook files for DRM. EPUB content encryption
 and Kindle MOBI/AZW3 encryption are reported as locks. EPUB font
@@ -71,7 +34,7 @@ cquarry audit drm --csv drm.csv    # also write a CSV audit (id,status,kind,deta
 
 Exit codes: `0` clean (no DRM; font obfuscation and permission flags are not DRM), `1` DRM found or a scan error, `2` setup error.
 
-### `cquarry check pdf` the PDF/DJVU battery (read-only)
+### `cquarry check pdf`: the PDF/DJVU battery (read-only)
 
 The per-file battery behind `run phase1`: header, page count, `qpdf --check`
 with real-vs-benign classification (a check that exceeds its 120 s budget
@@ -87,7 +50,7 @@ surface as the `digital_scale` advisory. Small images at low DPI surface
 as `low_dpi`. Phase 1 records the findings and the measurements in the
 manifest.
 
-### `cquarry check pdf-pair` compare two copies of a PDF (read-only)
+### `cquarry check pdf-pair`: compare two copies of a PDF (read-only)
 
 `check pdf` judges one file. This command answers a different question:
 does a stamped, repaired or compressed PDF still hold the pages of the
@@ -180,7 +143,7 @@ Use it too when a stamping or lossy-repair run failed partway.
 `originals/` in the batch after checking that it hasn't changed. Add
 `--manifest FILE` to move only the books that phase 2 imported.
 
-### `cquarry screen` screen downloads for duplicates (read-only)
+### `cquarry screen`: screen downloads for duplicates (read-only)
 
 The one-pass duplicate screen the acquisition pathway uses: each file's
 embedded metadata is read with Calibre's `ebook-meta`, matched against the
@@ -207,7 +170,7 @@ If a read fails or times out, the screen names that file on stderr and
 reports the files it could read. Do not treat the partial report as a
 clean batch. Report-only, always.
 
-### `cquarry reconcile` sync DB metadata into book files (writes with `--apply`)
+### `cquarry reconcile`: sync DB metadata into book files (writes with `--apply`)
 
 Reconcile compares library metadata with the metadata inside each book
 file. The default run reports drift. `--apply` copies actionable changes
@@ -271,8 +234,13 @@ DRIFT (5 file(s))
 
 checked 5 file(s): 0 in sync, 5 drifted, 0 unreadable/missing.
 
+[...]
+
 Run again with --apply to embed the database metadata into the drifted files.
 ```
+
+The part left out names each file that `--apply` would edit a copy of, their
+total size, and what else changes in the library when a file is replaced.
 
 After the embed, every written EPUB's OPF and NCX are also parsed strictly: files the embed left unparseable (calibre's writer can emit unbound XML prefixes) are reported as SCARS rows and fail the run, with the exact scoped `bindery library ... --fix-unbound-prefix` follow-up command printed beneath the block, so the remediation never has to be remembered.
 
@@ -281,7 +249,7 @@ It prints a warning and has no effect on the write checks.
 
 Exit codes: `0` no drift (or `--apply` finished cleanly), `1` drift found (dry run) or an apply/embed step failed, `2` setup error (no `metadata.db`, or a missing external tool).
 
-### `cquarry validate` lint database integrity (read-only)
+### `cquarry validate`: lint database integrity (read-only)
 
 A linter for `metadata.db` with two layers. It is the database-side companion to `cquarry audit drm`, and it is strictly `mode=ro`.
 
@@ -341,7 +309,7 @@ for size drift, OPF sync and missing covers.
 are `0` for clean results or warnings, `1` for one or more errors, and `2`
 for setup errors.
 
-### `cquarry stamp evidence` the stamp-research evidence feeder (read-only)
+### `cquarry stamp evidence`: the stamp-research evidence feeder (read-only)
 
 Write a JSON list with one row per ebook. Each row records embedded
 metadata, publication and ISBN snippets, a provenance hint, and any
@@ -392,7 +360,7 @@ like a copyright page, whatever its file name. Those pages are listed in
 `front_alts` lists the alt text of images in an EPUB's front documents,
 which is often the only text on a title page set as an image.
 
-### `cquarry stamp epub` pre-stamp EPUB metadata for clean imports (writes with `--apply`)
+### `cquarry stamp epub`: pre-stamp EPUB metadata for clean imports (writes with `--apply`)
 
 Preview title, author, publisher, and ISBN changes before importing. Add
 `--apply` with `--backup-dir` outside the input directory to write the
@@ -414,7 +382,7 @@ metadata, ambiguous archives, or unsupported archive layouts are held.
 A failed or held stamp stops the batch and names the remaining files.
 Use `--json FILE` for one result per input, with a reason code for an archive hold.
 
-### `cquarry stamp pdf` pre-stamp PDF metadata for clean imports (writes with `--apply`)
+### `cquarry stamp pdf`: pre-stamp PDF metadata for clean imports (writes with `--apply`)
 
 Preview title, authors, publisher, and an optional ISBN before importing.
 Use repeatable `--author` flags to store names joined by ` & `. The tool
@@ -492,3 +460,45 @@ ledger outside the input directory. The default is
 `DIR-stamp-results.json` beside the input directory. It uses the table
 above with `stamps_file: null` and adds `findings` objects with `file`
 and `detail` for omitted ambiguous ISBNs.
+
+## Commands that moved in 4.0
+
+Before 4.0 these tools were scripts in a checkout of the repository.
+
+| Old path | Installed command |
+|----------|-------------------|
+| `scripts/audit_drm.py` | `cquarry audit drm` |
+| `scripts/check_pdf.py` | `cquarry check pdf` |
+| `scripts/screen_duplicate.py` | `cquarry screen` |
+| `scripts/reconcile_file_metadata.py` | `cquarry reconcile` |
+| `scripts/validate_metadata.py` | `cquarry validate` |
+| `scripts/extract_stamp_evidence.py` | `cquarry stamp evidence` |
+| `scripts/stamp_epub.py` | `cquarry stamp epub` |
+| `scripts/stamp_pdf.py` | `cquarry stamp pdf` |
+| `scripts/drive_stamps.py` | `cquarry stamp drive` |
+
+The shared checkout-only helpers `db_util.py` and `version_guard.py` have
+been retired. Existing library-code misses files can be kept as worklists.
+The `library_codes` plugin keeps new misses in its per-library cache.
+
+### Optional curation tools
+
+The following tools ship as [cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins).
+Use `cquarry plugin list` to see your installed plugins. To install a
+missing one, register the source with
+`cquarry plugin add https://github.com/VirInvictus/cquarry-plugins --no-install`,
+then run `cquarry plugin install NAME`. Use `cquarry plugin run NAME --help`
+for that plugin's own arguments. Plugin writes require approval,
+`--apply`, an out-of-library backup directory, and Calibre closed.
+
+| Old path | Plugin name |
+|----------|-------------|
+| `scripts/fetch_library_codes.py` | `library_codes` |
+| `scripts/compress_pdf.py` | `compress_pdf` |
+| `scripts/audit_duplicates_content.py` | `content_duplicates` |
+| `scripts/audit_isbns.py` | `audit_isbns` |
+| `scripts/audit_cover_aspect.py` | `audit_cover_aspect` |
+| `scripts/audit_truncation.py` | `audit_truncation` |
+| `scripts/audit_conversion_overrides.py` | `conversion_overrides` |
+| `scripts/comments_census.py` | `comments_census` |
+| `scripts/spot_check.py` | `spot_check` |

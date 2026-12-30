@@ -68,6 +68,20 @@ cquarry --db "$db" --analytics reading
 - To choose duplicate rules, use `cquarry --db "$db" --audit --duplicate-key isbn --duplicate-key fuzzy_title_author --output audit.csv`. The other choices are `title_author` and `format_hash`. Each selected rule reports its own groups and a suggested canonical book ID. `format_hash` reads candidate format files, so it can take longer than metadata-only rules.
 - `--restrict` scopes supported reports. For example, scope a stats report to a virtual library or an audit to a dotted tag. It isn't a write selector, and the trash listing stays library-wide.
 
+### Reading the results
+
+A catalog is useful for browsing or feeding other tools; the book IDs it prints refer to this library. The stats report groups formats, ratings, authors, and tags. The series report lists titles by series position and flags gaps. A gap is a prompt to check the series, not proof that a book is missing from your collection.
+
+For detail on a known book, try `--book 42`; it can show identifiers, format files, comments, custom fields, annotations, and recorded reading progress. Other useful starting points are `--info` for a library overview, `--tags` for tag counts, and `--identifierless` for books with no identifiers.
+
+### Filesystem checks
+
+`--health` includes Calibre's twelve filesystem checks, which JSON lists under
+`filesystem_checks`. Use `cquarry --health --ignore-names '*.tmp'` to skip
+matching names, and repeat the flag for more patterns. A restriction narrows
+checks tied to a catalogued book, while global checks still cover the whole
+library.
+
 ## Virtual libraries
 
 ```bash
@@ -102,17 +116,11 @@ cquarry --db "$db" --epub-quality --id 42 --epub-quality-refresh
 - A book that couldn't be graded says so, with the reason. It never counts as good.
 - Grades are kept in `.cq-quality-cache` in the library folder and reused while the file stays the same. After you update Bindery, add `--epub-quality-refresh`.
 - `--epub-quality-limit` and `--epub-quality-offset` page the list. The CSV always holds every row that `--epub-quality-status` lets through.
-- A book marked as a suspected monolith may have all its chapters in one file. `--epub-quality-plan ID` drafts a split for you to review and prints the Bindery commands to run (Bindery 1.44.0 or newer). It doesn't split anything itself.
+- A book marked as a suspected monolith may have all its chapters in one file. `--epub-quality-plan ID` drafts a split for you to review and prints the Bindery commands to run. It doesn't split anything itself. Update to Bindery 1.47.7 or newer first: `cquarry` accepts 1.44.0, but splits made before 1.47.7 can lose links between the new files or break their markup.
 
 ## Relationships between books
 
 `cquarry --db "$db" --relations` shows the relationship catalogue that programs using the [cquarry library](https://github.com/VirInvictus/cquarry) can keep, such as which books are editions of one work. `--relations-book ID` shows one book's entries. Most libraries have no catalogue, and the report then says it is absent.
-
-### Reading the results
-
-A catalog is useful for browsing or feeding other tools; the book IDs it prints refer to this library. The stats report groups formats, ratings, authors, and tags. The series report lists titles by series position and flags gaps. A gap is a prompt to check the series, not proof that a book is missing from your collection.
-
-For detail on a known book, try `--book 42`; it can show identifiers, format files, comments, custom fields, annotations, and recorded reading progress. Other useful starting points are `--info` for a library overview, `--tags` for tag counts, and `--identifierless` for books with no identifiers.
 
 ## Full-text search and exports
 
@@ -164,7 +172,7 @@ To lay out each line yourself, use `--template`, for example
 [automation quickstart](automation.md#print-your-own-line-for-each-book) lists
 the fields.
 
-`--fts` searches book text rather than metadata. It needs the full-text index built by Calibre. `--fts-status` shows missing or stale entries and extraction errors. An empty result doesn't rule out unindexed formats.
+`--fts` searches book text rather than metadata. It needs the full-text index built by Calibre. Add `--fmt EPUB` to search one format and `--snippets` to see excerpts. `--fts-status` shows missing or stale entries, extraction errors, whether indexing is turned on, and how far extraction has got. An empty result doesn't rule out unindexed formats.
 
 To know whether an empty result can be trusted, add `--fts-evidence`. It
 checks that every indexed file in scope is unchanged since its text was
@@ -222,6 +230,20 @@ for every author, tag, publisher, and series. Set or remove a note with
 ITEM`; both preview by default, and `--apply` demands the same
 `--backup-dir` rail as every write verb (Calibre closed).
 
+## View reports in the menu
+
+Run `cquarry` for the menu. It has most of the reports on this page, including
+Facets, Categories, Data Files, Library Health and Trash. The book card,
+`--epub-quality`, `--relations`, `--summarize` and `--template` are only on the
+command line.
+
+Leave the output path blank in Catalog, Search & Export, Content Search, or
+Annotations to read the result in the pager. Enter a path to save the report.
+Book Detail and Edit Book use the book picker in a curses session. In the text
+menu, they prompt for an ID and check it before opening the book. Edit Book can
+replace or remove a cover image with the same backup and closed-Calibre checks
+as `run cover`.
+
 ## When a report doesn't work
 
 - **Wrong library:** `cquarry run config` shows which library is used and why. Give the exact path with `--db`. On a terminal you can also change the library from the interactive menu.
@@ -231,7 +253,7 @@ ITEM`; both preview by default, and `--apply` demands the same
 
 ## Sample output
 
-These examples show the shape of the reports. Column widths, labels, and counts depend on your library and terminal.
+These examples show the shape of the reports, and some are shortened. Column widths, labels, and counts depend on your library and terminal.
 
 ### Catalog (`--catalog`)
 
@@ -258,6 +280,8 @@ Calibre Library Export: 2026-03-27 19:38 [The Tabletop]
 ```
 === Library Statistics (3853 books) ===
 
+Total books: 3853
+
 Formats:
   EPUB    2571  ██████████████████████████
   PDF     1208  ████████████
@@ -271,11 +295,18 @@ Ratings:
   ★★★★★ (5.0)    135  ██
   Unrated:        1579  (41.0%)
 
+[...]
+
 Tag taxonomy (392 tags):
   NonFic: 276 tags
   Fic: 98 tags
   Gaming: 17 tags
+
+[...]
 ```
+
+The parts left out here list the top authors, tags, series and publishers, the
+languages, the number of missing covers and the newest books.
 
 ### Series (`--series`)
 
@@ -286,27 +317,3 @@ Tag taxonomy (392 tags):
   Discworld: 41 of 41 (complete)
   Parker: 10 of 18 (incomplete)  ⚠ missing: 8, 9, 10, 11, 12, 13, 14, 15
 ```
-
-
-### View reports in the TUI
-
-Leave the output path blank in Catalog, Search & Export, Content Search, or
-Annotations to read the result in the pager. Enter a path to save the report.
-Book Detail and Edit Book use the book picker in a curses session. In the text
-menu, they prompt for an ID and check it before opening the book.
-
-
-### Filesystem checks and index progress
-
-Use `cquarry --health --ignore-names '*.tmp'` to skip matching filesystem
-names. Repeat the flag for additional globs. JSON includes all twelve
-Calibre checks under `filesystem_checks`. A restriction narrows checks tied
-to a catalogued book, while global checks still cover the whole library.
-
-Use `cquarry --fts 'spice' --fmt EPUB --snippets` for format-specific excerpts.
-`--fts-status` adds the whole library's indexing preference and extraction
-queue progress to the coverage report.
-
-The TUI includes Facets, Categories, Data Files, Library Health, and Trash.
-Edit Book can replace or remove a cover image with the same backup and
-closed-Calibre checks as `run cover`.

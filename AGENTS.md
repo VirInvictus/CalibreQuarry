@@ -5,7 +5,7 @@ Per-project guidance. Overrides the global file where they conflict.
 ## What this is
 A CLI and TUI toolkit for Calibre users who treat their libraries as curated collections. It provides a purely terminal-driven interface for analyzing and exporting from Calibre databases.
 
-**CLI surface contract:** this workspace's CLI machine-surface contract lives in `~/.gitrepos/AGENTS.md` (Throughlines). The 2026-11-13 live audit's two named open follow-ups are closed as of 3.89.0: issue #57 (the compact overview wraps instead of truncating, one "also:" block, the exit legend on the surface) and issue #58 (`topic_details` in `--help json` carries the exit contracts and gate annotations; additive-only, `topics`/`groups` untouched).
+**CLI surface contract:** this workspace's CLI machine-surface contract lives in `~/.gitrepos/AGENTS.md` (Throughlines).
 
 ## Hard constraints
 - **Frontend Only.** The core database logic and search evaluation are delegated to the external `cquarry` shared library. Do not add database reads or search parsing logic here; contribute them to `cquarry` instead.
@@ -20,7 +20,7 @@ A CLI and TUI toolkit for Calibre users who treat their libraries as curated col
 
 Implementation or review alone is not release authorization. Confirm the branch, version, and which pushes, tags, publications, and issue closures are in scope. Verify CI on the exact release commit before tagging and verify publication before closing issues as shipped.
 
-1. Synchronize the version carriers and add a titled `# N.N.N (YYYY-MM-DD): Title` patchnotes entry. Verify all three CI jobs (`published`, `upstream-main` and `minimum`) on the landed release commit.
+1. Synchronize the version carriers and add a titled `# N.N.N (YYYY-MM-DD): Title` patchnotes entry. Verify all three CI jobs (`published`, `upstream-main` and `minimum`) on the landed release commit. The `qualification` job tests the published packages and doesn't block.
 2. Extract the full entry to a file. At that commit create an annotated tag with `git tag -a vX.Y.Z --cleanup=verbatim -F NOTES SHA`. Verify the tag message with a LITERAL comparison before pushing: `diff <(git cat-file tag vX.Y.Z | sed '1,/^$/d') NOTES` must be empty; the tag message must equal the extracted entry byte for byte, its single title line included. A shape-only or eyeball read-back is not enough: the v4.22.0 tag shipped a duplicated title block because the check judged shape and content separately instead of diffing (issue #268). A duplicated heading, a truncated entry, or a paraphrase all fail the diff; retag rather than push a mismatch.
 3. Push the verified tag. The publish workflow builds and publishes the wheel and source distribution and creates the GitHub Release. Check the published artifacts, release notes, and display title against the tag and patchnotes before closing issues.
 
@@ -43,8 +43,9 @@ recorded trades, and the issue-by-issue archaeology behind each line.
 - **Plugin compatibility.** The host supports plugin API versions 1 through 4. Plugin manifests declare the minimum cquarry and CalibreQuarry versions.
 - **Dependency policy.** cquarry and vir-tui ride PyPI floors (bump a floor
   deliberately when adopting a library feature; relock uv.lock in the same
-  pass), never git deps; uv.lock stays untracked; CI pre-installs cquarry
-  from git @main so main is tested against the library's head.
+  pass), never git deps; uv.lock stays untracked; CI's `upstream-main`
+  job tests against cquarry's git head, `published` against PyPI and `minimum`
+  against the declared floor.
 - **The NON-NEGOTIABLES hold at every door** (single-book, set, and run
   verbs; plugins ride the same seams): `#reading_status`, `status`, and
   `date_read` are refused by label (writeops.FORBIDDEN_COLUMNS).
@@ -61,7 +62,7 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   (test_every_text_spawn_carries_errors_replace) refuses any new seam
   without it. Bare-name subprocess imports are outside the walk's shape and
   against tree convention.
-- **Engine facts (cquarry >= 1.7).** Book rows expose authors/tags/
+- **Engine facts.** Book rows expose authors/tags/
   languages/formats as native lists (never .split(",")); search() raises
   ParseException for unknown virtual libraries/saved searches while
   resolve_vl()/resolve_saved_search() raise ValueError; raw comments

@@ -83,7 +83,9 @@ In a terminal with Kitty graphics, such as Kitty or Ghostty, the card can show
 the book's cover to the right of the text. It needs three things:
 
 - `VIR_TUI_IMAGES=1` in your environment
-- the Pillow package, to convert the cover: `python -m pip install Pillow`
+- the Pillow package, to convert the cover. If you installed with `uv tool`, run
+  `uv tool install --python 3.14 calibrequarry --with Pillow --force`. In a
+  virtual environment, run `python -m pip install Pillow`.
 - a terminal wide enough for the card and the cover side by side; make the card
   narrower with `width` if it isn't
 

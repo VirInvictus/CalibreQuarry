@@ -7,6 +7,9 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Plugin selectors (5.26.3, #533).** `plugin remove`, `update` and `run` refuse
+  two selectors at once with exit 2, before the registry loads. A new selector
+  pair needs the same check at the top of its `cmd_*` function.
 - **The batch-2 robustness ring (5.26.2, #521-#523, #527, #531-#532, #534-#536,
   #542).** `run versions --output` is a real flag in both formats and the
   dispatch tests identity, so a blank value reaches its own validator. The
@@ -280,7 +283,7 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
   because CI has no qpdf or poppler.
 - **Floors and the structural marker ruling (5.5.0, #421-#423).** The
   cquarry floor is 3.0.0: `genre_distribution()` maps only real tag
-  paths, so `show_genre_distribution` no longer filters a synthetic
+  paths, so `show_genre_breakdown` no longer filters a synthetic
   `"untagged"` key and `TestGenreAdoption` pins the attribute-shaped
   output on both sides. `--fts-evidence` rides the engine's
   `search_text_evidence()`: the frontend owns the scope resolution
@@ -420,9 +423,11 @@ one-line pointer.
   stays non-interactive); manifests are KEPT in `.agents/manifests/` as the durable
   machine-readable record.
 - **The lossy classification record** (cited by tests/test_run.py): bindery's
-  gate-accepted repairs are classed lossy via five marker keys
+  gate-accepted repairs are classed lossy via marker keys, first five
   (`stripped_pagination`, `stripped_broken_tags`, `stripped_watermarks`,
-  `dropped_marker`, `stub_docs_dropped`); `_mirror_lossy` records the class per
+  `dropped_marker`, `stub_docs_dropped`) and later also
+  `dead_font_faces_stripped`; `_LOSSY_REPAIR_MARKERS` is the current list.
+  `_mirror_lossy` records the class per
   repair and only lossy-marker repairs fire consent decisions (3.49.0; in practice
   superseded by bindery 0.45.0's structured `fixes` records, which 3.51.0 consumes
   with the 0.45.0 floor gate).
