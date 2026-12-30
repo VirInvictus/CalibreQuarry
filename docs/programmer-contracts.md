@@ -7,6 +7,28 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **The batch-2 robustness ring (5.26.2, #521-#523, #527, #531-#532, #534-#536,
+  #542).** `run versions --output` is a real flag in both formats and the
+  dispatch tests identity, so a blank value reaches its own validator. The
+  preservation-ledger probe requires receipt-structured JSON (an `event_id`
+  plus an outcome/action/library key), so a config dump or a `{}`-bearing
+  text file refuses. `--epub-quality` degrades unreadable cache and EPUB
+  files to report rows and refuses negative windows before any sweep.
+  Unknown XML encodings in container and package documents surface as
+  `EpubInspectionError`, never a bare LookupError. `--template` and
+  `--summarize` unpipe stored author spellings; `--summarize` conflicts on
+  `--limit 0` (checked by identity: 0 == False) and treats NaN as missing.
+  Manifest, seal and evidence writers refuse surrogate-escaped text through
+  `acquisition.encodable` (ValueError, an `EVIDENCE_ERRORS` member), and
+  phase 1 refuses such names before any work. `_RenameTag` canonicalizes
+  its label at bind and the spec tuples refresh from the verbs, so every
+  report shows the library's spelling; a separator-only template rendering
+  refuses instead of clearing. `--batch-set-custom-series-index` normalizes
+  its label once. Destination-IP discipline (#535): redirects and
+  og:image hops refuse loopback/link-local/unspecified/multicast targets
+  unless the chain started at an internal literal; `httpfetch.internal_literal`
+  judges the origin from the URL's own spelling, adding no DNS. TestDiffs
+  isolates its terminal and NO_COLOR state (#542).
 - **Data-safety refusals (5.26.1, #528-#530).** `run status --output` refuses
   any target whose resolved path has an ancestor directory holding a
   `metadata.db`: the staged view discovers no library, so the

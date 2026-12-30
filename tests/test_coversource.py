@@ -965,7 +965,7 @@ class TestUrlRung(CoverSourceCase):
         art = _busy_png(32)
         sent = []
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **_):
             sent.append(req.full_url)
             return _response(art)
 
@@ -996,7 +996,7 @@ class TestUrlRung(CoverSourceCase):
         ).encode()
         sent = []
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **_):
             sent.append(req.full_url)
             return (
                 _response(html, "text/html")
@@ -1030,7 +1030,7 @@ class TestUrlRung(CoverSourceCase):
         ).encode()
         sent = []
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **_):
             sent.append(req.full_url)
             return _response(html, "text/html") if len(sent) == 1 else _response(art)
 
@@ -1154,7 +1154,7 @@ class TestUrlRung(CoverSourceCase):
         ).encode()
         sent = []
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **_):
             sent.append(req.full_url)
             return _response(page, "text/html") if len(sent) == 1 else _response(art)
 
@@ -1183,7 +1183,7 @@ class TestUrlRung(CoverSourceCase):
         ).encode()
         sent = []
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **_):
             sent.append(req.full_url)
             return _response(page, "text/html") if len(sent) == 1 else _response(art)
 
@@ -1228,6 +1228,105 @@ class TestUrlRung(CoverSourceCase):
         self.assertEqual(code, 1)
         self.assertIn("fetch failed", out)
         self.assertNotIn("Traceback", err)
+
+    def test_an_og_image_on_an_internal_target_is_refused(self):
+        # #535: a remote page's og:image must never turn into a request
+        # at loopback or a metadata address. The origin pretends public
+        # (the fixture server would be local), so the untrusted-hop
+        # check fires on the internal target; the request count proves
+        # the second fetch never left.
+        art = _busy_png(32)
+        page = (
+            "<html><head><meta property='og:image' "
+            "content='http://169.254.169.254/latest/cover.png'/></head></html>"
+        ).encode()
+        sent = []
+
+        def fake_urlopen(req, timeout=None, **_):
+            sent.append(req.full_url)
+            return _response(page, "text/html") if len(sent) == 1 else _response(art)
+
+        real = coversource.httpfetch.internal_host_reason
+
+        def public_origin(host):
+            return None if host == "example.org" else real(host)
+
+        with (
+            mock.patch("cquarry_cli.httpfetch.open_http", side_effect=fake_urlopen),
+            mock.patch(
+                "cquarry_cli.httpfetch.internal_host_reason",
+                side_effect=public_origin,
+            ),
+        ):
+            code, out, _err = self.run_cli(
+                "run",
+                "cover-source",
+                "--ids",
+                "2",
+                "--url",
+                "2=https://example.org/page.html",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("fetch refused", out)
+        self.assertEqual(sent, ["https://example.org/page.html"])
+
+
+class TestInternalHostGuard(unittest.TestCase):
+    """#535: the destination-IP policy in httpfetch."""
+
+    def test_internal_literals_are_named(self):
+        from cquarry_cli import httpfetch
+
+        for host in ("127.0.0.1", "::1", "169.254.169.254", "0.0.0.0", "224.0.0.1"):
+            with self.subTest(host=host):
+                self.assertIsNotNone(httpfetch.internal_host_reason(host))
+
+    def test_public_and_lan_literals_pass(self):
+        # Option A's scope is loopback, link-local, unspecified, and
+        # multicast: RFC1918 LANs stay reachable, and a global literal
+        # passes. Numeric literals resolve without any network.
+        from cquarry_cli import httpfetch
+
+        for host in ("93.184.216.34", "10.0.0.5", "192.168.1.4", "172.16.9.9"):
+            with self.subTest(host=host):
+                self.assertIsNone(httpfetch.internal_host_reason(host))
+
+    def test_a_public_origin_refuses_an_internal_redirect(self):
+        import urllib.error
+
+        from cquarry_cli import httpfetch
+
+        handler = httpfetch._WebRedirectHandler(internal_origin=False)
+        req = mock.Mock()
+        req.full_url = "https://example.org/page"
+        with mock.patch(
+            "cquarry_cli.httpfetch.internal_host_reason",
+            return_value="169.254.169.254 resolves to an internal address",
+        ):
+            with self.assertRaises(urllib.error.URLError) as caught:
+                handler.redirect_request(req, None, 302, "Found", {}, "/secret")
+        self.assertIn("redirect refused", str(caught.exception))
+
+    def test_an_internal_origin_may_stay_internal(self):
+        # An explicitly internal chain (a local --url, the test
+        # fixtures) redirects within itself like it always did.
+        from cquarry_cli import httpfetch
+
+        handler = httpfetch._WebRedirectHandler(internal_origin=True)
+        req = mock.Mock()
+        req.full_url = "http://127.0.0.1:8000/a"
+        with mock.patch(
+            "urllib.request.HTTPRedirectHandler.redirect_request",
+            return_value=mock.sentinel.ok,
+        ) as parent:
+            result = handler.redirect_request(req, None, 302, "Found", {}, "/b")
+        self.assertIs(result, mock.sentinel.ok)
+        parent.assert_called_once()
 
 
 # --- the rails ------------------------------------------------------------
@@ -1800,7 +1899,7 @@ class TestUrlSchemeGuard(CoverSourceCase):
 
         calls = []
 
-        def fake_urlopen(request, timeout):
+        def fake_urlopen(request, timeout, **_):
             url = getattr(request, "full_url", request)
             calls.append(url)
             if url.startswith("file://"):

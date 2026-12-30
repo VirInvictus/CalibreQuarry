@@ -55,7 +55,10 @@ def store_problem(store_path: str, db_path: str | None) -> str | None:
 
     The engine's store skips lines it can't read and appends after them, so
     any existing file would take a receipt: the database, or a book. Only a
-    missing or empty file, or one that already holds JSON lines, is a ledger."""
+    missing or empty file, or one that already holds preservation receipts,
+    is a ledger: a JSON dict line with a receipt's identity and outcome keys
+    (#522) -- any other JSON (a config dump, a manifest) and text that
+    merely contains ``{}`` is refused."""
     path = os.path.abspath(os.path.expanduser(store_path))
     if reason := refused_target(path, db_path):
         return reason
@@ -70,10 +73,15 @@ def store_problem(store_path: str, db_path: str | None) -> str | None:
         return f"{store_path} can't be read: {e}"
     for line in head.splitlines():
         try:
-            if isinstance(json.loads(line), dict):
-                return None
+            row = json.loads(line)
         except ValueError:
             continue
+        if (
+            isinstance(row, dict)
+            and isinstance(row.get("event_id"), str)
+            and ("outcome" in row or "library_uuid" in row or "action" in row)
+        ):
+            return None
     return f"{store_path} is not a preservation ledger" if head.strip() else None
 
 

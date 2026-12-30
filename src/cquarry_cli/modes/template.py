@@ -12,7 +12,12 @@ import unicodedata
 from collections.abc import Callable, Iterable
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import SENTINEL_DATE_PREFIXES, format_stars, normalize_rating
+from cquarry.helpers import (
+    SENTINEL_DATE_PREFIXES,
+    format_stars,
+    normalize_rating,
+    unpipe_author,
+)
 
 from cquarry_cli.modes.common import series_index_value
 
@@ -43,7 +48,7 @@ def _identifiers(value) -> str:
 FIELDS: dict[str, Callable[[dict], object]] = {
     "id": lambda b: b["id"],
     "title": lambda b: b["title"],
-    "authors": lambda b: " & ".join(b["authors"] or ()),
+    "authors": lambda b: " & ".join(unpipe_author(a) for a in (b["authors"] or ())),
     "author_sort": lambda b: b["author_sort"],
     "series": lambda b: b["series"],
     "series_index": lambda b: (

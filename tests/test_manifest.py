@@ -270,5 +270,38 @@ class TestManifestSeal(unittest.TestCase):
         self.assertEqual(loaded["files"][0]["stamps"]["title"], "Corrected")
 
 
+class TestSurrogateRefusals(unittest.TestCase):
+    """#532: surrogate-escaped text is refused with a clean ValueError at
+    every manifest/evidence writer. UnicodeEncodeError is itself a
+    ValueError subclass, so the regex is the real assertion: the message
+    must be the guard's, not a raw encode failure."""
+
+    def test_json_digest_refuses_surrogate_payloads(self):
+        from cquarry_cli import acquisition
+
+        with self.assertRaisesRegex(ValueError, "valid Unicode"):
+            acquisition.json_digest({"path": "bad \ud800name.epub"})
+
+    def test_atomic_json_refuses_surrogate_payloads(self):
+        from cquarry_cli import acquisition
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(ValueError, "valid Unicode"):
+                acquisition.atomic_json(Path(td) / "r.json", {"path": "\ud800"})
+            # The refusal happens before anything is staged.
+            self.assertEqual(list(Path(td).iterdir()), [])
+
+    def test_sign_refuses_surrogate_paths(self):
+        man = manifest.new_manifest("dl")
+        entry = manifest.new_file_entry("book.epub")
+        entry.update(size=1234)
+        entry["verdict"] = "approved_for_import"
+        manifest.add_file(man, entry)
+        manifest.approve(man, ["book.epub"])
+        entry["path"] = "bad \ud800name.epub"
+        with self.assertRaisesRegex(ValueError, "valid Unicode"):
+            manifest.sign(man)
+
+
 if __name__ == "__main__":
     unittest.main()

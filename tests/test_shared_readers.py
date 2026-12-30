@@ -98,6 +98,43 @@ class TestPackageReaders(unittest.TestCase):
                 read(path)
             self.assertEqual(caught.exception.code, "unreadable_member")
 
+    def test_an_unknown_container_encoding_is_one_inspection_error(self):
+        # #527: an XML declaration naming an encoding the parser does not
+        # know used to raise a bare LookupError out of the write guard.
+        path = self.root / "odd.epub"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(
+                epub_archive.CONTAINER_PATH,
+                '<?xml version="1.0" encoding="not-a-real-charset"?>'
+                + _CONTAINER.format(_ROOTFILE.format("OEBPS/my book.opf")),
+            )
+            archive.writestr("OEBPS/my book.opf", _OPF)
+        with zipfile.ZipFile(path) as archive:
+            members = epub_archive.archive_members(archive)
+            with self.assertRaises(epub_archive.EpubInspectionError) as caught:
+                epub_archive.package_member(archive, members)
+        self.assertEqual(caught.exception.code, "invalid_container")
+        self.assertEqual(
+            epub_archive.inspect_metadata_edit(path).code, "invalid_container"
+        )
+
+    def test_an_unknown_opf_encoding_is_reported_not_raised(self):
+        # #527: the same declaration inside the package document rode a
+        # raw ET.fromstring with no LookupError in the inspection tuple.
+        path = self.root / "odd2.epub"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(
+                epub_archive.CONTAINER_PATH,
+                _CONTAINER.format(_ROOTFILE.format("OEBPS/my book.opf")),
+            )
+            archive.writestr(
+                "OEBPS/my book.opf",
+                '<?xml version="1.0" encoding="not-a-real-charset"?>' + _OPF,
+            )
+        self.assertEqual(
+            epub_archive.inspect_metadata_edit(path).code, "unreadable_epub"
+        )
+
     def test_an_oversized_package_is_not_read(self):
         path = self.epub("OEBPS/my book.opf")
         with mock.patch.object(epub_archive, "MAX_XML_BYTES", len(_OPF) - 1):

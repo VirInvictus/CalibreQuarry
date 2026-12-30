@@ -72,7 +72,10 @@ def _cache_lookup(
         return None
     try:
         cached = json.loads(cache_file.read_text(encoding="utf-8"))
-    except json.JSONDecodeError, OSError:
+    # ValueError covers both a torn JSON line and a non-UTF-8 cache file
+    # (UnicodeDecodeError is its subclass): damaged cache entries are
+    # cache misses, never a crashed report (#523).
+    except ValueError, OSError:
         return None
     if not isinstance(cached, dict):
         return None
@@ -132,7 +135,10 @@ def _bindery_quality(
             return None, f"unavailable (bindery exit {proc.returncode})"
         try:
             envelope = json.loads(out_file.read_text(encoding="utf-8"))
-        except json.JSONDecodeError, OSError:
+        # ValueError covers a torn line and a non-UTF-8 file alike, the
+        # same guard _cache_lookup carries (#523): bindery writes this
+        # file itself, but a torn envelope degrades, never crashes.
+        except ValueError, OSError:
             return None, "unavailable (unreadable quality report)"
         grade = envelope.get("grade")
         if not isinstance(grade, dict):
@@ -230,7 +236,10 @@ def plan_epub_split(
         epub_path = None
     if epub_path is None or not epub_path.is_file():
         return refuse("the catalogued EPUB file is missing on disk")
-    digest = sha256_file(epub_path)
+    try:
+        digest = sha256_file(epub_path)
+    except OSError as e:
+        return refuse(f"could not read the catalogued EPUB: {e}")
     spine = _spine_docs(epub_path)
     if not spine:
         return refuse(
@@ -367,6 +376,14 @@ def show_epub_quality(
     ``limit``/``offset`` page the worst-first order for text and JSON
     rows while every count and the grade distribution stay whole-sweep.
     """
+    # Refused before the sweep: a negative window is a usage error, and
+    # the old order graded the whole library first (#523).
+    if limit is not None and limit < 0:
+        print("ERROR: --epub-quality-limit must be >= 0.", file=sys.stderr)
+        return 2
+    if offset < 0:
+        print("ERROR: --epub-quality-offset must be >= 0.", file=sys.stderr)
+        return 2
     if csv_path:
         try:
             csv_path = _check_csv_target(csv_path, output, db.db_path)
@@ -414,7 +431,14 @@ def show_epub_quality(
             counts["unknown"] += 1
             rows.append(row)
             continue
-        digest = sha256_file(epub_path)
+        try:
+            digest = sha256_file(epub_path)
+        except OSError as e:
+            row["status"] = "unknown"
+            row["reason"] = f"could not read EPUB: {e}"
+            counts["unknown"] += 1
+            rows.append(row)
+            continue
         row["epub_sha256"] = digest
 
         cached = (

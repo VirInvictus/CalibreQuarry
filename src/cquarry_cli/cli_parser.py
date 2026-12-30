@@ -2892,6 +2892,14 @@ def _build_run_subparser(sub) -> None:
         default=None,
         help="with --restore: the empty target directory for the new copies",
     )
+    versions_p.add_argument(
+        "--output",
+        dest="output",
+        metavar="FILE",
+        default=None,
+        help="write the report to a file instead of stdout (spec.md's "
+        "documented destination; the guard refuses a library file)",
+    )
 
     # -- headless calibre verbs (Phase 20 parity) --------------------------
     bmeta = rsub.add_parser(

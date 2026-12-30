@@ -1329,6 +1329,15 @@ class TestSliceCVerbs(_TempDBCase):
         self.assertEqual(code, 2)
         self.assertIn("banned", err)
 
+    def test_batch_set_custom_series_index_refuses_a_blankish_label(self):
+        # #534: "   #" passed the old blank check (lstrip takes only '#'
+        # characters) and the unstripped spelling rode into the write.
+        code, _out, err = self._run(
+            "--ids", "1", "--batch-set-custom-series-index", "   #", "1"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("blank", err)
+
     def test_batch_set_tags_preview_renders_the_diff(self):
         self._seed("INSERT INTO tags (id, name) VALUES (10, 'gone')")
         self._seed("INSERT INTO books_tags_link (book, tag) VALUES (1, 10)")

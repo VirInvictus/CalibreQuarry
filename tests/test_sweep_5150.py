@@ -337,14 +337,31 @@ class TestDiffs(unittest.TestCase):
         self.assertLess(len(textdiff.change("a" * 90000, "b" * 90000)), 500)
 
     def test_plain_text_is_the_value_escaped(self):
-        for old, new in (("it's", "its"), ('a"b', "a'b\"c"), ("a\x1bb", "a\nb")):
-            with self.subTest(old=old):
-                self.assertEqual(textdiff.change(old, new), f"{old!r} -> {new!r}")
+        # Isolated from the host terminal and NO_COLOR (#542): the plain
+        # branch must hold piped AND interactive.
+        with (
+            mock.patch.object(sys, "stdout", io.StringIO()),
+            mock.patch.dict(os.environ),
+        ):
+            os.environ.pop("NO_COLOR", None)
+            for old, new in (("it's", "its"), ('a"b', "a'b\"c"), ("a\x1bb", "a\nb")):
+                with self.subTest(old=old):
+                    self.assertEqual(textdiff.change(old, new), f"{old!r} -> {new!r}")
 
     def test_color_only_on_a_terminal(self):
-        self.assertNotIn("\x1b", textdiff.change("one", "two"))
-        with mock.patch.object(style, "color", wraps=style.color):
-            self.assertNotIn("\x1b", textdiff.items_change(["a"], ["b"]))
+        # Both branches asserted deterministically (#542): plain when
+        # piped, ANSI when stdout really is a terminal, and neither
+        # inherits the host's NO_COLOR.
+        with (
+            mock.patch.object(sys, "stdout", io.StringIO()),
+            mock.patch.dict(os.environ),
+        ):
+            os.environ.pop("NO_COLOR", None)
+            self.assertNotIn("\x1b", textdiff.change("one", "two"))
+            with mock.patch.object(style, "color", wraps=style.color):
+                self.assertNotIn("\x1b", textdiff.items_change(["a"], ["b"]))
+            with mock.patch.object(sys, "stdout", Terminal()):
+                self.assertIn("\x1b", textdiff.change("one", "two"))
 
 
 class TestEditorRetry(LibraryCase):

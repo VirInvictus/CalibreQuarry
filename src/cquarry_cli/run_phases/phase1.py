@@ -1022,6 +1022,26 @@ def run_phase1(
         print(f"No ebook files under {downloads_dir}.")
         return 0
 
+    # A name the filesystem only spells with surrogate escapes can never
+    # reach a signed manifest (#532): the seal digests it but no UTF-8
+    # writer can save it. Refuse the sweep naming the files, before any
+    # stamping or review work.
+    unsignable = []
+    for path in files:
+        try:
+            str(path).encode("utf-8")
+        except UnicodeEncodeError:
+            unsignable.append(path)
+    if unsignable:
+        print(
+            "ERROR: run phase1: these file names are not valid UTF-8 and "
+            "can never be sealed into a manifest; rename them first:",
+            file=sys.stderr,
+        )
+        for path in unsignable:
+            print(f"  {path}", file=sys.stderr)
+        return 2
+
     # stamp_pdf refuses a backup dir inside the tree it stamps, which made
     # --stamp a silent no-op; the backups belong outside the vetted tree
     # (the stamp_pdf.py precedent), where a rerun cannot sweep them either.

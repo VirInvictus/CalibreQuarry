@@ -237,8 +237,19 @@ class _FromTemplate:
         for book in db.list_books(ids=ids, sort="id"):
             if self._template.missing(book):
                 self.lacking.append(book["id"])
-            else:
-                self._values[book["id"]] = " ".join(self._template.render(book).split())
+                continue
+            value = " ".join(self._template.render(book).split())
+            # A separator-only rendering splits to nothing (#534), and
+            # the authors/tags actions would take that as a clear.
+            if self._name in ("authors", "tags") and not (
+                _split_authors(value) if self._name == "authors" else _split_list(value)
+            ):
+                raise _UsageError(
+                    f"{self._flag} {self._name}: the template rendered "
+                    f"{value!r} for book {book['id']}, which splits to no "
+                    "names; tighten the template"
+                )
+            self._values[book["id"]] = value
 
     def __call__(self, book_id: int):
         def _do(wdb):
@@ -270,6 +281,11 @@ class _RenameTag:
         for name in db.get_all_tags():
             if name.casefold() == self._new.casefold():
                 self._new = name
+        # The label carries the canonical spelling too (#534): before
+        # bind() the dry run, preview and apply all showed the user's
+        # spelling, and after a case-only match the reports lied about
+        # what the write does.
+        self.label = f"rename tag {self._old!r} to {self._new!r}"
 
     def __call__(self, book_id: int):
         return writeops.action_rename_tag(book_id, self._old, self._new, quiet=True)
@@ -549,7 +565,11 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
         _reject_empty(
             args.batch_set_custom_series_index, "--batch-set-custom-series-index"
         )
-        if not label.lstrip("#").strip():
+        # Normalized once and used everywhere (#534): "   #" reached the
+        # blank check as a live label because lstrip only takes '#', and
+        # the unstripped spelling then rode into the write.
+        label = label.strip().lstrip("#").strip()
+        if not label:
             # a bare "#" names no column after the prefix strips off
             raise writeops._ArgError(
                 "--batch-set-custom-series-index: the column label is blank."
@@ -570,7 +590,7 @@ def _collect_verbs(args) -> list[tuple[str, str, object]]:
         specs.append(
             (
                 "set-custom-series-index",
-                f"set #{label.lstrip('#')} index {index:g}",
+                f"set #{label} index {index:g}",
                 lambda bid, lbl=label, i=index: writeops.action_set_custom_series_index(
                     bid, lbl, i, quiet=True
                 ),
@@ -992,6 +1012,20 @@ def dispatch_set_write(args, db_path: str) -> int | None:
             ]
             for verb in derived:
                 verb.bind(db, ids)
+            # The label is the per-occurrence report identity, and bind()
+            # may canonicalize it (_RenameTag's NEW spelling, #534): the
+            # spec tuples are refreshed so dry run, preview and apply all
+            # show what the write will actually do.
+            specs = [
+                (
+                    name,
+                    make.label
+                    if isinstance(make, _RenameTag | _FromTemplate)
+                    else label,
+                    make,
+                )
+                for name, label, make in specs
+            ]
         except _UsageError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2

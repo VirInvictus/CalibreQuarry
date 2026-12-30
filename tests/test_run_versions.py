@@ -109,6 +109,66 @@ class TestInitAction(_VersionsCase):
         code = dispatch_versions(self.args(versions_init=True, versions_root=None))
         self.assertEqual(code, 2)
 
+
+class TestOutputSurface(_VersionsCase):
+    """#521: --output is a real flag on `run versions`, in both formats,
+    and a blank flag value reaches its own validator."""
+
+    def cli(self, *args):
+        from cquarry_cli.cli import main
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["run", "versions", *map(str, args)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_output_reaches_the_parser_in_both_formats(self):
+        # The parser never registered --output, so the documented flag
+        # died with argparse exit 2 before anything ran (#521).
+        for fmt in (None, "json"):
+            target = self.root / f"report-{fmt or 'text'}.txt"
+            code, _out, err = self.cli(
+                "--db",
+                self.library,
+                "--versions-root",
+                self.versions_root,
+                *(("--format", "json") if fmt else ()),
+                "--output",
+                target,
+                "--verify",
+            )
+            with self.subTest(fmt=fmt):
+                self.assertEqual(code, 0, err)
+                self.assertTrue(target.read_text(encoding="utf-8").strip(), err)
+
+    def test_output_over_the_library_refuses_before_anything(self):
+        code, _out, err = self.cli(
+            "--db",
+            self.library,
+            "--versions-root",
+            self.versions_root,
+            "--output",
+            self.db_path,
+            "--verify",
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("refus", err)
+
+    def test_blank_action_reaches_its_validator(self):
+        # Truthiness dispatch skipped a blank value to the
+        # needs-one-action refusal; the flag's own validator names it
+        # instead (#521).
+        code, _out, err = self.cli(
+            "--acquire",
+            "",
+            "--versions-root",
+            self.versions_root,
+            "--db",
+            self.library,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--acquire", err)
+
     def test_no_action_refuses(self):
         self.assertEqual(dispatch_versions(self.args()), 2)
 
@@ -302,6 +362,9 @@ class TestVerifyDiffRetentionRestore(_VersionsCase):
                 {"versions_retention": "99"},
             ):
                 dispatch_versions(self.args(**action))
+        # Each action opens the library once (the verify actions resolve
+        # their scope); every handle closes (#521 added no open without
+        # an --output to guard).
         self.assertEqual([db.closed for db in opened], [True] * 7)
 
     def test_a_report_never_replaces_the_database(self):

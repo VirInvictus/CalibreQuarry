@@ -109,6 +109,54 @@ class TestPipedAuthorReadSurfaces(unittest.TestCase):
         self.assertEqual(set(piped), {"Fantasy", "Adventure"})
         self.assertEqual(set(display), {"Fantasy", "Adventure"})
 
+    def test_template_and_summarize_show_display_spellings(self):
+        # #531: --template and --summarize join the display surfaces
+        # that unpipe the stored artifact spelling; the aggregate
+        # counts equivalent spellings together.
+        import contextlib
+        import io
+        import json
+
+        from cquarry_cli.cli import main
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(
+                [
+                    "--db",
+                    self.db_path,
+                    "--search",
+                    'authors:="Kemp, Paul"',
+                    "--template",
+                    "{authors}",
+                ]
+            )
+        self.assertEqual(code, 0, err.getvalue())
+        text = out.getvalue()
+        self.assertNotIn("Kemp| Paul", text)
+        self.assertEqual(text.splitlines().count("Kemp, Paul"), 2)
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(
+                [
+                    "--db",
+                    self.db_path,
+                    "--search",
+                    "",
+                    "--summarize",
+                    "--format",
+                    "json",
+                ]
+            )
+        self.assertEqual(code, 0, err.getvalue())
+        authors = json.loads(out.getvalue())["fields"]["authors"]
+        self.assertEqual(
+            [top["value"] for top in authors["top"]],
+            ["Kemp, Paul", "Stirling, S. M."],
+        )
+        self.assertEqual(authors["top"][0]["books"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -576,8 +576,12 @@ def _covered_siblings(index: dict, book: dict) -> list[dict]:
 def _fetch_url(url: str, timeout: int) -> bytes:
     """One URL rung: direct image bytes when the body sniffs as JPEG/PNG;
     an HTML product page's og:image/twitter:image fetched in a second
-    request otherwise. Raises _FetchError with a row-detail reason."""
-    data, ctype = _http_get(url, timeout)
+    request otherwise. Raises _FetchError with a row-detail reason. The
+    internal-address policy follows the chain's own origin (#535): a
+    chain the caller started at an explicit internal URL may stay
+    internal; a public origin's hops never reach one."""
+    origin_internal = httpfetch.internal_literal(urllib.parse.urlsplit(url).hostname)
+    data, ctype = _http_get(url, timeout, internal_origin=origin_internal)
     if sniff_image_format(data) is not None:
         return data
     head = data[:256].lstrip()
@@ -595,13 +599,21 @@ def _fetch_url(url: str, timeout: int) -> bytes:
         image_url = urllib.parse.urljoin(url, raw)
     except ValueError as e:
         raise _FetchError(f"unusable og:image url {raw[:120]!r}: {e}") from None
-    data, _ = _http_get(image_url, timeout)
+    data, _ = _http_get(
+        image_url, timeout, internal_origin=origin_internal, untrusted=True
+    )
     if sniff_image_format(data) is None:
         raise _FetchError(f"og:image is not a JPEG/PNG ({image_url[:120]})")
     return data
 
 
-def _http_get(url: str, timeout: int) -> tuple[bytes, str]:
+def _http_get(
+    url: str,
+    timeout: int,
+    *,
+    internal_origin: bool = False,
+    untrusted: bool = False,
+) -> tuple[bytes, str]:
     try:
         scheme = urllib.parse.urlsplit(url).scheme.lower()
     except ValueError as e:
@@ -616,9 +628,17 @@ def _http_get(url: str, timeout: int) -> tuple[bytes, str]:
         raise _FetchError(
             f"only http/https fetches are allowed (got {scheme or 'no'} scheme)"
         )
+    if untrusted and not internal_origin:
+        # An og:image extracted from a remote page names its own target
+        # (#535): an internal one is refused before any connection.
+        reason = httpfetch.internal_host_reason(urllib.parse.urlsplit(url).hostname)
+        if reason:
+            raise _FetchError(f"fetch refused: {reason}")
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     try:
-        with httpfetch.open_http(request, timeout=timeout) as resp:
+        with httpfetch.open_http(
+            request, timeout=timeout, internal_origin=internal_origin
+        ) as resp:
             ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
             data = resp.read(_MAX_FETCH_BYTES + 1)
     except (

@@ -311,6 +311,21 @@ class TestRunPhase1(RunCase):
             self.assertEqual(run_phase1(str(completed), self.db_path, quiet=True), 0)
             bindery.assert_called_once()
 
+    def test_a_surrogate_filename_refuses_before_any_work(self):
+        # #532: a name the filesystem only spells with surrogate escapes
+        # can never seal into a manifest. The sweep refuses naming it,
+        # before any stamping, screening, or bindery work.
+        (Path(self.downloads) / "bad\udcffname.epub").touch()
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch(
+                "cquarry_cli.run._bindery_phase1",
+                side_effect=AssertionError("no bindery"),
+            ),
+        ):
+            code = run_phase1(self.downloads, self.db_path, quiet=True)
+        self.assertEqual(code, 2)
+
     def test_same_day_manifests_reserve_different_names_before_saving(self):
         self._make_file("Fixture.epub")
         meeting = threading.Barrier(2, timeout=10)

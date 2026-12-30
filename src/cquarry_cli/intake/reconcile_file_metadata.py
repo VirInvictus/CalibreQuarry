@@ -571,7 +571,11 @@ def embed_djvu(db: dict, path: Path, failures: list[str] | None = None) -> bool:
     lines = [f'Title\t"{esc(db["title"])}"']
     if db["authors"]:
         lines.append(f'Author\t"{esc(" & ".join(db["authors"]))}"')
-    with tempfile.NamedTemporaryFile("w", suffix=".meta", delete=False) as tf:
+    # encoding is explicit: under LC_ALL=C the locale default is ASCII and
+    # a non-ASCII title or author crashed the write (#536).
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", suffix=".meta", delete=False
+    ) as tf:
         tf.write("\n".join(lines) + "\n")
         meta_file = tf.name
     try:
