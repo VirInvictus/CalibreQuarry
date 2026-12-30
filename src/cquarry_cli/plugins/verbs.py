@@ -457,6 +457,8 @@ def cmd_install(args) -> int:
 
 
 def cmd_remove(args) -> int:
+    if args.name is not None and args.source is not None:
+        return _usage("remove accepts either a plugin name or --source")
     registry = Registry.load()
     if args.source:
         entry = registry.source(args.source) or registry.source_for_url(args.source)
@@ -500,6 +502,8 @@ def cmd_remove(args) -> int:
 
 
 def cmd_update(args) -> int:
+    if args.all and args.names:
+        return _usage("update accepts either plugin names or --all")
     registry = Registry.load()
     approvals = Approvals.load()
     if args.all:
@@ -747,6 +751,10 @@ def run_plugin_verb(manifest: Manifest, context: PluginContext, argv: list[str])
 
 
 def cmd_run(args) -> int:
+    library = getattr(args, "library", None)
+    db = getattr(args, "db", None)
+    if library is not None and db is not None:
+        return _usage("plugin run accepts either --db or --library")
     registry = Registry.load()
     name = args.plugin_name
     installed = registry.plugins.get(name)
@@ -770,7 +778,7 @@ def cmd_run(args) -> int:
         return 1
     from cquarry.helpers import find_db
 
-    named = getattr(args, "library", None) or args.db
+    named = library or db
     try:
         # A library directory resolves to its metadata.db (#356).
         db_path = find_db(named)

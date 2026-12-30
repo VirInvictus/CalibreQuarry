@@ -931,6 +931,30 @@ class TestVerbs(PluginHomeCase):
             self.assertNotIn("plugin_b", registry.plugins)
             self.assertIn("plugin_a", registry.plugins)
 
+    def test_conflicting_plugin_selectors_are_usage_errors(self) -> None:
+        self.assertEqual(main(["plugin", "add", str(EXAMPLE)]), 0)
+        before = Registry.load()
+        for argv, flags in (
+            (["plugin", "update", "--all", "example_echo"], ("--all",)),
+            (
+                ["--db", "a", "plugin", "run", "--library", "b", "example_echo"],
+                ("--db", "--library"),
+            ),
+            (
+                ["plugin", "remove", "example_echo", "--source", "example_echo"],
+                ("--source",),
+            ),
+        ):
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main(argv)
+                self.assertEqual(code, 2)
+                self.assertEqual(out.getvalue(), "")
+                for flag in flags:
+                    self.assertIn(flag, err.getvalue())
+                self.assertEqual(Registry.load(), before)
+
     def test_remove_plugin_and_source(self) -> None:
         main(["plugin", "add", str(EXAMPLE)])
         self.assertEqual(main(["plugin", "remove", "example_echo"]), 0)
