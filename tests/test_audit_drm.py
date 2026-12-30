@@ -8,12 +8,17 @@ branch is exercised against faked subprocess results (qpdf itself is never
 invoked); every other case here is decided by the pure-Python logic.
 """
 
+import contextlib
+import io
 import pathlib
+import sqlite3
 import struct
 import tempfile
 import unittest
 import zipfile
 from unittest import mock
+
+from _fixtures import build_library
 
 from cquarry_cli.intake import audit_drm as drm
 
@@ -581,6 +586,106 @@ class QpdfStandardTests(unittest.TestCase):
                 self.assertIn(
                     ",UNVERIFIED,encrypted-unclassified,", csv_path.read_text()
                 )
+
+
+class TestRunLibrary(unittest.TestCase):
+    """#529: the library scan refuses a catalogue row that would leave
+    the library instead of opening whatever it resolves to."""
+
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.library = self.root / "library"
+        self.library.mkdir()
+        self.db = str(self.library / "metadata.db")
+        build_library(
+            self.db,
+            [
+                {"book_id": 1, "title": "Safe", "formats": [("EPUB", "Safe", 7)]},
+                {"book_id": 2, "title": "Absolute", "formats": [("EPUB", "Abs", 7)]},
+                {"book_id": 3, "title": "Climber", "formats": [("EPUB", "Climb", 7)]},
+                {"book_id": 4, "title": "Slasher", "formats": [("EPUB", "Slash", 7)]},
+                {"book_id": 5, "title": "Linked", "formats": [("EPUB", "Link", 7)]},
+            ],
+        )
+        # Book 1 is a real, safe book with a real (tiny) EPUB: the
+        # positive control that still scans, cleanly.
+        safe = self.library / "Safe" / "Safe (1)"
+        safe.mkdir(parents=True)
+        with zipfile.ZipFile(safe / "Safe.epub", "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+        con = sqlite3.connect(self.db)
+        # An absolute books.path; the join once read /etc's twin directly.
+        con.execute("UPDATE books SET path=? WHERE id=2", (str(self.root),))
+        # A .. spelling that climbs out of the library.
+        con.execute("UPDATE books SET path='../../outside' WHERE id=3")
+        # A data.name carrying a separator.
+        con.execute("UPDATE data SET name='../escape' WHERE book=4")
+        con.commit()
+        con.close()
+        # A symlinked book directory pointing outside the tree: every
+        # component is safe, so only the realpath containment sees it.
+        outside = self.root / "outside" / "Linked (5)"
+        outside.mkdir(parents=True)
+        (outside / "Link.epub").write_bytes(b"outside bytes")
+        (self.library / "Linked").symlink_to(self.root / "outside")
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE books SET path='Linked/Linked (5)' WHERE id=5")
+        con.commit()
+        con.close()
+
+    def scan(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            drm.run_library(None, str(self.library))
+        return out.getvalue()
+
+    def test_the_safe_book_still_scans(self):
+        # A clean verdict prints no row (only findings do), so the
+        # positive control is the summary: book 1 was scanned, and only
+        # the five unsafe rows errored.
+        report = self.scan()
+        self.assertNotIn("#1", report)
+        self.assertIn("4 scan error(s); 0 benign-encrypted, 1 scanned", report)
+
+    def test_an_absolute_book_path_is_refused(self):
+        self.assertIn("unsafe catalogued book path", self.scan())
+
+    def test_a_dotdot_book_path_is_refused(self):
+        self.assertIn("unsafe catalogued book path", self.scan())
+
+    def test_a_name_traversal_is_refused(self):
+        self.assertIn("unsafe catalogued file name", self.scan())
+
+    def test_a_symlink_escape_is_refused(self):
+        self.assertIn("resolves outside the library", self.scan())
+
+    def test_refused_rows_are_errors_not_scans(self):
+        # Five books seeded, one scans clean, four refuse: the refused
+        # rows never reach classify_file, so no outside file is opened.
+        report = self.scan()
+        self.assertEqual(report.count("ERROR"), 4)
+        self.assertNotIn("#1", report)
+        for row in ("#2 Absolute", "#3 Climber", "#4 Slasher", "#5 Linked"):
+            self.assertIn(row, report)
+
+    def test_the_row_display_path_survives_null_columns(self):
+        # The real DDL declares every catalogued column NOT NULL, but the
+        # guard exists for schema-tampered databases: the display path it
+        # writes must carry the raw spellings, NULLs included, instead of
+        # crashing the report that refused the row.
+        root = pathlib.Path("/lib")
+        self.assertEqual(
+            drm._refused_row_path(root, None, "Book", None),
+            "/lib/None/Book",
+        )
+        self.assertEqual(
+            drm._refused_row_path(root, "../out", "Esc", ""),
+            "/lib/../out/Esc",
+        )
+        self.assertEqual(
+            drm._refused_row_path(root, "OK", "Book", "EPUB"),
+            "/lib/OK/Book.epub",
+        )
 
 
 if __name__ == "__main__":

@@ -677,6 +677,73 @@ class TestMergeVerb(_IntegrateCase):
         with CalibreDB(str(self.db_path)) as db:
             self.assertEqual(db.get_formats(1)["PDF"]["name"], "Book2-2")
 
+    def test_an_unsafe_keeper_path_is_refused_at_plan_time(self):
+        # #530: books.path "" joins to the library ROOT itself, so the old
+        # apply made no directory and dropped the duplicate's format files
+        # there. The plan refuses instead.
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            con.execute("UPDATE books SET path='' WHERE id=1")
+            con.commit()
+        code, _, err = self.run_cli(
+            "run",
+            "merge",
+            "--keeper",
+            "1",
+            "--duplicate",
+            "2",
+            "--db",
+            str(self.db_path),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("unsafe catalogued path", err)
+
+    def test_an_occupied_trash_destination_fails_cleanly_and_reports_rolled_back(self):
+        from cquarry.write import WritableCalibreDB
+
+        keeper_dir = self.tmpdir / "Auth A" / "Keeper Book (1)"
+        with mock.patch.object(
+            WritableCalibreDB,
+            "remove_book",
+            side_effect=OSError("destination occupied"),
+        ):
+            code, out, err = self.run_cli(
+                "run",
+                "merge",
+                "--keeper",
+                "1",
+                "--duplicate",
+                "2",
+                "--apply",
+                "--backup-dir",
+                str(self.backups),
+                "--format",
+                "json",
+                "--db",
+                str(self.db_path),
+            )
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", err)
+        plan = json.loads(out)["results"][0]
+        self.assertEqual(plan["result"], "failed")
+        self.assertTrue(plan["detail"].startswith("trash:"))
+        self.assertEqual([r["result"] for r in plan["results"]], ["rolled_back"])
+        # The rollback is real: the duplicate keeps its row and its
+        # files, and no copy is left behind in the keeper directory.
+        self.assertEqual([p.name for p in keeper_dir.iterdir()], ["Book1.epub"])
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertIn(2, db.all_ids())
+            self.assertEqual(sorted(db.get_formats(1)), ["EPUB"])
+
+    def test_a_series_without_an_index_renders_the_name_alone(self):
+        # #530: report._shown crashed with a TypeError on a None index
+        # (the auditor's repro; a value like this arrives from a legacy
+        # or damaged catalogue). The schema's NOT NULL keeps it out of a
+        # live library, but the renderer stays total.
+        from cquarry_cli.integrate_verbs.report import _shown
+
+        self.assertEqual(_shown("series", {"name": "Dune", "index": None}), "Dune")
+        self.assertEqual(_shown("series", {"name": "Dune", "index": 4.0}), "Dune #4")
+
 
 class TestPolishCoverFlush(unittest.TestCase):
     def setUp(self):

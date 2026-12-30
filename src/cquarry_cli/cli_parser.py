@@ -889,7 +889,8 @@ def build_parser() -> argparse.ArgumentParser:
         "expression (or `vl:Name` for a virtual library): stats, audit, "
         "analytics, exports, catalogs, and the rest compute over the "
         "restricted set only. Refused with write verbs, the run verbs, "
-        "--relations, and --book/--id",
+        "--relations, --vl-export, --show-card, the --notes family, and "
+        "--book/--id",
     )
     scope.add_argument(
         "--wing",
@@ -1702,8 +1703,10 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("FIELD", "TEMPLATE"),
         default=None,
         help="Set FIELD on each targeted book from its own values, e.g. "
-        "title '{series}: {title}' (repeatable; the fields are those of "
-        "--template). A book that lacks a named value is left as it is",
+        "title '{series}: {title}' (repeatable; FIELD is one of title, "
+        "authors, series, series_index, publisher, pubdate, languages, "
+        "tags, while TEMPLATE uses the --template field set). A book "
+        "that lacks a named value is left as it is",
     )
     s.add_argument(
         "--batch-set-column-template",
@@ -2736,8 +2739,7 @@ def _build_run_subparser(sub) -> None:
         dest="annot_book_ids",
         default=None,
         metavar="BOOK_ID[,ID...]",
-        help="with --reindex: limit the reported count to these books "
-        "(the engine's rebuild itself is library-wide)",
+        help="with --reindex: rebuild and count only these books' annotations",
     )
 
     notes_p = rsub.add_parser(

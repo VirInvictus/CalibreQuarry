@@ -1,5 +1,14 @@
 # CalibreQuarry Patch Notes
 
+# 5.26.1 (2026-12-29): Data-safety refusals in run status, audit drm, and run merge
+
+- `run status --output` refuses any path inside a Calibre library. With `--staged` and no `--db` the verb knows no library, so a report over `<library>/metadata.db` used to replace the database and exit 0 (#528).
+- `audit drm` in library mode refuses a catalogue row that would leave the library: an absolute or `..` book path, a `data.name` with a separator, a blank format, or a book folder whose links resolve outside the library each become an error row, and the file is never read (#529).
+- `run merge` refuses a keeper whose catalogued path is empty or unsafe, at the plan and again before the apply. The duplicate's format files used to land in the library root beside `metadata.db` (#530).
+- A merge that aborts now reports its earlier moves as `rolled_back`, and an occupied trash destination is a failed merge with exit 1 instead of a traceback (#530).
+- `--merge-missing` renders a series without an index as the name alone instead of crashing (#530).
+- Docs: the `--restrict` refusals in help and the CLI reference name every refused flag; `--batch-set-template` names its eight writable fields; the spec, the guides and the programmer contracts match the shipped behavior, and the prose double-hyphen dashes are gone from the spec and the 5.20.0-5.24.0 notes (#524).
+
 # 5.26.0 (2026-12-29): Merge missing metadata, rename tags in a set and summarize searches
 
 - `run merge --merge-missing` copies the publisher, date, series, languages, comments and cover that the keeper lacks, and adds the duplicate's tags and identifiers. The preview lists every copy and every difference. The keeper's own values stay, and ratings and custom columns are never copied. Without the flag, `run merge` works as before (#511).
@@ -62,7 +71,7 @@ per-book dossier (bindings, each bound entity, typed edges within one
 hop, candidates touching them, coverage counts). Read-only like every
 other mode: reviewed relationships are written by cquarry's own
 verbs, never here. A missing sidecar is an explicit empty answer (the
-flag, the coverage, and the text view all say absent) -- never a
+flag, the coverage, and the text view all say absent), never a
 crash and never a fabricated graph. Unknown book ids refuse with
 exit 2.
 
@@ -96,7 +105,7 @@ package and is the merge gate.
 `--epub-quality --epub-quality-refresh` crashed on every second run:
 the cache lookup expression yields `False` (not None) under a forced
 refresh, the `is not None` miss-guard read that bool as a cache hit,
-and the mode graded `False` -- AttributeError on the row build. A
+and the mode graded `False`: AttributeError on the row build. A
 forced refresh now re-grades, always. Found by the new #391
 qualification lane (tests/test_qualification.py), which drives the
 installed release artifacts end to end over a synthetic library:
@@ -119,7 +128,7 @@ repository (the floor moves to `cquarry >= 3.12.0`): exactly one of
 file is never hardlinked), `--history BOOK_ID`, `--verify [BOOK_ID]`
 (re-reads actual bytes; defect-class findings exit 1, unreferenced
 objects are prune-candidate coverage), `--retention [BOOK_ID]` (a DRY
-RUN: sharing, unique recoverable copies and bytes -- this verb never
+RUN: sharing, unique recoverable copies and bytes; this verb never
 deletes; prune execution stays separately authorized consumer work),
 `--diff A B` (byte identity only), `--set-role VERSION ROLE` (recorded
 in the manifest's role history; master and rejected are terminal), or
@@ -138,14 +147,14 @@ non-epub}` filters the report's rows (header counts always cover the
 whole sweep); the machine payload gains a `grade_distribution`; and
 graded rows whose structure dimension carries Bindery's monolith
 evidence (`monolithic*`, `multi-chapter-docs`) are marked
-`suspected_monolith` -- a candidate for a human or agent to author a
+`suspected_monolith`, a candidate for a human or agent to author a
 split plan against, never an automatic split. `--epub-quality-details`
 now renders per-dimension reasons and recommendations in text output.
 
 `--epub-quality-plan BOOK_ID` is the review queue: it drafts Bindery's
 UNAPPROVED split plan for one book through `bindery plan draft`
 (bindery >= 1.44.0, optional as ever), stores it under
-`.cq-quality-work/plans/` (content-bound name, never overwritten --
+`.cq-quality-work/plans/` (content-bound name, never overwritten;
 human boundary edits are protected), and prints the reviewed handoff:
 the exact `bindery plan check` and `bindery split --output` commands
 against a staged candidate under `.cq-quality-work/candidates/`. The
@@ -166,7 +175,7 @@ library machinery; non-EPUB books, missing catalogued files, and
 stale/absent reports are explicit states, never blank grades.
 
 Honesty rules: a missing or old bindery binary degrades rows to
-`unavailable` with the reason -- never a clean grade; reports cache
+`unavailable` with the reason, never a clean grade; reports cache
 OUTSIDE the book tree (`.cq-quality-cache/`), keyed by the EPUB's
 content SHA-256 plus the report's rubric version, so changed bytes or
 a rubric bump invalidate stale results by key (mtime alone is never
@@ -178,7 +187,7 @@ libraries, EPUBs, metadata.db, or custom columns; the review queue's
 split handoff is a later slice (bindery's own reviewed
 plan/check/split verbs shipped in bindery 1.44.0/1.46.0 are the path).
 
-Requires bindery >= 1.43.0 (the quality verb) on PATH; optional --
+Requires bindery >= 1.43.0 (the quality verb) on PATH; optional:
 everything else in CalibreQuarry works unchanged without it. Verified
 live against bindery 1.46.0: a scratch-library EPUB grades B (85.0,
 reflowable, confidence 0.84), and the second run answers from the

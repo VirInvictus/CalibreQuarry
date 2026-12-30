@@ -849,6 +849,22 @@ def _usage(message: str) -> int:
     return 2
 
 
+def _library_output_refusal(output: str) -> str | None:
+    """Why a report may not be written over a Calibre library (#528), or
+    None. run status reads a staged receipt without any library
+    reference, so the database-and-sidecar guard has nothing to compare
+    against and ``--output <library>/metadata.db`` replaced the database,
+    exit 0. The target and its ancestors name the library: the first
+    directory above the resolved target holding a metadata.db is one,
+    and any target inside it lands on the database, a sidecar, or a
+    book file."""
+    target = Path(os.path.realpath(os.path.abspath(os.path.expanduser(output))))
+    for parent in (target, *target.parents):
+        if (parent / "metadata.db").is_file():
+            return f"refusing to write the output into the Calibre library at {parent}"
+    return None
+
+
 def run_status(args, find_db) -> int:
     """0 when the status was read and nothing failed, 1 when a stage failed or
     can't be told, 2 when the batch can't be read."""
@@ -862,6 +878,11 @@ def run_status(args, find_db) -> int:
             return _usage("--book and --plan need --manifest.")
     if args.plan is not None and args.manifest is None:
         return _usage("--plan needs --manifest.")
+    output = getattr(args, "output", None)
+    if output:
+        reason = _library_output_refusal(output)
+        if reason:
+            return _usage(reason)
     explicit = getattr(args, "db", None)
     db_path = None
     try:

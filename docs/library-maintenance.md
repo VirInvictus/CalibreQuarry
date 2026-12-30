@@ -37,7 +37,7 @@ cquarry --db "$db" --from-search 'series:true' --batch-set-template title '{seri
 cquarry --db "$db" --from-search 'pubdate:true' --batch-set-column-template '#decade' '{pubyear:.3}0s' --preview
 ```
 
-The names in braces are those of [`--template`](automation.md#print-your-own-line-for-each-book). A book without a value for one of them is left as it is, and its ID is listed.
+The names in braces are those of [`--template`](automation.md#print-your-own-line-for-each-book). A book without a value for one of them is left as it is, and its ID is listed. With `--batch-set-template`, the FIELD in front is one of `title`, `authors`, `series`, `series_index`, `publisher`, `pubdate`, `languages` or `tags`; the braces name what the template may read. `--batch-set-column-template` writes a custom column instead.
 
 To decide book by book, add `--select` to `--apply`. It shows what would change in each book and asks, and only then writes the books you kept:
 
@@ -332,7 +332,7 @@ The [intake guide](companion-scripts.md) covers individual commands such as `scr
 versions="$HOME/book-versions"
 cquarry run versions --versions-root "$versions" --init
 cquarry run versions --db "$db" --versions-root "$versions" --acquire 42
-cquarry run versions --versions-root "$versions" --history 42
+cquarry run versions --db "$db" --versions-root "$versions" --history 42
 cquarry run versions --versions-root "$versions" --verify
 cquarry run versions --versions-root "$versions" --restore VERSION --into ./restored
 ```
@@ -341,7 +341,7 @@ cquarry run versions --versions-root "$versions" --restore VERSION --into ./rest
 
 ### Record what changed
 
-`run phase2`, `run flush` and `run recover` take `--preservation-store FILE`. Each adds a line of JSON to that file for every book it imported, changed or repaired, with the file's checksums. Use a new file, or one made this way before; any other file is refused.
+`run phase2`, `run flush` and `run recover` take `--preservation-store FILE`. Each adds a line of JSON to that file for every book it imported, changed or repaired, with the file's checksums; `run flush` and `run recover` write these receipts only on `--apply`, never in the dry run. Use a new file, or one made this way before; any other file is refused.
 
 ### Native library maintenance
 
@@ -373,7 +373,5 @@ cquarry run versions --versions-root "$versions" --restore VERSION --into ./rest
   refused. `run annotations` (import/remove/reindex) takes the same rails;
   its import payload is a `calibre_annotation_collection` v1 file or a raw
   annotation array, and `--reindex` rebuilds the annotation search indexes
-  (library-wide unless `--ids` scopes it; on cquarry releases before 2.17
-  the rebuild is always library-wide and `--ids` limits only the reported
-  count). The [search-and-reporting guide](search-and-reporting.md) covers
+  (library-wide unless `--ids` scopes it). The [search-and-reporting guide](search-and-reporting.md) covers
   the read side.
