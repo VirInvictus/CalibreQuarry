@@ -122,6 +122,31 @@ cquarry --db "$other" --vl-import views.json
 
 `--vl-import` stops if a name exists with a different expression. `--vl-conflict keep` leaves the existing one and `--vl-conflict overwrite` takes the file's. Views the file doesn't mention stay, unless you choose `--vl-mode replace`. The file may also hold `"rename": {"Old": "New"}` and `"delete": ["Name"]`; with those, `definitions` is optional. The whole file applies in one transaction or not at all, and every definition in the library has to be valid afterwards.
 
+## Add books directly
+
+`cquarry run add` imports book files without the review that
+[an intake batch](#review-downloads-before-importing) gives them. Use it for
+files you already trust.
+
+```bash
+cquarry run add --db "$db" ./book.epub --tags "To Read"
+cquarry run add --db "$db" ./book.epub --tags "To Read" --apply --backup-dir "$backup"
+cquarry run add --db "$db" --empty --title "Example" --authors "First Writer;Second Writer"
+```
+
+- Without `--apply` it only shows the books it would add. The files are copied,
+  so your originals stay where they are.
+- Title, authors and other details come from the file. If it has no usable title
+  or author, the import fails. Give `--title` and `--authors` for that file, one
+  file at a time. They are never guessed from the file name.
+- `--tags`, `--series`, `--languages` and `--cover` apply to every file in the
+  command. `--tags` replaces the tags in the file.
+- By default every file becomes a new book. For books you already have,
+  `--automerge ignore` skips the file, `overwrite` replaces the format, and
+  `add_missing` adds only the formats the book lacks. A file that is identical
+  to one in the library is refused.
+- If one file fails, none are imported.
+
 ## Work with book files and indexes
 
 The following examples are inspection or preview commands. Read the help for that verb before applying it; Calibre tools and other prerequisites differ by operation.
@@ -155,6 +180,62 @@ cquarry run trash --db "$db"
 | Refresh the full-text index | `run fts-index` can queue Calibre's extractor. Use `--fts-status` to check the index, or `cquarry --fts-status` for CalibreQuarry's coverage report. |
 | Manage trash | `run trash` lists entries by default. Use `--copy-to DIR` to preview an outside-library copy. `--ids` and `--formats` can narrow the selection. Add `--apply` to save the copies. |
 
+## Maintain the database
+
+- `cquarry run maintain` checks the database and shows how much space it can
+  free. Add `--integrity-check` for a full check. `--apply` compacts the
+  database and its full-text index, with Calibre closed and an out-of-library
+  `--backup-dir`.
+- `cquarry run refresh-sizes` lists the formats whose stored size differs from
+  the file on disk, as after another program edited it. `--apply` with
+  `--backup-dir` corrects the stored sizes.
+- `cquarry run create-library --target DIR --apply` initializes a new or
+  empty directory. `run clone` copies schema and preferences from a source
+  library into an empty destination.
+- `cquarry run restore-database --target DIR` previews recoverable books and
+  OPF errors. Add `--apply` to rebuild from the sidecars. Replacing an
+  existing database also needs `--force` and preserves the original as
+  `metadata_pre_restore.db`. If stored OPFs disagree about an entity's link,
+  the report names the first book with each value and the one recovery picks.
+- `cquarry run export --ids 1,2 --dest DIR --write-opf` previews files and
+  checks collisions before any native copy. Add `--apply` to export. Use
+  `--update-metadata` when Calibre should embed metadata inside the copies.
+- `cquarry --book 1 --as-opf --output book.opf` exports an OPF.
+  `cquarry --set-from-opf 2 book.opf` previews importing its metadata into
+  book 2. Apply with Calibre closed and an out-of-library `--backup-dir`.
+- `cquarry run fts-index --fts-status` reports the stored preference and
+  progress. `--enable` and `--disable` change the preference. Use
+  `--queue-reindex` and `--queue-clear` to edit the pending queue before
+  Calibre extracts it. Queue edits back up the FTS sidecar and the catalogue.
+- `cquarry run notes --set-note FIELD ITEM FILE` previews one entity-note
+  write; `--apply` requires an out-of-library `--backup-dir` with Calibre
+  closed, because the pass snapshots `.calnotes/` there. Removal is the
+  separate `--remove-note FIELD ITEM` action; an empty set document is
+  refused. `run annotations` (import/remove/reindex) takes the same rails;
+  its import payload is a `calibre_annotation_collection` v1 file or a raw
+  annotation array, and `--reindex` rebuilds the annotation search indexes
+  (library-wide unless `--ids` scopes it). The [search-and-reporting guide](search-and-reporting.md) covers
+  the read side.
+
+## Keep versions of a book's files
+
+`run versions` keeps checked copies of a book's files in a folder you choose, outside the library. Your library is only read, so Calibre can stay open.
+
+```bash
+versions="$HOME/book-versions"
+cquarry run versions --versions-root "$versions" --init
+cquarry run versions --db "$db" --versions-root "$versions" --acquire 42
+cquarry run versions --db "$db" --versions-root "$versions" --history 42
+cquarry run versions --versions-root "$versions" --verify
+cquarry run versions --versions-root "$versions" --restore VERSION --into ./restored
+```
+
+`--verify` reads every copy again and exits 1 if one is damaged. `--retention` shows what is stored twice and never deletes anything. `--restore` writes to an empty folder; putting the file back in Calibre is up to you.
+
+## Record what changed
+
+`run phase2`, `run flush` and `run recover` take `--preservation-store FILE`. Each adds a line of JSON to that file for every book it imported, changed or repaired, with the file's checksums; `run flush` and `run recover` write these receipts only on `--apply`, never in the dry run. Use a new file, or one made this way before; any other file is refused.
+
 ## Use Calibre tools without the GUI
 
 - `run customize --list-plugins` lists Calibre's installed plugins. For a local Calibre plugin ZIP, see `run --help customize`. CalibreQuarry plugins use the separate `cquarry plugin` commands instead.
@@ -162,10 +243,6 @@ cquarry run trash --db "$db"
 - `run device --device-ls /` lists a supported USB mass-storage device. This interface isn't for MTP or wireless devices. Inspect the transfer flags and path before applying writes.
 - `run catalog-epub` uses Calibre's catalog plugin. `run catalog-bibtex` writes a `.bib` catalog natively with optional metadata when available.
 - `run news --list` lists recipes from the installed Calibre. Use `--recipe TITLE` to choose one; fetching needs `--apply`. Downloads aren't automatically imported.
-
-With cquarry 2.19 or later, `run restore-database` reports disagreeing
-entity links from the stored OPFs as restore findings. Each finding names
-the first book carrying each value and which value recovery selects.
 
 ## Review downloads before importing
 
@@ -322,56 +399,3 @@ installed bytes. If a file changes after the last recorded phase-3 digest,
 resolve that discrepancy against the backups before further curation.
 
 The [intake guide](companion-scripts.md) covers individual commands such as `screen`, `check pdf`, `check pdf-pair`, `reconcile`, and `validate`, the old-script migration map, and the optional tools needed for particular formats. For EPUB repairs outside this workflow, see [bindery-cli](https://github.com/VirInvictus/bindery-cli).
-
-
-### Keep versions of a book's files
-
-`run versions` keeps checked copies of a book's files in a folder you choose, outside the library. Your library is only read, so Calibre can stay open.
-
-```bash
-versions="$HOME/book-versions"
-cquarry run versions --versions-root "$versions" --init
-cquarry run versions --db "$db" --versions-root "$versions" --acquire 42
-cquarry run versions --db "$db" --versions-root "$versions" --history 42
-cquarry run versions --versions-root "$versions" --verify
-cquarry run versions --versions-root "$versions" --restore VERSION --into ./restored
-```
-
-`--verify` reads every copy again and exits 1 if one is damaged. `--retention` shows what is stored twice and never deletes anything. `--restore` writes to an empty folder; putting the file back in Calibre is up to you.
-
-### Record what changed
-
-`run phase2`, `run flush` and `run recover` take `--preservation-store FILE`. Each adds a line of JSON to that file for every book it imported, changed or repaired, with the file's checksums; `run flush` and `run recover` write these receipts only on `--apply`, never in the dry run. Use a new file, or one made this way before; any other file is refused.
-
-### Native library maintenance
-
-- `cquarry run maintain` checks the database and shows how much space it can
-  free. Add `--integrity-check` for a full check. `--apply` compacts the
-  database and its full-text index, with Calibre closed and an out-of-library
-  `--backup-dir`.
-- `cquarry run create-library --target DIR --apply` initializes a new or
-  empty directory. `run clone` copies schema and preferences from a source
-  library into an empty destination.
-- `cquarry run restore-database --target DIR` previews recoverable books and
-  OPF errors. Add `--apply` to rebuild from the sidecars. Replacing an
-  existing database also needs `--force` and preserves the original as
-  `metadata_pre_restore.db`.
-- `cquarry run export --ids 1,2 --dest DIR --write-opf` previews files and
-  checks collisions before any native copy. Add `--apply` to export. Use
-  `--update-metadata` when Calibre should embed metadata inside the copies.
-- `cquarry --book 1 --as-opf --output book.opf` exports an OPF.
-  `cquarry --set-from-opf 2 book.opf` previews importing its metadata into
-  book 2. Apply with Calibre closed and an out-of-library `--backup-dir`.
-- `cquarry run fts-index --fts-status` reports the stored preference and
-  progress. `--enable` and `--disable` change the preference. Use
-  `--queue-reindex` and `--queue-clear` to edit the pending queue before
-  Calibre extracts it. Queue edits back up the FTS sidecar and the catalogue.
-- `cquarry run notes --set-note FIELD ITEM FILE` previews one entity-note
-  write; `--apply` requires an out-of-library `--backup-dir` with Calibre
-  closed, because the pass snapshots `.calnotes/` there. Removal is the
-  separate `--remove-note FIELD ITEM` action; an empty set document is
-  refused. `run annotations` (import/remove/reindex) takes the same rails;
-  its import payload is a `calibre_annotation_collection` v1 file or a raw
-  annotation array, and `--reindex` rebuilds the annotation search indexes
-  (library-wide unless `--ids` scopes it). The [search-and-reporting guide](search-and-reporting.md) covers
-  the read side.

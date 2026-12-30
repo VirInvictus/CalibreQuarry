@@ -30,6 +30,7 @@ cquarry run --help phase2
 | `combines_with` | Other modes it can be used with. Any other pair is a usage error. |
 | `restrict` | Whether `--restrict` narrows it, with the reason when it doesn't. |
 | `exits` | What each exit code means. |
+| `read_only` | Always `true`: a read mode never writes to `metadata.db` or a book. |
 
 `run.verbs`, `plugin` and `intake` describe the other commands.
 
@@ -153,10 +154,13 @@ Keep the `ScopedLibrary` object and the library's location in your own process. 
 
 | Commands | What they do |
 | --- | --- |
-| Read modes (`--search`, `--health`, `--stats`, `--export` and the rest) | Never change the library. |
+| Read modes (`--search`, `--health`, `--stats`, `--export` and the rest) | Never change the database or a book. They write the report files you name, and `--epub-quality` keeps its grades and draft plans in `.cq-quality-cache` and `.cq-quality-work` in the library folder. |
 | Single-book flags (`--set-title`, `--add-tag` and similar) | **Write immediately.** There's no preview. |
 | Bulk and schema changes (`--batch-*`, `--vl-add` and similar) and most `run` commands | Preview unless you add `--apply`. Library writes also need `--backup-dir` outside the library, and Calibre closed. |
-| `run status` | Show where an intake batch stands and the next command. It never writes. |
+| `run status`, `run config`, `run verify-seal` | Only report. `run status` writes a file if you give it `--output`. |
+| `run phase1`, `run approve`, `run sign` | **Write the batch manifest immediately.** They don't change the library. |
+| `run versions` | `--init`, `--acquire`, `--set-role` and `--restore` **write immediately**, to folders outside the library. |
+| `run add` | Import book files without a review. Preview unless you add `--apply`. |
 | `run phase2` and `run phase3` | Import and curate from a manifest you reviewed and signed. There's no `--apply`, except for a [curation plan](library-maintenance.md#curate-a-batch-from-a-plan). |
 
 Review the preview before you add `--apply`; don't add it to every command.

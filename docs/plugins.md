@@ -9,6 +9,37 @@ cquarry plugin install quality_check
 cquarry plugin list
 ```
 
+## Manage plugins on the command line
+
+| Command | What it does |
+| --- | --- |
+| `cquarry plugin add URL` | Registers a Git repository or a local folder and installs its plugins. `--plugin NAME` picks one of several, and `--no-install` only registers. |
+| `cquarry plugin install NAME` | Installs a plugin from a registered source. |
+| `cquarry plugin list` | Shows sources, versions, approvals and anything that blocks a plugin. |
+| `cquarry plugin update NAME` | Fetches the plugin's source and updates it. `--all` updates every source. |
+| `cquarry plugin verify NAME` | Runs the plugin's own checks on a scratch library. `--spec FILE` adds yours, as `{"probes": ["VERB ARGS"]}`. |
+| `cquarry plugin remove NAME` | Uninstalls a plugin. `--source URL` forgets a source and all its plugins. |
+| `cquarry plugin run NAME VERB` | Runs one of its commands. Without a verb it lists them. |
+
+`add`, `update` and `add --force` use the network when the source is a Git URL.
+A plugin that can change your library is verified and needs your approval before
+it is installed, and again after any change to its files. An update that fails a
+check leaves the installed version in place.
+
+Give `remove` and `update` either a name or `--source` or `--all`, not both.
+Options for `plugin run` itself go before the plugin's name, and everything after
+the name belongs to the plugin:
+
+```bash
+db="$HOME/Calibre Library"
+backup="$HOME/calibre-backups"
+cquarry plugin run --library "$db" quality_check --help
+cquarry plugin run --library "$db" --apply --backup-dir "$backup" NAME VERB
+```
+
+A run is a preview unless you add `--apply`, which needs Calibre closed and a
+backup folder outside the library. Use `--library` or `cquarry --db`, not both.
+
 ## Run a plugin from the menu
 
 Choose **Plugins** under Workflows. Each row shows what the plugin may do and
@@ -33,9 +64,33 @@ menu shows the verb's help and you type the options as on the command line.
 Plugins are Python programs that run with your permissions. The approval records
 which files you trusted, but doesn't fence the plugin in.
 
+## Write a plugin
+
+A plugin is a folder with a `cquarry-plugin.toml` manifest and a Python module.
+The smallest working one is
+[`tests/example_echo`](../tests/example_echo/README.md): copy it and change the
+names. A repository can hold one plugin at its root or several, each in its own
+folder.
+
+| Key | Meaning |
+| --- | --- |
+| `schema` | Always `1`. |
+| `name` | The same as the folder's name. |
+| `version` | Three numbers, such as `0.1.0`. |
+| `api_version` | The plugin API it was written for. This host supports 1 through 4. |
+| `license`, `description` | Text; both are required. |
+| `capabilities` | One or more of `read`, `write` and `network`. |
+| `entry` | `module:function`. The function returns the plugin's verbs. |
+| `[requires]` | The oldest `cquarry` and `calibrequarry` it works with, each as `">=X.Y.Z"`. |
+| `[upstream]` | Where the code comes from. The table is required. |
+| `[verify]` | Optional. `probes` lists commands that `plugin verify` runs on a scratch library. |
+
+The [specification](../spec.md#6-the-plugin-system-3940) covers the functions a
+plugin can call and the version that added each one.
+
 ## Describe a plugin's verbs
 
-This part is for plugin authors. Add a `[verbs.NAME]` table to
+This part is for plugin authors too. Add a `[verbs.NAME]` table to
 `cquarry-plugin.toml` for each verb the plugin registers:
 
 ```toml
