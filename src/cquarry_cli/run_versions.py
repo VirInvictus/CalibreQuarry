@@ -68,10 +68,13 @@ def _repo_from(args) -> VersionRepo | None:
 
 
 def _check_output(args) -> None:
-    """Refuse a report over a library's database before any action runs. The
-    actions that open no library still know which one ``--db`` names."""
+    """Refuse a report over a library's database before any action runs.
+    --output is documented for both formats, so the guard runs whenever
+    it is set (#521), and the text write still goes through the same
+    output guard. The actions that open no library still know which one
+    ``--db`` names."""
     output = getattr(args, "output", None)
-    if output and getattr(args, "format", None) == "json":
+    if output:
         from cquarry_cli.intake.common import report_db_path, resolve_db_path
 
         report_db_path(output, resolve_db_path(getattr(args, "db", None)))
@@ -89,6 +92,18 @@ def _finish(payload: dict[str, Any], args, db=None) -> int:
         return 0
     if not getattr(args, "quiet", False):
         lines = [*summary, *lines]
+    if getattr(args, "output", None):
+        # Text mode honors --output too (#521, Option A): same guarded
+        # file write as the JSON path, never a library file.
+        from cquarry_cli.output import open_output
+
+        with open_output(args.output, db.db_path if db else None) as (
+            stream,
+            _path,
+        ):
+            for line in lines:
+                print(line, file=stream)
+        return 0
     for line in lines:
         print(line)
     return 0
@@ -121,21 +136,24 @@ def dispatch_versions(args) -> int:
 
 def _dispatch(args) -> int:
     _check_output(args)
+    # is not None, never truthiness (#521): a blank flag value like
+    # `--acquire ""` must reach the action's own validator instead of
+    # silently skipping to the needs-one-action refusal.
     if getattr(args, "versions_init", False):
         return _init(args)
-    if getattr(args, "versions_acquire", None):
+    if getattr(args, "versions_acquire", None) is not None:
         return _acquire(args)
-    if getattr(args, "versions_history", None):
+    if getattr(args, "versions_history", None) is not None:
         return _history(args)
-    if getattr(args, "versions_verify", None):
+    if getattr(args, "versions_verify", None) is not None:
         return _verify(args)
-    if getattr(args, "versions_retention", None):
+    if getattr(args, "versions_retention", None) is not None:
         return _retention(args)
-    if getattr(args, "versions_diff", None):
+    if getattr(args, "versions_diff", None) is not None:
         return _diff(args)
-    if getattr(args, "versions_set_role", None):
+    if getattr(args, "versions_set_role", None) is not None:
         return _set_role(args)
-    if getattr(args, "versions_restore", None):
+    if getattr(args, "versions_restore", None) is not None:
         return _restore(args)
     return _refuse(
         "run versions needs one action: --init, --acquire BOOK_ID, "
@@ -305,7 +323,16 @@ def _verify(args) -> int:
         "_summary": summary,
         "_lines": lines,
     }
-    return _finish(payload, args) or (1 if defects else 0)
+    # A book-scoped verify with an --output opens the library so the
+    # report write guards against the database and its sidecars (#521):
+    # refused_target's cover, not the whole tree. Without an --output
+    # there is nothing to guard, and no second open.
+    db = _find_db(args) if scoped != _ALL and getattr(args, "output", None) else None
+    try:
+        return _finish(payload, args, db) or (1 if defects else 0)
+    finally:
+        if db is not None:
+            db.close()
 
 
 def _retention(args) -> int:

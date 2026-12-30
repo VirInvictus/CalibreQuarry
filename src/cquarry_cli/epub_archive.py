@@ -206,7 +206,9 @@ def package_member(
         raise EpubInspectionError("missing_container", "EPUB has no container.xml")
     try:
         root = ET.fromstring(read_xml(archive, container))
-    except ET.ParseError as exc:
+    except (ET.ParseError, LookupError, ValueError) as exc:
+        # LookupError: an XML declaration naming an encoding the parser
+        # does not know (#527) — the same triple parse_xml already maps.
         raise EpubInspectionError(
             "invalid_container", f"malformed container.xml: {exc}"
         ) from exc
@@ -271,6 +273,7 @@ def inspect_metadata_edit(path: Path) -> EpubInspectionError | None:
         OSError,
         ValueError,
         ET.ParseError,
+        LookupError,
         RuntimeError,
         NotImplementedError,
         EOFError,

@@ -6,12 +6,17 @@ there are, and how many books have none.
 
 from __future__ import annotations
 
+import math
 import sys
 from collections import Counter
 from collections.abc import Callable
 
 from cquarry.db import CalibreDB
-from cquarry.helpers import SENTINEL_DATE_PREFIXES, normalize_rating
+from cquarry.helpers import (
+    SENTINEL_DATE_PREFIXES,
+    normalize_rating,
+    unpipe_author,
+)
 
 from cquarry_cli.modes.common import (
     emit_json,
@@ -35,7 +40,10 @@ def _day(value) -> str | None:
 #: Each built-in field, how a book row gives its value, and whether the field
 #: is a quantity, which has a lowest and a highest value.
 _FIELDS: dict[str, tuple[Callable[[dict], object], bool]] = {
-    "authors": (lambda b: b["authors"], False),
+    "authors": (
+        lambda b: [unpipe_author(a) for a in (b["authors"] or [])],
+        False,
+    ),
     "series": (lambda b: b["series"], False),
     "publisher": (lambda b: b["publisher"], False),
     "languages": (lambda b: b["languages"], False),
@@ -66,14 +74,26 @@ _REPLACED = (
 def conflict(args) -> str | None:
     """Why these arguments can't go with --summarize, or None."""
     for dest, flag in _REPLACED:
-        if getattr(args, dest, None) not in (None, False, 0, []):
-            return f"--summarize covers every match, so leave out {flag}."
+        value = getattr(args, dest, None)
+        # Checked by identity, not set membership (#531): 0 == False, so
+        # `value not in (None, False, [])` waved --limit 0 through as a
+        # default. --offset 0 IS the parser's default; --limit 0 is a
+        # real choice and conflicts like any other window.
+        if value is None or value is False or value == []:
+            continue
+        if dest == "offset" and value == 0:
+            continue
+        return f"--summarize covers every match, so leave out {flag}."
     if args.format not in (None, "json"):
         return "--summarize supports --format json only."
     return None
 
 
 def _empty(value) -> bool:
+    # A NaN from a float column is a missing value (#531): it must not
+    # reach min/max (order-dependent) or the JSON payload (invalid JSON).
+    if isinstance(value, float) and not math.isfinite(value):
+        return True
     return value is None or value == "" or value == []
 
 

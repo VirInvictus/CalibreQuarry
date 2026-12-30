@@ -24,8 +24,26 @@ def is_digest(value) -> bool:
     return isinstance(value, str) and len(value) == 64 and set(value) <= _HEX
 
 
+def encodable(text: str, what: str = "payload") -> str:
+    """The text unchanged, or a ValueError naming the problem (#532):
+    surrogate-escaped names HMAC fine but no UTF-8 writer can save them,
+    so every manifest/evidence writer refuses through ValueError (an
+    EVIDENCE_ERRORS member) instead of an uncaught UnicodeEncodeError."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise ValueError(
+            f"{what} carries text that is not valid Unicode ({e.reason}); "
+            "rename or repair the file before this step"
+        ) from None
+    return text
+
+
 def json_digest(value) -> str:
-    data = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    data = encodable(
+        json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")),
+        "payload",
+    )
     return hashlib.sha256(data.encode()).hexdigest()
 
 
@@ -115,12 +133,12 @@ def stage_approved(man: dict, directory: Path) -> dict[str, Path]:
 
 def atomic_json(path: Path, payload: dict) -> None:
     """Publish local evidence only after the entire JSON record is durable."""
+    text = encodable(json.dumps(payload, indent=1, ensure_ascii=False), "record")
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temp = Path(temp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, indent=1, ensure_ascii=False)
-            stream.write("\n")
+            stream.write(text + "\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, path)

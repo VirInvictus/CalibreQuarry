@@ -458,17 +458,39 @@ class TestStoreGuard(unittest.TestCase):
         self.assertFalse(Path(f"{self.db_path}-wal").exists())
 
     def test_ledgers_stay_usable(self):
+        receipt = (
+            b'{"event_id": "1", "action": "import", "outcome": "completed", '
+            b'"library_uuid": "lib-uuid"}\n'
+        )
         for name, content in (
             ("new", None),
             ("empty", b""),
-            ("whole", b'{"event_id": "1"}\n'),
-            ("torn", b'{"event_id\n{"event_id": "1"}\n'),
+            ("whole", receipt),
+            ("torn", b'{"event_id\n' + receipt),
         ):
             store = self.root / name
             if content is not None:
                 store.write_bytes(content)
             with self.subTest(name=name):
                 self.assertIsNone(preserve.store_problem(str(store), self.db_path))
+
+    def test_other_json_and_bare_braces_are_refused(self):
+        # #522: a JSON dict line alone is not a ledger — a config dump or
+        # a manifest would take receipts just as happily. The probe needs
+        # a receipt's identity and outcome keys, so anything else is a
+        # refusal before the first append.
+        for name, content in (
+            ("config", b'{"db_path": "/lib/metadata.db"}\n'),
+            ("manifestish", b'{"schema": "acquisition-manifest/2", "files": []}\n'),
+            ("braces", b"a line with {} on it\n"),
+            ("code", b"def main():\n    print({})\n"),
+            ("eventless", b'{"outcome": "completed"}\n'),
+            ("array", b'[{"event_id": "1", "outcome": "completed"}]\n'),
+        ):
+            store = self.root / name
+            store.write_bytes(content)
+            with self.subTest(name=name):
+                self.assertIsNotNone(preserve.store_problem(str(store), self.db_path))
 
 
 class TestImportReceipts(unittest.TestCase):

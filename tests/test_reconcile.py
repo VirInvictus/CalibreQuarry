@@ -272,6 +272,29 @@ class TestParsing(unittest.TestCase):
         self.assertFalse(rfm.is_repairable_pdf_error("Error: Permission denied"))
         self.assertFalse(rfm.is_repairable_pdf_error(""))
 
+    def test_embed_djvu_meta_is_explicit_utf8(self):
+        # #536: the .meta tempfile wrote in the locale encoding, so an
+        # LC_ALL=C process died on the first non-ASCII title. The write
+        # is explicit UTF-8 now, whatever the process locale is.
+        captured = {}
+
+        def fake_run(argv, **kwargs):
+            meta = argv[3].split('"', 2)[1]
+            captured["bytes"] = pathlib.Path(meta).read_bytes()
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(rfm.subprocess, "run", side_effect=fake_run):
+            failures = []
+            ok = rfm.embed_djvu(
+                {"id": 1, "title": "Vägen", "authors": ["Émilie"]},
+                pathlib.Path("/x/d.djvu"),
+                failures,
+            )
+        self.assertTrue(ok, failures)
+        self.assertEqual(failures, [])
+        self.assertIn('Title\t"Vägen"', captured["bytes"].decode("utf-8"))
+        self.assertIn('Author\t"Émilie"', captured["bytes"].decode("utf-8"))
+
 
 class TestDiff(unittest.TestCase):
     def test_in_sync_epub_has_no_drift(self):

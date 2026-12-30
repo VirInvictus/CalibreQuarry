@@ -95,6 +95,14 @@ class TestRenameTag(_Library):
         self.assertIn("--rename-entity", err)
         self.assertEqual(self.edit("--batch-rename-tag", "Scifi", " ")[0], 2)
 
+    def test_the_label_shows_the_librarys_spelling(self):
+        # #534: the reports used the user's spelling even when the
+        # library's row differs only in case, so dry run, preview and
+        # apply all showed a rename the write does not do.
+        code, out, _err = self.edit("--batch-rename-tag", "scifi", "classic")
+        self.assertEqual(code, 0)
+        self.assertIn("rename tag 'scifi' to 'Classic'", out)
+
     def test_the_preview_shows_each_book(self):
         before = Path(self.db_path).read_bytes()
         code, out, err = self.edit(
@@ -118,6 +126,23 @@ class TestTemplates(_Library):
         self.assertEqual(self.column("decade"), {self.one: "1960s", self.two: "1970s"})
         self.assertEqual(self.column("year"), {self.one: 1969, self.two: 1974})
         self.assertEqual(self.books()[self.two]["title"], "Two by B & C")
+
+    def test_a_separator_only_rendering_is_refused(self):
+        # #534: a rendering that is only separators splits to no names,
+        # and the authors action would take that as a clear. The bind
+        # refuses naming the book instead. Placeholders alone are not a
+        # template, so the value rides in through a field: book one's
+        # publisher is exactly "&" (an authors separator).
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(self.db_path) as wdb:
+            wdb.set_publisher(self.one, "&")
+        code, _out, err = self.edit(
+            "--batch-set-template", "authors", "{publisher}", ids=str(self.one)
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("splits to no names", err)
+        self.assertIn(str(self.one), err)
 
     def test_values_come_from_before_the_edit(self):
         self.apply(

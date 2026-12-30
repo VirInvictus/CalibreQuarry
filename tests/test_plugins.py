@@ -1806,7 +1806,9 @@ class TestNetworkSeam(unittest.TestCase):
                 ctx.network.fetch_bytes(
                     "https://example.invalid/x", timeout=3, max_bytes=4
                 )
-        opener.assert_called_once_with("https://example.invalid/x", timeout=3)
+        opener.assert_called_once_with(
+            "https://example.invalid/x", timeout=3, internal_origin=False
+        )
         body.read.assert_called_once_with(5)
         self.assertEqual(len(ctx.log_lines), 1)
 
@@ -1830,8 +1832,27 @@ class TestNetworkSeam(unittest.TestCase):
             payload = ctx.network.fetch_bytes(
                 "https://example.invalid/book", timeout=4, max_bytes=2
             )
-        opener.assert_called_once_with("https://example.invalid/book", timeout=4)
+        opener.assert_called_once_with(
+            "https://example.invalid/book", timeout=4, internal_origin=False
+        )
         self.assertEqual(payload, b"\xff\x00")
+
+    def test_byte_fetch_marks_an_internal_literal_origin(self):
+        # #535: a chain the plugin started at an internal literal may
+        # stay internal through redirects; the flag rides the call.
+        ctx = self._context(("network",))
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"ok"
+        with mock.patch(
+            "cquarry_cli.httpfetch.open_http", return_value=response
+        ) as opener:
+            payload = ctx.network.fetch_bytes(
+                "http://127.0.0.1:8080/x", timeout=3, max_bytes=8
+            )
+        opener.assert_called_once_with(
+            "http://127.0.0.1:8080/x", timeout=3, internal_origin=True
+        )
+        self.assertEqual(payload, b"ok")
 
 
 class TestPortWriteActions(unittest.TestCase):

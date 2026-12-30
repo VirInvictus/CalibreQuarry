@@ -43,6 +43,15 @@ class TestSummarizeField(unittest.TestCase):
         self.assertEqual(summarize_field([False, False])["state"], "uniform")
         self.assertEqual(summarize_field([0, None])["missing"], 1)
 
+    def test_nan_is_a_missing_value(self):
+        # #531: a NaN out of a float column is missing, not a value that
+        # orders unpredictably in min/max or emits invalid JSON.
+        entry = summarize_field([1.5, float("nan"), 2.5], ranged=True)
+        self.assertEqual(entry["missing"], 1)
+        self.assertEqual(entry["min"], 1.5)
+        self.assertEqual(entry["max"], 2.5)
+        self.assertNotIn("NaN", json.dumps(entry))
+
     def test_only_the_commonest_values_are_listed(self):
         entry = summarize_field([str(n) for n in range(TOP_VALUES + 3)])
         self.assertEqual(entry["distinct"], TOP_VALUES + 3)
@@ -99,6 +108,20 @@ class TestSummarizeMode(unittest.TestCase):
             "#cost [various] (2 distinct) 1.5 to 3 [missing: 1/3]",
         ):
             self.assertIn(line, lines)
+
+    def test_limit_zero_conflicts_and_offset_zero_does_not(self):
+        # #531: --limit 0 is a real choice, not the parser default, so it
+        # conflicts like any other window; --offset 0 IS the default and
+        # composes freely.
+        code, _out, err = self.cli(
+            "--search", "author:guin", "--summarize", "--limit", "0"
+        )  # fmt: skip
+        self.assertEqual(code, 2)
+        self.assertIn("--limit", err)
+        code, out, err = self.cli(
+            "--search", "author:guin", "--summarize", "--offset", "0"
+        )  # fmt: skip
+        self.assertEqual(code, 0, err)
 
     def test_json_and_restrict(self):
         code, out, _err = self.cli(

@@ -53,7 +53,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cquarry_cli.acquisition import fingerprint, json_digest, valid_fingerprint
+from cquarry_cli.acquisition import (
+    encodable,
+    fingerprint,
+    json_digest,
+    valid_fingerprint,
+)
 
 SCHEMA_NAME = "acquisition-manifest/2"
 LEGACY_SCHEMA_NAME = "acquisition-manifest/1"
@@ -362,8 +367,14 @@ def review_identity(data):
 
 
 def _compute_seal(data: dict[str, Any]) -> str:
-    canonical = json.dumps(
-        _seal_payload(data), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    canonical = encodable(
+        json.dumps(
+            _seal_payload(data),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ),
+        "manifest",
     )
     return hmac.new(_SEAL_KEY, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 

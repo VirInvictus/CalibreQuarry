@@ -1,5 +1,18 @@
 # CalibreQuarry Patch Notes
 
+# 5.26.2 (2026-12-29): Robust refusals across the read and write seams
+
+- `run versions --output` really exists now, in JSON and in text mode, guarded like every other report destination. A blank flag value such as `--acquire ""` reaches its own validator instead of the needs-one-action refusal (#521).
+- `--preservation-store` accepts only files that hold preservation receipts. A config dump, a manifest, or a text file with `{}` on a line is refused before anything appends (#522).
+- `--epub-quality` treats a damaged cache file as a cache miss, an unreadable EPUB as an `unknown` row, and refuses a negative `--epub-quality-limit` or `--epub-quality-offset` before the sweep starts, without hashing anything. The split-plan verb refuses an EPUB it cannot read (#523).
+- An EPUB whose container or package document declares an unknown XML encoding is refused with the inspection error, never a bare LookupError traceback (#527).
+- `--template {authors}` and `--search --summarize` show piped-stored authors in their display spelling and count equivalent spellings together. `--summarize` now refuses `--limit 0` like any other paging option (`--offset 0` stays the default), and a NaN from a float column counts as missing instead of producing invalid JSON (#531).
+- Filenames with surrogate-escaped bytes are refused by `run phase1` before any work, and every manifest, seal, and evidence writer refuses such text with a clean error instead of a UnicodeEncodeError traceback (#532).
+- `--batch-rename-tag` reports the library's own spelling of the new tag in the dry run, the preview, and the apply. A template that renders only separators (for authors or tags) is refused naming the book instead of silently clearing them, and `--batch-set-custom-series-index` accepts a label written with stray spaces or an extra `#` consistently (#534).
+- The DJVU metadata writer keeps its temporary file in UTF-8 regardless of the process locale, so non-ASCII titles and authors embed under `LC_ALL=C` (#536).
+- Cover-source fetches refuse redirects and og:image hops that resolve to loopback, link-local, or multicast addresses, unless the chain itself started at an explicitly internal URL. Local test fixtures and explicit `localhost` URLs keep working (#535).
+- The changed-part diff tests now pin both the piped and the interactive terminal branches instead of depending on how the suite is run (#542).
+
 # 5.26.1 (2026-12-29): Data-safety refusals in run status, audit drm, and run merge
 
 - `run status --output` refuses any path inside a Calibre library. With `--staged` and no `--db` the verb knows no library, so a report over `<library>/metadata.db` used to replace the database and exit 0 (#528).

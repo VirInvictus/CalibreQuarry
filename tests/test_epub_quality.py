@@ -64,6 +64,94 @@ class TestCacheKeying(unittest.TestCase):
     def test_schema_version_is_current(self):
         self.assertEqual(CACHE_SCHEMA_VERSION, 1)
 
+    def test_non_utf8_cache_entry_misses(self):
+        # #523: a torn write can leave cache bytes no UTF-8 reader
+        # accepts; the entry is a cache miss, never a crashed report.
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td)
+            cache.mkdir(parents=True, exist_ok=True)
+            (cache / ("e" * 64 + ".json")).write_bytes(b'{"grade": "\xff\xfe"}')
+            self.assertIsNone(_cache_lookup(cache, "e" * 64, None))
+
+
+class TestRobustness(unittest.TestCase):
+    """#523: damaged inputs degrade to report rows and early refusals."""
+
+    def test_negative_limit_refuses_before_the_sweep(self):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            with (
+                mock.patch.object(
+                    subprocess, "run", side_effect=AssertionError("no sweep")
+                ),
+                mock.patch(
+                    "cquarry_cli.modes.epub_quality.sha256_file",
+                    side_effect=AssertionError("no hashing"),
+                ),
+            ):
+                code = show_epub_quality(db, limit=-1, bindery_binary="bindery-stub")
+        self.assertEqual(code, 2)
+        self.assertFalse((Path(td) / ".cq-quality-cache").exists())
+
+    def test_negative_offset_refuses_before_the_sweep(self):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            with (
+                mock.patch.object(
+                    subprocess, "run", side_effect=AssertionError("no sweep")
+                ),
+                mock.patch(
+                    "cquarry_cli.modes.epub_quality.sha256_file",
+                    side_effect=AssertionError("no hashing"),
+                ),
+            ):
+                code = show_epub_quality(db, offset=-2, bindery_binary="bindery-stub")
+        self.assertEqual(code, 2)
+
+    def test_an_unreadable_epub_degrades_to_unknown(self):
+        from cquarry_cli.modes.epub_quality import show_epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            with (
+                mock.patch(
+                    "cquarry_cli.modes.epub_quality.sha256_file",
+                    side_effect=PermissionError("locked"),
+                ),
+                mock.patch.object(
+                    subprocess, "run", side_effect=AssertionError("no bindery")
+                ),
+            ):
+                code = show_epub_quality(
+                    db, fmt="json", output=str(Path(td) / "out.json")
+                )
+            self.assertEqual(code, 0)
+            row = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))[
+                "books"
+            ][0]
+        self.assertEqual(row["status"], "unknown")
+        self.assertIn("could not read EPUB", row["reason"])
+
+    def test_plan_refuses_an_unreadable_epub(self):
+        from cquarry_cli.modes.epub_quality import plan_epub_split
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            with mock.patch(
+                "cquarry_cli.modes.epub_quality.sha256_file",
+                side_effect=OSError("disk gone"),
+            ):
+                code = plan_epub_split(db, book_id=1)
+        self.assertEqual(code, 2)
+
 
 class TestBinderyBridge(unittest.TestCase):
     def test_missing_binary_is_explicit_unavailable(self):
@@ -86,6 +174,23 @@ class TestBinderyBridge(unittest.TestCase):
                 report, reason = _bindery_quality(epub, "bindery")
         self.assertIsNone(report)
         self.assertTrue("unavailable" in reason)
+
+    def test_torn_envelope_is_explicit_unavailable(self):
+        # The same degradation _cache_lookup carries (#523): a torn or
+        # non-UTF-8 quality envelope is unavailable, never a crash.
+        with tempfile.TemporaryDirectory() as td:
+            epub = Path(td) / "a.epub"
+            epub.write_bytes(b"x")
+            out_file = Path(td) / "quality.json"
+
+            def fake_run(cmd, **kwargs):
+                out_file.write_bytes(b'{"grade": "\xff"}')
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                report, reason = _bindery_quality(epub, "bindery")
+        self.assertIsNone(report)
+        self.assertIn("unavailable", reason)
 
     def test_valid_report_passes_through(self):
         with tempfile.TemporaryDirectory() as td:

@@ -245,7 +245,14 @@ class _NetworkLog:
         import urllib.request
 
         request = url if method == "GET" else urllib.request.Request(url, method=method)
-        with httpfetch.open_http(request, timeout=timeout) as resp:
+        # The plugin chose this first URL, internal or not (#535): only a
+        # chain that starts at an internal literal may stay internal
+        # through redirects. Judged from the URL's own spelling: the
+        # gate adds no DNS lookup a plugin fetch did not already need.
+        internal_origin = httpfetch.internal_literal(urlsplit(url).hostname)
+        with httpfetch.open_http(
+            request, timeout=timeout, internal_origin=internal_origin
+        ) as resp:
             data = resp.read(max_bytes + 1)
             if len(data) > max_bytes:
                 raise ValueError(f"response exceeded {max_bytes} bytes")
