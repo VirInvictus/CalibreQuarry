@@ -4,11 +4,13 @@ keeper lacks, to the keeper; trash the duplicate."""
 from __future__ import annotations
 
 import shutil
+import sqlite3
 import sys
 from pathlib import Path
 
 from cquarry.helpers import (
     SENTINEL_DATE_PREFIXES,
+    is_safe_book_path,
     sniff_image_format,
     strip_html,
 )
@@ -28,6 +30,7 @@ def plan_merge(db, args) -> list[dict]:
         raise ValueError(f"unknown duplicate id {duplicate}")
     if int(keeper) == int(duplicate):
         raise ValueError("keeper and duplicate are the same book")
+    _keeper_directory(db, db.get_book(int(keeper)))
     keeper_fmts = db.get_formats(int(keeper)) or {}
     dup_fmts = db.get_formats(int(duplicate)) or {}
     moves = [
@@ -182,6 +185,32 @@ class _MergeAborted(Exception):
     so the duplicate survives and no partial registration commits."""
 
 
+def _keeper_directory(db, keeper_row: dict) -> Path:
+    """The keeper's directory, refusing an unsafe catalogued path (#530):
+    a books.path of "" or ".." once dropped format files into the library
+    root, because ``Path(root) / ""`` IS the root. Checked at plan time
+    and again at apply time (before any directory is made). The refusal
+    names the STORED spelling: cquarry's reader blanks an escaping path
+    to "" at hydration, so the sanitized value alone would hide what the
+    catalogue actually holds."""
+    path = keeper_row.get("path")
+    if not is_safe_book_path(path):
+        shown = path
+        try:
+            row = db.conn.execute(
+                "SELECT path FROM books WHERE id = ?", (keeper_row["id"],)
+            ).fetchone()
+            if row is not None:
+                shown = row[0]
+        except sqlite3.Error:
+            pass
+        raise ValueError(
+            f"keeper book {keeper_row['id']} has an unsafe catalogued "
+            f"path {shown!r}; merge refused"
+        )
+    return Path(db.db_path).resolve().parent / path
+
+
 def run_merge(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         plans = plan_merge(db, args)
@@ -201,10 +230,11 @@ def run_merge(db, args, *, apply: bool, before_apply=None) -> int:
         try:
             with integrate.WritableCalibreDB(db.db_path) as wdb:
                 with wdb.batch():
-                    keeper_row = db.get_book(p["book"])
-                    keeper_dir = Path(db.db_path).resolve().parent / Path(
-                        keeper_row["path"]
-                    )
+                    try:
+                        keeper_dir = _keeper_directory(db, db.get_book(p["book"]))
+                    except ValueError as e:
+                        p["detail"] = str(e)
+                        raise _MergeAborted() from None
                     keeper_dir.mkdir(parents=True, exist_ok=True)
                     for move in p["moves"]:
                         src = Path(move["src"])
@@ -281,13 +311,26 @@ def run_merge(db, args, *, apply: bool, before_apply=None) -> int:
                         raise _MergeAborted() from None
                     # The duplicate's removal lands in cquarry 1.20's trash
                     # (.caltrash/b/<id>/, recoverable by hand until expired).
-                    wdb.remove_book(p["duplicate"], delete_files="trash")
+                    # An occupied trash destination or a removal refusal is
+                    # a failed merge, not a traceback (#530): the batch
+                    # rolls back and the duplicate stays whole.
+                    try:
+                        wdb.remove_book(p["duplicate"], delete_files="trash")
+                    except (OSError, ValueError) as e:
+                        p["detail"] = f"trash: {e}"
+                        raise _MergeAborted() from None
                 # The flag moves AFTER the batch block: cquarry can roll
                 # back on a rejected commit at batch exit, and the copies
                 # must follow the registrations either way.
                 merged = True
         except _MergeAborted:
-            pass
+            # The batch rolled back and the finally below unlinks the
+            # copies, so any move row that said "applied" is now
+            # "rolled_back" (#530): the report must name the state the
+            # disk and database are actually in.
+            for row in p["results"]:
+                if row["result"] == "applied":
+                    row["result"] = "rolled_back"
         finally:
             # Anything short of a completed merge cleans its copies: a
             # failed plan, or an unexpected error (whose batch the

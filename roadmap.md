@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.26.0.
+What's done, what's next. Updated as of v5.26.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -70,6 +70,7 @@ Standing rules, unchanged:
 | Receipts, covers and quality | `--preservation-store`, covers on the book card, `--epub-quality` with its review queue and CSV, `run versions`, the qualification tests, `--relations` (first parts of #362, #374, #388, #389, #391, and #460, #469, #471) | 2026-12-27..29 | v5.16.0-v5.24.0 |
 | Audit fixes, round two | Reports and receipts that can't overwrite the library, clean refusals, quiet run verbs, one EPUB reader, real-schema test fixtures (#491-#503, #506-#509) | 2026-12-29 | v5.24.1-v5.25.0 |
 | Merge, rename and summarize | `run merge --merge-missing`, tag renames and templates for a set, `--search --summarize`, `plan_create_book`, current docs (#504, #505, #510-#513) | 2026-12-29 | v5.26.0 |
+| Data-safety refusals | `run status` reports refused over a library, `audit drm` refuses escaping catalogue rows, `run merge` refuses an unsafe keeper path, honest rollback rows, docs truth (#524, #528-#530) | 2026-12-29 | v5.26.1 |
 
 ## Open work
 

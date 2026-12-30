@@ -37,9 +37,9 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   cquarry's find_duplicate_books sorts numerically).
 - **Version sync is test-guarded** (tests/test_version.py): VERSION ==
   pyproject == src/cquarry_cli/__init__.py == spec.md's Version header ==
-  spec.md's cquarry floor == spec.md 2.1's floor sentence == roadmap.md's
-  "Updated as of" stamp == the newest patchnotes.md heading. Bump all
-  carriers in the same pass.
+  spec.md's cquarry floor == spec.md's vir-tui floor == spec.md 2.1's floor
+  sentence == roadmap.md's "Updated as of" stamp == the newest patchnotes.md
+  heading. Bump all carriers in the same pass.
 - **Plugin compatibility.** The host supports plugin API versions 1 through 4. Plugin manifests declare the minimum cquarry and CalibreQuarry versions.
 - **Dependency policy.** cquarry and vir-tui ride PyPI floors (bump a floor
   deliberately when adopting a library feature; relock uv.lock in the same
@@ -67,8 +67,9 @@ recorded trades, and the issue-by-issue archaeology behind each line.
   resolve_vl()/resolve_saved_search() raise ValueError; raw comments
   payloads are HTML (strip_html before terminal output).
 - **Tests.** ./run_tests.sh; test the CLI, not just functions; floor-pin
-  tests are version-gated (skipped below the floor); sibling test imports
-  load by path via importlib; after any verb wave, run the live-seam drill
+  tests are version-gated (skipped below the floor); shared fixtures import
+  plainly from tests/_fixtures.py (tests/ is on sys.path), while standalone
+  script modules load by path via importlib; after any verb wave, run the live-seam drill
   (real calibre binaries over a scratch calibredb library in a
   CALIBRE_CONFIG_DIRECTORY sandbox) for what mocks cannot cover.
 - **Docs discipline (2026-11-24 role split).** README is user-facing;

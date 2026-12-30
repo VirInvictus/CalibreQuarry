@@ -550,5 +550,72 @@ class TestOnlyPdfs(TestSomePdfs):
     GIVEN = ()
 
 
+class TestOutputGuard(StatusCase):
+    """#528: --output refuses any target inside a Calibre library, even
+    when no --db names one."""
+
+    def staged(self):
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        (downloads / "a.pdf").write_bytes(b"%PDF-1.4\n1\n%%EOF\n")
+        (downloads / "b.pdf.part").write_bytes(b"half")
+        os.utime(downloads / "a.pdf", (time.time() - 3600,) * 2)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for argv in (
+                ["plan", str(downloads), "--workspace", str(self.root / "work")]
+                + ["--output", str(self.root / "p.json")],
+                ["apply", str(self.root / "p.json")],
+            ):
+                self.assertEqual(main(["stage", *argv]), int(argv[0] == "plan"))
+        return next((self.root / "work").glob("*/receipt.json"))
+
+    def refuse(self, *args):
+        before = self.snapshot()
+        code, _out, err = self.cli("status", *args)
+        self.assertEqual(code, 2, err)
+        self.assertIn("refusing to write the output", err)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_database_is_refused_without_a_db_flag(self):
+        self.imported()
+        self.refuse(
+            "--manifest", self.manifest, "--output", self.library / "metadata.db"
+        )
+
+    def test_a_sidecar_is_refused(self):
+        self.refuse(
+            "--manifest", self.manifest, "--output", self.library / "metadata.db-wal"
+        )
+
+    def test_a_book_file_is_refused(self):
+        self.refuse(
+            "--manifest",
+            self.manifest,
+            "--output",
+            self.library / "One" / "One (1)" / "One.epub",
+        )
+
+    def test_a_staged_receipt_needs_no_db_to_refuse(self):
+        # The staged view discovers no library: db_path stays None, so
+        # the database-sidecar guard alone would have waved the write
+        # through. The library walk is what refuses it.
+        receipt = self.staged()
+        self.refuse("--staged", receipt, "--output", self.library / "metadata.db")
+
+    def test_an_outside_report_still_writes(self):
+        code, _out, err = self.cli(
+            "status",
+            "--db",
+            self.db_path,
+            "--format",
+            "json",
+            "--output",
+            self.root / "listing.json",
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("batches", json.loads((self.root / "listing.json").read_text()))
+
+
 if __name__ == "__main__":
     unittest.main()

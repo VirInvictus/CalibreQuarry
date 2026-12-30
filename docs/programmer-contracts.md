@@ -7,6 +7,21 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Data-safety refusals (5.26.1, #528-#530).** `run status --output` refuses
+  any target whose resolved path has an ancestor directory holding a
+  `metadata.db`: the staged view discovers no library, so the
+  database-sidecar guard alone had nothing to compare against. `audit drm`
+  in library mode refuses a catalogue row before reading it when
+  `is_safe_book_path`/`is_safe_file_name` fail, the format is unusable, or
+  the joined path's realpath leaves the library; refusing rows are ERROR
+  verdicts, and the display path is joined from the raw spellings so NULL
+  columns surface as rows, never as a crash. `run merge` refuses a keeper
+  whose catalogued path is unsafe (`_keeper_directory`, at the plan through
+  the `ValueError` door and again at the apply through `_MergeAborted`); the
+  refusal names the STORED spelling, because cquarry's reader blanks an
+  escaping path to `""` at hydration. `remove_book` failures are a failed
+  merge with exit 1, and an abort rewrites its earlier move rows to
+  `rolled_back` to match what the rollback actually left.
 - **`run merge --merge-missing` (5.26.0, #511).** `plan_metadata()` decides
   everything and the apply step only runs its answer, so the plan can't promise
   something else. Ratings and custom columns are listed under `not_copied` and
@@ -229,8 +244,9 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
   failure must not undo. `prove` allows cover changes and lists them, and
   `keep_better_cover` decides which cover wins. Calibre's EPUB writer exits 0
   without writing when `container.xml` has no namespace, so a zero exit is
-  never treated as a write. `guards.RecoveryPendingError` re-exports a private
-  cquarry name; switch to a public one when cquarry has it.
+  never treated as a write. `guards.RecoveryPendingError` re-exports
+  cquarry.write's public `RecoveryPendingError` (the switch off the private
+  name landed in 5.16.0).
 - **PDF comparison (5.6.0, #380).** `intake/compare_pdf.compare()` is the one
   PDF preservation check; writers that need the proof call it and accept only
   the results in `PROVEN`. Structure decides: text and raster can turn a

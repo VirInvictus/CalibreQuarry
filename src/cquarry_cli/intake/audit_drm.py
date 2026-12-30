@@ -69,6 +69,7 @@ import struct
 import subprocess
 import zipfile
 from cquarry.db import CalibreDB
+from cquarry.helpers import is_safe_book_path, is_safe_file_name
 from cquarry_cli.epub_archive import (
     ENCRYPTION_PATH,
     ZIP_ENCRYPTED,
@@ -725,6 +726,40 @@ def run_directory(
     return _summary(drm, residue, benign, errors, scanned)
 
 
+def _catalogue_refusal(
+    root: Path, book_path: object, name: object, fmt: object
+) -> str | None:
+    """Why a catalogue row may not be read from disk (#529), or None. The
+    raw join trusted ``books.path`` and ``data.name``, so an absolute or
+    ``..`` spelling read files outside the library. Same component check
+    the catalogue reader applies (``is_safe_book_path`` and
+    ``is_safe_file_name``), plus a realpath containment that also catches
+    a symlinked book directory pointing out of the tree."""
+    if not is_safe_book_path(book_path):
+        return f"unsafe catalogued book path {book_path!r}"
+    if not is_safe_file_name(name):
+        return f"unsafe catalogued file name {name!r}"
+    if not (isinstance(fmt, str) and fmt.strip()):
+        return f"unusable catalogued format {fmt!r}"
+    joined = root / str(book_path) / f"{name}.{str(fmt).lower()}"
+    if not Path(os.path.realpath(joined)).is_relative_to(root):
+        return "resolves outside the library"
+    return None
+
+
+def _refused_row_path(
+    library_root: Path, book_path: object, name: object, fmt: object
+) -> str:
+    """The display path for a refused row, joined from the raw spellings:
+    evidence about a row the guard just refused, so it can never crash
+    on the NULLs the guard exists to surface."""
+    if isinstance(fmt, str) and fmt.strip():
+        tail = f"{name}.{fmt.lower()}"
+    else:
+        tail = str(name)
+    return "/".join(str(p) for p in (library_root, book_path, tail))
+
+
 def run_library(csv_path: Path | None, path: str | None = None) -> int:
     db_path = resolve_db_path(path)
     if db_path is None:
@@ -733,6 +768,7 @@ def run_library(csv_path: Path | None, path: str | None = None) -> int:
     if csv_path:
         report_db_path(str(csv_path), db_path)
     library_root = db_path.parent
+    resolved_root = Path(os.path.realpath(library_root))
     try:
         db = CalibreDB(str(db_path))
     except (OSError, sqlite3.Error) as e:
@@ -752,6 +788,24 @@ def run_library(csv_path: Path | None, path: str | None = None) -> int:
     for book_id, title, path, name, fmt in ui.tqdm(
         rows, desc=ui.info("Scanning library")
     ):
+        # A damaged or hostile catalogue row is reported, never followed
+        # (#529): the refusal check runs before the file is even
+        # stat'ed, let alone opened.
+        reason = _catalogue_refusal(resolved_root, path, name, fmt)
+        if reason:
+            errors += 1
+            v = Verdict(ERROR, "unsafe", reason)
+            _print_row(f"#{book_id} {title}", v)
+            csv_rows.append(
+                (
+                    book_id,
+                    v.status,
+                    v.kind,
+                    v.detail,
+                    _refused_row_path(library_root, path, name, fmt),
+                )
+            )
+            continue
         full = library_root / path / f"{name}.{fmt.lower()}"
         if not full.is_file():
             errors += 1

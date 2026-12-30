@@ -9,7 +9,13 @@ from cquarry_cli.db_ops_common import emit_verb_json
 
 def _shown(field: str, value) -> str:
     if field == "series":
-        return f"{value['name']} #{value['index']:g}"
+        index = value["index"]
+        if index is None:
+            # A series without an index is a real catalogue state (#530):
+            # the plan renders the name alone instead of crashing on
+            # the None.
+            return str(value["name"])
+        return f"{value['name']} #{index:g}"
     if field == "languages":
         return ", ".join(value)
     if field == "pubdate":
