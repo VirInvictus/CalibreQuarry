@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 5.26.3 (2026-12-29): Refuse conflicting plugin selectors
+
+- `plugin remove` refuses a plugin name together with `--source` instead of silently removing the whole source and its plugins.
+- `plugin update` refuses explicit plugin names together with `--all`; `plugin run` refuses simultaneous `--db` and `--library`, even if both name the same path. All three return usage exit 2 before loading the registry (#533).
+- Thanks to @4onv for the fix and regression coverage (#550).
+
 # 5.26.2 (2026-12-29): Robust refusals across the read and write seams
 
 - `run versions --output` really exists now, in JSON and in text mode, guarded like every other report destination. A blank flag value such as `--acquire ""` reaches its own validator instead of the needs-one-action refusal (#521).
