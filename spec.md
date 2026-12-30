@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.26.2
+**Version:** 5.26.3
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.12.0), `vir-tui` (>= 2.14.1), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -827,6 +827,10 @@ configuration.
   exit status and removes its scratch files when verification ends.
 - With no registered sources, `plugin update --all` prints how to add
   one and exits 0.
+- Conflicting selectors on plugin verbs are usage errors (exit 2) before
+  registry loading: `remove NAME --source SLUG`, `update --all NAME`, and
+  `--db DB plugin run --library LIBRARY NAME` are refused. Use one selector,
+  even when both library arguments name the same path (#533).
 - Plugin payloads must use regular files and directories. Replace
   symbolic links in a plugin payload with regular files before
   verifying, installing, or running it.
