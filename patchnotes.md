@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.26.4 (2026-12-30): Correct, fill and regroup the guides
+
+Documentation only. No command changes its behavior (#555).
+
+- The library maintenance guide now covers `run add` and `run refresh-sizes`. The plugin guide lists the plugin commands and explains how to write a manifest.
+- The automation guide says which `run` commands write without `--apply`, and where `--epub-quality` keeps its cache and draft plans.
+- The book card guide gives the Pillow install that works with `uv tool`. The EPUB quality section recommends Bindery 1.47.7 or newer before splitting a book.
+- Database maintenance, file versions and receipts have their own sections instead of sitting under the download review. Help for reading reports is beside the reports, and the 4.0 migration tables are at the end of the intake guide.
+- The specification lists `plugin add` and `plugin update` among the commands that use the network, and no longer mentions cquarry versions older than the required one.
+
 # 5.26.3 (2026-12-29): Refuse conflicting plugin selectors
 
 - `plugin remove` refuses a plugin name together with `--source` instead of silently removing the whole source and its plugins.
