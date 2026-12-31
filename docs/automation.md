@@ -108,6 +108,14 @@ cquarry run config --format json
 
 It reports the library a command would open and where that came from: `--db`, the saved settings or a default location. It also names the settings file, plugin folder, theme and editor. It opens no library and saves nothing, unlike the first normal command, which saves the library it finds. When there is no library, `library.path` is `null`, `library.problem` says why, and the exit code is still 0.
 
+To see which optional tools work, add `--check-tools`:
+
+```bash
+cquarry run config --check-tools
+```
+
+It runs Calibre's tools, Bindery and the PDF and DJVU tools once each, and looks for Pillow. Every tool gets a status (`ok`, `missing`, `outdated` or `error`), its path and version, and the commands that need it. A missing tool only affects those commands, so the exit code is 0. In JSON the list is under `tools`.
+
 ## Empty results and exit codes
 
 No match is a successful search. These all exit 0:
@@ -157,7 +165,7 @@ Keep the `ScopedLibrary` object and the library's location in your own process. 
 | Read modes (`--search`, `--health`, `--stats`, `--export` and the rest) | Never change the database or a book. They write the report files you name, and `--epub-quality` keeps its grades and draft plans in `.cq-quality-cache` and `.cq-quality-work` in the library folder. |
 | Single-book flags (`--set-title`, `--add-tag` and similar) | **Write immediately.** There's no preview. |
 | Bulk and schema changes (`--batch-*`, `--vl-add` and similar) and most `run` commands | Preview unless you add `--apply`. Library writes also need `--backup-dir` outside the library, and Calibre closed. |
-| `run status`, `run config`, `run verify-seal` | Only report. `run status` writes a file if you give it `--output`. |
+| `run status`, `run config`, `run completion`, `run verify-seal` | Only report. `run status` writes a file if you give it `--output`. |
 | `run phase1`, `run approve`, `run sign` | **Write the batch manifest immediately.** They don't change the library. |
 | `run versions` | `--init`, `--acquire`, `--set-role` and `--restore` **write immediately**, to folders outside the library. |
 | `run add` | Import book files without a review. Preview unless you add `--apply`. |

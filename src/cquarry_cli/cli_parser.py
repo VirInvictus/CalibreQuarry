@@ -2535,11 +2535,29 @@ def _build_run_subparser(sub) -> None:
         help="with --plan: refuse unless the plan id matches the dry run's",
     )
 
-    rsub.add_parser(
+    configp = rsub.add_parser(
         "config",
         parents=[common_p],
         allow_abbrev=False,
         help="show which library, settings, plugin folder and theme are in use",
+    )
+    configp.add_argument(
+        "--check-tools",
+        action="store_true",
+        help="also run each optional tool once and report whether it works, "
+        "its version and what needs it",
+    )
+
+    completionp = rsub.add_parser(
+        "completion",
+        parents=[common_p],
+        allow_abbrev=False,
+        help="print a completion script for your shell",
+    )
+    completionp.add_argument(
+        "shell",
+        choices=["bash", "zsh", "fish"],
+        help="the shell to print the script for",
     )
 
     # -- direct library writes (issue #186: calibredb parity) --------------

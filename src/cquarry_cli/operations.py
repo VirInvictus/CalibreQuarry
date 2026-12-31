@@ -113,6 +113,7 @@ RUN_EFFECTS = {
     "debug-tools": (_R, _F),
     "device": (_F,),
     "config": (_R,),
+    "completion": (_R,),
     "news": (_N, _F),
 }
 INTAKE_EFFECTS = {
