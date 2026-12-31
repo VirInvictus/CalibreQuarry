@@ -275,7 +275,8 @@ def run_news(args) -> int:
         else:
             for title in titles:
                 print(title)
-            print(f"{len(titles)} recipes available.", file=sys.stderr)
+            if not getattr(args, "quiet", False):
+                print(f"{len(titles)} recipes available.", file=sys.stderr)
         return 0
 
     try:
@@ -298,6 +299,8 @@ def run_news(args) -> int:
         _print_plan(rows, dest, warnings, args)
         return 0
     as_json = getattr(args, "format", None) == "json"
+    quiet = bool(getattr(args, "quiet", False))
+    failures = sys.stderr if quiet else sys.stdout
     if not rows:
         for line in warnings:
             print(f"WARNING: {line}", file=sys.stderr)
@@ -312,7 +315,7 @@ def run_news(args) -> int:
                     "failed": 0,
                 }
             )
-        else:
+        elif not quiet:
             print("No recipes to fetch.")
         return 0
 
@@ -324,7 +327,6 @@ def run_news(args) -> int:
         print("ERROR: ebook-convert is not on PATH.", file=sys.stderr)
         return 2
     force = bool(getattr(args, "force", False))
-    quiet = bool(getattr(args, "quiet", False))
 
     # The skip warnings surface before the first fetch: a curated recipe
     # this calibre no longer ships is a plan fact, not a tail note.
@@ -353,14 +355,19 @@ def run_news(args) -> int:
                 entry["detail"] = f"no exit within {timeout}s"
                 failed += 1
                 results.append(entry)
-                if not quiet and not as_json:
-                    print(f"  TIMEOUT: {row['recipe']}", flush=True)
+                if not as_json:
+                    print(f"  TIMEOUT: {row['recipe']}", file=failures, flush=True)
                 continue
             except (OSError, ValueError) as e:
                 entry["status"] = "failed"
                 entry["detail"] = str(e)[:200]
                 failed += 1
                 results.append(entry)
+                if quiet and not as_json:
+                    print(
+                        f"  FAILED: {row['recipe']}: {entry['detail'][:120]}",
+                        file=sys.stderr,
+                    )
                 continue
             seconds = round(monotonic() - started, 1)
             if not installed:
@@ -368,9 +375,10 @@ def run_news(args) -> int:
                 entry["detail"] = (proc.stderr or "ebook-convert failed").strip()[-200:]
                 failed += 1
                 results.append(entry)
-                if not quiet and not as_json:
+                if not as_json:
                     print(
                         f"  FAILED: {row['recipe']}: {entry['detail'][:120]}",
+                        file=failures,
                         flush=True,
                     )
                 continue
@@ -419,7 +427,7 @@ def run_news(args) -> int:
                 "failed": failed,
             }
         )
-    else:
+    elif not quiet:
         print(
             f"News: {fetched} fetched, {already} already present, "
             f"{skipped} skipped, {failed} failed -> {dest}"

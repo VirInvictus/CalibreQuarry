@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.28.3
+**Version:** 5.29.0
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.15.0), `vir-tui` (>= 2.14.2), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -215,7 +215,8 @@ never writes ratings, tags, comments, taxonomy, virtual libraries,
 EPUBs, metadata.db, or custom columns merely to show a grade.
 
 Honesty rules: a missing `bindery` binary degrades every row to
-`unavailable (bindery not on PATH)`; an old bindery without the
+`unavailable (bindery not on PATH)`, and the files are then read only when
+a cache exists to look them up in (`epub_sha256` is `null` otherwise, #538); an old bindery without the
 quality verb or an unreadable report is unavailable too, never a
 clean grade. Reports cache OUTSIDE the book tree
 (`<library>/.cq-quality-cache/`), keyed by the EPUB's content SHA-256, so
@@ -287,7 +288,7 @@ is `--id` with `--epub-quality-plan`, which names its own book (#498).
 | `--duplicate-key KEY` | With `--audit`, select `title_author`, `fuzzy_title_author`, `isbn`, or `format_hash`. Repeat the flag for several rules. The CSV identifies the rule and canonical book ID, with members ranked best first by cquarry. Format hashing reads candidate files that share a stored size. |
 | `--plugin-data NAME` | Append a `books_plugin_data` value (e.g. `goodreads_id` or `wordcount`) to book lines from `--catalog`, `--search`, `--all-wings`, `--all-saved-searches`, and standalone `--wing`. |
 | `--output PATH` | Write to a file instead of stdout |
-| `--quiet` | Suppress decorative output. On `run` verbs that covers plans and summaries; requested data, JSON and errors still print, and failed rows go to stderr |
+| `--quiet` | Suppress decorative output. That covers headings, totals, tips and empty notices, and on `run` verbs plans and summaries too. Requested data, JSON and errors still print, and failed rows go to stderr. `--epub-quality-plan` prints only the plan's path, and its refusals go to stderr (#539) |
 | `--theme {default,hacker}` | Terminal color and TUI theme preset (overrides `VIR_TUI_THEME`) |
 | `--summarize` | With `--search`: what the matches have in common, one entry per field, instead of the books. A field is `uniform`, `mixed` or `empty`; mixed ones give the number of distinct values and the five commonest, or the lowest and highest for dates and numbers. Lists are compared whole and counted by item. `--show-custom` adds columns, `--format json` gives `query`, `books` and `fields`. It covers every match, so it excludes `--count`, `--ids-only`, `--template`, `--fields`, `--show-id` and the sort and page options, `--limit 0` included (`--offset 0` is just the default; exit 2) (#513, #531) |
 | `--restrict SEARCH` | Scope every read mode to the books matching a search expression (see §3.4) |

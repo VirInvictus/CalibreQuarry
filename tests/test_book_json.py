@@ -13,6 +13,9 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
 import sqlite3
+from unittest import mock
+
+from cquarry.db import CalibreDB
 
 from test_read_modes import _TempDBCase
 
@@ -42,6 +45,24 @@ class TestBookJson(_TempDBCase):
         with redirect_stdout(out), redirect_stderr(err):
             rc = main(["--db", self.db_path, *argv])
         return rc, out.getvalue(), err.getvalue()
+
+    def test_the_wings_are_worked_out_once_for_every_book(self):
+        self._add_book(2, "Second")
+        alone = [
+            json.loads(self._main("--book", str(n), "--format", "json")[1])[0]
+            for n in (1, 2)
+        ]
+        with mock.patch.object(
+            CalibreDB,
+            "virtual_libraries_for_books",
+            autospec=True,
+            side_effect=CalibreDB.virtual_libraries_for_books,
+        ) as wings:
+            rc, out, err = self._main("--book", "1,99,2", "--format", "json")
+        self.assertEqual(rc, 1)
+        self.assertIn("no book with id 99", err)
+        self.assertEqual(json.loads(out), alone)
+        self.assertEqual([c.args[1] for c in wings.call_args_list], [[1, 2]])
 
     def test_single_id_emits_one_dossier_array(self):
         rc, out, _ = self._main("--book", "1", "--format", "json")

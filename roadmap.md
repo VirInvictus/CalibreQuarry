@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.28.3.
+What's done, what's next. Updated as of v5.29.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -80,6 +80,7 @@ Standing rules, unchanged:
 | Notes snapshot refusals | `run notes` previews render NotesSnapshotError as exit-1 refusals and the JSON apply refuses to dispatch over an unreadable sidecar (#560) | 2026-12-30 | v5.28.1 |
 | cquarry 3.15 and test gaps | The cquarry 3.15.0 floor, a derived read/write import check, and the masked or missing test assertions (#537, #562) | 2026-12-31 | v5.28.2 |
 | Shared parsing, checks and output | One reading of book ids, the shared write checks for notes, one JSON printer for the run verbs, and dead code removed; `reconcile --force` and `--wings --counts` stay (#540, #541) | 2026-12-31 | v5.28.3 |
+| Quiet and lookups | `--quiet` in the trash, EPUB quality, relationship and news commands; one lookup per command where there was one per book, and no hashing without a use for it (#539, part of #538) | 2026-12-31 | v5.29.0 |
 
 ## Open work
 
@@ -92,10 +93,11 @@ CalibreQuarry's own open work is in
       cquarry-plugins, Athenaeum), not scheduled; a dedicated design session
       picks it up. #374 and #388's headline slices already shipped (5.23.0,
       5.24.0).
-- [ ] **Deferred sweep batches**: cleanup/tests/refactor #537-#541 and the
-      feature proposals #525/#526/#554, each carrying its own open decision
-      (#541's flag removals, #540's library-graduation calls, #554's Pillow
-      dependency).
+- [ ] **One disk walk for `--health` (#538)**: `tree_audit()` and cquarry's
+      `check_library_disk()` each walk the library and judge it by different
+      rules. Sharing one walk needs a cquarry change first. The rest of #538
+      shipped in 5.29.0.
+- [ ] **Feature proposals**: #525, #526 and #554.
 
 These items span several repositories:
 

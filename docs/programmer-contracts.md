@@ -7,6 +7,12 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **`--quiet` on read modes (5.29.0, #539).** A mode takes `quiet` and drops
+  headings, totals, tips and empty notices; rows that were asked for stay.
+  `plan_epub_split()` prints the plan's path alone, and a refusal goes to stderr.
+- **Hashing for grades (5.29.0, #538).** `show_epub_quality()` hashes a file only
+  to look a grade up or to store one. The row keeps its `epub_sha256` key, as
+  null. Paths come from one `get_formats_bulk()` call.
 - **Book ids (5.28.3, #540).** Every flag reads them through `targets.py`:
   `parse_number()` for one, `parse_id_text()` for a list in a text, and
   `parse_ids()` where `-` means standard input. An id is digits, 1 or higher,

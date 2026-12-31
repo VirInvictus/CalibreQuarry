@@ -434,11 +434,11 @@ def show_book_json(
         )
         enriched.setdefault("page_metadata", db.get_page_metadata(book_id).get(book_id))
         enriched.setdefault("opf_drift", opf_drift_for_book(db, d["book"]))
-        enriched.setdefault(
-            "virtual_libraries",
-            list(db.virtual_libraries_for_books([book_id])[book_id]),
-        )
         dossiers.append(enriched)
+    if dossiers:
+        libraries = db.virtual_libraries_for_books([d["book"]["id"] for d in dossiers])
+        for d in dossiers:
+            d.setdefault("virtual_libraries", list(libraries[d["book"]["id"]]))
     # --output works on the JSON path (#102); stdout stays
     # byte-identical without it.
     emit_json(

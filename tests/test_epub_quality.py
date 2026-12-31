@@ -320,7 +320,7 @@ def _build_epub(path: Path, docs: list[str]) -> Path:
 
 
 class _FakeDB:
-    """Just the three surfaces the quality modes touch."""
+    """Just the surfaces the quality modes touch."""
 
     def __init__(self, books, formats, root):
         self._books = books
@@ -335,6 +335,16 @@ class _FakeDB:
         if found is None:
             raise ValueError("no such format")
         return found
+
+    def get_book(self, book_id):
+        return next((b for b in self._books if b["id"] == book_id), None)
+
+    def get_formats_bulk(self, book_ids):
+        return {
+            book: {fmt: {"path": path}}
+            for (book, fmt), path in self._formats.items()
+            if book in book_ids
+        }
 
 
 def _book(book_id, title="T", formats=("EPUB",)):
@@ -561,6 +571,29 @@ class TestPlanVerb(unittest.TestCase):
         self.assertEqual(code, 2)
         return out.getvalue()
 
+    def test_quiet_prints_only_the_plan(self):
+        from cquarry_cli.modes import epub_quality
+
+        def draft(cmd, **_kwargs):
+            if "--version" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "bindery 1.47.7", "")
+            Path(cmd[cmd.index("--json") + 1]).write_text('{"splits": []}')
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            db = self._db(td, docs=("solo.xhtml",))
+            out = io.StringIO()
+            with (
+                mock.patch.object(epub_quality.subprocess, "run", side_effect=draft),
+                contextlib.redirect_stdout(out),
+            ):
+                code = epub_quality.plan_epub_split(
+                    db, book_id=7, bindery_binary="bindery-stub", quiet=True
+                )
+            self.assertEqual(code, 0)
+            (line,) = out.getvalue().splitlines()
+            self.assertTrue(Path(line).is_file())
+
     def test_draft_writes_the_plan_and_prints_the_handoff(self):
         from cquarry_cli.modes.epub_quality import WORK_DIR, plan_epub_split
 
@@ -688,6 +721,42 @@ class TestPlanVerb(unittest.TestCase):
             self.assertEqual(
                 plan_epub_split(db2, book_id=7, bindery_binary="bindery-stub"), 2
             )
+
+
+class TestReadsOnlyWhatItNeeds(unittest.TestCase):
+    """#538: one path lookup for every book, and no file is hashed when its
+    digest can't find or store a grade."""
+
+    def _report(self, *, cache, **kwargs):
+        from cquarry_cli.modes import epub_quality
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            if cache:
+                (Path(td) / epub_quality.CACHE_DIR).mkdir()
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            out = io.StringIO()
+            with (
+                mock.patch.object(epub_quality.shutil, "which", return_value=None),
+                mock.patch.object(db, "get_format_path", side_effect=AssertionError),
+                mock.patch.object(
+                    epub_quality, "sha256_file", return_value="ab" * 32
+                ) as hashed,
+                contextlib.redirect_stdout(out),
+            ):
+                code = epub_quality.show_epub_quality(db, fmt="json", **kwargs)
+        self.assertEqual(code, 0)
+        (row,) = json.loads(out.getvalue())["books"]
+        self.assertEqual(row["status"], "unavailable")
+        self.assertEqual(row["reason"], "unavailable (bindery not on PATH)")
+        return hashed.call_count, row["epub_sha256"]
+
+    def test_without_bindery_or_a_cache_no_file_is_read(self):
+        self.assertEqual(self._report(cache=False), (0, None))
+        self.assertEqual(self._report(cache=True, force_refresh=True), (0, None))
+
+    def test_a_cache_is_still_searched_without_bindery(self):
+        self.assertEqual(self._report(cache=True), (1, "ab" * 32))
 
 
 class TestPartialGrades(unittest.TestCase):

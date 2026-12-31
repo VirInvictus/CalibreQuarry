@@ -195,10 +195,12 @@ def plan_epub_split(
     fmt: str | None = None,
     output: str | None = None,
     bindery_binary: str | None = None,
+    quiet: bool = False,
 ) -> int:
     """The review queue (#374): draft Bindery's UNAPPROVED split plan
     for one book and print the reviewed handoff. Refusal is exit 2 with
-    a stated reason; a drafted plan is exit 0. This verb never checks a
+    a stated reason; a drafted plan is exit 0. ``quiet`` prints only the
+    plan's path, and a refusal goes to stderr. This verb never checks a
     plan, never approves a boundary, and never splits anything."""
     bindery = bindery_binary or shutil.which("bindery")
 
@@ -217,15 +219,14 @@ def plan_epub_split(
         if fmt == "json":
             emit_json(payload, output, db.db_path)
         else:
-            print(f"epub quality plan: refused -- {reason}")
+            stream = sys.stderr if quiet else sys.stdout
+            print(f"epub quality plan: refused -- {reason}", file=stream)
             if spine:
                 for name in spine:
-                    print(f"  {name}")
+                    print(f"  {name}", file=stream)
         return 2
 
-    books = db.get_all_books()
-    by_id = {b["id"]: b for b in books}
-    book = by_id.get(book_id)
+    book = db.get_book(book_id)
     if book is None:
         return refuse(f"book {book_id} is not in this library")
     if "EPUB" not in (book["formats"] or []):
@@ -347,6 +348,9 @@ def plan_epub_split(
     if fmt == "json":
         emit_json(payload, output, db.db_path)
         return 0
+    if quiet:
+        print(plan_file)
+        return 0
     print(
         f'review queue: book {book_id} "{book["title"][:60]}" '
         f"(epub {short}, spine doc {doc})"
@@ -450,6 +454,7 @@ def show_epub_quality(
     csv_path: str | None = None,
     limit: int | None = None,
     offset: int = 0,
+    quiet: bool = False,
 ) -> int:
     """Report scoped books' EPUB technical quality, worst first.
 
@@ -490,6 +495,12 @@ def show_epub_quality(
     db_file = getattr(db, "db_path", None)
     if db_file:
         cache_dir = Path(db_file).resolve().parent / CACHE_DIR
+    # The digest finds or stores a grade. With no Bindery and no cache to
+    # look in, reading every file would answer nothing.
+    hash_files = not bindery_missing or (
+        not force_refresh and cache_dir is not None and cache_dir.is_dir()
+    )
+    paths = db.get_formats_bulk([b["id"] for b in scoped])
 
     for book in scoped:
         book_id = book["id"]
@@ -503,14 +514,19 @@ def show_epub_quality(
             counts["non_epub"] += 1
             rows.append(row)
             continue
-        try:
-            epub_path = Path(db.get_format_path(book_id, "EPUB", verify=True))
-        except OSError, ValueError:
-            epub_path = None
+        entry = paths.get(book_id, {}).get("EPUB")
+        epub_path = Path(entry["path"]) if entry else None
         if epub_path is None or not epub_path.is_file():
             row["status"] = "unknown"
             row["reason"] = "the catalogued EPUB file is missing on disk"
             counts["unknown"] += 1
+            rows.append(row)
+            continue
+        if not hash_files:
+            row["epub_sha256"] = None
+            row["status"] = "unavailable"
+            row["reason"] = "unavailable (bindery not on PATH)"
+            counts["unavailable"] += 1
             rows.append(row)
             continue
         try:
@@ -668,29 +684,32 @@ def show_epub_quality(
     if fmt == "json":
         emit_json(payload, output, db.db_path)
         return 0
-    print(
-        f"epub quality: {counts['graded']} graded, {counts['cached']} cached, "
-        f"{counts['non_epub']} non-epub, {counts['unknown']} unknown, "
-        f"{counts['unavailable']} unavailable"
-    )
-    if status_filter != "all":
-        print(f"  showing {len(rows)} of {scoped_total} rows (status={status_filter})")
-    if limit is not None or offset:
+    if not quiet:
         print(
-            f"  rows {offset + 1}-{offset + len(window)} of {total_filtered}"
-            if window
-            else f"  rows beyond {offset} of {total_filtered} (empty window)"
+            f"epub quality: {counts['graded']} graded, {counts['cached']} cached, "
+            f"{counts['non_epub']} non-epub, {counts['unknown']} unknown, "
+            f"{counts['unavailable']} unavailable"
         )
-    if csv_block is not None:
-        print(f"  csv: {csv_block['path']} ({csv_block['rows_written']} rows)")
-    if distribution:
-        histogram = ", ".join(f"{g}: {n}" for g, n in sorted(distribution.items()))
-        print(f"  grades: {histogram}")
-    if bindery_missing:
-        print(
-            "  bindery is not on PATH: grades are unavailable (install "
-            "bindery-cli, or check PATH)"
-        )
+        if status_filter != "all":
+            print(
+                f"  showing {len(rows)} of {scoped_total} rows (status={status_filter})"
+            )
+        if limit is not None or offset:
+            print(
+                f"  rows {offset + 1}-{offset + len(window)} of {total_filtered}"
+                if window
+                else f"  rows beyond {offset} of {total_filtered} (empty window)"
+            )
+        if csv_block is not None:
+            print(f"  csv: {csv_block['path']} ({csv_block['rows_written']} rows)")
+        if distribution:
+            histogram = ", ".join(f"{g}: {n}" for g, n in sorted(distribution.items()))
+            print(f"  grades: {histogram}")
+        if bindery_missing:
+            print(
+                "  bindery is not on PATH: grades are unavailable (install "
+                "bindery-cli, or check PATH)"
+            )
     for row in window:
         if row.get("grade"):
             line = (
