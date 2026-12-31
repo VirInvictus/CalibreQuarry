@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.26.4.
+What's done, what's next. Updated as of v5.27.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -74,12 +74,25 @@ Standing rules, unchanged:
 | Robustness ring | Real `run versions --output`, stricter ledger probe, epub-quality degradation and early refusals, piped authors everywhere, NaN-safe summarize, surrogate refusals, canonical rename-tag labels, internal-IP fetch discipline, TTY-proof diffs (#521-#523, #527, #531, #532, #534-#536, #542) | 2026-12-29 | v5.26.2 |
 | Plugin selectors | `plugin remove`, `update` and `run` refuse two selectors at once (#533, #550) | 2026-12-29 | v5.26.3 |
 | Guides refresh | Corrected and regrouped guides; `run add`, `run refresh-sizes` and the plugin commands documented (#555) | 2026-12-30 | v5.26.4 |
+| Batch-54 pipeline fixes | `run phase3 --resume` names drift and gains `--rebaseline`, the bindery stage classifies seal-adjudicated residuals as advisory, staging preflights the backup filesystem, `run phase1` heartbeats, and the lossy-marker vocabulary is a published surface (#543, #544, #546, #547, #548) | 2026-12-30 | v5.27.0 |
 
 ## Open work
 
 CalibreQuarry's own open work is in
-[its issue tracker](https://github.com/VirInvictus/CalibreQuarry/issues). These
-items span several repositories:
+[its issue tracker](https://github.com/VirInvictus/CalibreQuarry/issues).
+
+- [ ] **Parked proposal block (#374, #387-#405)**: the research,
+      preservation, and MCP design family filed 2026-12-25/26. Roadmap-scale
+      work with its own cross-repo sequencing (cquarry, bindery-cli,
+      cquarry-plugins, Athenaeum), not scheduled; a dedicated design session
+      picks it up. #374 and #388's headline slices already shipped (5.23.0,
+      5.24.0).
+- [ ] **Deferred sweep batches**: cleanup/tests/refactor #537-#541 and the
+      feature proposals #525/#526/#554, each carrying its own open decision
+      (#541's flag removals, #540's library-graduation calls, #554's Pillow
+      dependency).
+
+These items span several repositories:
 
 - [ ] **bindery as a calibre plugin and a CQ plugin** (Brandon's 2026-11-21
       note): the host API is the surface it would ride; sequenced after the

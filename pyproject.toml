@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "calibrequarry"
-version = "5.26.4"
+version = "5.27.0"
 description = "Search, audit, export and edit a Calibre ebook library from the command line or an interactive terminal menu"
 readme = "README.md"
 keywords = [

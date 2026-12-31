@@ -89,6 +89,27 @@ class TestDescriptions(unittest.TestCase):
         cls.document = json.loads(operations.describe())
         cls.by_id = {o["id"]: o for o in cls.document["operations"]}
 
+    def test_facts_carry_the_lossy_marker_vocabulary(self):
+        # Issue #543: the marker -> lossy mapping is a published surface.
+        # A lane pre-authorization binds to it by name; the manifest's
+        # per-repair markers ride the same vocabulary.
+        (fact,) = [
+            f for f in self.document["facts"] if f["id"] == "lossy-repair-markers"
+        ]
+        self.assertEqual(
+            fact["markers"],
+            [
+                "stripped_pagination",
+                "stripped_broken_tags",
+                "stripped_watermarks",
+                "dropped_marker",
+                "stub_docs_dropped",
+                "dead_font_faces_stripped",
+            ],
+        )
+        self.assertIn("LOSSY_FIX_MARKERS", fact["mirrors"])
+        self.assertIn("1.47", fact["floor"])
+
     def test_every_command_is_described_once(self):
         self.assertEqual(len(self.by_id), len(self.document["operations"]))
         kinds = {}

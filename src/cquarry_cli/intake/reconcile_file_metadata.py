@@ -152,7 +152,7 @@ from cquarry_cli.intake.common import (
 from vir_tui import core as ui
 
 from cquarry_cli.epub_archive import inspect_metadata_edit
-from cquarry_cli.stagedwrite import StagedWrite
+from cquarry_cli.stagedwrite import StagedWrite, StagingSpaceError
 from cquarry_cli.epubdates import (
     FILE_ONLY_IDENTIFIERS,
     canonical_date_target,
@@ -1196,38 +1196,44 @@ def execute(args) -> int:
     normalization_failed: list[tuple[dict, Path, str]] = []
     outcomes = []
     if rewrites:
-        with (
-            CalibreDB(str(db_path)) as db,
-            StagedWrite(db, backup_dir, "reconcile") as staged,
-        ):
-            if unique_ids:
-                print(f"  embedding {len(unique_ids)} book(s) via calibredb...")
-                _embed_staged(staged, calibredb_rows, normalization_failed)
-            if drifted_pdf:
-                via = (
-                    "exiftool, qpdf-repairing broken ones"
-                    if args.repair_pdf
-                    else "exiftool"
-                )
-                print(f"  embedding {len(drifted_pdf)} PDF(s) via {via}...")
-                for rec, fpath in drifted_pdf:
+        try:
+            with (
+                CalibreDB(str(db_path)) as db,
+                StagedWrite(db, backup_dir, "reconcile") as staged,
+            ):
+                if unique_ids:
+                    print(f"  embedding {len(unique_ids)} book(s) via calibredb...")
+                    _embed_staged(staged, calibredb_rows, normalization_failed)
+                if drifted_pdf:
+                    via = (
+                        "exiftool, qpdf-repairing broken ones"
+                        if args.repair_pdf
+                        else "exiftool"
+                    )
+                    print(f"  embedding {len(drifted_pdf)} PDF(s) via {via}...")
+                    for rec, fpath in drifted_pdf:
+                        staged.edit(
+                            rec["id"],
+                            "PDF",
+                            fpath,
+                            lambda copy, rec=rec: _writer_problem(
+                                embed_pdf, rec, copy, repair=args.repair_pdf
+                            ),
+                        )
+                for rec, fpath in drifted_djvu:
+                    print(f"  djvused #{rec['id']} {fpath.name}")
                     staged.edit(
                         rec["id"],
-                        "PDF",
+                        "DJVU",
                         fpath,
-                        lambda copy, rec=rec: _writer_problem(
-                            embed_pdf, rec, copy, repair=args.repair_pdf
-                        ),
+                        lambda copy, rec=rec: _writer_problem(embed_djvu, rec, copy),
                     )
-            for rec, fpath in drifted_djvu:
-                print(f"  djvused #{rec['id']} {fpath.name}")
-                staged.edit(
-                    rec["id"],
-                    "DJVU",
-                    fpath,
-                    lambda copy, rec=rec: _writer_problem(embed_djvu, rec, copy),
-                )
-            outcomes = staged.outcomes
+                outcomes = staged.outcomes
+        except StagingSpaceError as e:
+            # The preflight refusal (issue #547): exit 2 with the named
+            # reason before any copy fails misleadingly.
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
         by_id = {rec["id"]: rec for rec in records}
         for outcome in outcomes:
             if outcome.clean:

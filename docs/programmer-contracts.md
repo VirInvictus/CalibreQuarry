@@ -290,12 +290,20 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
   (restricted-view ids, else the whole library), the `--fts-max-books`
   pre-check, and the report rendering, including the `books` map the
   engine's `to_dict()` payload does not carry. `_BINDERY_MIN_VERSION`
-  is (1, 36, 1), the release line whose expanded opt-in repairs the
-  sweeps exercise through `--all`. `_LOSSY_REPAIR_MARKERS` keeps its
+  is (1, 47, 0) since 5.27.0 (#543): the release line whose lossy
+  vocabulary the public surface publishes (the 1.36.1 predecessor
+  pinned the expanded opt-in repair set). `LOSSY_REPAIR_MARKERS` (the
+  public name since 5.27.0) keeps its
   1-to-1 mirror of bindery's `LOSSY_FIX_MARKERS`:
   `inline_dead_font_faces_stripped` stays out (upstream classes it
   structural; only provably dead inline `@font-face` blocks strip),
-  and `test_lossy_marker_set_matches_bindery_when_importable` proves
+  and `missing_file_hrefs_stripped` stays out too (reclassified
+  structural upstream during the 1.47.x line). Every other repair key
+  bindery may report is structural by the same rule. When bindery adds,
+  reclassifies, or renames a marker, the tuple, the floor, and the
+  phase-1 skill's vocabulary move in the same release -- that contract
+  note is what keeps lane pre-authorizations from silently decaying
+  (#543) -- and `test_lossy_marker_set_matches_bindery_when_importable` proves
   the parity wherever bindery imports.
 - **Plan files for `run edit` (5.4.0, #373).** `run_editplan.py` shares
   `_validate` and `build_actions` with the editor, then adds stricter value
@@ -426,7 +434,10 @@ one-line pointer.
   gate-accepted repairs are classed lossy via marker keys, first five
   (`stripped_pagination`, `stripped_broken_tags`, `stripped_watermarks`,
   `dropped_marker`, `stub_docs_dropped`) and later also
-  `dead_font_faces_stripped`; `_LOSSY_REPAIR_MARKERS` is the current list.
+  `dead_font_faces_stripped`; `LOSSY_REPAIR_MARKERS` is the current list,
+  public and published through `--help operations`'s
+  `lossy-repair-markers` fact since 5.27.0, and each mirrored repair
+  record names its markers with their class (#543).
   `_mirror_lossy` records the class per
   repair and only lossy-marker repairs fire consent decisions (3.49.0; in practice
   superseded by bindery 0.45.0's structured `fixes` records, which 3.51.0 consumes

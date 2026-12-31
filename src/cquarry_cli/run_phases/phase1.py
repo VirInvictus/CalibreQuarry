@@ -480,7 +480,12 @@ def _bindery_version(bindery: str) -> tuple[int, ...] | None:
 #: post-import sweeps exercise: v1.33.0-v1.36.0 added fourteen
 #: deterministic flags, and ``run phase1``/``run phase3`` invoke them
 #: through bindery's ``--all`` (issue #423).
-_BINDERY_MIN_VERSION = (1, 36, 1)
+#: v1.47.0 pins the lossy-marker vocabulary the public
+#: LOSSY_REPAIR_MARKERS surface publishes (issue #543): the 1.47.x line
+#: reclassified ``missing_file_hrefs_stripped`` structural and grew the
+#: structural repair set whose members the phase-2 consent drive now
+#: names per record.
+_BINDERY_MIN_VERSION = (1, 47, 0)
 
 
 def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
@@ -512,7 +517,15 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
     os.close(fd)
     try:
         cmd = [bindery, "run", "phase1", downloads_dir, "--json", report]
-        proc = run._run(cmd + (["--apply-lossy"] if apply_lossy else []), timeout=3600)
+        # Streamed (issue #544): the sweep is the one 10-15 minute window
+        # with no heartbeat of its own, so bindery's own progress bars go
+        # straight through to the caller's stderr and the run log never
+        # goes silent. Failure detail below reads `or ""` for that.
+        proc = run._run(
+            cmd + (["--apply-lossy"] if apply_lossy else []),
+            timeout=3600,
+            stream=True,
+        )
         if proc.returncode == 1:
             # Bindery's 1 covers BOTH "no EPUBs in the tree" (a vacuous
             # slice, the historical shape this mirror treated as
@@ -535,11 +548,13 @@ def _bindery_phase1(downloads_dir: str, *, apply_lossy: bool) -> dict[str, Any]:
                     "epubcheck missing from PATH, bad arguments, or an "
                     "unreadable directory) with EPUBs present; fix the "
                     "environment before vetting: "
-                    f"{proc.stderr.strip() or proc.stdout.strip()}"
+                    f"{(proc.stderr or '').strip() or (proc.stdout or '').strip()}"
                 )
             return {}
         if proc.returncode not in (0, 2):
-            raise RuntimeError(f"bindery run phase1 failed: {proc.stderr.strip()}")
+            raise RuntimeError(
+                f"bindery run phase1 failed: {(proc.stderr or '').strip()}"
+            )
         try:
             with open(report, encoding="utf-8") as f:
                 shape = json.load(f)
@@ -656,13 +671,27 @@ def _vet_bindery_inventory(
 #: (under --fix-css-images) stays OUT by the same ruling (issue #423):
 #: upstream classes it lossy=False -- only provably dead ``@font-face``
 #: blocks inside inline ``<style>`` elements strip, live assets are
-#: untouched -- and the set stays 1-to-1 with bindery's own
-#: LOSSY_FIX_MARKERS. Judged against the record's structured ``fixes``
-#: dict (bindery-cli >= 0.45.0), never against the rendered summary
-#: string, with _BINDERY_MIN_VERSION (now 1.36.1) enforcing the report
-#: shape, the per-book applied field, and measured-residual nochange
-#: semantics.
-_LOSSY_REPAIR_MARKERS = (
+#: untouched. ``missing_file_hrefs_stripped`` was reclassified the same
+#: way upstream during the 1.47.x line (lossy=FALSE; the strips ride
+#: phase 2 structurally), so it stays OUT even though it is a strip.
+#: Every OTHER repair key bindery may report (``doctype_normalized``,
+#: ``fix_id_colons``, ``guide_fragments_stripped``,
+#: ``nonfile_scheme_hrefs_stripped``, ...) is structural by this same
+#: rule and never blocks a consent that names the lossy families --
+#: only a lossy marker fires the flag (issue #543).
+#:
+#: This tuple is a PUBLIC surface since 5.27.0 (issue #543): lane
+#: pre-authorizations bind to it by name, ``--help operations`` carries
+#: it as a fact block, and it is judged against the record's structured
+#: ``fixes`` dict (bindery-cli >= 0.45.0), never against the rendered
+#: summary string. ``_BINDERY_MIN_VERSION`` (now 1.47.0) enforces the
+#: report shape, the per-book applied field, measured-residual nochange
+#: semantics, and the vocabulary this tuple publishes; the 1-to-1 test
+#: against the installed bindery's own LOSSY_FIX_MARKERS holds the
+#: mirror exact. When bindery adds, reclassifies, or renames a marker,
+#: update this tuple, its floor, and the phase-1 skill's vocabulary in
+#: the same release (the contract note the mirror lives by).
+LOSSY_REPAIR_MARKERS = (
     "stripped_pagination",
     "stripped_broken_tags",
     "stripped_watermarks",
@@ -673,7 +702,7 @@ _LOSSY_REPAIR_MARKERS = (
 
 
 def _repair_is_lossy(fixes: dict[str, int]) -> bool:
-    return any(fixes.get(marker) for marker in _LOSSY_REPAIR_MARKERS)
+    return any(fixes.get(marker) for marker in LOSSY_REPAIR_MARKERS)
 
 
 def _mirror_lossy(man: dict[str, Any], bindery_shape: dict[str, Any]) -> None:
@@ -712,10 +741,28 @@ def _mirror_lossy(man: dict[str, Any], bindery_shape: dict[str, Any]) -> None:
             entry["checks"]["bindery_candidate"] = repair["candidate_sha256"]
             entry["checks"]["bindery_version"] = bindery_shape.get("bindery_version")
         # The class comes from the data; the summary rides along as the
-        # human-readable audit line the decision detail quotes.
+        # human-readable audit line the decision detail quotes. The
+        # marker names ride too since 5.27.0 (issue #543): a lane
+        # pre-authorization binds to LOSSY_REPAIR_MARKERS by name, and a
+        # file that mixes a lossy family with structural repairs
+        # (`dead_font_faces_stripped` + `doctype_normalized`) names both
+        # classes per record instead of hiding the vocabulary behind a
+        # summary string.
         lossy = _repair_is_lossy(fixes)
         entry["lossy"]["repairs"].append(
-            {"tool": "bindery", "summary": summary, "applied": applied, "lossy": lossy}
+            {
+                "tool": "bindery",
+                "summary": summary,
+                "applied": applied,
+                "lossy": lossy,
+                "markers": {
+                    marker: {
+                        "count": count,
+                        "lossy": marker in LOSSY_REPAIR_MARKERS,
+                    }
+                    for marker, count in sorted(fixes.items())
+                },
+            }
         )
         if lossy:
             entry["lossy"]["flagged"] = True
@@ -1058,6 +1105,13 @@ def run_phase1(
         print(f"ERROR: could not record input bytes: {exc}", file=sys.stderr)
         return 2
 
+    if not quiet:
+        print(
+            f"phase1: vetting {len(files)} file(s): drm audit, pdf battery, "
+            "duplicate screen, embedded stamps, bindery sweep",
+            file=sys.stderr,
+            flush=True,
+        )
     drm = run._drm_verdicts(downloads_dir)
     battery = run._pdf_battery(files)
     # The advisories (related containment candidates, multi-volume set
@@ -1086,7 +1140,18 @@ def run_phase1(
             "filename parse alone (embedded metadata unread).",
             file=sys.stderr,
         )
-    for path in files:
+    for index, path in enumerate(files, start=1):
+        # The per-file heartbeat (issue #544): the entry pass spawns
+        # ebook-meta once per file, so on a 50-book batch this is the
+        # minutes-long stretch a tee'd log used to fill with nothing.
+        # Matches stamp intake's [i/N] convention; --quiet suppresses it
+        # like every other decoration.
+        if not quiet:
+            print(
+                f"phase1: [{index}/{len(files)}] {os.path.basename(path)}",
+                file=sys.stderr,
+                flush=True,
+            )
         entry = manifest.new_file_entry(path, source=reviewed_sources[path])
         if staged is not None:
             entry["origin"] = staged.rows[os.path.basename(path)]["original"]
@@ -1186,6 +1251,13 @@ def run_phase1(
         entry["verdict"] = "needs_decision"
         manifest.add_file(man, entry)
 
+    if not quiet:
+        print(
+            "phase1: bindery sweep starting (bindery's own progress "
+            "streams here while it runs)",
+            file=sys.stderr,
+            flush=True,
+        )
     try:
         bindery_shape = _vet_bindery_inventory(
             downloads_dir,

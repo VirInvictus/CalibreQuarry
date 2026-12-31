@@ -42,7 +42,7 @@ from cquarry_cli.run import (
     _drive_stamp,
     _fetch_metadata,
     _repair_is_lossy,
-    _LOSSY_REPAIR_MARKERS,
+    LOSSY_REPAIR_MARKERS,
     _inventory,
     _precedent_tags,
     _provenance_from_filename,
@@ -606,6 +606,44 @@ class TestRunPhase1(RunCase):
             out.getvalue(),
         )
 
+    def test_phase1_heartbeats_stages_and_files(self):
+        # Issue #544: a tee'd run log stayed 0 bytes across the whole
+        # 10-15 minute sweep and every progress watcher went blind. The
+        # stage banner, the per-file [i/N] lines (stamp intake's
+        # convention), and the bindery banner keep the log fed; --quiet
+        # suppresses all of it like every other decoration.
+        good = self._make_file("Ann Leckie - Fifth Head of Data.epub")
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={good: "CLEAN"}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+        ):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = run_phase1(self.downloads, self.db_path)
+        self.assertEqual(rc, 0)
+        text = err.getvalue()
+        self.assertIn("vetting 1 file(s)", text)
+        self.assertIn("[1/1] Ann Leckie - Fifth Head of Data.epub", text)
+        self.assertIn("bindery sweep starting", text)
+
+    def test_phase1_quiet_stays_silent(self):
+        # The heartbeat is decoration: --quiet suppresses it.
+        good = self._make_file("Ann Leckie - Fifth Head of Data.epub")
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={good: "CLEAN"}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+        ):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = run_phase1(self.downloads, self.db_path, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("[1/1]", err.getvalue())
+        self.assertNotIn("bindery sweep starting", err.getvalue())
+
     def test_sign_command_quotes_a_spaced_library_path(self):
         # Review finding on the #74 fix: the household library lives at
         # "docs/Calibre Library", and an unquoted path in the printed
@@ -895,6 +933,7 @@ class TestRunPhase1(RunCase):
                     "summary": "stripped_pagination:3",
                     "applied": False,
                     "lossy": True,
+                    "markers": {"stripped_pagination": {"count": 3, "lossy": True}},
                 }
             ],
         )
@@ -944,11 +983,63 @@ class TestRunPhase1(RunCase):
                     "summary": "add-img-alt:4, strip-invalid-value:2, ncx_uid_synced",
                     "applied": False,
                     "lossy": False,
+                    "markers": {
+                        "add-img-alt": {"count": 4, "lossy": False},
+                        "strip-invalid-value": {"count": 2, "lossy": False},
+                    },
                 }
             ],
         )
         self.assertEqual(
             [d for d in man["decisions_needed"] if d["kind"] == "lossy_consent"], []
+        )
+
+    def test_mixed_lossy_and_structural_families_name_both_classes(self):
+        # Issue #543: batch 54's flagged EPUBs mixed a lossy family with
+        # structural repairs (dead_font_faces_stripped +
+        # doctype_normalized), and the pre-authorization vocabulary could
+        # not see the structural keys at all. Every marker name rides on
+        # the record now, with its class, so a pre-authorization binds
+        # families by name instead of guessing behind the summary.
+        mixed = self._make_file("mixed_families.epub")
+        shape = {
+            "apply_lossy": False,
+            "books": [
+                {
+                    "path": mixed,
+                    "repair": {
+                        "status": "accept",
+                        "summary": ("dead_font_faces_stripped:2, doctype_normalized:1"),
+                        "fixes": {
+                            "dead_font_faces_stripped": 2,
+                            "doctype_normalized": 1,
+                        },
+                        "ncx_uid_synced": False,
+                        "watermark_refusals": 0,
+                    },
+                }
+            ],
+        }
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value=shape),
+        ):
+            rc = run_phase1(self.downloads, self.db_path, quiet=True)
+        self.assertEqual(rc, 0)
+        manifests = os.path.join(self.library, ".agents", "manifests")
+        (manifest_path,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, manifest_path))
+        entry = manifest.file_by_path(man, mixed)
+        self.assertTrue(entry["lossy"]["flagged"])
+        (record,) = entry["lossy"]["repairs"]
+        self.assertEqual(
+            record["markers"],
+            {
+                "dead_font_faces_stripped": {"count": 2, "lossy": True},
+                "doctype_normalized": {"count": 1, "lossy": False},
+            },
         )
 
     def test_dead_font_faces_stripped_is_a_lossy_marker(self):
@@ -1071,7 +1162,7 @@ class TestRunPhase1(RunCase):
             from bindery._repair_options import LOSSY_FIX_MARKERS
         except ImportError:
             self.skipTest("bindery-cli is not importable here")
-        self.assertEqual(set(_LOSSY_REPAIR_MARKERS), set(LOSSY_FIX_MARKERS))
+        self.assertEqual(set(LOSSY_REPAIR_MARKERS), set(LOSSY_FIX_MARKERS))
 
     def test_bindery_trouble_books_are_never_auto_approved(self):
         # Issue #83: bindery's problem/error rollup (corrupt archive,
@@ -2325,6 +2416,19 @@ class TestPhase1Seams(RunCase):
     value). Mocked here at the subprocess boundary with the real payload
     shapes, plus one run against the actual screen_duplicate.py."""
 
+    def test_stream_run_does_not_capture(self):
+        # Issue #544's seam: a streamed child writes straight through to
+        # the caller's stdout/stderr (its progress lands in a tee'd log),
+        # while the default stays capturing.
+        from cquarry_cli import run as run_module
+
+        with mock.patch("cquarry_cli.run.subprocess.run") as sp:
+            run_module._run(["bindery", "run"], stream=True)
+        self.assertNotIn("capture_output", sp.call_args.kwargs)
+        with mock.patch("cquarry_cli.run.subprocess.run") as sp:
+            run_module._run(["bindery", "run"])
+        self.assertTrue(sp.call_args.kwargs.get("capture_output"))
+
     def test_run_decodes_non_utf8_tool_output(self):
         # Issue #8's class, run.py's copy: _run spawned check_pdf,
         # bindery, and audit_drm with text=True and no errors=, so any
@@ -2672,7 +2776,7 @@ class TestPhase1Seams(RunCase):
     def _bindery_proc(returncode, payload=None, stderr=""):
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.36.1\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.47.8\n", stderr="")
             report = cmd[cmd.index("--json") + 1]
             if payload is not None:
                 with open(report, "w", encoding="utf-8") as f:
@@ -2710,7 +2814,7 @@ class TestPhase1Seams(RunCase):
 
         def side_effect(cmd, **kw):
             if "--version" in cmd:
-                return mock.Mock(returncode=0, stdout="bindery 1.36.1\n", stderr="")
+                return mock.Mock(returncode=0, stdout="bindery 1.47.8\n", stderr="")
             seen["report"] = cmd[cmd.index("--json") + 1]
             return real_side_effect(cmd, **kw)
 
@@ -2733,7 +2837,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.36.1"), proc],
+                side_effect=[self._version_proc("bindery 1.47.8"), proc],
             ),
         ):
             self.assertEqual(_bindery_phase1(empty, apply_lossy=False), {})
@@ -2749,7 +2853,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.36.1"), proc],
+                side_effect=[self._version_proc("bindery 1.47.8"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "epubcheck: not found"):
@@ -2763,7 +2867,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.36.1"), proc],
+                side_effect=[self._version_proc("bindery 1.47.8"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "no readable report"):
@@ -2775,7 +2879,7 @@ class TestPhase1Seams(RunCase):
             self._has_bindery(),
             mock.patch(
                 "cquarry_cli.run._run",
-                side_effect=[self._version_proc("bindery 1.36.1"), proc],
+                side_effect=[self._version_proc("bindery 1.47.8"), proc],
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "bindery run phase1 failed"):
@@ -2783,14 +2887,15 @@ class TestPhase1Seams(RunCase):
 
     def test_bindery_phase1_refuses_a_bindery_below_the_floor(self):
         # The structured fix records, the measured-residual nochange
-        # semantics, the accepted-repair residual rollup, and the expanded
-        # opt-in repair set are a versioned contract, now at bindery-cli
-        # 1.36.1 (issue #413 for the 1.26.1 digests; #112 for the 1.3.2
-        # semantics; issue #222 / bindery PR #152: pre-1.9.8 emitted
-        # top-level clean on an accepted repair that still left
-        # validation errors; #423 pins the v1.33-v1.36 repair set).
-        # Anything below the floor is a hard error naming the upgrade,
-        # never a silent downgrade.
+        # semantics, the accepted-repair residual rollup, the expanded
+        # opt-in repair set, and the published lossy vocabulary are a
+        # versioned contract, now at bindery-cli 1.47.0 (issue #413 for
+        # the 1.26.1 digests; #112 for the 1.3.2 semantics; issue #222 /
+        # bindery PR #152: pre-1.9.8 emitted top-level clean on an
+        # accepted repair that still left validation errors; #423 pins
+        # the v1.33-v1.36 repair set; #543 moves the floor to the 1.47.x
+        # vocabulary line). Anything below the floor is a hard error
+        # naming the upgrade, never a silent downgrade.
         for stale in ("bindery 1.36.0", "bindery 1.9.8", "bindery 1.3.2"):
             with (
                 self.subTest(version=stale),
@@ -2800,7 +2905,7 @@ class TestPhase1Seams(RunCase):
                     return_value=self._version_proc(stale + "\n"),
                 ),
             ):
-                with self.assertRaisesRegex(RuntimeError, "needs 1\\.36\\.1\\+") as ctx:
+                with self.assertRaisesRegex(RuntimeError, "needs 1\\.47\\.0\\+") as ctx:
                     _bindery_phase1(self.downloads, apply_lossy=False)
             self.assertIn("upgrade", str(ctx.exception))
 
@@ -5628,6 +5733,173 @@ class TestRunPhase3(RunCase):
             record = f.read()
         self.assertIn("bindery/reconcile trouble: yes", record)
 
+    def test_bindery_residuals_the_seal_adjudicated_are_advisory(self):
+        # Issue #548: phase 1 adjudicated the batch's cosmetic residuals
+        # (the errors-are-nits flips recorded at seal), so a mechanical
+        # re-sweep that finds NOTHING NEW -- decisions_needed 0, nothing
+        # applied, no unreadable or rejected book -- must not fail the
+        # stage the way batch 54's bindery exit 2 did over 13 nochange
+        # books.
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        answers = self._answers()
+        report = {
+            "ids": [10],
+            "decisions_needed": [],
+            "summary": {
+                "repair": {
+                    "accepted": 0,
+                    "applied": 0,
+                    "partial": 0,
+                    "nochange": 1,
+                    "equal": 0,
+                    "unvalidated": 0,
+                    "errors": 0,
+                    "unreadable": 0,
+                    "rejected": 0,
+                }
+            },
+        }
+
+        def fake_run(cmd, **kwargs):
+            if "--json" in cmd:
+                with open(cmd[cmd.index("--json") + 1], "w") as f:
+                    json.dump(report, f)
+            return mock.Mock(returncode=2, stderr="trouble found", stdout="")
+
+        err = io.StringIO()
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch("cquarry_cli.run._run", side_effect=fake_run),
+            redirect_stderr(err),
+        ):
+            rc = self._curate(man_path, self.db_path, answer_file=answers)
+        self.assertEqual(rc, 0)
+        self.assertIn("advisory", err.getvalue())
+        with open(f"{man_path}.receipt.json") as f:
+            receipt = json.load(f)
+        stage = next(e for e in receipt["history"] if e["phase"] == "bindery")
+        self.assertEqual(stage["exit_code"], 2)
+        self.assertTrue(stage["advisory"])
+        self.assertEqual(stage["repair"]["nochange"], 1)
+        self.assertTrue(os.path.exists(f"{man_path}.bindery-phase3-report.json"))
+        records = sorted(
+            n
+            for n in os.listdir(os.path.join(self.library, ".agents"))
+            if n.startswith("project_import_")
+        )
+        with open(os.path.join(self.library, ".agents", records[-1])) as f:
+            record = f.read()
+        self.assertIn("bindery/reconcile trouble: no", record)
+
+    def test_a_new_bindery_decision_is_still_trouble(self):
+        # The #548 guard rail: an exit 2 whose report names a decision or
+        # any applied/rejected/unreadable book is NEW trouble, not the
+        # seal's adjudicated residuals, and still fails the verb.
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        answers = self._answers()
+        report = {
+            "ids": [10],
+            "decisions_needed": [{"kind": "lossy_consent", "path": "book.epub"}],
+            "summary": {
+                "repair": {
+                    "accepted": 1,
+                    "applied": 1,
+                    "partial": 0,
+                    "nochange": 0,
+                    "equal": 0,
+                    "unvalidated": 0,
+                    "errors": 0,
+                    "unreadable": 0,
+                    "rejected": 0,
+                }
+            },
+        }
+
+        def fake_run(cmd, **kwargs):
+            if "--json" in cmd:
+                with open(cmd[cmd.index("--json") + 1], "w") as f:
+                    json.dump(report, f)
+            return mock.Mock(returncode=2, stderr="trouble found", stdout="")
+
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch("cquarry_cli.run._run", side_effect=fake_run),
+        ):
+            rc = self._curate(man_path, self.db_path, answer_file=answers)
+        self.assertEqual(rc, 1)
+
+    def test_resume_after_drift_names_what_changed_and_the_way_back(self):
+        # Issue #546: a phase-3 apply whose own committed stages changed
+        # library files no stage record had re-sealed left every resume
+        # refusing with a bare "format or cover changed" line. The
+        # refusal now names the drifted artifact and the way back.
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        book = os.path.join(self.library, "x", "new", "New Import.epub")
+        with open(book, "ab") as f:
+            f.write(b"drifted")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = self._curate(man_path, self.db_path, resume=True)
+        self.assertEqual(rc, 2)
+        text = err.getvalue()
+        self.assertIn("format or cover changed", text)
+        self.assertIn("content changed", text)
+        self.assertIn("--rebaseline", text)
+
+    def test_rebaseline_adopts_the_current_files_and_records_it(self):
+        # The #546 recovery path: --resume --rebaseline adopts the
+        # library's current files into the receipt (stage work completed
+        # by hand, or the apply's own committed stages), records every
+        # before/after in one history entry, and lets the resume finish.
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        book = os.path.join(self.library, "x", "new", "New Import.epub")
+        with open(book, "ab") as f:
+            f.write(b"hand-completed stage work")
+        with (
+            mock.patch("cquarry_cli.run.shutil.which", return_value="/usr/bin/bindery"),
+            mock.patch(
+                "cquarry_cli.run._run",
+                return_value=mock.Mock(returncode=0, stderr="", stdout=""),
+            ),
+        ):
+            rc = self._curate(man_path, self.db_path, resume=True, rebaseline=True)
+        self.assertEqual(rc, 0)
+        with open(f"{man_path}.receipt.json") as f:
+            receipt = json.load(f)
+        entry = next(e for e in receipt["history"] if e["phase"] == "resume-rebaseline")
+        (adopted,) = entry["books"].values()
+        self.assertNotEqual(adopted["before"], adopted["after"])
+        self.assertEqual(adopted["after"], receipt["books"]["book.epub"]["artifacts"])
+
+    def test_rebaseline_still_refuses_a_changed_identity(self):
+        # The adoption keeps every structural guard: a book whose UUID no
+        # longer matches the receipt is drift the operator must resolve,
+        # not file evidence to vouch for.
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        con = sqlite3.connect(self.db_path)
+        con.execute("UPDATE books SET uuid='changed-uuid' WHERE id=10")
+        con.commit()
+        con.close()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = self._curate(man_path, self.db_path, resume=True, rebaseline=True)
+        self.assertEqual(rc, 2)
+        self.assertIn("UUID check failed", err.getvalue())
+
+    def test_rebaseline_requires_resume(self):
+        self._rich_library()
+        man_path = self._ready_manifest([10])
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = self._curate(man_path, self.db_path, rebaseline=True)
+        self.assertEqual(rc, 2)
+        self.assertIn("goes with --resume", err.getvalue())
+
     def test_validator_failure_exits_one(self):
         self._rich_library()
         man_path = self._ready_manifest([10])
@@ -5929,6 +6201,7 @@ class TestPhaseFlagWiring(RunCase):
             reviewed_associations=None,
             quiet=False,
             resume=False,
+            rebaseline=False,
         )
 
     def test_phase3_answer_file_defaults_to_none(self):

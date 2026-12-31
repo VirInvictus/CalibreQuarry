@@ -199,11 +199,12 @@ class TestReviewedCandidate(unittest.TestCase):
         self.assertEqual(self.candidates(b"reviewed", version="1.40.0")[1], {})
 
     def test_the_report_carries_the_bindery_version(self):
-        # The fake version must satisfy _BINDERY_MIN_VERSION (1.36.1 since
-        # 5.5.0, #423) or the floor refusal fires before any report exists.
+        # The fake version must satisfy _BINDERY_MIN_VERSION (1.47.0 since
+        # 5.27.0, #543; was 1.36.1 since 5.5.0, #423) or the floor refusal
+        # fires before any report exists.
         def spawn(cmd, **_kwargs):
             if "--version" in cmd:
-                return subprocess.CompletedProcess(cmd, 0, "bindery 1.36.1\n", "")
+                return subprocess.CompletedProcess(cmd, 0, "bindery 1.47.8\n", "")
             Path(cmd[cmd.index("--json") + 1]).write_text('{"books": []}')
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
@@ -212,7 +213,7 @@ class TestReviewedCandidate(unittest.TestCase):
             mock.patch("cquarry_cli.run._run", side_effect=spawn),
         ):
             shape = phase1._bindery_phase1(str(self.root), apply_lossy=False)
-        self.assertEqual(shape["bindery_version"], "1.36.1")
+        self.assertEqual(shape["bindery_version"], "1.47.8")
 
 
 class TestEvidenceWidening(unittest.TestCase):

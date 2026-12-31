@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.27.0 (2026-12-30): Keep phase 3 resumable and surface intake failure causes
+
+- `run phase3 --resume` no longer dead-ends on its own committed work. The refusal names the drifted artifact, and a new `--rebaseline` flag (resume-only) adopts the library's current files into the receipt: every identity check still holds, and the adoption is recorded per book (#546).
+- The phase-3 bindery stage passes bindery's `--json` and writes the report beside the receipt. An exit 2 whose report names no decision and nothing new (only `nochange`/`equal` books) is the seal's own adjudicated residuals: the stage counts as advisory, not trouble (#548).
+- Staging refuses before it starts when the backup directory's filesystem cannot hold the batch, and a quota-refused copy gets its own `backup_fs_full` failure class naming the free space. Stage records keep 200 lines and 20000 characters of a failed tool's output instead of cutting tracebacks mid-path (#547, #548).
+- `run phase1` prints a stage banner and a per-file `[i/N]` heartbeat, and bindery's own progress bars stream through, so a tee'd run log never goes silent across the sweep; `--quiet` suppresses the decoration (#544).
+- The bindery lossy-marker vocabulary is a published surface: `--help operations` carries a `lossy-repair-markers` fact with the marker list and the floor, each lossy record names its markers with their class, and the mirror's hard floor moves to bindery 1.47.0 (#543).
+
 # 5.26.4 (2026-12-30): Correct, fill and regroup the guides
 
 Documentation only. No command changes its behavior (#555).

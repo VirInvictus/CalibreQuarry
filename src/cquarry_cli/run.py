@@ -59,8 +59,21 @@ _BANNED_ANSWER_FIELDS = writeops.FORBIDDEN_COLUMNS
 
 
 def _run(
-    cmd: list[str], *, cwd: str | None = None, timeout: int = 600
+    cmd: list[str],
+    *,
+    cwd: str | None = None,
+    timeout: int = 600,
+    stream: bool = False,
 ) -> subprocess.CompletedProcess:
+    # stream=True lets the child write straight through to the caller's
+    # stdout/stderr (issue #544: a captured 10-15 minute bindery sweep left
+    # the run log at zero bytes and every progress watcher blind). The
+    # child's stdout/stderr are None on a streamed run, so callers that
+    # quote them must read `or ""`.
+    if stream:
+        return subprocess.run(
+            cmd, text=True, errors="replace", timeout=timeout, cwd=cwd
+        )
     return subprocess.run(
         cmd, capture_output=True, text=True, errors="replace", timeout=timeout, cwd=cwd
     )
@@ -276,6 +289,15 @@ def dispatch_run(args) -> int:
         if getattr(args, "expect", None) is not None:
             print("ERROR: run phase3 --expect goes with --plan.", file=sys.stderr)
             return 2
+        rebaseline = bool(getattr(args, "rebaseline", False))
+        if rebaseline and not resume:
+            print(
+                "ERROR: run phase3 --rebaseline goes with --resume: it "
+                "adopts the current files into the receipt before the "
+                "resumed stages run.",
+                file=sys.stderr,
+            )
+            return 2
         return _THIS_MODULE.run_phase3(
             args.manifest,
             db_path,
@@ -284,6 +306,7 @@ def dispatch_run(args) -> int:
             reviewed_associations=getattr(args, "reviewed_associations", None),
             quiet=quiet,
             resume=resume,
+            rebaseline=rebaseline,
         )
     except subprocess.TimeoutExpired as e:
         # #320: the acquisition phases spawn bindery with their own
