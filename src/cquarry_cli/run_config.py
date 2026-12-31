@@ -126,6 +126,10 @@ def report(db: str | None, theme: str | None) -> dict:
 
 def run_config(args) -> int:
     found = report(getattr(args, "db", None), getattr(args, "theme", None))
+    if getattr(args, "check_tools", False):
+        from cquarry_cli.toolcheck import check_tools
+
+        found["tools"] = check_tools()
     if getattr(args, "format", None) == "json":
         emit_verb_json(found)
         return 0
@@ -158,4 +162,8 @@ def run_config(args) -> int:
     for label, text in rows:
         if text:
             print(f"{f'{label}:' if label else '':<18} {text}")
+    if "tools" in found:
+        from cquarry_cli.toolcheck import lines
+
+        print("\n".join(lines(found["tools"])))
     return 0

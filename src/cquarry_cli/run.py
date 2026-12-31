@@ -162,6 +162,10 @@ def dispatch_run(args) -> int:
         from cquarry_cli.run_config import run_config
 
         return run_config(args)
+    if args.phase == "completion":
+        from cquarry_cli.completion import run_completion
+
+        return run_completion(args)
     if args.phase == "status":
         from cquarry_cli.run_phases.status import run_status
 

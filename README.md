@@ -20,7 +20,7 @@ uv tool install --python 3.14 calibrequarry
 
 Or run `python -m pip install calibrequarry` inside a Python 3.14+ virtual environment.
 
-The examples use a Unix-style shell. CalibreQuarry needs an existing Calibre library, but basic reports and metadata search don't need Calibre running or its command-line tools installed. Operations such as conversion and some intake checks need external tools; check the command's help before running them.
+The examples use a Unix-style shell. CalibreQuarry needs an existing Calibre library, but basic reports and metadata search don't need Calibre running or its command-line tools installed. Operations such as conversion and some intake checks need external tools: `cquarry run config --check-tools` shows which ones work here.
 
 ## Get started
 
@@ -150,6 +150,22 @@ cquarry --from-pick --batch-add-tag "Read next" --preview
 ```
 
 `--from-pick` opens the same screen to choose the books for a batch edit.
+
+## Tab completion
+
+`cquarry run completion` prints a script for your shell. Save it where the shell looks for completions, then open a new terminal:
+
+```bash
+# bash
+mkdir -p ~/.local/share/bash-completion/completions
+cquarry run completion bash > ~/.local/share/bash-completion/completions/cquarry
+# fish
+cquarry run completion fish > ~/.config/fish/completions/cquarry.fish
+# zsh: a folder that is in your fpath
+cquarry run completion zsh > ~/.zfunc/_cquarry
+```
+
+It completes commands, flags and fixed values. Run it again after an update to pick up new flags. For bash you also need the `bash-completion` package.
 
 ## More help
 

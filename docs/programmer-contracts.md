@@ -7,6 +7,13 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Tool checks (5.30.0, #526).** `toolcheck.TOOLS` names every program the code
+  starts, and a test compares it with the calls. A probe is `ok` only with the
+  expected exit code and a version. The DjVuLibre tools have no version option,
+  so their help's exit code and banner are matched instead.
+- **Completions (5.30.0, #525).** The three scripts share one table and one awk
+  program; only the last lines differ. Keep the awk to POSIX. `--check` and
+  `--help` take fixed values that argparse doesn't know, so `_values()` adds them.
 - **`--quiet` on read modes (5.29.0, #539).** A mode takes `quiet` and drops
   headings, totals, tips and empty notices; rows that were asked for stay.
   `plan_epub_split()` prints the plan's path alone, and a refusal goes to stderr.

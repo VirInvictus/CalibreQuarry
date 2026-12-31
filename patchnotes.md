@@ -1,5 +1,10 @@
 # CalibreQuarry Patch Notes
 
+# 5.30.0 (2026-12-31): Add a tool check and shell completions
+
+- `cquarry run config --check-tools` shows which optional tools work here: Calibre's command-line tools, Bindery, the PDF and DJVU tools, and Pillow. Each one is `ok`, `missing`, `outdated` or `error`, with its path, version and the commands that need it. `--format json` lists them under `tools`. Without the flag, `run config` still starts no program (#526).
+- `cquarry run completion bash`, `zsh` or `fish` prints a completion script for commands, flags and fixed values. It comes from the parser, so it always matches the installed version. Pressing Tab never starts `cquarry` or opens your library. The README shows where to save it (#525).
+
 # 5.29.0 (2026-12-31): Finish --quiet and cut repeated lookups
 
 - `--quiet` works in the commands that still ignored it (#539). JSON never changes:

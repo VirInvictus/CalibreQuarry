@@ -281,6 +281,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("debug-tools", "explode / implode / diff / kepubify / inspect-mobi"),
             ("device", "list, read, and (at --apply) change files on a reader"),
             ("config", "show which library, settings and plugin folder are in use"),
+            ("completion", "print a completion script for bash, zsh or fish"),
             ("news", "fetch news editions via Calibre's recipes (network at --apply)"),
         ),
     ),
@@ -400,7 +401,18 @@ VERB_PROSE: dict[str, str] = {
         "cquarry uses here, and what decided each one (a flag, a variable,\n"
         "the saved settings or the default). It opens no library, uses no\n"
         "network and writes nothing. --format json prints the same as data.\n"
-        "Exits 0 even when no library is found; the report says so."
+        "Exits 0 even when no library is found; the report says so.\n"
+        "--check-tools also runs Calibre's tools, Bindery and the PDF and DJVU\n"
+        "tools once each, and looks for Pillow. Each one is ok, missing,\n"
+        "outdated or error, with its path, version and the commands that need\n"
+        "it. A missing tool only matters for those commands, so it exits 0."
+    ),
+    "completion": (
+        "Print a completion script for bash, zsh or fish. It is made from the\n"
+        "parser, so it knows every command, flag and fixed value of this\n"
+        "version. Save it where your shell looks for completions, and print it\n"
+        "again after an update. Pressing Tab needs awk; it never runs cquarry\n"
+        "or opens a library. Nothing is written for you."
     ),
     "verify-seal": (
         "Check a manifest the way phase 2 loads it, without writing anything.\n"
