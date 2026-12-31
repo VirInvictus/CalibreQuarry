@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.30.0
+**Version:** 5.31.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 3.15.0), `vir-tui` (>= 2.14.2), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 3.15.0), `vir-tui` (>= 2.15.0), `Pillow` (>= 12.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -177,7 +177,7 @@ Cancelling changes nothing.
 | Tags | `--tags` | Flat dump of every tag in the library with its book count (`--format json` and `--output`) |
 | Interactive | (no args) | Launch the Curses TUI with scrollable output pager |
 | Book detail | `--book ID[,ID...]`, `--book --untagged`, `--book ID --as-opf` | Full dossier per book: identifiers, format files (with stored-vs-disk verification and SHA-256 hashes), extra `data/` files, page metadata, sidecar `metadata.opf` vs DB drift, cover, comments (HTML stripped), custom columns, annotations, per-device reading progress, plugin data, conversion overrides; `--format json` for the machine-readable shape; `--untagged` selects cquarry's `find_untagged()`. `--as-opf` emits a Calibre OPF for one explicit ID and accepts guarded `--output`. |
-| Book card | `--show-card ID [--card-fields LIST] [--card-full]` | One book in a framed card: title, series, authors and the formatted description. Optional fields and custom columns come from the `book_card` section of `config.json` (all off by default) or `--card-fields`. A description longer than `description_lines` is cut with a note unless `--card-full` is given. Text only by default and always with `--output`. With `VIR_TUI_IMAGES=1` in a Kitty-graphics terminal, the cover is drawn beside the text; a line on stderr says why when it can't be. An unknown book exits 1 and an unusable setting exits 2 |
+| Book card | `--show-card ID [--card-fields LIST] [--card-full]` | One book in a framed card: title, series, authors and the formatted description. Optional fields and custom columns come from the `book_card` section of `config.json` (all off by default) or `--card-fields`. A description longer than `description_lines` is cut with a note unless `--card-full` is given. In a terminal whose `TERM` names Ghostty or Kitty, with no tmux, screen, Zellij, SSH or CI between, the cover is drawn beside the text with nothing to set up. `VIR_TUI_IMAGES=1` draws it in any other terminal, and `VIR_TUI_IMAGES=0` or `"cover": "off"` turns it off without a note. Otherwise a line on stderr says why there is no cover; one that doesn't fit beside the card is left out silently. `--output`, pipes and the menu never get image data. Covers over 50 million pixels are refused unread (#554). An unknown book exits 1 and an unusable setting exits 2 |
 | Entities | `--entities KIND` | `authors`/`series`/`publishers`/`tags`/`languages`/`ratings` with book counts; sort and link columns where they exist (`--format json` and `--output`) |
 | Identifierless | `--identifierless` | Books with no identifiers (id and title): the curation queue for Calibre-Companion-style lookups, via cquarry's `find_identifierless()` (`--format json` and `--output`) |
 | Trash | `--trash` | List the library's `.caltrash` entries with title, author, formats, removal time, and whether each entry can be restored. Keeps category, book ID, age, and files. Supports `--format json` and `--output` over the whole trash. |

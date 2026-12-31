@@ -79,24 +79,29 @@ that run; `none` shows only the core card.
 
 ## Show the cover
 
-In a terminal with Kitty graphics, such as Kitty or Ghostty, the card can show
-the book's cover to the right of the text. It needs three things:
+In Kitty and Ghostty, the card shows the book's cover to the right of the text.
+There is nothing to install or turn on:
 
-- `VIR_TUI_IMAGES=1` in your environment
-- the Pillow package, to convert the cover. If you installed with `uv tool`, run
-  `uv tool install --python 3.14 calibrequarry --with Pillow --force`. In a
-  virtual environment, run `python -m pip install Pillow`.
-- a terminal wide enough for the card and the cover side by side; make the card
-  narrower with `width` if it isn't
+```bash
+cquarry --show-card 1234
+```
+
+The terminal has to be wide enough for the card and the cover side by side, 106
+columns with the default settings. In a narrower one you get the card without
+the cover; make the card narrower with `width` to fit both.
+
+In other terminals, and inside tmux, screen, Zellij or SSH, you get the text
+alone and one line on stderr that says why. If your setup does pass Kitty
+graphics through, ask for the cover:
 
 ```bash
 VIR_TUI_IMAGES=1 cquarry --show-card 1234
 ```
 
-The cover is part of the text, so it scrolls with the card. When the terminal
-is too narrow you get the card without it. When something else is missing, one
-line on stderr says what. Files written with `--output` never contain a cover.
+The cover is part of the text, so it scrolls with the card. Files written with
+`--output` and piped output never contain one.
 
-To turn covers off, set `"cover": "off"`. The default, `auto`, shows one when it
-can. The cover comes from your library, never from the network, and the book
+To turn covers off, set `"cover": "off"`, or `VIR_TUI_IMAGES=0` for every program
+that uses it. Do that in a Kitty older than 0.28, which shows stray characters
+instead. The default, `auto`, shows a cover when it can. The cover comes from your library, never from the network, and the book
 isn't changed.

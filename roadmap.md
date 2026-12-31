@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.30.0.
+What's done, what's next. Updated as of v5.31.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -82,6 +82,7 @@ Standing rules, unchanged:
 | Shared parsing, checks and output | One reading of book ids, the shared write checks for notes, one JSON printer for the run verbs, and dead code removed; `reconcile --force` and `--wings --counts` stay (#540, #541) | 2026-12-31 | v5.28.3 |
 | Quiet and lookups | `--quiet` in the trash, EPUB quality, relationship and news commands; one lookup per command where there was one per book, and no hashing without a use for it (#539, part of #538) | 2026-12-31 | v5.29.0 |
 | Setup help | `run config --check-tools` for the optional tools, and `run completion` for bash, zsh and fish (#525, #526) | 2026-12-31 | v5.30.0 |
+| Automatic covers | `--show-card` shows the cover in Ghostty and Kitty with nothing to set up (#554) | 2026-12-31 | v5.31.0 |
 
 ## Open work
 
@@ -98,8 +99,6 @@ CalibreQuarry's own open work is in
       `check_library_disk()` each walk the library and judge it by different
       rules. Sharing one walk needs a cquarry change first. The rest of #538
       shipped in 5.29.0.
-- [ ] **Book-card covers without a setting (#554)**: needs vir-tui to recognize
-      the terminal, and Pillow as a dependency.
 
 These items span several repositories:
 
