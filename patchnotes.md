@@ -1,5 +1,9 @@
 # CalibreQuarry Patch Notes
 
+# 5.27.1 (2026-12-30): Close the httpfetch DNS-rebinding window
+
+- Every fetch through `open_http` (cover sources and plugin downloads) now resolves its host ONCE at connection time and dials the address the guard checked, instead of checking before connect and letting urllib resolve again. A DNS-rebinding answer, public to the guard and internal to the connection, can no longer reach an internal target (#552). The redirect and og:image pre-checks keep their refusals; an explicitly internal chain still connects internally.
+
 # 5.27.0 (2026-12-30): Keep phase 3 resumable and surface intake failure causes
 
 - `run phase3 --resume` no longer dead-ends on its own committed work. The refusal names the drifted artifact, and a new `--rebaseline` flag (resume-only) adopts the library's current files into the receipt: every identity check still holds, and the adoption is recorded per book (#546).

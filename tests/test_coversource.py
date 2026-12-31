@@ -1329,6 +1329,116 @@ class TestInternalHostGuard(unittest.TestCase):
         parent.assert_called_once()
 
 
+class _FakeSocket:
+    """The stdlib fake-socket idiom: one canned HTTP response, a recorded
+    dial address."""
+
+    def __init__(self, payload: bytes):
+        self._payload = payload
+        self.address = None
+
+    def makefile(self, _mode, _buffering=None):
+        return io.BytesIO(self._payload)
+
+    def sendall(self, _data):
+        pass
+
+    def close(self):
+        pass
+
+
+_RESPONSE = (
+    b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nhi"
+)
+
+
+class TestConnectionTimeGuard(unittest.TestCase):
+    """#552: the guard's resolution and the socket's dial are the SAME
+    resolution, so a rebinding answer cannot pass a check and connect
+    internally."""
+
+    def test_the_connection_resolves_once_and_pins_the_address(self):
+        import socket as socket_module
+
+        from cquarry_cli import httpfetch
+
+        infos = [
+            (
+                socket_module.AF_INET,
+                socket_module.SOCK_STREAM,
+                6,
+                "",
+                ("93.184.216.34", 80),
+            )
+        ]
+        fake = _FakeSocket(_RESPONSE)
+        with (
+            mock.patch(
+                "cquarry_cli.httpfetch.socket.getaddrinfo", return_value=infos
+            ) as resolver,
+            mock.patch(
+                "cquarry_cli.httpfetch.socket.create_connection",
+                return_value=fake,
+            ) as dial,
+        ):
+            with httpfetch.open_http(
+                "http://rebind-public.example/fetch", timeout=5
+            ) as resp:
+                body = resp.read()
+        self.assertEqual(body, b"hi")
+        self.assertEqual(dial.call_args[0][0], ("93.184.216.34", 80))
+        self.assertEqual(resolver.call_count, 1)
+
+    def test_a_rebinding_resolution_refuses_at_connection_time(self):
+        import socket as socket_module
+        import urllib.error
+
+        from cquarry_cli import httpfetch
+
+        infos = [
+            (
+                socket_module.AF_INET,
+                socket_module.SOCK_STREAM,
+                6,
+                "",
+                ("127.0.0.1", 80),
+            )
+        ]
+        with mock.patch("cquarry_cli.httpfetch.socket.getaddrinfo", return_value=infos):
+            with self.assertRaises(urllib.error.URLError) as caught:
+                httpfetch.open_http("http://rebind.example/fetch", timeout=5)
+        self.assertIn("connection time", str(caught.exception))
+        self.assertIn("127.0.0.1", str(caught.exception))
+
+    def test_an_internal_origin_chain_may_connect_internally(self):
+        import socket as socket_module
+
+        from cquarry_cli import httpfetch
+
+        infos = [
+            (
+                socket_module.AF_INET,
+                socket_module.SOCK_STREAM,
+                6,
+                "",
+                ("127.0.0.1", 80),
+            )
+        ]
+        fake = _FakeSocket(_RESPONSE)
+        with (
+            mock.patch("cquarry_cli.httpfetch.socket.getaddrinfo", return_value=infos),
+            mock.patch(
+                "cquarry_cli.httpfetch.socket.create_connection",
+                return_value=fake,
+            ) as dial,
+        ):
+            with httpfetch.open_http(
+                "http://fixture.local/fetch", timeout=5, internal_origin=True
+            ) as resp:
+                resp.read()
+        self.assertEqual(dial.call_args[0][0], ("127.0.0.1", 80))
+
+
 # --- the rails ------------------------------------------------------------
 
 
