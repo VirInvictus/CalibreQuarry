@@ -14,8 +14,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from cquarry.db import CalibreDB
+
 from cquarry_cli.cli import main
-from cquarry_cli.modes.trash import collect_trash_entries
+from cquarry_cli.modes.trash import trash_entries
 
 
 class _TrashCase(unittest.TestCase):
@@ -59,14 +61,18 @@ class TestTrashListing(_TrashCase):
         self.assertIn("40.0 days old", out)
         self.assertIn("Old Book.epub", out)
 
+    def inventory(self):
+        with CalibreDB(self.db_path) as db:
+            return trash_entries(db)
+
     def test_listing_writes_nothing(self):
         def stable(entries):
             return [(e["category"], e["book_id"], tuple(e["files"])) for e in entries]
 
-        before = stable(collect_trash_entries(self.lib))
+        before = stable(self.inventory())
         code, _, _ = self.run_cli("--trash", "--db", self.db_path)
         self.assertEqual(code, 0)
-        self.assertEqual(stable(collect_trash_entries(self.lib)), before)
+        self.assertEqual(stable(self.inventory()), before)
 
     def test_rich_listing_preserves_files_and_reports_opf_metadata(self):
         book = Path(self.lib) / ".caltrash/b/7"

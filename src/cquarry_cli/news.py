@@ -42,7 +42,6 @@ The design decisions (recorded in spec.md's run news row):
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -50,6 +49,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
+
+from cquarry_cli.db_ops_common import emit_verb_json
 
 #: The curated default batch: free, subscription-free, automation-tolerant
 #: sources. A recipe the installed calibre no longer lists (renames happen
@@ -190,19 +191,20 @@ def resolve_plan(args, titles: list[str]) -> tuple[list[dict], list[str]]:
     return rows, warnings
 
 
+def _emit(payload: dict) -> None:
+    emit_verb_json(payload, indent=1, ensure_ascii=True)
+
+
 def _print_plan(rows: list[dict], dest: Path, warnings: list[str], args) -> None:
     if getattr(args, "format", None) == "json":
-        print(
-            json.dumps(
-                {
-                    "plan": {
-                        "dest": str(dest),
-                        "recipes": rows,
-                        "warnings": warnings,
-                    }
-                },
-                indent=1,
-            )
+        _emit(
+            {
+                "plan": {
+                    "dest": str(dest),
+                    "recipes": rows,
+                    "warnings": warnings,
+                }
+            }
         )
         return
     for line in warnings:
@@ -269,7 +271,7 @@ def run_news(args) -> int:
 
     if getattr(args, "list", False):
         if getattr(args, "format", None) == "json":
-            print(json.dumps({"recipes": titles, "count": len(titles)}, indent=1))
+            _emit({"recipes": titles, "count": len(titles)})
         else:
             for title in titles:
                 print(title)
@@ -300,18 +302,15 @@ def run_news(args) -> int:
         for line in warnings:
             print(f"WARNING: {line}", file=sys.stderr)
         if as_json:
-            print(
-                json.dumps(
-                    {
-                        "results": [],
-                        "dest": str(dest),
-                        "fetched": 0,
-                        "already": 0,
-                        "skipped": len(warnings),
-                        "failed": 0,
-                    },
-                    indent=1,
-                )
+            _emit(
+                {
+                    "results": [],
+                    "dest": str(dest),
+                    "fetched": 0,
+                    "already": 0,
+                    "skipped": len(warnings),
+                    "failed": 0,
+                }
             )
         else:
             print("No recipes to fetch.")
@@ -390,19 +389,16 @@ def run_news(args) -> int:
         # The editions already fetched stay on disk; a re-run skips them.
         # Report the partial batch instead of a bare traceback.
         if as_json:
-            print(
-                json.dumps(
-                    {
-                        "results": results,
-                        "dest": str(dest),
-                        "fetched": fetched,
-                        "already": already,
-                        "skipped": skipped,
-                        "failed": failed,
-                        "interrupted": True,
-                    },
-                    indent=1,
-                )
+            _emit(
+                {
+                    "results": results,
+                    "dest": str(dest),
+                    "fetched": fetched,
+                    "already": already,
+                    "skipped": skipped,
+                    "failed": failed,
+                    "interrupted": True,
+                }
             )
         else:
             print(
@@ -413,18 +409,15 @@ def run_news(args) -> int:
         return 1
 
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "results": results,
-                    "dest": str(dest),
-                    "fetched": fetched,
-                    "already": already,
-                    "skipped": skipped,
-                    "failed": failed,
-                },
-                indent=1,
-            )
+        _emit(
+            {
+                "results": results,
+                "dest": str(dest),
+                "fetched": fetched,
+                "already": already,
+                "skipped": skipped,
+                "failed": failed,
+            }
         )
     else:
         print(

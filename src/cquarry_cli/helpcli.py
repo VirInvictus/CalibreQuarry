@@ -354,12 +354,6 @@ def derive_verb_flags(parser=None) -> dict[str, tuple[str, ...]]:
     }
 
 
-def __getattr__(name: str):
-    if name == "VERB_FLAGS":
-        return derive_verb_flags()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 # Per-verb prose: what it does, what it needs, what it writes. The guard
 # vocabulary is the house one: dry-run plans by default; --apply needs
 # Calibre closed; mutating verbs need --backup-dir outside the library;

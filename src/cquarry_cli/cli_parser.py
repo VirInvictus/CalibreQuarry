@@ -26,6 +26,7 @@ from cquarry_cli.helpcli import (
 )
 from cquarry_cli.manifest import DEFAULT_AUDIENCE
 from cquarry_cli.modes.audit import DUPLICATE_RULES
+from cquarry_cli.targets import parse_id_text
 from vir_tui import available_themes
 
 
@@ -40,16 +41,12 @@ def _book_ids(value: str) -> list[int] | str:
     """
     if value == "-":
         return value
-    ids: list[int] = []
-    for part in (value or "").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            ids.append(int(part))
-        except ValueError:
-            raise argparse.ArgumentTypeError(f"invalid book id {part!r}") from None
-    return ids
+    if not value.replace(",", " ").strip():
+        return []
+    try:
+        return parse_id_text(value, "--book")
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
 
 
 def _series_index_float(value: str) -> float:

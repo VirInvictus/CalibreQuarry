@@ -27,19 +27,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from cquarry_cli import backups, guards
+from cquarry_cli import guards
 from cquarry_cli.dests import SINGLE_BOOK_DESTS
+from cquarry_cli.targets import parse_number
 
 
 def parse_book_id(raw) -> int | None:
     """Coerce a CLI/TUI book id to int, or print an error and return None."""
     try:
-        # int() tolerates underscores ("5_0"); book ids do not.
-        if not str(raw).strip().isdigit():
-            raise ValueError(raw)
-        return int(raw)
-    except TypeError, ValueError:
-        print(f"ERROR: BOOK_ID must be an integer, got {raw!r}", file=sys.stderr)
+        return parse_number(raw)
+    except ValueError:
+        print(
+            f"ERROR: BOOK_ID must be an integer of 1 or higher, got {raw!r}",
+            file=sys.stderr,
+        )
         return None
 
 
@@ -258,14 +259,7 @@ def preview_notes_write(db_path: str, op: NotesWriteOp) -> list[dict]:
     (no sidecar, a non-canon colname, an orphaned repoint target)
     propagates as the typed ValueError the caller renders."""
     from cquarry.db import CalibreDB
-
-    try:
-        from cquarry.writenotes import NotesWriter
-    except ImportError as e:
-        raise ValueError(
-            "the notes write seam needs cquarry >= 2.15.0 (the opt-in "
-            "cquarry.writenotes tier); the installed engine is older"
-        ) from e
+    from cquarry.writenotes import NotesWriter
 
     reader = CalibreDB(db_path)
     try:
@@ -301,56 +295,34 @@ def run_notes_write(
     import sqlite3 as _sqlite3
 
     from cquarry.db import CalibreDB
+    from cquarry.writenotes import (
+        CalibreUnavailable,
+        NotesDispatchError,
+        NotesPlanError,
+        NotesSnapshotError,
+        NotesVerifyError,
+        NotesWriter,
+    )
 
-    try:
-        from cquarry.writenotes import (
-            CalibreUnavailable,
-            NotesDispatchError,
-            NotesPlanError,
-            NotesSnapshotError,
-            NotesVerifyError,
-            NotesWriter,
-        )
-    except ImportError:
-        print(
-            "ERROR: the notes write seam needs cquarry >= 2.15.0 "
-            "(the opt-in cquarry.writenotes tier); the installed engine "
-            "is older.",
-            file=sys.stderr,
-        )
-        return 1
-
-    try:
-        # #308: None or blank str(backup_dir) stringified into "None"/""
-        # and snapshotted into CWD; the seam refuses it before validating.
-        if backup_dir is None or not str(backup_dir).strip():
-            raise ValueError(
-                "--backup-dir is blank; an out-of-tree directory is required."
-            )
-        backup = backups.validate_backup_dir(db_path, str(backup_dir))
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 2
-
-    status = guards.calibre_running()
-    if isinstance(status, guards.CalibreProbeFailure):
-        print(
-            "ERROR: could not check whether Calibre is closed before the "
-            f"notes apply pass ({status.detail}).",
-            file=sys.stderr,
-        )
-        return 1
-    if status:
-        print(
-            "ERROR: Calibre is running; close it before the notes apply pass.",
-            file=sys.stderr,
-        )
-        return 1
+    # The engine takes its own snapshot, so no database backup is made here.
+    rc, _backup = guards.preflight_write_rails(
+        db_path,
+        backup_dir=backup_dir,
+        require_backup=True,
+        make_backup_now=False,
+        context_label="the notes apply pass",
+        missing_backup_message=(
+            "ERROR: --backup-dir is blank; an out-of-tree directory is required."
+        ),
+    )
+    if rc:
+        return rc
 
     reader = None
     try:
         reader = CalibreDB(db_path)
-        writer = NotesWriter(reader, snapshot_dir=str(backup))
+        snapshots = Path(backup_dir).expanduser().resolve()
+        writer = NotesWriter(reader, snapshot_dir=str(snapshots))
         plan = writer.plan_notes(
             normalize_colnames=op.normalize_colnames,
             nfc_normalize_docs=op.nfc_normalize_docs,

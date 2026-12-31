@@ -22,7 +22,7 @@ from _fixtures import SCHEMA, seed_book
 from cquarry_cli import helpcli, style, tui
 from cquarry_cli.cli import main
 from cquarry_cli.modes.export import _book_to_dict, _serialize
-from cquarry_cli.modes.trash import collect_trash_entries
+from cquarry_cli.modes.trash import trash_entries
 from cquarry_cli.modes.treeaudit import tree_audit
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -199,7 +199,8 @@ class TestLargeLibraryOptimizations(unittest.TestCase):
         (Path(temp_dir) / ".caltrash" / "b" / "42" / "book.epub").write_bytes(b"x")
         (nested / "notes.txt").write_text("hi", encoding="utf-8")
 
-        entries = collect_trash_entries(temp_dir)
+        with CalibreDB(str(Path(temp_dir) / "metadata.db")) as db:
+            entries = trash_entries(db)
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["category"], "book")
         self.assertEqual(entries[0]["book_id"], 42)

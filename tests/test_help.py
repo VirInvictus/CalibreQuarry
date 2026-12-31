@@ -18,7 +18,7 @@ from cquarry_cli.helpcli import (
     RUN_VERBS,
     SHARED_RUN_FLAGS,
     TOPICS,
-    VERB_FLAGS,
+    derive_verb_flags,
     handle_help,
 )
 
@@ -262,7 +262,7 @@ class TestHelpPins(unittest.TestCase):
 
     def test_every_run_flag_is_claimed_by_a_verb_or_shared(self):
         claimed = set(SHARED_RUN_FLAGS)
-        for flags in VERB_FLAGS.values():
+        for flags in derive_verb_flags().values():
             claimed.update(flags)
         run_p = self._run_parser()
         sub = next(a for a in run_p._actions if a.dest == "phase")
@@ -438,10 +438,10 @@ class TestTruthedUpPages(unittest.TestCase):
             self.assertNotIn("--apply (execute", page, verb)
 
     def test_apply_pages_do_and_claim_backup_dir_where_required(self):
-        from cquarry_cli.helpcli import VERB_FLAGS
+        from cquarry_cli.helpcli import derive_verb_flags
 
         backup_verbs = {
-            verb for verb, flags in VERB_FLAGS.items() if "backup_dir" in flags
+            verb for verb, flags in derive_verb_flags().items() if "backup_dir" in flags
         }
         self.assertEqual(
             backup_verbs,

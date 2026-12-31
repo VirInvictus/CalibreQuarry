@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.28.2
+**Version:** 5.28.3
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.15.0), `vir-tui` (>= 2.14.2), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -62,7 +62,7 @@ Notes for cquarry 2.x and 1.x are in
 | `tui.py` | Curses-based interactive terminal UI with declarative menu dispatch. |
 | `writeops.py` | The single-book write verbs: builders shared by the CLI, the set verbs, the menu and plugins, plus the notes write path. |
 | `integrate.py` / `integrate_verbs/` | The run verbs that work on book files: dispatch, and one module per verb group (`files`, `merge`, `flush`, `backfill`, `export`), with the shared plan and result output in `report`. |
-| `targets.py` | Turns a run verb's `--search` and `--ids` into book ids, reads ids from standard input, and opens the picker for `--from-pick`. |
+| `targets.py` | Reads every flag's book ids, turns a run verb's `--search` and `--ids` into books, reads ids from standard input, and opens the picker for `--from-pick`. |
 | `setreview.py` / `textdiff.py` | The `--select` questions, and how a changed value is shown. |
 | `modes/template.py` / `run_config.py` | `--template`, and `run config`. |
 | `news.py` / `coversource.py` | News downloads through Calibre's recipes, and the cover search for books without one. |
@@ -323,7 +323,7 @@ the write. EOF during phase 3 review exits 2 before the writer opens.
 Use `--remove-entity KIND NAME` to remove an entity and its book links
 through the guarded writer.
 
-Book IDs must be integers, author edits require at least one nonblank name,
+Book ids are whole numbers of 1 or higher in every flag, author edits require at least one nonblank name,
 and `--confirm-remove` requires `--remove-book`. A file I/O error exits 1.
 With `--commit-per-book`, a failed book transaction leaves earlier
 commits in place and includes their results in the report.

@@ -153,6 +153,7 @@ from vir_tui import core as ui
 
 from cquarry_cli.epub_archive import inspect_metadata_edit
 from cquarry_cli.stagedwrite import StagedWrite, StagingSpaceError
+from cquarry_cli.targets import parse_id_text
 from cquarry_cli.epubdates import (
     FILE_ONLY_IDENTIFIERS,
     canonical_date_target,
@@ -853,9 +854,9 @@ def format_size_actions(db_path: Path, targets: dict[int, set[str]], embedded_id
 
 
 def parse_id_list(arg: str) -> set[int] | None:
-    """'6688, 6690' -> {6688, 6690}; None when a token is not an integer."""
+    """'6688, 6690' -> {6688, 6690}; None when a token is not a book id."""
     try:
-        return {int(x) for x in re.split(r"[,\s]+", arg) if x.strip()}
+        return set(parse_id_text(",".join(arg.split()), "--id"))
     except ValueError:
         return None
 

@@ -7,6 +7,16 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Book ids (5.28.3, #540).** Every flag reads them through `targets.py`:
+  `parse_number()` for one, `parse_id_text()` for a list in a text, and
+  `parse_ids()` where `-` means standard input. An id is digits, 1 or higher,
+  and a repeated one counts once. The callers only choose the message.
+- **Notes rails (5.28.3, #540).** `run_notes_write()` calls
+  `guards.preflight_write_rails(make_backup_now=False)`, because the engine takes
+  its own snapshot.
+- **Flags that stay (5.28.3, #541).** `reconcile --force` does nothing and
+  `--wings --counts` repeats `--vl-sort sidebar`. Removing either breaks scripts,
+  so they wait for a major version.
 - **Plugin selectors (5.26.3, #533).** `plugin remove`, `update` and `run` refuse
   two selectors at once with exit 2, before the registry loads. A new selector
   pair needs the same check at the top of its `cmd_*` function.
@@ -68,17 +78,17 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
   content. Resolve an href with `member_name()`.
 - **Hashing (5.25.0, #508).** `streams.py` holds the only chunked read loop.
   Every tier may import it, so it must never import another module of ours.
-- **JSON from the maintenance verbs (5.25.0, #508).** `db_*.py` and
-  `run_config.py` print it with `db_ops_common.emit_verb_json()`.
+- **JSON from the run verbs (5.25.0, #508; 5.28.3, #540).** Print it with
+  `db_ops_common.emit_verb_json()`. Three keep their own shape: the set verbs'
+  one-line report, `plugin list` with sorted keys, and the intake commands.
 - **Test fixtures (5.25.0, #507).** `tests/_fixtures.SCHEMA` is read from
   `create_library()`. It leaves out four triggers that need the engine's SQL
   functions. Don't create a Calibre table in a test: it already exists.
-- **Read and write modules (5.25.0, #507).** `tests/test_suite_hygiene.py` holds
-  the list of write modules. A new one goes on it.
+- **Read and write modules (5.25.0, #507).** `tests/test_suite_hygiene.py`
+  works out the write modules from the imports (5.28.2, #537). A module that
+  writes files without the engine's write modules goes in `_WRITE_ROOTS`.
 - **`run versions` output (5.25.0, #506).** `_summary` lines say what an action
   did and `--quiet` drops them. `_lines` hold what was asked for.
-- **One book id from a flag (5.24.2, #494).** Use `targets.parse_book_id()`. It
-  refuses text, blanks and numbers below 1 with a message that names the flag.
 - **Dry plans that need a writer (5.24.2, #501).** Use `backups.planning_writer()`.
   It opens a copy of the database and keeps the library's path, so the engine
   still checks the real folders.

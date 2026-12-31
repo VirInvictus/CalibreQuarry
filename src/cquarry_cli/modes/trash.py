@@ -26,12 +26,6 @@ def trash_entries(db: CalibreDB) -> list[dict]:
     return sorted(result, key=lambda e: (e["category"], str(e["book_id"])))
 
 
-def collect_trash_entries(library_dir: str) -> list[dict]:
-    """Inventory a standard Calibre library directory."""
-    with CalibreDB(os.path.join(library_dir, "metadata.db")) as db:
-        return trash_entries(db)
-
-
 def show_trash(
     db: CalibreDB,
     *,

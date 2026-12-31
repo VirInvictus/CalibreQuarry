@@ -37,7 +37,6 @@ the standard lock error, exit 1.
 
 from __future__ import annotations
 
-import json
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -46,6 +45,7 @@ from cquarry.db import CalibreDB
 
 from cquarry_cli import writeops
 from cquarry_cli.backups import planning_writer
+from cquarry_cli.db_ops_common import emit_verb_json
 
 
 class _UsageError(ValueError):
@@ -377,7 +377,7 @@ def dispatch_add(args) -> int:
         # Recomputed AFTER the dry plan: engine refusals fail rows here.
         failed = [r for r in rows if r["status"] == "failed"]
         if getattr(args, "format", None) == "json":
-            print(json.dumps({"plan": rows}, indent=2, ensure_ascii=False))
+            emit_verb_json({"plan": rows})
         elif not quiet:
             print(f"run add plan ({len(rows)} row(s)):")
             for row in rows:
@@ -517,17 +517,13 @@ def _apply_pass(args, db_path: str, rows: list[dict], *, quiet: bool) -> int:
     ignored = sum(1 for r in results if r["status"] == "ignored")
     skipped = sum(1 for r in results if r["status"] == "skipped")
     if getattr(args, "format", None) == "json":
-        print(
-            json.dumps(
-                {
-                    "results": results,
-                    "applied": applied,
-                    "ignored": ignored,
-                    "skipped": skipped,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
+        emit_verb_json(
+            {
+                "results": results,
+                "applied": applied,
+                "ignored": ignored,
+                "skipped": skipped,
+            }
         )
     elif not quiet:
         for r in results:

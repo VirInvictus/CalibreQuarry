@@ -24,6 +24,7 @@ from cquarry.search import ParseException
 from cquarry.virtual_libraries import inspect_definitions
 
 from cquarry_cli import guards
+from cquarry_cli.db_ops_common import emit_verb_json
 from cquarry_cli.dests import (
     BATCH_BOOL_DESTS,
     BATCH_VALUE_DESTS,
@@ -333,14 +334,7 @@ def _schema_preview_tail(args, db_path: str, verb: str, action) -> int:
     if getattr(args, "format", None) == "json":
         # #326: the plan payload beside the typed rows, the setwrite
         # preview envelope's shape
-        print(
-            json.dumps(
-                {"preview": rows, "plan": payload, "summary": counts},
-                indent=2,
-                ensure_ascii=False,
-                default=str,
-            )
-        )
+        emit_verb_json({"preview": rows, "plan": payload, "summary": counts})
         return 1 if failed_rows else 0
     if not args.quiet:
         print("Preview (isolated engine snapshot; nothing written):")
@@ -959,14 +953,9 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
                 # #326: renderer-independent checks ran above; only the
                 # output shape branches here, so the JSON dry run refuses
                 # exactly what the text dry run refuses (#318 parity).
-                print(
-                    json.dumps(
-                        {"plan": [{"verb": verb, "detail": label_text}]}
-                        | ({"changes": changes} if change is not None else {}),
-                        indent=2,
-                        ensure_ascii=False,
-                        default=str,
-                    )
+                emit_verb_json(
+                    {"plan": [{"verb": verb, "detail": label_text}]}
+                    | ({"changes": changes} if change is not None else {})
                 )
                 return 0
             if changes is not None and not quiet:
@@ -1008,17 +997,12 @@ def dispatch_schema_write(args, db_path: str) -> int | None:
         if verb == "add_custom_column" and isinstance(changed, int):
             tail = f" as column number {changed}"
         if as_json:
-            print(
-                json.dumps(
-                    {"verb": verb, "status": status, "detail": label_text + tail}
-                    | (
-                        {"changes": change.payload, "backup": backup}
-                        if change is not None
-                        else {}
-                    ),
-                    indent=2,
-                    ensure_ascii=False,
-                    default=str,
+            emit_verb_json(
+                {"verb": verb, "status": status, "detail": label_text + tail}
+                | (
+                    {"changes": change.payload, "backup": backup}
+                    if change is not None
+                    else {}
                 )
             )
         elif not quiet:
