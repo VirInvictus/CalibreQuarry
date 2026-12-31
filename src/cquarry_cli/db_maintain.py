@@ -291,6 +291,68 @@ def _recovery_lines(rows) -> list[str]:
     return lines
 
 
+def _verify_preservation(store_path, db_path, *, as_json, quiet, args) -> int:
+    """``run recover --preservation-verify STORE`` (#519): one structured,
+    read-only pass over a preservation ledger through cquarry 3.14.0's
+    verify. The stat tier (the default) checks presence and size per
+    active object; ``--fixity full`` hashes. Nothing is ever written."""
+    from cquarry.db import CalibreDB
+
+    from cquarry_cli import preserve
+
+    for flag in ("apply", "acknowledge", "preservation_store"):
+        if getattr(args, flag, None):
+            print(
+                f"ERROR: --preservation-verify is a read and cannot be "
+                f"combined with --{flag.replace('_', '-')}.",
+                file=sys.stderr,
+            )
+            return 2
+    if preserve.refuse_store(store_path, db_path):
+        return 2
+    fixity = getattr(args, "fixity", None) or "stat"
+    if fixity not in ("stat", "full"):
+        print(
+            f"ERROR: --fixity {fixity!r} is not one of stat, full.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        with CalibreDB(db_path) as db:
+            report = preserve.verify_ledger(store_path, db, fixity_mode=fixity)
+    except (OSError, ValueError) as e:
+        print(f"ERROR: --preservation-verify: {e}", file=sys.stderr)
+        return 2
+    findings = report.findings
+    lines = [
+        f"  {finding.code}: {finding.event_id}: {finding.detail}"
+        for finding in findings
+    ]
+    summary = [
+        f"verify [{report.path}]: {report.receipt_count} receipt(s), "
+        f"{len(findings)} finding(s), fixity {report.fixity_mode}"
+        + (
+            f", {report.fixity_objects_skipped} object(s) skipped by the "
+            "active-representation rule"
+            if report.fixity_objects_skipped
+            else ""
+        )
+    ]
+    if as_json:
+        emit_verb_json(report.to_dict() | {"_summary": summary, "_lines": lines})
+    elif quiet:
+        pass  # the exit code says whether the ledger is clean
+    else:
+        print("\n".join(summary))
+        if lines:
+            print("\n".join(lines))
+        if report.valid:
+            print("The ledger is clean.")
+        else:
+            print("The ledger has findings.")
+    return 0 if report.valid else 1
+
+
 def run_recover(args) -> int:
     """``cquarry run recover``: settle writes a crash interrupted.
 
@@ -312,6 +374,11 @@ def run_recover(args) -> int:
     quiet = getattr(args, "quiet", False)
     wanted = getattr(args, "acknowledge", None)
     store_path = getattr(args, "preservation_store", None)
+    verify_path = getattr(args, "preservation_verify", None)
+    if verify_path is not None:
+        return _verify_preservation(
+            verify_path, db_path, as_json=as_json, quiet=quiet, args=args
+        )
     if preserve.refuse_store(store_path, db_path):
         return 2
     preservation_count = 0

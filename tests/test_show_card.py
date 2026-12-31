@@ -245,6 +245,41 @@ class TestCard(CardCase):
         card._description("<blockquote>" * 20_000 + "<li>" * 20_000)
         self.assertLess(time.monotonic() - start, 5)
 
+    def test_deeply_nested_lists_hold_width_24(self):
+        # Issue #520: vir-tui 2.14.1's shared-prefix width bug let deeply
+        # nested list blocks measure 29 and 30 cells on a 24-cell card,
+        # in ANSI and plain modes alike; the 2.14.2 reconciliation holds
+        # every row at the frame width. CJK and combining marks ride in
+        # the same body so the narrow-character path is covered too.
+        self.config = {"book_card": {"width": 24}}
+        self.comments(
+            1,
+            "<ul><li>" * 12 + "<b>Nested hello</b> 説明 e\u0301" + "</li></ul>" * 12,
+        )
+        for color in (False, True):
+            with self.subTest(color=color):
+                if color:
+                    with mock.patch.object(style, "use_color", return_value=True):
+                        shown = self.card("--card-full")
+                else:
+                    shown = self.card("--card-full")
+                for row in shown.splitlines():
+                    # SGR stripped first (the issue's acceptance shape):
+                    # cell_width counts display cells, never escapes.
+                    self.assertEqual(style.cell_width(ANSI.sub("", row)), 24, repr(row))
+        # The 12-level indent consumes most of a 24-cell card, so the
+        # body wraps hard; the acceptance contract is that every wrapped
+        # fragment survives. Join the fragments without their indent and
+        # marker spaces and the body reads back whole.
+        fragments = [
+            ANSI.sub("", row[2:-2]).strip()
+            for row in self.card("--card-full").splitlines()[1:-1]
+        ]
+        joined = "".join(fragments)
+        self.assertIn("Nestedhello", joined)
+        self.assertIn("説明", joined)
+        self.assertIn("e\u0301", joined)
+
     def test_color_changes_nothing_but_color(self):
         plain = self.card("--card-fields", "all")
         with mock.patch.object(style, "use_color", return_value=True):

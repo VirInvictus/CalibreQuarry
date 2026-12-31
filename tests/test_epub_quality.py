@@ -152,6 +152,77 @@ class TestRobustness(unittest.TestCase):
                 code = plan_epub_split(db, book_id=1)
         self.assertEqual(code, 2)
 
+    def _draft(
+        self,
+        *,
+        version="bindery 1.47.8",
+        boundaries=3,
+        skipped=0,
+        text_out=None,
+    ):
+        import contextlib
+        import io
+        import json as _json
+
+        from cquarry_cli.modes.epub_quality import plan_epub_split
+
+        def fake_run(cmd, **kwargs):
+            if "--version" in cmd:
+                return mock.Mock(returncode=0, stdout=version + "\n", stderr="")
+            out = Path(cmd[cmd.index("--json") + 1])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            plan = {
+                "splits": [{"boundaries": [{"offset": i} for i in range(boundaries)]}],
+                "nested_headings_skipped": skipped,
+            }
+            out.write_text(_json.dumps(plan))
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        epub = _build_epub(Path(td.name) / "a.epub", ["c1.xhtml"])
+        db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td.name)
+        out = io.StringIO()
+        with (
+            # CI carries no bindery binary: the which probe points at the
+            # stub so these tests exercise the faked draft everywhere,
+            # never the real PATH (the suite's binary-env rule).
+            mock.patch(
+                "cquarry_cli.modes.epub_quality.shutil.which",
+                return_value="bindery-stub",
+            ),
+            mock.patch.object(subprocess, "run", side_effect=fake_run),
+            contextlib.redirect_stdout(out),
+        ):
+            code = plan_epub_split(db, book_id=1)
+        return code, out.getvalue()
+
+    def test_the_plan_refuses_a_bindery_below_the_1477_floor(self):
+        # Issue #545: a draft from before bindery-cli #368 loses links
+        # between the new files, breaks markup at headings inside a
+        # <div>, and drops the opf: prefix; the verb refuses with the
+        # upgrade line instead of baking those losses into the handoff.
+        code, out = self._draft(version="bindery 1.47.6")
+        self.assertEqual(code, 2)
+        self.assertIn("needs 1.47.7+", out)
+        self.assertIn("uv tool upgrade bindery-cli", out)
+
+    def test_the_plan_reports_boundaries_and_skipped_headings(self):
+        code, out = self._draft(boundaries=3, skipped=2)
+        self.assertEqual(code, 0)
+        self.assertIn("3 boundary(ies) drafted", out)
+        self.assertIn("2 heading(s) left out", out)
+
+    def test_an_empty_plan_says_so_plainly(self):
+        # The none-case (#545): no review steps for a plan that holds no
+        # boundaries; the skipped count is still named.
+        code, out = self._draft(boundaries=0, skipped=1)
+        self.assertEqual(code, 0)
+        self.assertIn("holds no boundaries", out)
+        self.assertIn("1 heading(s) were left out", out)
+        self.assertNotIn("boundary(ies) drafted", out)
+        self.assertNotIn("bindery plan check", out)
+
 
 class TestBinderyBridge(unittest.TestCase):
     def test_missing_binary_is_explicit_unavailable(self):
@@ -498,6 +569,12 @@ class TestPlanVerb(unittest.TestCase):
             seen = {}
 
             def fake_run(cmd, **kwargs):
+                if "--version" in cmd:
+                    # The #545 floor probe: the stub reports a floor-capable
+                    # bindery so the draft seam below is what runs.
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout="bindery-stub 1.47.8\n"
+                    )
                 seen["cmd"] = cmd
                 Path(cmd[cmd.index("--json") + 1]).write_text("{}", encoding="utf-8")
                 return subprocess.CompletedProcess(cmd, 0)
@@ -575,6 +652,10 @@ class TestPlanVerb(unittest.TestCase):
             db = self._db(td, docs=("solo.xhtml",))
 
             def failing_run(cmd, **kwargs):
+                if "--version" in cmd:
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout="bindery-stub 1.47.8\n"
+                    )
                 return subprocess.CompletedProcess(cmd, 3, stderr="boom: bad doc")
 
             with mock.patch.object(subprocess, "run", side_effect=failing_run):
