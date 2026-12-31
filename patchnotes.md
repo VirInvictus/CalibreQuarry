@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.28.0 (2026-12-30): Raise the floors and adopt the cquarry 3.14 surfaces
+
+- The floors move together: `cquarry >= 3.14.0` and `vir-tui >= 2.14.2`, and the CI minimum lane now pins BOTH floors instead of cquarry alone, so the card renderer's fix verifies against the advertised minimum (#519, #520).
+- `run recover --preservation-verify PATH` runs one structured, read-only verification pass over a preservation ledger: stat fixity (presence and size per active object, sub-second over large libraries) by default, `--fixity full` to hash, and the report names its mode so a stat pass is never mistaken for cryptographic fixity (#519).
+- `run versions --verify` counts cquarry 3.14's manifest digest sidecars as defects: a missing or mismatched sidecar digest fails the verify exit (#519).
+- `--epub-quality-plan` refuses any bindery older than 1.47.7 (the split that keeps links, splits inside `<div>` headings, and keeps the `opf:` prefix on author roles), names the upgrade, and reports the drafted boundary count and the headings Bindery left out; a document with no boundaries says so plainly instead of printing review steps for an empty plan (#545).
+- The book card holds its frame width for deeply nested list descriptions at 24 cells in ANSI and plain modes alike, riding vir-tui 2.14.2's shared-prefix width fix; a synthetic regression pins it with CJK and combining marks in the body (#520).
+
 # 5.27.1 (2026-12-30): Close the httpfetch DNS-rebinding window
 
 - Every fetch through `open_http` (cover sources and plugin downloads) now resolves its host ONCE at connection time and dials the address the guard checked, instead of checking before connect and letting urllib resolve again. A DNS-rebinding answer, public to the guard and internal to the connection, can no longer reach an internal target (#552). The redirect and og:image pre-checks keep their refusals; an explicitly internal chain still connects internally.

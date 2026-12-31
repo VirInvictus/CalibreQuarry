@@ -274,6 +274,12 @@ def plan_epub_split(
         candidates_dir.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         return refuse(f"the workspace under {WORK_DIR}/ could not be created ({e})")
+    # The split-plan floor (#545) sits here, after every pure refusal:
+    # a stale plan file or an unnamed document refuses without probing
+    # bindery at all.
+    floor_refusal = _plan_floor_refusal(bindery)
+    if floor_refusal:
+        return refuse(floor_refusal)
     command = [bindery, "plan", "draft", str(epub_path), "--doc", doc]
     if reviewer:
         command += ["--reviewer", reviewer]
@@ -294,6 +300,19 @@ def plan_epub_split(
         lines = (proc.stderr or proc.stdout or "").strip().splitlines()
         tail = lines[-1] if lines else f"bindery exit {proc.returncode}"
         return refuse(f"bindery plan draft failed: {tail}")
+    try:
+        with open(plan_file, encoding="utf-8") as plan_stream:
+            drafted = json.load(plan_stream)
+    except OSError, ValueError:
+        drafted = {}
+    # Bindery 1.47.7's draft (bindery-cli #368): headings too nested to
+    # split at are LEFT OUT, not broken at, and the count rides the plan.
+    # Older plans carry neither field; the counts read as unknown-zero
+    # there, which the floor refusal above makes unreachable in practice.
+    boundaries = sum(
+        len(split.get("boundaries") or []) for split in drafted.get("splits") or []
+    )
+    skipped = drafted.get("nested_headings_skipped", 0)
 
     check_command = (
         f"bindery plan check {shlex.quote(str(plan_file))} "
@@ -313,6 +332,8 @@ def plan_epub_split(
         "reviewer": reviewer or None,
         "plan_path": str(plan_file),
         "candidate_path": str(candidate),
+        "boundaries": boundaries,
+        "nested_headings_skipped": skipped,
         "runbook": [check_command, split_command],
         "notes": [
             "the draft plan is UNAPPROVED: review every boundary and set "
@@ -331,6 +352,28 @@ def plan_epub_split(
         f"(epub {short}, spine doc {doc})"
     )
     print(f"  plan drafted: {plan_file}")
+    if boundaries == 0:
+        # The plain none-case (#545): no review steps for an empty plan.
+        print(
+            "  the draft holds no boundaries: nothing in this document "
+            "splits cleanly, so there is nothing to review; a split plan "
+            "is not the fix for this book."
+        )
+        if skipped:
+            print(
+                f"  {skipped} heading(s) were left out because they nest "
+                "inside elements a split would cut."
+            )
+        return 0
+    print(
+        f"  {boundaries} boundary(ies) drafted"
+        + (
+            f"; {skipped} heading(s) left out (nested inside elements a "
+            "split would cut)"
+            if skipped
+            else ""
+        )
+    )
     print("  the draft is UNAPPROVED: review every boundary and set each")
     print("  boundary's approved flag and approver by hand, then run, yourself:")
     print(f"    {check_command}")
@@ -340,6 +383,45 @@ def plan_epub_split(
     print("  library's own gated write path, then re-grade with")
     print("  --epub-quality-refresh")
     return 0
+
+
+#: The split-plan floor (#545): bindery-cli #368 fixed the split losing
+#: links between new files, breaking markup at headings inside a <div>,
+#: and dropping the opf: prefix from author roles and identifier types.
+#: A plan drafted before 1.47.7 bakes those losses into the handoff.
+_PLAN_FLOOR = (1, 47, 7)
+
+
+def _plan_floor_refusal(bindery: str) -> str | None:
+    """Why ``bindery plan draft`` must not run, or None (#545)."""
+    import re as _re
+
+    try:
+        probe = subprocess.run(
+            [bindery, "--version"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return "unavailable (bindery --version failed)"
+    text = (probe.stdout or probe.stderr or "").strip()
+    found = _re.search(r"(\d+)\.(\d+)\.(\d+)", text)
+    if found is None:
+        return "unavailable (bindery --version was unreadable)"
+    version = tuple(int(part) for part in found.groups())
+    if version < _PLAN_FLOOR:
+        named = ".".join(str(part) for part in version)
+        return (
+            f"bindery on PATH is {named}, but --epub-quality-plan needs "
+            "1.47.7+ (the split that keeps links between the new files, "
+            "splits inside <div> headings, and keeps the opf: prefix on "
+            "author roles and identifier types); upgrade it "
+            "(uv tool upgrade bindery-cli)"
+        )
+    return None
 
 
 def _check_csv_target(csv_path: str, output: str | None, db_path: str | None) -> str:

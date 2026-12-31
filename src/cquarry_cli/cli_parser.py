@@ -2694,6 +2694,23 @@ def _build_run_subparser(sub) -> None:
         help="with --apply, append a restoration receipt for each settled "
         "book to this JSONL ledger (created on first receipt; never another file)",
     )
+    rcv.add_argument(
+        "--preservation-verify",
+        dest="preservation_verify",
+        default=None,
+        metavar="PATH",
+        help="read-only: run one structured verification pass over this "
+        "preservation ledger and exit 0 clean or 1 with findings",
+    )
+    rcv.add_argument(
+        "--fixity",
+        dest="fixity",
+        default=None,
+        choices=("stat", "full"),
+        metavar="LEVEL",
+        help="with --preservation-verify: stat checks presence and size "
+        "(the default, sub-second over large libraries); full hashes bytes",
+    )
 
     # -- annotations and notes writes (issue #188, calibredb parity) -------
     ann = rsub.add_parser(

@@ -275,6 +275,15 @@ class TestVerifyDiffRetentionRestore(_VersionsCase):
             dispatch_versions(self.args(versions_history="1", format="json"))
         return json.loads(out.getvalue())
 
+    def test_the_manifest_digest_sidecar_codes_are_defects(self):
+        # cquarry 3.14.0's manifest digest sidecars (#419): a missing or
+        # mismatched sidecar digest is silent editing or bit-rot, so both
+        # codes count as defects and fail the verify exit (#519).
+        from cquarry_cli.run_versions import _DEFECT_CODES
+
+        self.assertIn("MANIFEST-DIGEST-MISSING", _DEFECT_CODES)
+        self.assertIn("MANIFEST-DIGEST-MISMATCH", _DEFECT_CODES)
+
     def test_verify_passes_then_fails_on_corruption(self):
         before = {v["version_id"] for v in self._history_json()["versions"]}
         self.assertEqual(

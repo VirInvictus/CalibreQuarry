@@ -37,6 +37,11 @@ _DEFECT_CODES = (
     "OBJECT-UNREADABLE",
     "MANIFEST-UNREADABLE",
     "MANIFEST-FOREIGN",
+    # cquarry 3.14.0's manifest digest sidecars (#419): a missing or
+    # mismatched sidecar digest is silent editing or bit-rot, the same
+    # class as the manifest defects above (#519).
+    "MANIFEST-DIGEST-MISSING",
+    "MANIFEST-DIGEST-MISMATCH",
 )
 
 

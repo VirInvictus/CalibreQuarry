@@ -546,5 +546,103 @@ class TestPreservationStoreFlag(unittest.TestCase):
             self.assertIsNone(parser.parse_args(argv).preservation_store, argv)
 
 
+class TestRecoverPreservationVerify(unittest.TestCase):
+    """``run recover --preservation-verify STORE`` (#519): one structured,
+    read-only pass over a preservation ledger through cquarry 3.14.0's
+    verify. Stat fixity is the default; nothing is ever written."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db_path = str(create_library(self.root / "library"))
+        self.ledger = str(self.root / "ledger.jsonl")
+        # The fixture object lives INSIDE the library: the verifier
+        # resolves receipt storage refs against the library root, the
+        # same relativization the flush receipts use.
+        self.object = self.root / "library" / "object.epub"
+        self.object.write_bytes(b"PK\x03\x04 fixture bytes")
+        from cquarry.db import CalibreDB
+
+        with CalibreDB(self.db_path) as db:
+            uuid = db.get_library_uuid()
+        self.uuid = uuid
+        event = preserve.emit_receipt(
+            self.ledger,
+            library_uuid=uuid,
+            record_uuid="rec-1",
+            action="import",
+            outcome="completed",
+            objects=[
+                preserve.object_for_path(
+                    str(self.object), str(self.root / "library"), "book-1-EPUB"
+                )
+            ],
+        )
+        self.assertIsNotNone(event)
+
+    def _run(self, *argv):
+        from cquarry_cli.db_maintain import run_recover
+
+        args = build_parser().parse_args(
+            ["run", "recover", "--db", self.db_path, *argv]
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = run_recover(args)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_clean_ledger_verifies_in_stat_mode(self):
+        code, out, _err = self._run("--preservation-verify", self.ledger)
+        self.assertEqual(code, 0, out)
+        self.assertIn("fixity stat", out)
+        self.assertIn("The ledger is clean.", out)
+
+    def test_a_size_drift_is_a_finding_and_exits_one(self):
+        # The stat tier (#393): presence and size only. The file still
+        # exists, so the drift is a size mismatch, and the report names
+        # the mode so it is never mistaken for a cryptographic pass.
+        self.object.write_bytes(b"PK\x03\x04 different bytes entirely")
+        code, out, _err = self._run("--preservation-verify", self.ledger)
+        self.assertEqual(code, 1)
+        self.assertIn("FIXITY-SIZE-MISMATCH", out)
+        self.assertIn("The ledger has findings.", out)
+
+    def test_full_fixity_hashes_bytes(self):
+        code, out, _err = self._run(
+            "--preservation-verify", self.ledger, "--fixity", "full"
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("fixity full", out)
+
+    def test_json_carries_the_structured_report(self):
+        code, out, _err = self._run(
+            "--preservation-verify", self.ledger, "--format", "json"
+        )
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["fixity_mode"], "stat")
+        self.assertEqual(payload["fixity_objects_skipped"], 0)
+        self.assertTrue(payload["valid"])
+
+    def test_the_read_refuses_the_write_flags(self):
+        code, _out, err = self._run(
+            "--preservation-verify",
+            self.ledger,
+            "--apply",
+            "--backup-dir",
+            str(self.root / "backups"),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("cannot be combined with --apply", err)
+
+    def test_a_library_ledger_is_refused(self):
+        code, _out, err = self._run("--preservation-verify", self.db_path)
+        self.assertEqual(code, 2)
+        # The shared store-problem refusal names the database; the flag
+        # spelling in the message follows --preservation-store.
+        self.assertIn("is the database itself", err)
+
+
 if __name__ == "__main__":
     unittest.main()

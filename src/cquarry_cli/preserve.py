@@ -356,3 +356,22 @@ def restoration_receipts(
             ):
                 written += 1
     return written
+
+
+def verify_ledger(store_path: str, db, *, fixity_mode: str = "stat"):
+    """One structured pass over a preservation ledger (issue #519).
+
+    Read-only: the ledger and the library are never modified. The stat
+    tier (cquarry 3.14.0's #393) checks presence and size for every
+    active object in sub-second time over large libraries; ``full``
+    hashes. The returned report carries ``fixity_mode`` so a stat-only
+    pass is never mistaken for cryptographic fixity, and
+    ``fixity_objects_skipped`` names the historical representations the
+    active-representation rule left unchecked (#389)."""
+    from cquarry.preservation import PreservationStore
+
+    return PreservationStore(store_path).verify(
+        library_uuid=db.get_library_uuid(),
+        db=db,
+        fixity_mode=fixity_mode,
+    )
