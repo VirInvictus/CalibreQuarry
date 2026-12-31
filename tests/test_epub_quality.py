@@ -130,7 +130,10 @@ class TestRobustness(unittest.TestCase):
                 ),
             ):
                 code = show_epub_quality(
-                    db, fmt="json", output=str(Path(td) / "out.json")
+                    db,
+                    fmt="json",
+                    output=str(Path(td) / "out.json"),
+                    bindery_binary="bindery-stub",
                 )
             self.assertEqual(code, 0)
             row = json.loads((Path(td) / "out.json").read_text(encoding="utf-8"))[
