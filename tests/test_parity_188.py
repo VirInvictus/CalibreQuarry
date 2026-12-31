@@ -753,6 +753,59 @@ class TestRunNotesVerbs(_Parity188):
         rc, _, err = self.run_cli("run", "notes")
         self.assertEqual(rc, 2)
         self.assertIn("exactly one of --set-note", err)
+
+    def test_a_snapshot_error_refuses_the_dry_run_as_exit_1(self):
+        # Issue #560: cquarry's NotesSnapshotError (a linked .calnotes
+        # path, planning I/O or lock failures) is a NotesWriteError, not
+        # a ValueError, and escaped the dry-run preview gate as a
+        # traceback until 5.28.1.
+        from cquarry.writenotes import NotesSnapshotError
+
+        with mock.patch("sys.stdin", io.StringIO("doc")):
+            with mock.patch(
+                "cquarry_cli.writeops.preview_notes_write",
+                side_effect=NotesSnapshotError(
+                    "linked .calnotes path outside the snapshot"
+                ),
+            ):
+                rc, out, err = self.run_cli(
+                    "run", "notes", "--set-note", "authors", "1", "-"
+                )
+        self.assertEqual(rc, 1)
+        self.assertIn("linked .calnotes path", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_a_snapshot_error_blocks_the_json_apply_dispatch(self):
+        # The JSON apply preflight must not dispatch the write when the
+        # preview cannot even read the sidecar (#560): exit 1, no
+        # envelope over an unapplied write, run_notes_write never called.
+        from cquarry.writenotes import NotesSnapshotError
+
+        with mock.patch("sys.stdin", io.StringIO("doc")):
+            with (
+                mock.patch(
+                    "cquarry_cli.writeops.preview_notes_write",
+                    side_effect=NotesSnapshotError("sidecar unreadable"),
+                ),
+                mock.patch("cquarry_cli.writeops.run_notes_write") as apply_mock,
+            ):
+                rc, out, err = self.run_cli(
+                    "run",
+                    "notes",
+                    "--set-note",
+                    "authors",
+                    "1",
+                    "-",
+                    "--apply",
+                    "--backup-dir",
+                    str(self._tmp.name),
+                    "--format",
+                    "json",
+                )
+        self.assertEqual(rc, 1)
+        self.assertIn("sidecar unreadable", err)
+        self.assertNotIn("Traceback", err)
+        apply_mock.assert_not_called()
         # Both actions: the mutually exclusive group refuses before main().
         with self.assertRaises(SystemExit) as ctx:
             self.run_cli(
