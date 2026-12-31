@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 5.31.0 (2026-12-31): Show book-card covers automatically
+
+- `cquarry --show-card ID` now shows the cover beside the card in Ghostty and Kitty, with nothing to install or turn on. Other terminals, tmux, screen, Zellij and SSH still get the text-only card and one line that says why (#554).
+- `VIR_TUI_IMAGES=1` still asks for a cover in any terminal. `VIR_TUI_IMAGES=0` and `"cover": "off"` turn covers off, now without printing a note. A Kitty older than 0.28 can't show these covers and needs one of them.
+- Large covers are scaled down first, so one that used to be too big to send now shows. A very tall or wide cover no longer stops the command, and images over 50 million pixels are skipped.
+- Pillow 12.0 or newer is now a normal dependency, and the vir-tui floor is 2.15.0.
+
 # 5.30.0 (2026-12-31): Add a tool check and shell completions
 
 - `cquarry run config --check-tools` shows which optional tools work here: Calibre's command-line tools, Bindery, the PDF and DJVU tools, and Pillow. Each one is `ok`, `missing`, `outdated` or `error`, with its path, version and the commands that need it. `--format json` lists them under `tools`. Without the flag, `run config` still starts no program (#526).

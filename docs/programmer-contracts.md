@@ -134,6 +134,10 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
 - **`run versions` (5.22.0, #389).** The folder always comes from
   `--versions-root`. The verb only reads the library, never deletes a version,
   and restores into an empty folder.
+- **Automatic covers (5.31.0, #554).** Only the card calls
+  `configure_images(auto=True)`. vir-tui decides from the environment and never
+  queries the terminal. Import Pillow inside `_cover_png_bytes()`, so other
+  commands don't load it, and check the size before decoding.
 - **Covers on the card (5.19.0, #362).** The cover is text: vir-tui sends the
   image once and each output row ends in placeholder cells. Don't move the
   cursor. Never write one to an `--output` file.

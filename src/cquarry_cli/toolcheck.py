@@ -128,6 +128,7 @@ def _check(tool: Tool) -> dict:
 
 
 def _pillow() -> dict:
+    """A dependency, but a broken install only costs the covers."""
     used_by = ("covers on book cards",)
     try:
         number = version("Pillow")

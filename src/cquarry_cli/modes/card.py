@@ -8,11 +8,15 @@ configuration file, or ``--card-fields``, asks for it.
 
 from __future__ import annotations
 
+import io
+import os
 import re
 import shutil
 import sys
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +36,7 @@ from vir_tui import (
     Paragraph,
     Quote,
     Span,
+    configure_images,
     html_to_document,
     images_enabled,
     placeholder_lines,
@@ -383,22 +388,30 @@ def card_lines(
 _COVER_COLUMNS = 26
 _CELL_ASPECT = 0.5  # terminal cells are ~twice as tall as wide
 _MAX_COVER_PAYLOAD = 8 * 1024 * 1024  # vir_tui.graphics' bound
+_MAX_COVER_PIXELS = 50_000_000  # refused before decoding
+_MAX_COVER_ROWS = 60
+# Sharp at 26 columns on a high-density screen, and small enough to send.
+_COVER_PIXELS = (800, 1600)
+_COVER_FORMATS = ("JPEG", "PNG", "WEBP", "GIF")
 
 
 def _cover_png_bytes(cover_path) -> tuple[bytes, int, int] | None:
-    """One cover file to (PNG payload, columns, rows), or None when the
-    optional adapter cannot produce one. Pillow is the documented
-    optional adapter (a JPEG cover cannot travel as a Kitty wire
-    format); without it, an unreadable file, or an over-bound result,
-    the card stays text-only. Never raises."""
+    """One cover file to (PNG payload, columns, rows), or None when it can't
+    be read or is out of bounds: the card then stays text-only. Pillow loads
+    here, so no other command waits for it. Never raises."""
     try:
-        from PIL import Image  # the optional adapter; not a dependency
+        from PIL import Image
 
-        with Image.open(cover_path) as image:
-            width, height = image.size
-            rgb = image.convert("RGB")
-        import io
-
+        # Pillow warns on stderr about a very large image. It is refused here.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with Image.open(cover_path, formats=_COVER_FORMATS) as image:
+                width, height = image.size
+                if width * height > _MAX_COVER_PIXELS:
+                    return None
+                image.draft("RGB", _COVER_PIXELS)
+                rgb = image.convert("RGB")
+        rgb.thumbnail(_COVER_PIXELS)
         buffer = io.BytesIO()
         rgb.save(buffer, format="PNG")
         payload = buffer.getvalue()
@@ -412,73 +425,61 @@ def _cover_png_bytes(cover_path) -> tuple[bytes, int, int] | None:
     # reservation (and display) twice the intended height (live smoke
     # 2026-12-28). The 0.5 factor folds that cell shape in; 26 columns
     # lands the cover near 250px wide, inside the reviewed size band.
-    rows = max(
-        1,
-        round(columns * (height / width) * _CELL_ASPECT) if width else 1,
-    )
+    rows = max(1, round(columns * (height / width) * _CELL_ASPECT))
+    if rows > _MAX_COVER_ROWS:
+        columns = max(1, round(columns * _MAX_COVER_ROWS / rows))
+        rows = _MAX_COVER_ROWS
     return payload, columns, rows
 
 
-def _gate_reason(db: CalibreDB, book_id: int) -> str | None:
-    """Why cover=auto would not render on this run, for the one-line
-    stderr notice (#362's discoverability): the env gate, a missing
-    Pillow adapter, or no cover file. None when nothing blocks a
-    graphics-capable render."""
-    import os as _os
-
-    if _os.environ.get("VIR_TUI_IMAGES") != "1":
-        return "VIR_TUI_IMAGES=1 is not set (the graphics opt-in)"
-    if not images_enabled():
-        return "stdout is not an interactive terminal (or a curses session owns it)"
-    try:
-        from PIL import Image
-
-        del Image
-    except ImportError:
+def _closed_gate() -> str | None:
+    """Why images are off in this terminal, for the one-line notice, or None
+    when the user turned them off."""
+    chosen = os.environ.get("VIR_TUI_IMAGES")
+    if chosen is None:
         return (
-            "the optional Pillow adapter is missing; install with "
-            "`uv tool install calibrequarry --with Pillow --force`"
+            "this terminal isn't known to show images "
+            "(VIR_TUI_IMAGES=1 shows them anyway)"
         )
-    try:
-        if not db.get_cover_path(book_id):
-            return "this book has no cover file"
-    except OSError:
-        return "the cover file could not be read"
-    return None
+    if chosen.strip().lower() in ("0", "false", "no", "off"):
+        return None
+    return "VIR_TUI_IMAGES must be 1 to show images, or 0 to hide them"
 
 
-def _prepare_cover(db: CalibreDB, book_id: int, *, notice: bool = False):
-    """The prepared cover (payload, columns, rows) or None when nothing
-    will render. One decode pass, shared by the reservation and the
-    placement. The stderr notice names whichever gate closed, so a
-    silently text-only card is never a mystery."""
+def _prepare_cover(db: CalibreDB, book_id: int) -> tuple[bytes, int, int] | None:
+    """The cover to draw (payload, columns, rows), or None. One line on
+    stderr says why, so a text-only card is never a mystery."""
+    # Only the card asks for images without VIR_TUI_IMAGES (#554).
+    configure_images(auto=True)
+    prepared = None
     if not images_enabled():
-        if notice:
-            reason = _gate_reason(db, book_id)
-            if reason:
-                print(f"note: cover not rendered: {reason}", file=sys.stderr)
-        return None
+        reason = _closed_gate()
+    elif not _can_show_grid():
+        reason = "this terminal's text encoding can't carry one"
+    elif find_spec("PIL") is None:
+        reason = "Pillow is missing; reinstall calibrequarry"
+    else:
+        reason = "the cover file could not be read, or is too large"
+        try:
+            cover_path = db.get_cover_path(book_id)
+            if not cover_path:
+                reason = "this book has no cover file"
+            else:
+                prepared = _cover_png_bytes(Path(cover_path))
+        except OSError:
+            pass
+    if prepared is None and reason:
+        print(f"note: cover not rendered: {reason}", file=sys.stderr)
+    return prepared
+
+
+def _can_show_grid() -> bool:
+    """Whether stdout can carry the placeholder character."""
     try:
-        cover_path = db.get_cover_path(book_id)
-        if not cover_path:
-            if notice:
-                print(
-                    "note: cover not rendered: this book has no cover file",
-                    file=sys.stderr,
-                )
-            return None
-        prepared = _cover_png_bytes(Path(cover_path))
-        if prepared is None:
-            if notice:
-                print(
-                    "note: cover not rendered: the image adapter produced "
-                    "nothing (Pillow missing or the payload exceeded the bound)",
-                    file=sys.stderr,
-                )
-            return None
-        return prepared
-    except OSError:
-        return None
+        "\U0010eeee".encode(getattr(sys.stdout, "encoding", None) or "utf-8")
+    except UnicodeEncodeError, LookupError:
+        return False
+    return True
 
 
 def show_card(
@@ -523,7 +524,7 @@ def show_card(
         # cursor codes (the failures that ended the cursor-anchored
         # approach, live smoke 2026-12-28). The notice is stderr-only,
         # never in --output files.
-        prepared = _prepare_cover(db, book_id, notice=True)
+        prepared = _prepare_cover(db, book_id)
         if prepared is not None:
             payload, cover_columns, cover_rows = prepared
             term_cols, _term_rows = shutil.get_terminal_size((80, 24))

@@ -9,7 +9,7 @@ A CLI and TUI toolkit for Calibre users who treat their libraries as curated col
 
 ## Hard constraints
 - **Frontend Only.** The core database logic and search evaluation are delegated to the external `cquarry` shared library. Do not add database reads or search parsing logic here; contribute them to `cquarry` instead.
-- **Minimal Dependencies.** Python dependencies are `cquarry`, `vir-tui`, and `tqdm`. Basic reports, search, and native database edits run without Calibre's binaries. Selected intake and integration commands require `calibredb` or other external tools.
+- **Minimal Dependencies.** Python dependencies are `cquarry`, `vir-tui`, `tqdm`, and `Pillow` (covers on book cards only, imported when one is drawn). Basic reports, search, and native database edits run without Calibre's binaries. Selected intake and integration commands require `calibredb` or other external tools.
 - **Immersive Output.** In the TUI, use `vir_tui.run_with_capture()` to show extensive command output in the pager. CLI redirection stays available.
 
 ## Conventions

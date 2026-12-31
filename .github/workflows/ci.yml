@@ -31,11 +31,11 @@ jobs:
         run: pip install "git+https://github.com/VirInvictus/cquarry.git@main"
       - run: pip install .
       # The declared floor, exactly: a fix the CLI relies on must not
-      # arrive only in a later cquarry or vir-tui than the one it asks
-      # for (#520: the card renderer's floor joins the cquarry one).
+      # arrive only in a later cquarry, vir-tui or Pillow than the one it
+      # asks for (#520: the card renderer's floor joins the cquarry one).
       - if: matrix.dependencies == 'minimum'
         run: |
-          floors="$(python -c 'import tomllib; from pathlib import Path; print(" ".join(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if d.startswith(("cquarry", "vir-tui"))).replace(">=", "=="))')"
+          floors="$(python -c 'import tomllib; from pathlib import Path; print(" ".join(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if d.startswith(("cquarry", "vir-tui", "Pillow"))).replace(">=", "=="))')"
           pip install $floors
       - run: pip install ruff==0.15.20
       - run: ruff check src tests
