@@ -8,7 +8,6 @@ flip the cached order and fail the assertion.
 
 import base64
 import contextlib
-from importlib.metadata import version
 from pathlib import Path
 import csv
 import io
@@ -82,12 +81,8 @@ class TestCatalogCacheIsolation(unittest.TestCase):
     def test_write_catalog_does_not_reorder_books_cache(self):
         before = [b["id"] for b in self.db.get_all_books()]
         self.assertEqual(before, [2, 1])  # SQL ORDER BY author_sort
-        out = os.path.join(tempfile.gettempdir(), "cquarry_test_catalog.txt")
-        try:
-            write_catalog(self.db, out, quiet=True)
-        finally:
-            if os.path.exists(out):
-                os.unlink(out)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_catalog(self.db, os.path.join(tmp, "catalog.txt"), quiet=True)
         self.assertEqual([b["id"] for b in self.db.get_all_books()], before)
 
     def test_write_catalog_creates_a_missing_output_directory(self):
@@ -254,10 +249,6 @@ class TestAuditCoverChecks(unittest.TestCase):
             self.assertIn("no_cover", issues)
             self.assertNotIn("cover_file_missing", issues)
 
-    @unittest.skipUnless(
-        tuple(map(int, version("cquarry").split(".")[:3])) >= (2, 1, 1),
-        "requires cquarry >= 2.1.1 for bounded JPEG cover dimensions",
-    )
     def test_cli_reports_valid_jpeg_dimensions_and_skips_malformed_headers(self):
         # A complete 12x8 grayscale JPEG, plus a cover whose first image
         # ends before any frame. The latter must not borrow the next dimensions.

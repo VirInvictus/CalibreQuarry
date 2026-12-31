@@ -15,22 +15,28 @@ from pathlib import Path
 
 _TESTS = Path(__file__).parent
 _PACKAGE = _TESTS.parent / "src" / "cquarry_cli"
-_WRITE_TIER = {
+# The engine's opt-in write modules, plus the frontend's one writer that
+# reaches files without them.
+_WRITE_ROOTS = {
     "cquarry.write",
     "cquarry.writerelations",
     "cquarry.writenotes",
-    *(
-        f"cquarry_cli.{name}"
-        for name in (
-            "writeops",
-            "setwrite",
-            "schemawrite",
-            "vlwrite",
-            "preserve",
-            "stagedwrite",
-        )
-    ),
+    "cquarry.versionrepo",
+    "cquarry_cli.preserve",
 }
+_READ_HELPERS = (
+    "bibtex",
+    "coverfind",
+    "dests",
+    "epub_archive",
+    "output",
+    "picker",
+    "restrict",
+    "scoped",
+    "streams",
+    "targets",
+    "textdiff",
+)
 
 
 def _imported(source: str, package: str) -> set[str]:
@@ -47,6 +53,26 @@ def _imported(source: str, package: str) -> set[str]:
             found.add(base)
             found.update(f"{base}.{alias.name}" for alias in node.names)
     return found
+
+
+def _module_name(path: Path) -> str:
+    parts = path.relative_to(_PACKAGE.parent).with_suffix("").parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+def _imports_of(path: Path) -> set[str]:
+    package = ".".join(path.relative_to(_PACKAGE.parent).parts[:-1])
+    return _imported(path.read_text(encoding="utf-8"), package)
+
+
+def _write_tier() -> set[str]:
+    """The write roots and every module that reaches one, however indirectly,
+    so a new write module is covered the day it is added."""
+    imports = {_module_name(p): _imports_of(p) for p in _PACKAGE.rglob("*.py")}
+    tier = set(_WRITE_ROOTS)
+    while grown := {name for name, seen in imports.items() if seen & tier} - tier:
+        tier |= grown
+    return tier
 
 
 class TestUnittestMainGuardPosition(unittest.TestCase):
@@ -96,14 +122,21 @@ class TestReadWriteSeparation(unittest.TestCase):
     def test_read_modules_import_no_write_module(self):
         readers = [
             *sorted((_PACKAGE / "modes").glob("*.py")),
-            *(_PACKAGE / f"{name}.py" for name in ("output", "restrict", "scoped")),
+            *(_PACKAGE / f"{name}.py" for name in _READ_HELPERS),
         ]
-        self.assertGreater(len(readers), 10)
+        self.assertGreater(len(readers), 20)
+        tier = _write_tier()
         for path in readers:
-            package = ".".join(path.relative_to(_PACKAGE.parent).parts[:-1])
             with self.subTest(path.name):
-                source = path.read_text(encoding="utf-8")
-                self.assertEqual(_imported(source, package) & _WRITE_TIER, set())
+                self.assertEqual(_imports_of(path) & tier, set())
+
+    def test_the_write_tier_holds_every_known_write_module(self):
+        # #537: a hand-kept list of six missed the rest of these.
+        known = """backups coversource db_annotations_notes db_files db_fts
+            db_lifecycle db_maintain guards headless integrate opf_apply preserve
+            preview run run_add run_edit run_editplan run_versions schemawrite
+            setreview setwrite stagedwrite vlwrite writeops""".split()
+        self.assertLessEqual({f"cquarry_cli.{name}" for name in known}, _write_tier())
 
     def test_every_import_form_is_seen(self):
         for line in (

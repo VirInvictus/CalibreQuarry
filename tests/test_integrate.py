@@ -492,6 +492,37 @@ class TestMergeMissing(_IntegrateCase):
         self.assertEqual(code, 0)
         self.assertIn("cover (its file is missing or not an image)", out)
         self.assertEqual(self.apply("--merge-missing")[0], 0)
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertEqual(db.get_book(1)["has_cover"], 0)
+            self.assertIsNone(db.get_cover_path(1))
+
+    def test_apply_reports_the_merge_as_json(self):
+        code, out, err = self.apply("--merge-missing", "--format", "json")
+        self.assertEqual((code, err), (0, ""))
+        report = json.loads(out)
+        self.assertEqual((report["applied"], report["failed"]), (1, 0))
+        (row,) = report["results"]
+        self.assertEqual((row["book"], row["duplicate"]), (1, 2))
+        self.assertEqual(row["result"], "applied")
+        self.assertEqual([m["result"] for m in row["results"]], ["applied"])
+        self.assertEqual(row["metadata"]["tags"], ["Classic"])
+
+    def test_a_rolled_back_merge_is_reported_as_json(self):
+        with mock.patch(
+            "cquarry.write.WritableCalibreDB.set_languages",
+            side_effect=ValueError("no such language"),
+        ):
+            code, out, _err = self.apply("--merge-missing", "--format", "json")
+        self.assertEqual(code, 1)
+        report = json.loads(out)
+        self.assertEqual((report["applied"], report["failed"]), (0, 1))
+        (row,) = report["results"]
+        self.assertEqual(
+            (row["result"], row["detail"]), ("failed", "metadata: no such language")
+        )
+        self.assertEqual([m["result"] for m in row["results"]], ["rolled_back"])
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertEqual(db.all_ids(), {1, 2, 3})
 
 
 class TestMergeVerb(_IntegrateCase):

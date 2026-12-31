@@ -15,6 +15,11 @@ from cquarry.write import WritableCalibreDB, create_library
 from cquarry_cli.cli import main
 
 
+class _Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
 class _Library(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -53,6 +58,19 @@ class _Library(unittest.TestCase):
         return self.edit(
             *argv, "--apply", "--backup-dir", self.root / "backup", ids=ids
         )
+
+    def select(self, answers, *argv):
+        """--apply --select, answered from a terminal."""
+        with (
+            mock.patch("sys.stdin", _Terminal(answers)),
+            mock.patch("sys.stderr", _Terminal()) as err,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            code = main(
+                ["--db", self.db_path, "--ids", f"{self.one},{self.two},{self.three}",
+                 *argv, "--select", "--apply", "--backup-dir", str(self.root / "backup")]
+            )  # fmt: skip
+        return code, out.getvalue(), err.getvalue()
 
     def books(self):
         with CalibreDB(self.db_path) as db:
@@ -102,6 +120,13 @@ class TestRenameTag(_Library):
         code, out, _err = self.edit("--batch-rename-tag", "scifi", "classic")
         self.assertEqual(code, 0)
         self.assertIn("rename tag 'scifi' to 'Classic'", out)
+
+    def test_select_renames_only_on_the_approved_books(self):
+        code, _out, err = self.select("n\ny\n", "--batch-rename-tag", "Scifi", "SF")
+        self.assertEqual(code, 0, err)
+        books = self.books()
+        self.assertEqual(books[self.one]["tags"], ["Keep", "Scifi"])
+        self.assertEqual(books[self.three]["tags"], ["Classic", "SF"])
 
     def test_the_preview_shows_each_book(self):
         before = Path(self.db_path).read_bytes()
@@ -194,6 +219,8 @@ class TestTemplates(_Library):
                 (("--batch-set-template", "rating", "{title}"), "can't set 'rating'"),
                 (("--batch-set-template", "title", "{#nope}"), "unknown custom column"),
                 (("--batch-set-column-template", "#Status", "{title}"), "is banned"),
+                (("--batch-set-column-template", "status", "{title}"), "is banned"),
+                (("--batch-set-column-template", "date_read", "{title}"), "is banned"),
                 (("--batch-set-column-template", "#", "{title}"), "label is blank"),
                 (("--batch-set-column-template", "decade", ""), "empty value"),
             ):
@@ -202,6 +229,28 @@ class TestTemplates(_Library):
                     self.assertEqual(code, 2, err)
                     self.assertIn(message, err)
         writer.assert_not_called()
+
+    def test_select_sets_only_the_approved_books(self):
+        code, _out, err = self.select(
+            "y\nn\nn\n", "--batch-set-template", "title", "{title}!"
+        )
+        self.assertEqual(code, 0, err)
+        titles = [self.books()[b]["title"] for b in (self.one, self.two, self.three)]
+        self.assertEqual(titles, ["One!", "Two", "Three"])
+
+    def test_json_reports_each_book(self):
+        code, out, err = self.apply(
+            "--batch-set-template", "title", "{series}: {title}", "--format", "json"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            [(r["id"], r["status"]) for r in json.loads(out)["results"]],
+            [
+                (self.one, "already-so"),
+                (self.two, "already-so"),
+                (self.three, "applied"),
+            ],
+        )
 
     def test_braces_stay_literal_in_the_other_verbs(self):
         self.apply("--batch-set-column", "decade", "{title}", ids=str(self.one))

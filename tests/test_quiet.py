@@ -143,11 +143,16 @@ class TestQuiet(unittest.TestCase):
         self.assertNotIn("defect(s)", out)
 
     def test_config_keeps_its_report(self):
-        with mock.patch.dict("os.environ", {"NO_COLOR": "1"}):
+        env = {"NO_COLOR": "1", "CQUARRY_PLUGIN_HOME": str(self.root / "plugins")}
+        with (
+            mock.patch.dict("os.environ", env),
+            mock.patch("cquarry.config.CONFIG_FILE", str(self.root / "config.json")),
+        ):
             loud = self.run_verb("config")[1]
             code, out, err = self.run_verb("config", "--quiet")
         self.assertEqual((code, err), (0, ""))
         self.assertIn("library:", out)
+        self.assertIn(f"{self.root / 'config.json'}  (missing)", out)
         self.assertIn("nothing is colored", loud)
         self.assertNotIn("nothing is colored", out)
 

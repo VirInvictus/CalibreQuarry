@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.28.2 (2026-12-31): Raise the cquarry floor to 3.15.0 and close test gaps
+
+- The floor is now `cquarry >= 3.15.0`, for fixes that existing commands use (#562):
+  - `run versions` keeps every manifest, object and restore path inside its repository, and reports unreadable data as a defect.
+  - `run recover --preservation-verify` checks the latest eligible receipt for each object, and reports a file it can't stat as a finding.
+  - The category facets count a name once per category when its spellings differ only by case or accents.
+- The read/write import check works out which modules can write, instead of naming six of them, and also covers the read-only helpers (#537).
+- Tests that passed without checking what they claimed now do: the LibraryThing self-check, a value an enumeration column refuses, reading reports without reading columns, and the reasons behind several refusals (#537).
+- New tests cover `run merge --merge-missing` JSON and its rollback, `--select` with tag renames and templates, and planning a new book from a plugin. The suite no longer reads your settings, your plugins or the terminal's input (#537).
+
 # 5.28.1 (2026-12-30): Report notes snapshot refusals from the previews
 
 - `run notes`' dry-run preview and the JSON apply preflight now render cquarry's `NotesSnapshotError` (a linked `.calnotes` path, planning I/O or lock failures) as a one-line refusal at exit 1, like the plan refusals they sit beside; they used to escape as tracebacks (#560). An unreadable or refused sidecar in the JSON apply path also stops the verb before the write dispatches: no envelope over an unapplied write.

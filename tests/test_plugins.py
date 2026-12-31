@@ -2067,10 +2067,35 @@ class TestCreateBook(unittest.TestCase):
             (("", ["A"]), {}, ValueError),
             (("T", "One Author"), {}, TypeError),
             (("T", ["A"]), {"tags": "one, two"}, TypeError),
-            (("T", ["A"]), {"columns": {"#reading_status": "Read"}}, Exception),
+            *(
+                (("T", ["A"]), {"columns": {label: "x"}}, ValueError)
+                for label in ("#reading_status", "status", "date_read")
+            ),
         ):
             with self.subTest(args=args, extra=extra), self.assertRaises(error):
                 plan.plan_create_book(*args, **extra)
+
+    def test_no_authors_makes_a_book_without_any(self) -> None:
+        self.assertEqual(self.apply(self.context.plan.plan_create_book("Solo", [])), 0)
+        with self.context.db as db:
+            (book,) = [b for b in db.get_all_books() if b["title"] == "Solo"]
+        self.assertEqual(book["authors"], [])
+
+    def test_the_preview_says_it_cannot_show_a_new_book(self) -> None:
+        from cquarry_cli.preview import preview_pass, run_action
+
+        before = self.db_path.read_bytes()
+        label, action = self.context.plan.plan_create_book("Later", ["A"])
+        code, rows, payload = preview_pass(
+            str(self.db_path), lambda handle: [run_action(handle, label, action)]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [(r["verb"], r["status"]) for r in rows], [(label, "unsupported")]
+        )
+        self.assertEqual(payload["books"], {})
+        self.assertEqual(self.db_path.read_bytes(), before)
+        self.assertNotIn("Later", self.titles())
 
 
 class TestContextLifecycle(unittest.TestCase):

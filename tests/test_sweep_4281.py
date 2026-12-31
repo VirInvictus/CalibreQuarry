@@ -593,11 +593,16 @@ class TestPrefixFlagsBeforeCommands(_CliCase):
     def setUp(self):
         super().setUp()
         _library(self.db_path, [dict(book_id=1, title="T", authors=("A",))])
+        self.enterContext(
+            mock.patch.dict(
+                os.environ, {"CQUARRY_PLUGIN_HOME": str(self.root / "plugins")}
+            )
+        )
 
     def test_format_json_plugin_list_emits_json(self):
         code, out, err = self.run_cli("--format", "json", "plugin", "list")
         self.assertEqual(code, 0, err)
-        json.loads(out)
+        self.assertEqual(json.loads(out)["plugins"], {})
 
     def test_format_md_plugin_list_is_the_verb_refusal(self):
         code, _, err = self.run_cli("--format", "md", "plugin", "list")

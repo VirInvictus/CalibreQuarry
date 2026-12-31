@@ -102,7 +102,7 @@ class TestQualificationSlice(unittest.TestCase):
         cls.versions_root = cls.root / "Version Repo"
         cls.backup_dir = cls.root / "backups"
 
-        guard = subprocess.run(["pgrep", "-f", "^calibre"], capture_output=True)
+        guard = subprocess.run(["pgrep", "^calibre"], capture_output=True)
         if guard.returncode == 0:
             raise unittest.SkipTest(
                 "Calibre is running; the write-gated setup verbs refuse "
@@ -293,8 +293,11 @@ class TestQualificationSlice(unittest.TestCase):
         bindery_dir = str(Path(BINDERY).parent)
         stripped = dict(os.environ)
         stripped["PATH"] = ":".join(
-            entry for entry in stripped["PATH"].split(":") if entry != bindery_dir
+            entry
+            for entry in stripped["PATH"].split(":")
+            if os.path.realpath(entry) != os.path.realpath(bindery_dir)
         )
+        self.assertIsNone(shutil.which("bindery", path=stripped["PATH"]))
         proc = _run(
             [
                 CALIBREQUARRY,

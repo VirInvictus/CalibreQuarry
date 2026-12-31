@@ -18,6 +18,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from cquarry.db import CalibreDB
+from cquarry.write import WritableCalibreDB
 
 from cquarry_cli import writeops
 from cquarry_cli.cli import main
@@ -369,12 +370,27 @@ class TestWriteVerbs(_TempDBCase):
         self.assertEqual(rc, 2)  # range rejected before any write opens
 
     def test_set_column_enum_validation_surfaces_as_error(self):
-        # Fixture lacks the enum display config; set_custom_column accepts
-        # unvalidated text columns but this proves the plumbing end-to-end.
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            rc = main(["--set-column", "1", "#missing", "x", "--db", self.db_path])
-        self.assertEqual(rc, 1)  # unknown column -> ValueError -> exit 1
+        with WritableCalibreDB(self.db_path) as wdb:
+            wdb.create_custom_column(
+                "mood", "Mood", "enumeration", display={"enum_values": ["Calm", "Dark"]}
+            )
+        for column, value, message in (
+            ("#mood", "Loud", "Loud"),
+            ("#missing", "x", "missing"),
+        ):
+            with self.subTest(column):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = main(
+                        ["--set-column", "1", column, value, "--db", self.db_path]
+                    )
+                self.assertEqual((rc, out.getvalue()), (1, ""))
+                self.assertIn(message, err.getvalue())
+        with redirect_stdout(io.StringIO()):
+            rc = main(["--set-column", "1", "#mood", "Dark", "--db", self.db_path])
+        self.assertEqual(rc, 0)
+        with CalibreDB(self.db_path) as db:
+            self.assertEqual(db.load_custom_column("#mood"), {1: "Dark"})
 
     def test_remove_book_dry_run_then_confirm(self):
         out, err = io.StringIO(), io.StringIO()
