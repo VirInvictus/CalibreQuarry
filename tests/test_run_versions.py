@@ -76,8 +76,8 @@ class _VersionsCase(unittest.TestCase):
         con = sqlite3.connect(cls.db_path)
         con.execute(
             "INSERT INTO data (id, book, format, name, uncompressed_size) "
-            "VALUES (1, 1, 'EPUB', ?, 'x')",
-            ("The Monolith - Ann Leckie.epub",),
+            "VALUES (1, 1, 'EPUB', ?, ?)",
+            ("The Monolith - Ann Leckie.epub", len(EPUB_PAYLOAD)),
         )
         con.commit()
         con.close()

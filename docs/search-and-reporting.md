@@ -115,6 +115,7 @@ cquarry --db "$db" --epub-quality --id 42 --epub-quality-refresh
 
 - A book that couldn't be graded says so, with the reason. It never counts as good.
 - Grades are kept in `.cq-quality-cache` in the library folder and reused while the file stays the same. After you update Bindery, add `--epub-quality-refresh`.
+- With `--quiet`, only the book rows print, and `--epub-quality-plan` prints only the path of the plan.
 - `--epub-quality-limit` and `--epub-quality-offset` page the list. The CSV always holds every row that `--epub-quality-status` lets through.
 - A book marked as a suspected monolith may have all its chapters in one file. `--epub-quality-plan ID` drafts a split for you to review and prints the Bindery commands to run. It doesn't split anything itself. The verb now refuses Bindery older than 1.47.7 (splits before that can lose links between the new files or break their markup) and names the upgrade. The handoff shows how many boundaries it drafted and how many headings were left out, and a document with no boundaries says so plainly instead of printing review steps.
 

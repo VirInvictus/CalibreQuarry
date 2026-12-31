@@ -41,6 +41,8 @@ def show_trash(
         emit_json(payload, output, db.db_path, quiet=quiet, indent=2)
         return
     if not entries:
+        if quiet:
+            return
         print(f"No trash under {library_dir} (nothing merged away yet).")
         return
     if not quiet:
@@ -61,6 +63,8 @@ def show_trash(
         )
         for name in entry["files"]:
             print(f"      {name}")
+    if quiet:
+        return
     print()
     total = sum(len(entry["files"]) for entry in entries)
     print(

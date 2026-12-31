@@ -356,6 +356,7 @@ def _mode_epub_quality(db, args) -> int:
             reviewer=getattr(args, "epub_quality_reviewer", "") or "",
             fmt=args.format,
             output=args.output,
+            quiet=args.quiet,
         )
     return show_epub_quality(
         db,
@@ -368,6 +369,7 @@ def _mode_epub_quality(db, args) -> int:
         csv_path=getattr(args, "epub_quality_csv", None),
         limit=getattr(args, "epub_quality_limit", None),
         offset=getattr(args, "epub_quality_offset", 0),
+        quiet=args.quiet,
     )
 
 
@@ -384,6 +386,7 @@ def _mode_relations(db, args) -> int:
         fmt=args.format,
         output=args.output,
         book_id=book_id,
+        quiet=args.quiet,
     )
 
 

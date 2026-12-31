@@ -40,6 +40,7 @@ def show_relations(
     fmt: str | None = None,
     output: str | None = None,
     book_id: int | None = None,
+    quiet: bool = False,
 ) -> int:
     """Project the relationship catalogue read-only, worst-case absent."""
     sidecar = sidecar_path(Path(db.db_path).parent)
@@ -86,31 +87,34 @@ def show_relations(
         return 0
     # Text: the bounded human view.
     if not present:
-        print(
-            f"relations: no catalogue sidecar at {sidecar} (opt-in; "
-            "write reviewed relationships with cquarry's own verbs)"
-        )
+        if not quiet:
+            print(
+                f"relations: no catalogue sidecar at {sidecar} (opt-in; "
+                "write reviewed relationships with cquarry's own verbs)"
+            )
         return 0
     if payload.get("dossier") is not None:
         dossier = payload["dossier"]
         coverage = dossier.get("coverage") or {}
-        print(
-            f"book {payload['book_id']} ({payload['book_uuid'][:12]}...): "
-            f"{coverage.get('entities_bound', 0)} bound entit(ies), "
-            f"{coverage.get('relationships_within_one_hop', 0)} relationship(s), "
-            f"{coverage.get('candidates_touching', 0)} candidate(s)"
-        )
+        if not quiet:
+            print(
+                f"book {payload['book_id']} ({payload['book_uuid'][:12]}...): "
+                f"{coverage.get('entities_bound', 0)} bound entit(ies), "
+                f"{coverage.get('relationships_within_one_hop', 0)} relationship(s), "
+                f"{coverage.get('candidates_touching', 0)} candidate(s)"
+            )
         for entity in dossier.get("entities") or []:
             print(f"  {entity['entity_id']}: {entity['level']}")
     else:
         graph = payload["graph"]
         counts = graph["counts"]
-        print(
-            f"relations: {counts['entities']} entities, "
-            f"{counts['relationships']} relationships, "
-            f"{counts['candidates']} candidates "
-            f"({counts['bindings']} bindings)"
-        )
+        if not quiet:
+            print(
+                f"relations: {counts['entities']} entities, "
+                f"{counts['relationships']} relationships, "
+                f"{counts['candidates']} candidates "
+                f"({counts['bindings']} bindings)"
+            )
         for entity in (graph.get("entities") or [])[:20]:
             print(f"  {entity['entity_id']}: {entity['level']}")
     return 0

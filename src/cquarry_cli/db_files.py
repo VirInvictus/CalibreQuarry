@@ -118,7 +118,7 @@ def _copy_trash(db_path: str, args, entries: list[dict], *, apply: bool) -> int:
             return 1
     if getattr(args, "format", None) == "json":
         emit_verb_json({"destination": str(target), "entries": plan, "applied": apply})
-    else:
+    elif not getattr(args, "quiet", False):
         print(
             f"{'Copied' if apply else 'Would copy'} {len(plan)} trash entr{'y' if len(plan) == 1 else 'ies'} to {target}."
         )
@@ -243,6 +243,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
     book_entries = {e["book_id"]: e for e in entries if e["category"] == "book"}
     fmt_entries = {e["book_id"]: e for e in entries if e["category"] == "format"}
     as_json = getattr(args, "format", None) == "json"
+    quiet = bool(getattr(args, "quiet", False))
 
     if mode == "restore":
         plan_items: list[dict] = []
@@ -296,7 +297,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
         if not apply:
             if as_json:
                 emit_verb_json({"plan": {"mode": "restore", "items": plan_items}})
-            else:
+            elif not quiet:
                 print(f"Trash restore plan ({len(plan_items)} item(s)):")
                 for item in plan_items:
                     fmt_tag = f" {item['format']}" if item.get("format") else ""
@@ -348,10 +349,14 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
                 }
             )
         else:
-            print(f"Restored {applied}, failed {failed}.")
+            if not quiet:
+                print(f"Restored {applied}, failed {failed}.")
             for rec in results:
                 if rec["result"] != "applied":
-                    print(f"  #{rec['book']}: {rec['result']} {rec.get('detail', '')}")
+                    print(
+                        f"  #{rec['book']}: {rec['result']} {rec.get('detail', '')}",
+                        file=sys.stderr if quiet else sys.stdout,
+                    )
         return 1 if failed else 0
 
     if mode == "delete":
@@ -376,7 +381,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
         if not apply:
             if as_json:
                 emit_verb_json({"plan": {"mode": "delete", "items": plan_items}})
-            else:
+            elif not quiet:
                 print(f"Trash delete plan ({len(plan_items)} item(s)):")
                 for item in plan_items:
                     if item["present"]:
@@ -418,8 +423,12 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
                     "failed": failed,
                 }
             )
-        else:
+        elif not quiet:
             print(f"Deleted {removed} trash entry(ies), {failed} not found.")
+        else:
+            for rec in results:
+                if rec["result"] != "deleted":
+                    print(f"  book {rec['book']} (not found in trash)", file=sys.stderr)
         return 1 if failed else 0
 
     if mode == "empty":
@@ -443,14 +452,19 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
                 }
             )
             return 0
+        if quiet and mode != "list":
+            return 0
         if not entries:
+            if quiet:
+                return 0
             print(f"No trash under {library_dir} (nothing merged away yet).")
             return 0
         planned_ids = {id(e) for e in planned}
-        print(
-            f"Trash: {len(entries)} entries under {library_dir}"
-            + ("." if not planned else f"; {len(planned)} would be deleted:")
-        )
+        if not quiet:
+            print(
+                f"Trash: {len(entries)} entries under {library_dir}"
+                + ("." if not planned else f"; {len(planned)} would be deleted:")
+            )
         for e in entries:
             marker = " (would delete)" if id(e) in planned_ids else ""
             print(
@@ -462,7 +476,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
             print(
                 f"Dry run: re-run with --apply to delete these {len(planned)} entries."
             )
-        elif mode == "list":
+        elif mode == "list" and not quiet:
             print(
                 "Re-run with --empty, --expire DAYS, --restore ID, or --delete ID "
                 "(and --apply) to act; the dry run is the listing."
@@ -489,7 +503,7 @@ def run_trash(db_path: str, args, *, apply: bool, before_apply=None) -> int:
                 "results": {"removed": removed},
             }
         )
-    else:
+    elif not quiet:
         print(f"Removed {removed} trash entry(ies).")
     return 0
 

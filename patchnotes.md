@@ -1,5 +1,16 @@
 # CalibreQuarry Patch Notes
 
+# 5.29.0 (2026-12-31): Finish --quiet and cut repeated lookups
+
+- `--quiet` works in the commands that still ignored it (#539). JSON never changes:
+  - `--trash` prints only the entries, without the count, the tip or the empty notice.
+  - `run trash` says nothing for a plan or a change that worked. Items it couldn't restore or delete go to stderr.
+  - `run news` drops its totals, and failed recipes go to stderr.
+  - `--epub-quality` and `--relations` print only their rows.
+  - `--epub-quality-plan` prints only the path of the plan, and a refusal goes to stderr.
+- `--epub-quality` looks up every file path at once. Without Bindery and without saved grades it no longer reads each EPUB just to report that it can't be graded; `epub_sha256` is `null` in that case (#538).
+- `--book ID,ID --format json` works out virtual libraries once for all the books, and `run versions` and `--epub-quality-plan` load one book instead of the whole library (#538).
+
 # 5.28.3 (2026-12-31): Share book-id parsing, write checks and JSON output
 
 - Every flag reads book ids the same way: whole numbers of 1 or higher, each counted once. `0`, negative numbers and forms such as `1_0` are now a usage error with exit 2 everywhere. Before, `--book 0` looked for the book and exited 1, and `--book 5,5` showed it twice (#540).

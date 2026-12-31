@@ -123,12 +123,6 @@ def _find_db(args):
     return CalibreDB(find_db(getattr(args, "db", None)))
 
 
-def _resolve_book(db, book_id: int) -> dict[str, Any] | None:
-    books = db.get_all_books()
-    by_id = {b["id"]: b for b in books}
-    return by_id.get(book_id)
-
-
 def dispatch_versions(args) -> int:
     """Route one `run versions` action. The library resolves only for
     the actions that read it; --init, --verify, --retention, --diff,
@@ -197,7 +191,7 @@ def _acquire(args) -> int:
         return 2
     book_id = _book_id(args.versions_acquire, "--acquire")
     with _find_db(args) as db:
-        book = _resolve_book(db, book_id)
+        book = db.get_book(book_id)
         if book is None:
             return _refuse(f"book {book_id} is not in this library")
         raw = getattr(args, "object_format", None)
@@ -253,7 +247,7 @@ def _history(args) -> int:
         return 2
     book_id = _book_id(args.versions_history, "--history")
     with _find_db(args) as db:
-        book = _resolve_book(db, book_id)
+        book = db.get_book(book_id)
         if book is None:
             return _refuse(f"book {book_id} is not in this library")
         try:
@@ -292,7 +286,7 @@ def _scoped_uuid(args, attr: str, flag: str) -> str | None:
         return _ALL
     book_id = _book_id(scope, flag)
     with _find_db(args) as db:
-        book = _resolve_book(db, book_id)
+        book = db.get_book(book_id)
     if book is None:
         _refuse(f"book {scope} is not in this library")
         return None
