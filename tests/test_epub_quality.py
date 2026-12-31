@@ -184,6 +184,13 @@ class TestRobustness(unittest.TestCase):
         db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td.name)
         out = io.StringIO()
         with (
+            # CI carries no bindery binary: the which probe points at the
+            # stub so these tests exercise the faked draft everywhere,
+            # never the real PATH (the suite's binary-env rule).
+            mock.patch(
+                "cquarry_cli.modes.epub_quality.shutil.which",
+                return_value="bindery-stub",
+            ),
             mock.patch.object(subprocess, "run", side_effect=fake_run),
             contextlib.redirect_stdout(out),
         ):
