@@ -14,6 +14,8 @@ originals of changed files and a JSON receipt stay in the backup directory.
 Write-path code; read modes never import it.
 """
 
+import errno
+import os
 import shutil
 import sqlite3
 import sys
@@ -29,6 +31,18 @@ from cquarry_cli.epubdates import _read_archive, _rewrite_archive
 SCHEMA = "file-write/1"
 # One staging pass holds at most this much of the library at a time.
 MAX_STAGED_BYTES = 2 * 1024**3
+#: The staging copies each file twice (kept original + mirror copy), and
+#: the writer may grow a copy, so the free-space preflight demands the
+#: doubled estimate plus this much slack (issue #547).
+STAGING_SLACK_BYTES = 64 * 1024**2
+
+
+#: The staging filesystem cannot hold the batch: a size-capped backup
+#: directory (tmpfs, a quota) used to surface only as per-copy Errno 122
+#: rows and unrelated tracebacks from the writer (issue #547). Refusing
+#: before anything is staged names the filesystem and the shortfall.
+class StagingSpaceError(ValueError):
+    pass
 
 
 @dataclass
@@ -115,6 +129,14 @@ class StagedWrite:
         failed group is installed. ``finish`` may edit one staged copy further
         and returns a reason to refuse it."""
         done: list[FileOutcome] = []
+        self._check_space(
+            sum(
+                p.stat().st_size
+                for files in targets.values()
+                for p in files.values()
+                if p.is_file()
+            )
+        )
         for group in self._groups(targets, chunk):
             staged = []
             for book_id, files in group.items():
@@ -143,6 +165,7 @@ class StagedWrite:
         writer: Callable[[Path], str | None],
     ) -> FileOutcome:
         """Let ``writer(copy)`` edit one staged copy; it returns a failure."""
+        self._check_space(path.stat().st_size if path.is_file() else 0)
         outcome, copy = self._stage(book_id, fmt, path)
         if copy is not None:
             if problem := writer(copy):
@@ -154,6 +177,31 @@ class StagedWrite:
         return outcome
 
     # --- staging ---------------------------------------------------------------
+
+    def _check_space(self, needed: int) -> None:
+        """Refuse before staging when the backup directory's filesystem
+        cannot hold the batch (issue #547): a size-capped directory used
+        to fail every copy with Errno 122 and present as unrelated
+        writer tracebacks, while the disk holding the library had
+        plenty."""
+        if needed <= 0 or not hasattr(os, "statvfs"):
+            return
+        required = 2 * needed + STAGING_SLACK_BYTES
+        try:
+            free = (
+                os.statvfs(self._backup_dir).f_bavail
+                * os.statvfs(self._backup_dir).f_frsize
+            )
+        except OSError:
+            return
+        if free < required:
+            raise StagingSpaceError(
+                f"the backup directory's filesystem cannot hold this "
+                f"batch: {self._backup_dir} has {free} bytes free but "
+                f"staging needs about {required} (two copies of "
+                f"{needed} staged byte(s) plus slack). Point --backup-dir "
+                "at a directory with room, then rerun."
+            )
 
     def _groups(self, targets, chunk: int) -> Iterable[dict[int, dict[str, Path]]]:
         group: dict[int, dict[str, Path]] = {}
@@ -204,7 +252,29 @@ class StagedWrite:
             if cover.is_file() and not (copy.parent / "cover.jpg").exists():
                 shutil.copyfile(cover, copy.parent / "cover.jpg")
         except (OSError, ValueError, sqlite3.Error) as exc:
-            self._refuse(outcome, "failed", "staging_failed", f"could not copy: {exc}")
+            # The named class (issue #547): a full or quota-capped
+            # staging filesystem is its own failure, with the free space
+            # named, instead of a bare copy error the reader cannot tell
+            # from a corrupt file.
+            if isinstance(exc, OSError) and getattr(exc, "errno", None) in (
+                errno.EDQUOT,
+                errno.ENOSPC,
+            ):
+                try:
+                    free = os.statvfs(self.directory)
+                    note = f" ({free.f_bavail * free.f_frsize} bytes free)"
+                except OSError:
+                    note = ""
+                self._refuse(
+                    outcome,
+                    "failed",
+                    "staging_failed",
+                    f"backup_fs_full: could not copy: {exc}{note}",
+                )
+            else:
+                self._refuse(
+                    outcome, "failed", "staging_failed", f"could not copy: {exc}"
+                )
             return outcome, None
         return outcome, copy
 

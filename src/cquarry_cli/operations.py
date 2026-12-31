@@ -54,6 +54,27 @@ STATUSES = {
 }
 
 _R, _W, _F, _C, _N, _I = EFFECTS
+
+#: Machine-readable facts that are not per-command operations (issue
+#: #543): vocabulary and constants a consumer (a lane seat, a script, a
+#: standing pre-authorization) binds to by name. Each names the surface
+#: that owns it and the floor that pins it, so a consumer can tell when
+#: its copy has gone stale instead of silently decaying.
+FACTS = (
+    {
+        "id": "lossy-repair-markers",
+        "version": 1,
+        "summary": (
+            "The bindery repair keys whose fire makes a repair lossy "
+            "(content a strip) and consent-gated in phase 2. Every other "
+            "repair key bindery reports is structural and never blocks a "
+            "consent that names these families."
+        ),
+        "owner": "cquarry_cli.run_phases.phase1.LOSSY_REPAIR_MARKERS",
+        "mirrors": "bindery-cli's LOSSY_FIX_MARKERS, held 1-to-1 by test",
+        "floor": "bindery-cli >= 1.47.0",
+    },
+)
 #: Everything each run verb can do with some set of options.
 RUN_EFFECTS = {
     "phase1": (_R, _F),
@@ -410,9 +431,19 @@ def describe() -> str:
                 "x-flag up in `cquarry --help json`",
             },
             "operations": catalogue(),
+            "facts": [{**fact, **_fact_values(fact["id"])} for fact in FACTS],
         },
         separators=(",", ":"),
     )
+
+
+def _fact_values(fact_id: str) -> dict:
+    """The live values behind a fact, resolved at call time."""
+    if fact_id == "lossy-repair-markers":
+        from cquarry_cli import run
+
+        return {"markers": list(run.LOSSY_REPAIR_MARKERS)}
+    return {}
 
 
 def plugin_operations(installed) -> tuple[list[dict], str | None]:

@@ -2153,6 +2153,15 @@ def _build_run_subparser(sub) -> None:
         help="curate nothing; run only the stages that failed, never ran, or "
         "whose books changed since, then validate",
     )
+    p3.add_argument(
+        "--rebaseline",
+        action="store_true",
+        help="with --resume: adopt the library's current files into the "
+        "receipt before resuming, for stage work the receipt does not yet "
+        "record (the interrupted apply's own committed stages, or stage "
+        "work completed by hand); every identity check still holds and "
+        "the adoption is recorded per book",
+    )
 
     # -- library operations (dry-run by default; --apply executes) ---------
     conv = rsub.add_parser(

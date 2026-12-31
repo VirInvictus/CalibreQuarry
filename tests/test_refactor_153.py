@@ -345,7 +345,7 @@ class TestRunFacadeResolvesHistory(unittest.TestCase):
             "_FILENAME_STAMP",
             "_fetch_metadata",
             "_inventory",
-            "_LOSSY_REPAIR_MARKERS",
+            "LOSSY_REPAIR_MARKERS",
             "_now_stamp",
             "_pdf_battery",
             "_precedent_tags",

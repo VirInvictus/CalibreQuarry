@@ -202,6 +202,50 @@ def _csv(ids) -> str:
     return ",".join(str(i) for i in ids)
 
 
+def _rebaseline_receipt(man, db, receipt, manifest_path) -> None:
+    """Adopt the library's current files as the receipt's recorded state
+    for every approved book (issue #546).
+
+    ``--resume`` exists to finish a broken apply, but its strict file
+    check refused the moment the apply's own committed stages had
+    changed the library in a way no stage record had re-sealed -- every
+    cover-bearing partial apply was unresumable, and the only way back
+    was redoing the stages by hand OUTSIDE the verb's evidence rails.
+    The adoption keeps every structural guard (the approval identity,
+    the library identity, book presence, the UUID match -- all checked
+    by the caller first) and records exactly what moved, one history
+    entry naming every before/after, so the batch record shows what was
+    vouched for."""
+    adopted = {}
+    for entry in man["files"]:
+        path = entry["path"]
+        row = receipt["books"].get(path)
+        if row is None:
+            continue
+        current = acquisition.artifact_contents(db, row["book_id"])
+        if current == row["artifacts"]:
+            continue
+        adopted[str(row["book_id"])] = {
+            "before": row["artifacts"],
+            "after": current,
+        }
+        row["artifacts"] = current
+    if not adopted:
+        return
+    print(
+        f"Rebaselined {len(adopted)} book(s): the receipt now records the "
+        "library's current files."
+    )
+    receipt["history"].append(
+        {
+            "phase": "resume-rebaseline",
+            "when": checkpoints.now(),
+            "books": adopted,
+        }
+    )
+    acquisition.save_receipt(acquisition.receipt_path(manifest_path), receipt)
+
+
 def _stage_targets(receipt, db_path, stage, resume, quiet):
     """The books this run gives a stage, and the tool versions it runs with."""
     from cquarry.db import CalibreDB
@@ -222,11 +266,57 @@ def _stage_targets(receipt, db_path, stage, resume, quiet):
 
 
 def _trouble(proc) -> dict:
-    """The end of a failed tool's output, for the receipt."""
+    """The end of a failed tool's output, for the receipt. Kept generous
+    (issue #547: a 20-line/2000-character cap cut tracebacks mid-path,
+    which is exactly the part that names the real failure)."""
     if proc.returncode in (0, None):
         return {}
     lines = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip().splitlines()
-    return {"detail": "\n".join(lines[-20:])[-2000:]}
+    return {"detail": "\n".join(lines[-200:])[-20000:]}
+
+
+def _bindery_advisory(bindery, report_path):
+    """Classify a bindery exit 2 as advisory when its trouble is only the
+    residuals the seal already adjudicated (issue #548).
+
+    Phase 1 adjudicated the batch's cosmetic residuals (the errors-are-
+    nits class flips at seal), so a mechanical re-sweep that finds
+    NOTHING NEW -- nothing applied, nothing needing a decision, no
+    unreadable or rejected book, and a residual count that only carries
+    ``nochange``/``equal`` books -- must not fail the stage. Reads the
+    report the stage now writes beside the receipt
+    (``<manifest>.bindery-phase3-report.json``); any other shape, a
+    report that cannot be read, or a single new problem stays a
+    failure."""
+    if bindery.returncode != 2 or not report_path:
+        return False, {}
+    try:
+        with open(report_path, encoding="utf-8") as f:
+            report = json.load(f)
+    except OSError, json.JSONDecodeError:
+        return False, {}
+    if not isinstance(report, dict) or report.get("decisions_needed"):
+        return False, {}
+    summary = report.get("summary")
+    repair = summary.get("repair") if isinstance(summary, dict) else None
+    if not isinstance(repair, dict):
+        return False, {}
+    if any(
+        repair.get(key)
+        for key in (
+            "accepted",
+            "applied",
+            "partial",
+            "unvalidated",
+            "errors",
+            "unreadable",
+            "rejected",
+        )
+    ):
+        return False, {}
+    if not (repair.get("nochange", 0) + repair.get("equal", 0)):
+        return False, {}
+    return True, {"advisory": True, "repair": repair}
 
 
 def _named_books(message: str) -> set[int]:
@@ -429,6 +519,17 @@ def _covers(db, ids) -> dict:
     }
 
 
+#: The recovery pointer (issue #546): a resume that refuses on a
+#: file-evidence mismatch names the two ways forward instead of closing
+#: the crash-recovery path the verb exists for.
+_REBASELINE_HINT = (
+    "hint: if these changes are the interrupted apply's own committed "
+    "work (or stage work you completed by hand and vouch for), rerun "
+    "with --resume --rebaseline to adopt the current files into the "
+    "receipt; otherwise restore the library from the phase-3 backup."
+)
+
+
 def run_phase3(
     manifest_path: str,
     db_path: str,
@@ -439,11 +540,21 @@ def run_phase3(
     quiet: bool = False,
     plan: tuple | None = None,
     resume: bool = False,
+    rebaseline: bool = False,
 ) -> int:
     """``plan`` is ``(file, plan id, results)``: the reviewed curation plan
     (#378) to use in place of answers. ``results`` receives its outcome.
     ``resume`` curates nothing and runs only the stages whose recorded result
-    no longer holds (#379)."""
+    no longer holds (#379). ``rebaseline`` (resume-only) adopts the
+    library's current files into the receipt first (#546)."""
+    if rebaseline and not resume:
+        print(
+            "ERROR: run phase3 --rebaseline goes with --resume: it adopts "
+            "the current files into the receipt before the resumed stages "
+            "run.",
+            file=sys.stderr,
+        )
+        return 2
     try:
         with acquisition.batch_lock(manifest_path):
             return _run_phase3(
@@ -455,9 +566,12 @@ def run_phase3(
                 quiet=quiet,
                 plan=plan,
                 resume=resume,
+                rebaseline=rebaseline,
             )
     except acquisition.EVIDENCE_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
+        if resume and "format or cover changed" in str(exc):
+            print(_REBASELINE_HINT, file=sys.stderr)
         return 2
 
 
@@ -471,6 +585,7 @@ def _run_phase3(
     quiet,
     plan,
     resume,
+    rebaseline=False,
 ):
     """Curate the phase-2 imports (one batch for the decided fixes), then
     the mechanical pass: bindery phase3, file reconciliation, re-validate,
@@ -489,7 +604,19 @@ def _run_phase3(
         receipt = _reviewed_receipt(man, manifest_path, reviewed_associations)
         with CalibreDB(db_path) as db:
             settled = curating.settle(db, receipt)
-            imported_ids = acquisition.check_receipt(man, db, receipt)
+            if rebaseline:
+                # --rebaseline (issue #546): the strict file check ran on
+                # every resume and closed the recovery path the moment
+                # the apply's own committed stages (or hand-completed
+                # stage work) had changed the library. The identity
+                # checks still hold here (a vanished book or a changed
+                # UUID refuses); only the file evidence is adopted.
+                imported_ids = acquisition.check_receipt(
+                    man, db, receipt, match_files=False
+                )
+                _rebaseline_receipt(man, db, receipt, manifest_path)
+            else:
+                imported_ids = acquisition.check_receipt(man, db, receipt)
             untagged = set(find_untagged(db))
             batch_set = [i for i in imported_ids if i in untagged]
             already = [i for i in imported_ids if i not in untagged]
@@ -498,6 +625,8 @@ def _run_phase3(
             ]
     except acquisition.EVIDENCE_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
+        if resume and "format or cover changed" in str(exc):
+            print(_REBASELINE_HINT, file=sys.stderr)
         return 2
     if already and plan is None and not resume and not quiet:
         print(f"{len(already)} imported book(s) already tagged; skipping them.")
@@ -789,6 +918,8 @@ def _run_phase3(
         acquisition.save_receipt(committed_receipt, receipt)
     except acquisition.EVIDENCE_ERRORS as exc:
         print(f"ERROR: could not preserve phase-3 originals: {exc}", file=sys.stderr)
+        if resume and "format or cover changed" in str(exc):
+            print(_REBASELINE_HINT, file=sys.stderr)
         return 1
 
     if actions or reviewed is not None:
@@ -861,6 +992,8 @@ def _run_phase3(
                 receipt, db_path, "bindery", resume, quiet
             )
             bindery = subprocess.CompletedProcess([], 0, "", "")
+            bindery_report = None
+            advisory, advisory_evidence = False, {}
             if targets:
                 before, _expiry = _before_mechanical(
                     man,
@@ -869,11 +1002,21 @@ def _run_phase3(
                     "Bindery phase 3",
                     start=(committed_receipt, {"phase": "bindery"}),
                 )
+                bindery_report = f"{manifest_path}.bindery-phase3-report.json"
                 bindery = run._run(
-                    ["bindery", "run", "phase3", "--ids", _csv(targets)],
+                    [
+                        "bindery",
+                        "run",
+                        "phase3",
+                        "--ids",
+                        _csv(targets),
+                        "--json",
+                        bindery_report,
+                    ],
                     cwd=library_dir,
                     timeout=3600,
                 )
+                advisory, advisory_evidence = _bindery_advisory(bindery, bindery_report)
                 _verify_and_record_stage(
                     man,
                     receipt,
@@ -883,6 +1026,7 @@ def _run_phase3(
                     before,
                     bindery.returncode,
                     evidence={"tools": versions, "ran_for": targets}
+                    | advisory_evidence
                     | _trouble(bindery),
                 )
         except acquisition.EVIDENCE_ERRORS as exc:
@@ -894,6 +1038,9 @@ def _run_phase3(
         # detail survives --quiet: quiet suppresses decoration, never
         # trouble. Any OTHER nonzero code (a crash or signal) prints its
         # stderr too (#320): exit 1 below regardless, but never silently.
+        # An advisory exit 2 (issue #548: only seal-adjudicated
+        # residuals, nothing new) still prints its detail as a note and
+        # does not fail the stage.
         if bindery.returncode not in (0, None):
             label = (
                 "failed to run"
@@ -904,6 +1051,17 @@ def _run_phase3(
                 f"bindery run phase3 {label}: {(bindery.stderr or '').strip()}",
                 file=sys.stderr,
             )
+            if advisory and not quiet:
+                repair = advisory_evidence.get("repair", {})
+                print(
+                    "NOTE: bindery's exit 2 carries only residuals the "
+                    "seal already adjudicated "
+                    f"({repair.get('nochange', 0)} nochange, "
+                    f"{repair.get('equal', 0)} equal, nothing new); the "
+                    "stage counts as advisory, not trouble. Report: "
+                    f"{bindery_report}",
+                    file=sys.stderr,
+                )
         reconcile = None
         try:
             targets, versions = _stage_targets(
@@ -980,7 +1138,12 @@ def _run_phase3(
         # "not in (0, 1)" read that invocation failure as success).
         # Reconcile's own 1 means failed operations or unresolved drift
         # (its COMPLETED WITH ERRORS contract) -- mechanical trouble too.
-        mechanical_trouble = bindery.returncode != 0 or reconcile.returncode != 0
+        # An advisory bindery exit 2 (issue #548: only seal-adjudicated
+        # residuals) is recorded honestly in the stage's own entry but is
+        # not trouble.
+        mechanical_trouble = (
+            0 if advisory else bindery.returncode
+        ) != 0 or reconcile.returncode != 0
     else:
         validator_clean = True
         mechanical_trouble = False

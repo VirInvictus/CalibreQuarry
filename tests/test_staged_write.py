@@ -356,6 +356,38 @@ class TestStagedWrite(Library):
         self.assertEqual(self.size(), 1)
         self.assertIsNone(outcome.original)
 
+    def test_a_size_capped_backup_dir_refuses_before_staging(self):
+        # Issue #547: a tmpfs backup directory hit EDQUOT mid-batch and
+        # the run presented as unrelated writer tracebacks. The preflight
+        # refuses with the named shortfall before any copy is staged.
+        fake = mock.Mock()
+        fake.f_bavail = 1
+        fake.f_frsize = 4096
+        with mock.patch("os.statvfs", return_value=fake):
+            with self.assertRaises(stagedwrite.StagingSpaceError) as caught:
+                self.embed(self.writer())
+        self.assertIn("cannot hold this batch", str(caught.exception))
+        self.assertIn("bytes free", str(caught.exception))
+        self.assertIn("--backup-dir", str(caught.exception))
+        self.assert_untouched()
+
+    def test_a_quota_refused_copy_names_the_filesystem(self):
+        # The per-copy companion (#547): Errno 122/ENOSPC gets the
+        # backup_fs_full class with the free space, not a bare copy
+        # error.
+        import errno
+
+        def quota(src, dst):
+            raise OSError(errno.EDQUOT, "Disk quota exceeded")
+
+        with mock.patch("cquarry_cli.stagedwrite.shutil.copyfile", side_effect=quota):
+            staged = self.embed(self.writer())
+        (outcome,) = staged.outcomes
+        self.assertEqual((outcome.result, outcome.code), ("failed", "staging_failed"))
+        self.assertTrue(outcome.detail.startswith("backup_fs_full"), outcome.detail)
+        self.assertIn("Disk quota exceeded", outcome.detail)
+        self.assert_untouched()
+
     def test_one_failed_group_does_not_lose_the_others(self):
         def run(ids, library):
             problem = self.writer()(ids, library)

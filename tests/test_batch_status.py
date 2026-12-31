@@ -69,7 +69,9 @@ class StatusCase(unittest.TestCase):
             self.enterContext(target)
 
     def bindery(self, argv, **_kwargs):
-        self.calls.append(("bindery", argv[-1]))
+        # The ids value, not the argv tail: since 5.27.0 the stage also
+        # passes --json, so the tail is the report path (#548).
+        self.calls.append(("bindery", argv[argv.index("--ids") + 1]))
         return result(self.exits["bindery"], stderr="bindery said")
 
     def tool(self, function, argv):

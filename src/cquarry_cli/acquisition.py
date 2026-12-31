@@ -334,10 +334,34 @@ def check_receipt(man: dict, db, receipt: dict, *, match_files=True) -> list[int
             raise ValueError(
                 f"{path}: receipt does not carry the reviewed source identity"
             )
-        if match_files and artifact_contents(db, book_id) != files:
-            raise ValueError(f"{path}: format or cover changed for book #{book_id}")
+        if match_files:
+            current = artifact_contents(db, book_id)
+            if current != files:
+                raise ValueError(
+                    f"{path}: format or cover changed for book #{book_id}: "
+                    f"{artifact_drift(current, files)}"
+                )
         ids.append(book_id)
     return ids
+
+
+def artifact_drift(current: dict, recorded: dict) -> str:
+    """One line naming what changed between the receipt's recorded
+    artifacts and the library's (issue #546: a bare "format or cover
+    changed" sent the operator hunting without a single fact)."""
+    drift = []
+    for name in sorted(set(recorded) - set(current)):
+        drift.append(f"{name} is gone")
+    for name in sorted(set(current) - set(recorded)):
+        drift.append(f"{name} was added")
+    for name in sorted(set(current) & set(recorded)):
+        if current[name] != recorded[name]:
+            drift.append(
+                f"{name} content changed "
+                f"({(recorded[name] or {}).get('sha256', '?')[:12]} -> "
+                f"{(current[name] or {}).get('sha256', '?')[:12]})"
+            )
+    return "; ".join(drift) or "unspecified difference"
 
 
 def recorded_decisions(receipt: dict) -> dict[str, dict[str, dict]]:
