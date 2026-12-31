@@ -71,7 +71,11 @@ import shlex
 import sqlite3
 from typing import Any
 from cquarry.db import CalibreDB
-from cquarry.helpers import SENTINEL_DATE_PREFIXES, isbn_check_digit_is_valid
+from cquarry.helpers import (
+    SENTINEL_DATE_PREFIXES,
+    isbn_check_digit_is_valid,
+    unpipe_author,
+)
 from cquarry_cli.intake.common import (
     is_placeholder_isbn10,
     report_db_path,
@@ -398,12 +402,7 @@ def check_author_sort_sanity(cur, report: Reporter) -> None:
         # and the join is ORDER BY bal.rowid (the id primary key's
         # alias on Calibre's own schema) so a multi-author book's
         # parts assemble in Calibre's own link order.
-        try:
-            from cquarry.helpers import unpipe_author
-
-            name = unpipe_author((r["name"] or "")).strip()
-        except ImportError:
-            name = (r["name"] or "").replace("|", ",").strip()
+        name = unpipe_author((r["name"] or "")).strip()
         entry["names"].append(name)
         entry["acceptable"].add(name)
         if r["asort"]:

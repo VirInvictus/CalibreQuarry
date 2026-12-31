@@ -1,5 +1,12 @@
 # CalibreQuarry Patch Notes
 
+# 5.28.3 (2026-12-31): Share book-id parsing, write checks and JSON output
+
+- Every flag reads book ids the same way: whole numbers of 1 or higher, each counted once. `0`, negative numbers and forms such as `1_0` are now a usage error with exit 2 everywhere. Before, `--book 0` looked for the book and exited 1, and `--book 5,5` showed it twice (#540).
+- `run notes` uses the same backup and closed-Calibre checks as the other write commands, with the same messages (#540).
+- `run add`, `run cover-source`, `run news`, `run verify-seal` and the library schema commands print JSON through one function. Their output is unchanged (#540).
+- Code that nothing used any more is gone: two helpers that only tests called, fallbacks for cquarry versions older than the required one, and a second `--restrict` check. `reconcile --force` and `--wings --counts` still work (#541).
+
 # 5.28.2 (2026-12-31): Raise the cquarry floor to 3.15.0 and close test gaps
 
 - `--restrict` closes the full-text index and the notes file when a command ends. The restricted view opened its own copy of each and left it open, which added up in the menu (#537).

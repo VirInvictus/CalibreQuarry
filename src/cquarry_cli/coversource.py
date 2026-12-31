@@ -71,7 +71,6 @@ from __future__ import annotations
 
 import http.client
 import html
-import json
 import os
 import re
 import struct
@@ -87,6 +86,7 @@ from cquarry.write import WritableCalibreDB
 
 from cquarry_cli import guards, httpfetch
 from cquarry_cli.coverfind import declared_epub_cover
+from cquarry_cli.db_ops_common import emit_verb_json
 from cquarry_cli.style import progress_bar
 
 #: The page-1 render resolution (the manual pipeline's proven value).
@@ -968,13 +968,7 @@ def _plan_djvu(djvu_path: str, spread: bool, workdir: str) -> tuple[bytes, str]:
 def _print_plan(rows: list[dict], args) -> None:
     counts = _counts(rows)
     if getattr(args, "format", None) == "json":
-        print(
-            json.dumps(
-                {"plan": {"rows": [_public(r) for r in rows], "counts": counts}},
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+        emit_verb_json({"plan": {"rows": [_public(r) for r in rows], "counts": counts}})
         return
     if getattr(args, "quiet", False):
         return
@@ -1057,17 +1051,13 @@ def run_cover_source(db, args, *, apply: bool, before_apply=None) -> int:
         applied += 1
     counts = _counts(rows)
     if getattr(args, "format", None) == "json":
-        print(
-            json.dumps(
-                {
-                    "results": [_public(r) for r in rows],
-                    "applied": applied,
-                    "declined": counts["declined"],
-                    "failed": failed,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
+        emit_verb_json(
+            {
+                "results": [_public(r) for r in rows],
+                "applied": applied,
+                "declined": counts["declined"],
+                "failed": failed,
+            }
         )
     elif getattr(args, "quiet", False):
         for r in rows:

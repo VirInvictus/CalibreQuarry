@@ -1,4 +1,5 @@
-"""The ``--search`` and ``--ids`` rules the run verbs share (#433)."""
+"""The ``--search`` and ``--ids`` rules the run verbs share (#433), and the
+one reading of a book id every flag uses (#540)."""
 
 from __future__ import annotations
 
@@ -19,12 +20,38 @@ def selector_problem(search: str | None, ids: str | None) -> str | None:
     return None
 
 
-def parse_ids(raw: str, flag: str = "--ids", what: str = "book") -> list[int]:
-    """The numbers in a comma-separated list, once each, in the given order.
+def parse_number(raw) -> int:
+    """An id: digits only, 1 or higher. ``int()`` alone also takes ``5_0``."""
+    text = str(raw).strip()
+    number = int(text) if text.isdigit() else 0
+    if number < 1:
+        raise ValueError(f"not an id: {raw!r}")
+    return number
 
-    ``-`` reads them from standard input, where ``--pick`` and ``--ids-only``
-    put one on each line (#454). It can be read once."""
+
+def parse_id_text(raw: str, flag: str = "--ids", what: str = "book") -> list[int]:
+    """The ids in a comma-separated text, once each, in the given order."""
     ids = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            ids.append(parse_number(part))
+        except ValueError:
+            raise ValueError(
+                f"invalid {what} id {part!r}; {flag} takes whole numbers of 1 "
+                "or higher, separated by commas"
+            ) from None
+    if not ids:
+        raise ValueError(f"{flag} names no {what}")
+    return list(dict.fromkeys(ids))
+
+
+def parse_ids(raw: str, flag: str = "--ids", what: str = "book") -> list[int]:
+    """:func:`parse_id_text`, where ``-`` reads standard input, which holds
+    one id on each line as ``--pick`` and ``--ids-only`` print them (#454). It
+    can be read once."""
     if raw.strip() == "-":
         try:
             raw = sys.stdin.read()
@@ -32,31 +59,17 @@ def parse_ids(raw: str, flag: str = "--ids", what: str = "book") -> list[int]:
             raise ValueError(f"{flag} -: standard input isn't text") from None
         raw = ",".join(raw.split())
         flag = f"{flag} - (standard input)"
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            ids.append(int(part))
-        except ValueError:
-            raise ValueError(
-                f"invalid {what} id {part!r}; {flag} takes whole numbers "
-                "separated by commas"
-            ) from None
-    if not ids:
-        raise ValueError(f"{flag} names no {what}")
-    return list(dict.fromkeys(ids))
+    return parse_id_text(raw, flag, what)
 
 
 def parse_book_id(raw: str, flag: str) -> int:
     """The one book id a flag names, or a ValueError that names the flag."""
     try:
-        book_id = int(raw)
+        return parse_number(raw)
     except ValueError:
-        book_id = 0
-    if book_id < 1:
-        raise ValueError(f"{flag} takes one book id (1 or higher), got {raw!r}")
-    return book_id
+        raise ValueError(
+            f"{flag} takes one book id (1 or higher), got {raw!r}"
+        ) from None
 
 
 def pick_targets(db) -> list[int]:

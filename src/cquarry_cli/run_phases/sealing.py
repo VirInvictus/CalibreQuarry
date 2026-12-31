@@ -15,6 +15,7 @@ import sys
 from datetime import UTC, datetime
 
 from cquarry_cli import manifest
+from cquarry_cli.db_ops_common import emit_verb_json
 
 
 def _load(manifest_path: str) -> dict | None:
@@ -199,7 +200,7 @@ def verify_manifest_seal(manifest_path: str, *, as_json: bool = False) -> int:
         "problems": problems,
     }
     if as_json:
-        print(json.dumps(report, indent=2, ensure_ascii=False))
+        emit_verb_json(report)
         return 0 if report["valid"] else 1
     print(f"Seal {'valid' if report['valid'] else 'INVALID'}: {manifest_path}")
     for problem in problems:

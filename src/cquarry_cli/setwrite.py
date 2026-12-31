@@ -64,7 +64,7 @@ from cquarry_cli.preview import (
     render_plan_lines,
     run_action,
 )
-from cquarry_cli.targets import parse_ids, pick_targets
+from cquarry_cli.targets import parse_id_text, parse_ids, pick_targets
 
 # Set mode's target sources and verb dests come from dests.py, the one
 # shared source for every parallel dest list (restrict's refusal gate
@@ -81,22 +81,13 @@ class _RollbackNeeded(Exception):
 
 
 def _parse_id_list(raw: str, what: str) -> list[int]:
-    if raw.strip() == "-" and what == "--ids":
-        try:
-            return parse_ids(raw)
-        except ValueError as e:
-            raise _UsageError(str(e)) from None
-    ids: list[int] = []
-    for token in raw.replace(",", " ").split():
-        try:
-            ids.append(int(token))
-        except ValueError:
-            raise _UsageError(f"{what}: ids must be integers, got {token!r}") from None
-    if not ids:
-        raise _UsageError(f"{what}: no ids found")
-    # A target set is a set: duplicates would just double-run each verb
-    # (second pass already-so), so collapse them, preserving order.
-    return list(dict.fromkeys(ids))
+    # Spaces separate too: a manifest is a text file, one id to a line. Only
+    # the flag reads "-" as standard input.
+    parse = parse_ids if what == "--ids" else parse_id_text
+    try:
+        return parse(",".join(raw.split()), what)
+    except ValueError as e:
+        raise _UsageError(str(e)) from None
 
 
 def _resolve_targets(args, db) -> tuple[list[int], str]:
@@ -1095,13 +1086,6 @@ def dispatch_set_write(args, db_path: str) -> int | None:
     if rc:
         return rc
     if not ids:
-        from cquarry_cli.backups import validate_backup_dir
-
-        try:
-            validate_backup_dir(db_path, args.backup_dir)
-        except ValueError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 2
         if getattr(args, "format", None) == "json":
             _report_json(target, verbs, [], False, False, ids)
         elif not args.quiet:
