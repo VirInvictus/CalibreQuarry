@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.28.1.
+What's done, what's next. Updated as of v5.28.2.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -78,6 +78,7 @@ Standing rules, unchanged:
 | DNS-rebinding window closed | Every `open_http` hop resolves once at connection time and dials the address the guard checked (#552) | 2026-12-30 | v5.27.1 |
 | Floors and cquarry 3.14 adoption | cquarry 3.14.0 and vir-tui 2.14.2 floors (both pinned in the CI minimum lane), the preservation-ledger verify read, digest-sidecar defects in `run versions --verify`, the enforced split-plan floor with boundary counts, and the width-24 card regression (#519, #520, #545) | 2026-12-30 | v5.28.0 |
 | Notes snapshot refusals | `run notes` previews render NotesSnapshotError as exit-1 refusals and the JSON apply refuses to dispatch over an unreadable sidecar (#560) | 2026-12-30 | v5.28.1 |
+| cquarry 3.15 and test gaps | The cquarry 3.15.0 floor, a derived read/write import check, and the masked or missing test assertions (#537, #562) | 2026-12-31 | v5.28.2 |
 
 ## Open work
 

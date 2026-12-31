@@ -5150,7 +5150,7 @@ class TestRunSign(RunCase):
         self.assertIn("lossy consent is all-or-nothing", err)
         self.assertIn("still pending consent", err)
         # Nothing sealed: the manifest stays unsigned.
-        man = json.load(open(man_path, encoding="utf-8"))
+        man = json.loads(Path(man_path).read_text(encoding="utf-8"))
         self.assertFalse(man.get("signed"))
 
     def test_sign_accepts_pending_lossy_with_surviving_consent(self):

@@ -10,6 +10,7 @@ import csv
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -458,12 +459,14 @@ class TestReadSurfaceExitCodes(_TempDBCase):
         with redirect_stdout(out), redirect_stderr(err):
             rc = main(["--search", "(((", "--db", self.db_path])
         self.assertEqual(rc, 1)
+        self.assertIn("could not parse the search query", err.getvalue())
 
     def test_unknown_wing_exits_two(self):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             rc = main(["--catalog", "--wing", "NoSuchWing", "--db", self.db_path])
         self.assertEqual(rc, 2)
+        self.assertIn("Unknown virtual library: 'NoSuchWing'", err.getvalue())
 
     def test_unknown_export_format_exits_two(self):
         # md is a legal --format for catalogs (3.42.0), but --export only
@@ -528,21 +531,39 @@ class TestReadSurfaceExitCodes(_TempDBCase):
             self.assertEqual(f.read(2), "# ")
 
     def test_exportlt_self_check_fails_the_verb(self):
-        with mock.patch(
-            "cquarry_cli.cli.run_librarything_export", return_value=1
-        ) as lt:
-            rc, _, _ = self._capture(
+        from cquarry_cli.modes import librarything
+
+        write = librarything.write_batches
+
+        def damaged(*args):
+            paths = write(*args)
+            for path in paths:
+                with open(path, "ab") as stream:
+                    stream.write(b"\r\n")
+            return paths
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(librarything, "write_batches", damaged),
+        ):
+            library = Path(tmp) / "library"
+            library.mkdir()
+            db_path = shutil.copy(self.db_path, library / "metadata.db")
+            rc, out, err = self._capture(
                 main,
-                ["--exportlt", "--outdir", self.db_path + ".lt", "--db", self.db_path],
+                ["--exportlt", "--outdir", f"{tmp}/out", "--db", str(db_path)],
             )
         self.assertEqual(rc, 1)
-        lt.return_value = 1
+        self.assertIn("SELF-CHECK FAILED, do not upload:", err)
+        self.assertIn("CRLF line endings", err)
+        self.assertNotIn("Upload order", out)
 
     def test_negative_recent_is_refused(self):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             rc = main(["--recent", "-3", "--db", self.db_path])
         self.assertEqual(rc, 2)
+        self.assertIn("--recent needs a positive count, got -3", err.getvalue())
 
     def test_recent_format_json_emits_slim_rows(self):
         # Issue #59: a list mode and a natural script target; --format

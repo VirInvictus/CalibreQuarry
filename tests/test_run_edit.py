@@ -43,7 +43,10 @@ class RunEditCase(unittest.TestCase):
             # a deterministic "$EDITOR": a python one-liner rewriting the
             # buffer per the script, then exit 0
             patches.append(mock.patch.dict(os.environ, {"EDITOR": editor_script}))
-        patches.append(mock.patch("sys.stdin.isatty", return_value=tty))
+        # Never the caller's stdin: the retry question would wait on it (#537).
+        stdin = io.StringIO()
+        stdin.isatty = lambda: tty
+        patches.append(mock.patch("sys.stdin", stdin))
         # the ambient VISUAL/EDITOR must never leak into a test: an
         # interactive editor would hang the suite waiting on a terminal
         patches.append(mock.patch.dict(os.environ, {"VISUAL": "", "EDITOR": ""}))

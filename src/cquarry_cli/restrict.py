@@ -118,6 +118,15 @@ class RestrictedView(CalibreDB):
         """
         return self._origin
 
+    # The origin opens the full-text and notes files and closes them with
+    # itself. Opened here, nothing would.
+
+    def _fts_connect(self):
+        return self._origin._fts_connect()
+
+    def _notes_connect(self):
+        return self._origin._notes_connect()
+
     # --- the collection methods every mode and predicate consumes ---
 
     def get_all_books(self) -> list[dict]:

@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.28.1
+**Version:** 5.28.2
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 3.14.0), `vir-tui` (>= 2.14.2), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 3.15.0), `vir-tui` (>= 2.14.2), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,7 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 3.14.0`. A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 3.15.0`. A test pins the floor against `pyproject.toml`.
 The frontend uses `normalize_rating()` to convert catalogue ratings to stars.
 Search, facets, LibraryThing export with a search, and `--restrict` compile
 expressions before evaluating book rows. A restricted search evaluates over

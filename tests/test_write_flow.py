@@ -8,6 +8,7 @@ regenerate sidecar .opfs. Both behaviors are asserted here against a temp
 database built with stdlib only.
 """
 
+import contextlib
 import io
 import os
 import shutil
@@ -18,6 +19,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from cquarry.db import CalibreDB
+from cquarry.write import WritableCalibreDB
 
 from cquarry_cli import writeops
 from cquarry_cli.cli import main
@@ -354,14 +356,11 @@ class TestWriteVerbs(_TempDBCase):
         with redirect_stdout(out), redirect_stderr(err):
             rc = main(["--set-rating", "1", "4.5", "--db", self.db_path])
         self.assertEqual(rc, 0)
-        val = (
-            sqlite3.connect(self.db_path)
-            .execute(
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            val = con.execute(
                 "SELECT r.rating FROM books_ratings_link l "
                 "JOIN ratings r ON r.id = l.rating WHERE l.book = 1"
-            )
-            .fetchone()
-        )
+            ).fetchone()
         self.assertEqual(val[0], 9)  # stored x2
         out2, err2 = io.StringIO(), io.StringIO()
         with redirect_stdout(out2), redirect_stderr(err2):
@@ -369,12 +368,27 @@ class TestWriteVerbs(_TempDBCase):
         self.assertEqual(rc, 2)  # range rejected before any write opens
 
     def test_set_column_enum_validation_surfaces_as_error(self):
-        # Fixture lacks the enum display config; set_custom_column accepts
-        # unvalidated text columns but this proves the plumbing end-to-end.
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            rc = main(["--set-column", "1", "#missing", "x", "--db", self.db_path])
-        self.assertEqual(rc, 1)  # unknown column -> ValueError -> exit 1
+        with WritableCalibreDB(self.db_path) as wdb:
+            wdb.create_custom_column(
+                "mood", "Mood", "enumeration", display={"enum_values": ["Calm", "Dark"]}
+            )
+        for column, value, message in (
+            ("#mood", "Loud", "Loud"),
+            ("#missing", "x", "missing"),
+        ):
+            with self.subTest(column):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = main(
+                        ["--set-column", "1", column, value, "--db", self.db_path]
+                    )
+                self.assertEqual((rc, out.getvalue()), (1, ""))
+                self.assertIn(message, err.getvalue())
+        with redirect_stdout(io.StringIO()):
+            rc = main(["--set-column", "1", "#mood", "Dark", "--db", self.db_path])
+        self.assertEqual(rc, 0)
+        with CalibreDB(self.db_path) as db:
+            self.assertEqual(db.load_custom_column("#mood"), {1: "Dark"})
 
     def test_remove_book_dry_run_then_confirm(self):
         out, err = io.StringIO(), io.StringIO()
@@ -383,22 +397,18 @@ class TestWriteVerbs(_TempDBCase):
         self.assertEqual(rc, 0)
         text = out.getvalue()
         self.assertIn("DRY RUN", text)
-        still_there = (
-            sqlite3.connect(self.db_path)
-            .execute("SELECT COUNT(*) FROM books WHERE id=1")
-            .fetchone()[0]
-        )
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            still_there = con.execute(
+                "SELECT COUNT(*) FROM books WHERE id=1"
+            ).fetchone()[0]
         self.assertEqual(still_there, 1)
 
         out2, err2 = io.StringIO(), io.StringIO()
         with redirect_stdout(out2), redirect_stderr(err2):
             rc = main(["--remove-book", "1", "--confirm-remove", "--db", self.db_path])
         self.assertEqual(rc, 0)
-        gone = (
-            sqlite3.connect(self.db_path)
-            .execute("SELECT COUNT(*) FROM books WHERE id=1")
-            .fetchone()[0]
-        )
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            gone = con.execute("SELECT COUNT(*) FROM books WHERE id=1").fetchone()[0]
         self.assertEqual(gone, 0)
 
 
@@ -573,11 +583,10 @@ class TestRenameEntityAndSortSetters(_TempDBCase):
             )
         self.assertEqual(rc, 0)
         self.assertEqual(self._tags(), ["Fic.Speculative", "Fic.Science Fiction"])
-        links = (
-            sqlite3.connect(self.db_path)
-            .execute("SELECT COUNT(*) FROM books_tags_link WHERE tag = 1")
-            .fetchone()[0]
-        )
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            links = con.execute(
+                "SELECT COUNT(*) FROM books_tags_link WHERE tag = 1"
+            ).fetchone()[0]
         self.assertEqual(links, 2)  # every linking book moved with it
 
     def test_rename_into_an_existing_tag_merges(self):
@@ -596,11 +605,8 @@ class TestRenameEntityAndSortSetters(_TempDBCase):
             )
         self.assertEqual(rc, 0)
         self.assertEqual(self._tags(), ["Fic.Science Fiction"])
-        links = (
-            sqlite3.connect(self.db_path)
-            .execute("SELECT COUNT(*) FROM books_tags_link")
-            .fetchone()[0]
-        )
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            links = con.execute("SELECT COUNT(*) FROM books_tags_link").fetchone()[0]
         self.assertEqual(links, 2)  # both books ride the survivor
 
     def test_unknown_kind_is_a_usage_error(self):

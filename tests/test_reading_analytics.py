@@ -156,10 +156,6 @@ class TestReadingAnalytics(_ReadingCase):
         self.assertIn("(1 with #date_read):", out)
         self.assertNotIn("Royal Assassin", out)
 
-    def test_missing_columns_degrade(self):
-        code, out, _ = self.run_cli("--analytics", "reading", "--db", self.db_path)
-        self.assertEqual(code, 0)
-
     def test_read_only_columns(self):
         before = os.stat(self.db_path).st_mtime_ns
         code, _, _ = self.run_cli("--analytics", "reading", "--db", self.db_path)
@@ -195,6 +191,16 @@ class TestReadingAnalyticsNoColumns(_ReadingCase):
         code, out, _ = self.run_cli("--analytics", "reading", "--db", self.db_path)
         self.assertEqual(code, 0)
         self.assertIn("No #reading_status or #date_read column", out)
+        self.assertNotIn("Reading status funnel:", out)
+
+    def test_missing_columns_degrade(self):
+        code, out, err = self.run_cli(
+            "--analytics", "reading", "--format", "json", "--db", self.db_path
+        )
+        self.assertEqual((code, err), (0, ""))
+        report = json.loads(out)
+        self.assertEqual(report["total_books"], len(_BOOKS))
+        self.assertEqual((report["status_funnel"], report["finished"]), ([], []))
 
 
 if __name__ == "__main__":
