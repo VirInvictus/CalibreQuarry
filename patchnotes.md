@@ -1,5 +1,9 @@
 # CalibreQuarry Patch Notes
 
+# 5.28.1 (2026-12-30): Report notes snapshot refusals from the previews
+
+- `run notes`' dry-run preview and the JSON apply preflight now render cquarry's `NotesSnapshotError` (a linked `.calnotes` path, planning I/O or lock failures) as a one-line refusal at exit 1, like the plan refusals they sit beside; they used to escape as tracebacks (#560). An unreadable or refused sidecar in the JSON apply path also stops the verb before the write dispatches: no envelope over an unapplied write.
+
 # 5.28.0 (2026-12-30): Raise the floors and adopt the cquarry 3.14 surfaces
 
 - The floors move together: `cquarry >= 3.14.0` and `vir-tui >= 2.14.2`, and the CI minimum lane now pins BOTH floors instead of cquarry alone, so the card renderer's fix verifies against the advertised minimum (#519, #520).

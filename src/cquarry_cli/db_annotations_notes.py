@@ -433,6 +433,7 @@ def run_notes_verbs(args) -> int:
     FORBIDDEN_COLUMNS label refuses at the door (exit 2) like every
     column write; an engine plan refusal (no sidecar, unknown field or
     item) is exit 1."""
+    from cquarry.writenotes import NotesSnapshotError, NotesWriteError
     from cquarry_cli.writeops import (
         notes_write_op,
         preview_notes_write,
@@ -535,10 +536,13 @@ def run_notes_verbs(args) -> int:
     if not getattr(args, "apply", False):
         try:
             rows = preview_notes_write(db_path, op)
-        except ValueError as e:
+        except (ValueError, NotesWriteError) as e:
             # The engine's plan refusals surface here too (no sidecar, a
             # non-canon colname, an unknown item): exit 1 with the cause,
-            # the seam's own shape for plan-time refusals.
+            # the seam's own shape for plan-time refusals. The snapshot
+            # errors (a linked .calnotes path, planning I/O or lock
+            # failures) are NotesWriteError subclasses, not ValueError,
+            # and escaped as tracebacks until 5.28.1 (#560).
             print(f"ERROR: {e}", file=sys.stderr)
             return 1
         if as_json:
@@ -560,6 +564,13 @@ def run_notes_verbs(args) -> int:
         # stays a non-JSON render, so machine output stays parseable.
         try:
             rows = preview_notes_write(db_path, op)
+        except NotesSnapshotError as e:
+            # An unreadable or refused sidecar must not dispatch the
+            # apply (#560): the snapshot evidence is missing, so the
+            # write has nothing to stand on and the JSON caller gets
+            # exit 1 instead of an envelope over an unapplied write.
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
         except ValueError:
             rows = []
         rc = run_notes_write(
