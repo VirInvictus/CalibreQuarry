@@ -2,6 +2,7 @@
 
 # 5.28.2 (2026-12-31): Raise the cquarry floor to 3.15.0 and close test gaps
 
+- `--restrict` closes the full-text index and the notes file when a command ends. The restricted view opened its own copy of each and left it open, which added up in the menu (#537).
 - The floor is now `cquarry >= 3.15.0`, for fixes that existing commands use (#562):
   - `run versions` keeps every manifest, object and restore path inside its repository, and reports unreadable data as a defect.
   - `run recover --preservation-verify` checks the latest eligible receipt for each object, and reports a file it can't stat as a finding.

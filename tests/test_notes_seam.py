@@ -12,6 +12,7 @@ door and the metadata-batch refusal are engine-free and run on every
 floor; everything that imports cquarry.writenotes is version-gated.
 """
 
+import contextlib
 import dataclasses
 import io
 import os
@@ -329,8 +330,7 @@ class TestNotesPreview(_NotesSidecar):
         self.assertIn("1 orphaned", by_kind["gc_resources"]["target"])
 
     def test_dry_run_of_a_clean_sidecar_is_empty(self) -> None:
-        conn = sqlite3.connect(self.notes_path)
-        with conn:
+        with contextlib.closing(sqlite3.connect(self.notes_path)) as conn, conn:
             # COLLATE BINARY: the column's NOCASE collation would match
             # both spellings and take the canon row with the drifted one.
             conn.execute("DELETE FROM notes WHERE colname = 'Authors' COLLATE BINARY")
@@ -464,8 +464,7 @@ class TestNotesApplyDispatch(_NotesSidecar):
         self.assertEqual(out, "")
 
     def test_noop_plan_is_an_honest_already_state(self) -> None:
-        conn = sqlite3.connect(self.notes_path)
-        with conn:
+        with contextlib.closing(sqlite3.connect(self.notes_path)) as conn, conn:
             # COLLATE BINARY keeps the canon 'authors' row while the
             # NOCASE collation would take both spellings; the UPDATE
             # NFC-normalizes the remaining rows, including the NFD one.

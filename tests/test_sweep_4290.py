@@ -313,6 +313,7 @@ class TestTempDBIsolation312(unittest.TestCase):
             )
         finally:
             case.tearDown()
+            case.doCleanups()
 
 
 class TestFloorAdoption333(_CliCase):

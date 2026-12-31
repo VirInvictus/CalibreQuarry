@@ -1,10 +1,10 @@
 """Typed operation descriptions (#402) and the schema checker behind them."""
 
+import contextlib
+import io
 import json
 import unittest
 from unittest import mock
-
-from _menu import Script
 
 from cquarry_cli import helpcli, operations
 from cquarry_cli.cli import _READ_MODE_SPECS, build_parser, main
@@ -218,7 +218,10 @@ class TestDescriptions(unittest.TestCase):
             ),
             mock.patch.dict("os.environ", {"FORCE_COLOR": "1"}),
         ):
-            text = Script().run(main, ["--help", "operations"])
+            # Only stdout is the document. A warning on stderr is not.
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                main(["--help", "operations"])
+        text = out.getvalue()
         self.assertNotIn("\x1b", text)
         self.assertEqual(json.loads(text), self.document)
 

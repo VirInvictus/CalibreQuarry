@@ -7,12 +7,15 @@ book 3 never indexed. The missing-sidecar case (the real library's
 state) is covered by deleting the sidecar.
 """
 
+import contextlib
+import gc
 import io
 import json
 import os
 import sqlite3
 import tempfile
 import unittest
+import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -169,7 +172,8 @@ class TestFtsSearch(_FtsCase):
         self.assertIn("Exported", err)
 
     def test_engine_snippets_follow_selected_ids_and_format(self):
-        with sqlite3.connect(Path(self.tmpdir) / "full-text-search.db") as sidecar:
+        fts = Path(self.tmpdir) / "full-text-search.db"
+        with contextlib.closing(sqlite3.connect(fts)) as sidecar, sidecar:
             sidecar.execute(
                 "UPDATE books_text SET searchable_text = ? WHERE book = 2 AND format = 'PDF'",
                 ("Delany wrote SPÍCE into this PDF passage.",),
@@ -197,6 +201,17 @@ class TestFtsSearch(_FtsCase):
         self.assertEqual(
             hit["snippets"], {"PDF": "Delany wrote SPÍCE into this PDF passage."}
         )
+
+    def test_restrict_closes_the_text_index(self):
+        gc.collect()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            code, _out, err = self.run_cli(
+                "--fts", "spice", "--restrict", "id:1", "--db", self.db_path
+            )
+            gc.collect()
+        self.assertEqual(code, 0, err)
+        self.assertEqual([str(w.message) for w in caught], [])
 
     def test_restrict_composes(self):
         # Book 1 is the only content match; a universe without it finds none.

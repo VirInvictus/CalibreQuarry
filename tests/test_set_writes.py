@@ -8,6 +8,7 @@ Calibre-closed pgrep guard is stubbed so the suite never depends on
 whether the real Calibre happens to be running.
 """
 
+import contextlib
 import io
 import json
 import os
@@ -267,11 +268,8 @@ class TestTargetSetSources(_TempDBCase):
             )
         self.assertEqual(rc, 2)
         self.assertIn("cannot be combined", err.getvalue())
-        title = (
-            sqlite3.connect(self.db_path)
-            .execute("SELECT title FROM books WHERE id=1")
-            .fetchone()[0]
-        )
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            title = con.execute("SELECT title FROM books WHERE id=1").fetchone()[0]
         self.assertEqual(title, "Tagged")
 
     def test_unknown_ids_abort_before_anything_opens_writable(self):
@@ -970,11 +968,10 @@ class TestRatingCarveOut(_TempDBCase):
             rc = main(["--ids", "1", "--batch-clear-rating", "--db", self.db_path])
         self.assertEqual(rc, 2)
         self.assertIn("--from-manifest", err_cap.getvalue())
-        linked = (
-            sqlite3.connect(self.db_path)
-            .execute("SELECT COUNT(*) FROM books_ratings_link")
-            .fetchone()[0]
-        )
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            linked = con.execute("SELECT COUNT(*) FROM books_ratings_link").fetchone()[
+                0
+            ]
         self.assertEqual(linked, 1)
 
     def test_rating_clear_refused_with_search_and_untagged(self):
