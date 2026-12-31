@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.27.0.
+What's done, what's next. Updated as of v5.27.1.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -75,6 +75,7 @@ Standing rules, unchanged:
 | Plugin selectors | `plugin remove`, `update` and `run` refuse two selectors at once (#533, #550) | 2026-12-29 | v5.26.3 |
 | Guides refresh | Corrected and regrouped guides; `run add`, `run refresh-sizes` and the plugin commands documented (#555) | 2026-12-30 | v5.26.4 |
 | Batch-54 pipeline fixes | `run phase3 --resume` names drift and gains `--rebaseline`, the bindery stage classifies seal-adjudicated residuals as advisory, staging preflights the backup filesystem, `run phase1` heartbeats, and the lossy-marker vocabulary is a published surface (#543, #544, #546, #547, #548) | 2026-12-30 | v5.27.0 |
+| DNS-rebinding window closed | Every `open_http` hop resolves once at connection time and dials the address the guard checked (#552) | 2026-12-30 | v5.27.1 |
 
 ## Open work
 
