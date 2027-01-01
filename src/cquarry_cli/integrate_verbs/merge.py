@@ -60,6 +60,12 @@ def plan_merge(db, args) -> list[dict]:
     )
     # The engine skips a format without a file; here that stops the merge, so
     # the duplicate isn't removed while its record still promises one (#85).
+    # It lists no formats at all when another book uses the duplicate's folder
+    # (#585), and then none of them is missing.
+    shared = any(
+        problem["kind"] == "book" and problem["book"] == int(duplicate)
+        for problem in report["problems"]
+    )
     missing = [
         {
             "book": int(duplicate),
@@ -70,7 +76,8 @@ def plan_merge(db, args) -> list[dict]:
             else "source file missing",
         }
         for move in moves
-        if move["fmt"].upper()
+        if not shared
+        and move["fmt"].upper()
         not in {row["format"] for row in report["formats"]["added"]}
     ]
     plan |= {
