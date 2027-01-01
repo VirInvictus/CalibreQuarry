@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.34.1 (2027-01-01): Fix downloads through a proxy and to sites with a dead address
+
+These affect `run cover-source --url` and plugins that download.
+
+- When a site has several addresses, each one is tried until one answers. Only the first was tried before, so a site with a broken IPv6 address failed (#577).
+- https downloads work through `https_proxy`. They used to start TLS with the proxy instead of asking it for a connection (#577).
+- A proxy on your own computer, such as `http://127.0.0.1:8080`, is no longer refused as an internal address. The site you download from is still checked (#577).
+
 # 5.34.0 (2027-01-01): Keep highlights and extra files when merging books
 
 - `run merge` copies the duplicate's highlights, bookmarks and extra files, such as `data/notes.txt`, to the keeper. They used to go to the trash with the duplicate, and the preview didn't say so. An extra file whose name is taken goes in a `merge conflict` folder (#580).

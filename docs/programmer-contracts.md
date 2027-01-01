@@ -7,6 +7,12 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Dialling (5.34.1, #577).** The guarded connections replace only
+  `http.client`'s `_create_connection`, so the stdlib still opens proxy tunnels
+  and checks certificates. All addresses are checked before the first is tried.
+  Through a proxy the connection goes to the proxy, so `_may_dial_internal()`
+  checks the site's name instead. The proxy does its own lookup, so a name that
+  changes its answer in between isn't caught there.
 - **`run merge` (5.34.0, #580).** cquarry's `merge_books(metadata=False)` moves
   the formats, extra files, highlights and bookmarks. Never pass
   `metadata=True`: it also fills custom columns, the protected ones included.
