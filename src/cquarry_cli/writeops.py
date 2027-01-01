@@ -22,6 +22,7 @@ read modes never import this module (nor ``cquarry.write``).
 
 import functools
 import math
+import string
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -941,6 +942,10 @@ def action_set_cover(book_id, has_cover, *, quiet=False):
 #: custom-item editor); the NON-NEGOTIABLES labels are refused here.
 RENAME_ENTITY_KINDS = ("authors", "series", "publishers", "tags")
 
+#: What splits a new name into several. Only used to refuse a name with no
+#: parts; the engine does the splitting, and it knows each column's separator.
+_ENTITY_SEPARATORS = {"authors": "&", "tags": ","}
+
 
 def _entity_kind_door(kind: str) -> str:
     """Validate an entity KIND: a builtin or a ``#label`` custom column.
@@ -966,31 +971,33 @@ def action_rename_entity(
     new,
     *,
     restrict_to_book_ids=None,
-    split_multi=False,
+    split_multi=True,
     use_series_preference=False,
     quiet=False,
 ):
+    """Rename an entity. ``split_multi`` always reaches the engine: its own
+    default changed in cquarry 3.19.0 (#579)."""
     kind = _entity_kind_door(kind)
+    separator = _ENTITY_SEPARATORS.get(kind, "") if split_multi else ""
+    if not str(new or "").strip(separator + string.whitespace):
+        raise _ArgError("--rename-entity requires a non-empty new name.")
 
-    rename_scope = (
-        {}
-        if restrict_to_book_ids is None
-        else {"restrict_to_book_ids": list(restrict_to_book_ids)}
-    )
-    if split_multi:
-        rename_scope["split_multi"] = True
+    scoped = restrict_to_book_ids is not None
+    options = {"split_multi": bool(split_multi)}
+    if scoped:
+        options["restrict_to_book_ids"] = list(restrict_to_book_ids)
     if use_series_preference:
-        rename_scope["use_series_preference"] = True
+        options["use_series_preference"] = True
 
     def _do(wdb):
-        moved = wdb.rename_entity(kind, old, new, **rename_scope)
+        moved = wdb.rename_entity(kind, old, new, **options)
         if not quiet:
             if moved:
                 tail = f"{moved} book(s) affected"
             else:
                 tail = (
                     "no selected book changed"
-                    if rename_scope
+                    if scoped
                     else "no book carried it (spelling already current)"
                 )
             print(f"Renamed {kind} {old!r} -> {new!r}: {tail}.")
@@ -1867,7 +1874,7 @@ def _collect_rename_entity(args, quiet):
                 old,
                 new,
                 restrict_to_book_ids=scope,
-                split_multi=bool(getattr(args, "entity_split", False)),
+                split_multi=not getattr(args, "entity_literal", False),
                 use_series_preference=bool(
                     getattr(args, "entity_series_preference", False)
                 ),

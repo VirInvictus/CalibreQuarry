@@ -7,6 +7,10 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Entity renames (5.33.0, #579).** `action_rename_entity()` always passes
+  `split_multi`, because cquarry 3.19.0 changed its default. The CLI and the
+  menu split, as Calibre does. `PlanGate.plan_rename_entity()` stays literal
+  unless asked, because existing plugins rely on that.
 - **Mouse in the picker (5.32.0, #571).** `pick_books()` builds its `HitMap` in
   the draw loop, next to each row and hint. A click on a hint becomes that
   hint's key, so the key handling stays in one place.

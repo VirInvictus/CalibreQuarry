@@ -1245,7 +1245,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("KIND", "OLD", "NEW"),
         default=None,
         help="Rename an authors/series/publishers/tags entity everywhere "
-        "(merges into NEW when that row already exists)",
+        "(merges into NEW when that row already exists). As in Calibre, a comma "
+        "in a tag or an '&' in an author makes several names; --entity-literal "
+        "keeps one",
     )
     w.add_argument(
         "--remove-entity",
@@ -1275,12 +1277,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --rename-entity/--remove-entity: scope the affected "
         "books to a search expression (resolved read-only)",
     )
-    w.add_argument(
+    entity_name = w.add_mutually_exclusive_group()
+    entity_name.add_argument(
+        "--entity-literal",
+        dest="entity_literal",
+        action="store_true",
+        help="with --rename-entity: store NEW as one name, even when it has a "
+        "separator in it",
+    )
+    entity_name.add_argument(
         "--entity-split",
         dest="entity_split",
         action="store_true",
-        help="with --rename-entity: split a multi-value old name on the "
-        "engine's delimiters (the custom-item split_multi switch)",
+        help="with --rename-entity: split NEW into several names; this is now "
+        "the default, so the flag does nothing",
     )
     w.add_argument(
         "--entity-series-preference",

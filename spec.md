@@ -1,8 +1,8 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.32.0
+**Version:** 5.33.0
 **Language:** Python 3.14+  
-**Dependencies:** `cquarry` (>= 3.18.0), `vir-tui` (>= 2.19.0), `Pillow` (>= 12.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
+**Dependencies:** `cquarry` (>= 3.19.1), `vir-tui` (>= 2.19.0), `Pillow` (>= 12.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
 
 ---
@@ -22,7 +22,7 @@ The CLI/TUI frontend is decoupled from the database and search logic:
 
 **`cquarry` (External Dependency)**: The core database connection, schema mapping, Calibre lock handling (snapshots), and the search grammar AST parser are provided by the `cquarry` standalone package.
 
-The floor is `cquarry >= 3.18.0`. A test pins the floor against `pyproject.toml`.
+The floor is `cquarry >= 3.19.1`. A test pins the floor against `pyproject.toml`.
 The frontend uses `normalize_rating()` to convert catalogue ratings to stars.
 Search, facets, LibraryThing export with a search, and `--restrict` compile
 expressions before evaluating book rows. A restricted search evaluates over
@@ -358,9 +358,13 @@ refused at the door), both entity verbs scope through `--entity-ids
 ID[,ID...]` (validated against the catalogue; unknown ids abort) or
 `--entity-search EXPR` (resolved read-only; exactly one scope, the flags
 refuse to travel alone). A blank explicit scope exits 2 before writing.
-`--rename-entity` takes `--entity-split`
-(the engine's custom-item/tag split) and `--entity-series-preference`
-(index assignment on series splits and merges). `--set-author-sort-name
+`--rename-entity` splits a NEW with several parts, as Calibre does: tags and
+multi-value text columns on commas, authors and name columns on `&`.
+`--entity-literal` stores NEW as one name. `--entity-split` asks for the
+default and is kept for old scripts; it can't be combined with
+`--entity-literal`. A NEW that is blank, or only separators, exits 2 before
+writing (#579). `--entity-series-preference`
+picks the index assignment on series splits and merges. `--set-author-sort-name
 NAME SORT` writes the AUTHOR ROW's sort key (recomputing every linked
 book's `author_sort`) and `--set-link-map KIND VALUE=LINK[,VALUE=LINK...]`
 writes entity links (an empty LINK clears; unknown values raise). `--remove-format` takes a
@@ -901,6 +905,9 @@ configuration.
   `PlanGate.plan_rename_entity`. A list limits the rename to those books.
   An empty list selects no books.
   Omit the argument or pass `None` for a whole-library rename.
+- Host 5.33.0 adds `split_multi` to `PlanGate.plan_rename_entity` (#579). The
+  default, `False`, stores the new name literally, unlike `--rename-entity`.
+  A blank new name raises `ValueError`.
 - Host 5.26.0 adds `PlanGate.plan_create_book(title, authors, *, pubdate,
   tags, identifiers, columns)` for one empty book without a series (#510). All
   of it lands in one transaction, because later actions can't name a book that
