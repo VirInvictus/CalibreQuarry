@@ -253,7 +253,7 @@ If your downloads are spread over several folders, or some may be unfinished,
 [stage them first](companion-scripts.md#stage-download-folders). Phase 1 then
 takes `--staged RECEIPT` instead of `DIR` and works on checked copies.
 
-1. **Screen:** `cquarry run phase1 DIR --db "$db"` screens the downloads and writes a manifest. It checks for duplicates and file problems and suggests metadata from existing files or filenames. Suggestions aren't proof. Normally it leaves the ebook files alone; options such as `--stamp`, `--apply-lossy`, and `--quarantine` explicitly change that. Non-book content never has to enter the manifest: `--exclude-dir NAME` skips every directory of that name and `--exclude GLOB` skips matching file names, both repeatable, and the run lists what it left out unless `--quiet` is set. The values are directory names and file-name globs, never paths; an empty or path-shaped value is refused.
+1. **Screen:** `cquarry run phase1 DIR --db "$db"` screens the downloads and writes a manifest. It checks for duplicates and file problems and suggests metadata from existing files or filenames. Suggestions aren't proof. An ISBN printed in an EPUB or PDF is noted for your review but never filled in, because it can belong to another edition. Normally it leaves the ebook files alone; options such as `--stamp`, `--apply-lossy`, and `--quarantine` explicitly change that. Non-book content never has to enter the manifest: `--exclude-dir NAME` skips every directory of that name and `--exclude GLOB` skips matching file names, both repeatable, and the run lists what it left out unless `--quiet` is set. The values are directory names and file-name globs, never paths; an empty or path-shaped value is refused.
 2. **Review and sign:** check the manifest and its per-file decisions. If you changed a decision, use `cquarry run approve --manifest FILE` to reconcile the approved set. Then use `cquarry run sign --manifest FILE`. If you edit it after signing, sign it again before importing. `cquarry run verify-seal --manifest FILE` checks the signature without changing anything.
 3. **Import:** `cquarry run phase2 --manifest FILE --db "$db" --backup-dir "$backup" --no-download` checks the entire approved set against the reviewed paths and hashes before import. If an input has changed, run phase 1 again and review the new manifest. Bindery (1.36.1 or later) receives copies of the reviewed files for approved repairs, and each repaired copy must match the one phase 1 reviewed. If you upgraded Bindery in between and it repairs a book differently, run phase 1 again. Keep the resulting `FILE.receipt.json` alongside the manifest. Omit `--no-download` to allow eligible books to receive ISBN metadata after import.
 4. **Curate:** `cquarry run phase3 --manifest FILE --db "$db" --backup-dir "$backup" --answer-file ANSWERS.json` checks the receipt and takes a database backup and copies of the scoped formats and covers before making changes. Keep Calibre closed through the run. Review the receipt history and validator output if a stage stops partway through.
@@ -357,6 +357,8 @@ is refused.
   both check the file.
 - A custom series takes `{"name": "Example", "index": 1}`. A rating takes stars
   from 0.5 to 5.
+- If a book has no identifiers and you `keep` it that way, add a `note` such as
+  `"none printed"`. Without one, `run status` still lists the book as undecided.
 - Reading-status and read-date columns aren't in the export and are refused.
 
 The preview lists each change and ends with a plan id. `--apply` needs that id

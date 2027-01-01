@@ -762,6 +762,72 @@ class TestReadsOnlyWhatItNeeds(unittest.TestCase):
         self.assertEqual(self._report(cache=True), (1, "ab" * 32))
 
 
+class TestOutdatedGrades(unittest.TestCase):
+    """#575: a saved grade names the Bindery it came from."""
+
+    def _report(self, saved, installed="1.47.10", **kwargs):
+        from cquarry_cli.modes import epub_quality
+        from cquarry_cli.streams import sha256_file
+
+        with tempfile.TemporaryDirectory() as td:
+            epub = _build_epub(Path(td) / "a.epub", ["c1.xhtml"])
+            cache = Path(td) / epub_quality.CACHE_DIR
+            _cache_store(cache, sha256_file(epub), {"grade": "C", **saved})
+            db = _FakeDB([_book(1)], {(1, "EPUB"): str(epub)}, td)
+            out = io.StringIO()
+            fresh = {"grade": "A", "bindery_version": "1.47.10"}
+            with (
+                mock.patch.object(
+                    epub_quality, "_bindery_quality", return_value=(fresh, None)
+                ) as graded,
+                mock.patch.object(
+                    epub_quality, "_installed_version", return_value=installed
+                ) as asked,
+                contextlib.redirect_stdout(out),
+            ):
+                code = epub_quality.show_epub_quality(
+                    db, bindery_binary="bindery-stub", **kwargs
+                )
+            self.assertEqual(code, 0)
+            kept = _cache_lookup(cache, sha256_file(epub), None)
+        return out.getvalue(), graded.call_count, asked.call_count, kept
+
+    def test_an_older_grade_is_shown_marked_and_counted(self):
+        text, graded, _asked, kept = self._report({"bindery_version": "1.43.0"})
+        self.assertIn("grade C", text)
+        self.assertIn("[Bindery 1.43.0]", text)
+        self.assertIn("1 saved grade(s)", text)
+        self.assertIn("installed 1.47.10; --epub-quality-refresh", text)
+        self.assertEqual((graded, kept["grade"]), (0, "C"))
+
+    def test_a_grade_saved_without_a_version_counts_as_outdated(self):
+        text, _graded, _asked, _kept = self._report({}, fmt="json")
+        payload = json.loads(text)
+        self.assertEqual(payload["outdated_grades"], 1)
+        (row,) = payload["books"]
+        self.assertTrue(row["outdated"])
+        self.assertIsNone(row["bindery_version"])
+        self.assertIn("[Bindery version not saved]", self._report({})[0])
+
+    def test_a_current_grade_or_an_unreadable_version_marks_nothing(self):
+        for installed in ("1.47.10", None):
+            with self.subTest(installed=installed):
+                text, *_ = self._report(
+                    {"bindery_version": "1.47.10"}, installed=installed, fmt="json"
+                )
+                payload = json.loads(text)
+                self.assertEqual(payload["outdated_grades"], 0)
+                self.assertNotIn("outdated", payload["books"][0])
+
+    def test_a_refresh_saves_the_new_version(self):
+        text, graded, asked, kept = self._report(
+            {"bindery_version": "1.43.0"}, force_refresh=True
+        )
+        self.assertNotIn("saved grade(s)", text)
+        self.assertEqual((graded, asked), (1, 0))
+        self.assertEqual(kept["bindery_version"], "1.47.10")
+
+
 class TestPartialGrades(unittest.TestCase):
     def test_a_grade_without_numbers_still_prints(self):
         from cquarry_cli.modes.epub_quality import show_epub_quality
@@ -869,7 +935,10 @@ class TestCsvAndPagination(unittest.TestCase):
                 csv.reader(csv_file.read_text(encoding="utf-8").splitlines())
             )
             self.assertEqual(len(text_rows), 4)  # header + 3 graded rows
-            self.assertEqual(text_rows[0][-2:], ["suspected_monolith", "reason"])
+            self.assertEqual(
+                text_rows[0][-4:],
+                ["suspected_monolith", "reason", "bindery_version", "outdated"],
+            )
             self.assertEqual([r[0] for r in text_rows[1:]], ["1", "2", "3"])
 
     def test_csv_refuses_unwritable_path_with_exit_2(self):

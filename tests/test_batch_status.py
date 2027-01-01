@@ -86,7 +86,7 @@ class StatusCase(unittest.TestCase):
                 path.write_bytes(b"embedded " + path.read_bytes()[-7:])
         return result(self.exits["reconcile"], self.stdout.get("reconcile", ""))
 
-    def entries(self, *, stamps=None):
+    def entries(self, *, stamps=None, printed=()):
         man = manifest.new_manifest(str(self.root))
         for number in (1, 2):
             source = self.root / (
@@ -98,6 +98,8 @@ class StatusCase(unittest.TestCase):
             entry["source"] = acquisition.fingerprint(source)
             entry["size"] = entry["source"]["size"]
             entry["verdict"] = "approved_for_import"
+            if number <= len(printed):
+                entry["checks"]["printed_isbns"] = printed[number - 1]
             manifest.add_file(man, entry)
         manifest.approve_from_verdicts(man)
         return man
@@ -185,6 +187,53 @@ class TestBeforeTheImport(StatusCase):
         self.assertEqual(found["next"]["stage"], "import")
         self.assertIn("run phase2", found["next"]["command"])
         self.assertIn(self.manifest, found["next"]["command"])
+
+    def test_a_printed_isbn_is_counted_apart_from_none(self):
+        """#578: 45 of 57 books printed an ISBN that nobody had stamped."""
+        isbns = [
+            {"label": "ISBN", "raw": "978-0-306-40615-7"},
+            {"label": "eISBN", "raw": "9780786970063"},
+        ]
+        man = self.reviewed(printed=(isbns, []))
+        found = self.status()
+        evidence = self.stage(found, "evidence")
+        self.assertEqual(evidence["state"], "deferred")
+        self.assertEqual(
+            evidence["summary"],
+            "1 printing an ISBN, not stamped, 1 without an ISBN, undecided",
+        )
+        self.assertEqual(
+            evidence["printed_not_stamped"],
+            [
+                {
+                    "file": man["files"][0]["path"],
+                    "isbns": ["978-0-306-40615-7", "9780786970063"],
+                    "state": "deferred",
+                }
+            ],
+        )
+        # It doesn't hold up the import.
+        self.assertEqual(found["next"]["stage"], "import")
+        _code, out, _err = self.cli("status", "--manifest", self.manifest)
+        self.assertIn("1 printing an ISBN, not stamped", out)
+
+    def test_a_manifest_from_before_the_check_says_unknown(self):
+        self.reviewed()
+        evidence = self.stage(self.status(), "evidence")
+        self.assertEqual(
+            evidence["summary"],
+            "2 without an ISBN, undecided (printed ISBN unknown)",
+        )
+        self.assertNotIn("printed_not_stamped", evidence)
+
+    def test_a_manifest_edited_into_another_shape_is_still_read(self):
+        self.reviewed(printed=("978", ["978", None]))
+        evidence = self.stage(self.status(), "evidence")
+        self.assertEqual(
+            evidence["summary"],
+            "1 without an ISBN, undecided, "
+            "1 without an ISBN, undecided (printed ISBN unknown)",
+        )
 
     def test_open_decisions_come_before_signing(self):
         man = self.entries()
@@ -289,7 +338,8 @@ class TestStagedBatch(StatusCase):
             entry["import"]["imported_id"] = number
         seed_acquisition_receipt(self.db_path, self.manifest, man)
         self.assertEqual(self.status()["next"]["stage"], "curation")
-        self.curate()
+        keep = {"identifiers": {"action": "keep", "note": "none printed"}}
+        self.curate({1: keep, 2: keep})
         found = self.status()
         self.assertEqual(found["state"], "accepted")
         self.assertIn("stage archive", found["next"]["command"])
@@ -318,13 +368,51 @@ class TestAfterTheImport(StatusCase):
 
     def test_a_missing_isbn_is_accepted_once_it_is_decided(self):
         self.imported()
-        self.curate({1: {"identifiers": {"action": "keep", "note": "none printed"}}})
+        keep = {"identifiers": {"action": "keep", "note": "none printed"}}
+        self.curate({1: keep, 2: keep})
         found = self.status()
         self.assertEqual(self.stage(found, "evidence")["state"], "accepted")
         self.assertEqual(found["state"], "accepted")
         one = self.status("--book", "1")["books"]
         self.assertEqual(len(one), 1)
         self.assertIn("none printed", one[0]["stages"]["evidence"]["summary"])
+
+    def test_keeping_an_empty_field_without_a_note_is_not_a_decision(self):
+        """#578: `rest: keep` answers every field, this one included."""
+        self.imported()
+        self.curate({1: {"identifiers": {"action": "keep", "note": "  "}}})
+        evidence = self.stage(self.status(), "evidence")
+        self.assertEqual(evidence["state"], "deferred")
+        self.assertIn("2 without an ISBN, undecided", evidence["summary"])
+        (one,) = self.status("--book", "1")["books"]
+        self.assertIn("kept empty without a note", one["stages"]["evidence"]["summary"])
+
+    def test_keeping_identifiers_the_library_has_needs_no_note(self):
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(self.db_path) as wdb:
+            wdb.set_identifier(1, "isbn", "9780306406157")
+            wdb.set_identifier(2, "goodreads", "5")
+        self.imported()
+        self.curate()
+        evidence = self.stage(self.status(), "evidence")
+        self.assertEqual(
+            evidence["summary"], "1 accepted without an ISBN, 1 with an ISBN"
+        )
+
+    def test_a_printed_isbn_stays_listed_until_it_is_set(self):
+        isbns = [{"label": "eISBN", "raw": "978-0-306-40615-7"}]
+        self.imported(printed=(isbns, isbns))
+        self.curate({1: {"identifiers": {"action": "keep", "note": "print edition"}}})
+        evidence = self.stage(self.status(), "evidence")
+        self.assertEqual(
+            evidence["summary"],
+            "1 printing an ISBN, not stamped, 1 accepted without an ISBN",
+        )
+        self.assertEqual(
+            [row["state"] for row in evidence["printed_not_stamped"]],
+            ["accepted", "deferred"],
+        )
 
     def test_deferred_fields_stay_visible(self):
         self.imported()

@@ -7,6 +7,11 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Printed ISBNs (5.35.0, #578).** Phase 1 records what `printed_isbns()` finds
+  in `checks.printed_isbns`, which the seal covers. `[]` means the file prints
+  none; no key means it couldn't be told. It never fills `stamps.isbn` or blocks
+  signing, since the number can belong to another edition. On 35 EPUBs and 15 PDFs
+  the scan took 4s in total.
 - **Dialling (5.34.1, #577).** The guarded connections replace only
   `http.client`'s `_create_connection`, so the stdlib still opens proxy tunnels
   and checks certificates. All addresses are checked before the first is tried.
@@ -162,7 +167,9 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
   sidecar is an answer (`absent`), not an error, and no claim in the catalogue
   doesn't mean the books are unrelated.
 - **The EPUB quality cache (5.20.0 to 5.23.0, #374).** Reports are keyed by the
-  file's SHA-256 only, so a new Bindery needs `--epub-quality-refresh`. The cache
+  file's SHA-256 only. Each keeps its `bindery_version`, and a grade from another
+  version is marked, never regraded without `--epub-quality-refresh`, because a
+  sweep takes about 0.75s a book (5.35.0, #575). The cache
   and `.cq-quality-work/` sit in the library folder but outside every book. A
   drafted plan is never overwritten, and this repo never approves or splits.
   Counts and the CSV cover the whole sweep; only the rows are paged.
