@@ -799,6 +799,40 @@ class TestMergeVerb(_IntegrateCase):
         with CalibreDB(str(self.db_path)) as db:
             self.assertIn(2, db.all_ids())
 
+    def test_a_folder_another_book_uses_stops_the_merge(self):
+        # #585: cquarry 3.21.0 moved the other book's files to the trash.
+        line = "folder: it is shared with book(s) "
+        for other in (3, 1):
+            with contextlib.closing(sqlite3.connect(self.db_path)) as con, con:
+                con.executemany("UPDATE books SET path=? WHERE id=?", [
+                    (rel, book) for book, _title, rel in _BOOKS
+                ])  # fmt: skip
+                con.execute("UPDATE books SET path=? WHERE id=?", (_BOOKS[1][2], other))
+            before = self._library_files()
+            for extra in ((), ("--drop-uncarried",)):
+                with self.subTest(other=other, extra=extra):
+                    code, out, _err = self.merge_cli(*extra)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"can't merge: {line}[{other}]", out)
+                    self.assertNotIn("source file", out)
+                    self.assertNotIn("--drop-uncarried", out)
+                    code, out, _err = self.merge_cli(*extra, "--format", "json")
+                    self.assertEqual(code, 1)
+                    (problem,) = json.loads(out)["plan"][0]["problems"]
+                    self.assertEqual((problem["book"], problem["kind"]), (2, "book"))
+                    code, out, _err = self.merge_apply(*extra)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"failed {line}[{other}]", out)
+                    self.assertEqual(self._library_files(), before)
+                    self.assertEqual(list(self.backups.iterdir()), [])
+
+    def _library_files(self):
+        return {
+            path.relative_to(self.tmpdir): path.read_bytes()
+            for path in self.tmpdir.rglob("*")
+            if path.is_file()
+        }
+
     def test_a_trash_move_that_fails_after_the_commit_is_not_called_rolled_back(self):
         with mock.patch(
             "cquarry.write.WritableCalibreDB._remove_book_dir",

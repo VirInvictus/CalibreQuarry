@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 5.35.1 (2027-01-01): Refuse to merge a book whose folder another book uses
+
+- `run merge` refuses when another book in the library uses the duplicate's folder, even with `--drop-uncarried`. In a damaged library two books can point to the same folder, and merging one used to move the other's files to the trash with it (#585).
+- To repair such a library, remove the extra record with `--remove-book ID --confirm-remove`. That leaves the files where they are, and the merge works again.
+- The check is in cquarry, so the floor is now `cquarry >= 3.21.1`.
+
 # 5.35.0 (2027-01-01): Show outdated EPUB grades and printed ISBNs that weren't stamped
 
 - `--epub-quality` marks saved grades that came from another version of Bindery than the one you have, and says how many there are. Nothing is graded again until you add `--epub-quality-refresh`. Grades saved before this release have no version, so they are marked too (#575).

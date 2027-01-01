@@ -24,7 +24,9 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
   `--merge-missing` runs after it, in the same batch. The preview uses
   `planning_writer()`, so Calibre may stay open. A format whose file is missing
   always stops the merge, even with `--drop-uncarried`. `incomplete` means the
-  commit landed and a later file move failed, so nothing was rolled back.
+  commit landed and a later file move failed, so nothing was rolled back. When
+  another book uses the duplicate's folder, cquarry 3.21.1 refuses and lists no
+  formats, so `plan_merge()` doesn't call them missing (5.35.1, #585).
 - **Entity renames (5.33.0, #579).** `action_rename_entity()` always passes
   `split_multi`, because cquarry 3.19.0 changed its default. The CLI and the
   menu split, as Calibre does. `PlanGate.plan_rename_entity()` stays literal
