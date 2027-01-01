@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.31.1.
+What's done, what's next. Updated as of v5.31.2.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -84,6 +84,7 @@ Standing rules, unchanged:
 | Setup help | `run config --check-tools` for the optional tools, and `run completion` for bash, zsh and fish (#525, #526) | 2026-12-31 | v5.30.0 |
 | Automatic covers | `--show-card` shows the cover in Ghostty and Kitty with nothing to set up (#554) | 2026-12-31 | v5.31.0 |
 | Https and sizes | https downloads for covers and plugins, text in a stored format size, and the cquarry 3.18.0 and vir-tui 2.19.0 floors (#563, #570, #572) | 2026-12-31 | v5.31.1 |
+| One disk walk | `--health` lists each folder once for both of its disk checks (the rest of #538) | 2026-12-31 | v5.31.2 |
 
 ## Open work
 
@@ -96,10 +97,6 @@ CalibreQuarry's own open work is in
       cquarry-plugins, Athenaeum), not scheduled; a dedicated design session
       picks it up. First parts of #374, #388, #389 and #391 already shipped
       (5.20.0 to 5.24.0).
-- [ ] **One disk walk for `--health` (#538)**: `tree_audit()` and cquarry's
-      `check_library_disk()` each walk the library and judge it by different
-      rules. Sharing one walk needs a cquarry change first. The rest of #538
-      shipped in 5.29.0.
 
 These items span several repositories:
 

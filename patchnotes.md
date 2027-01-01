@@ -1,5 +1,9 @@
 # CalibreQuarry Patch Notes
 
+# 5.31.2 (2026-12-31): Walk the library once for --health
+
+- `--health` reads each folder of the library once. Two of its checks used to walk the whole library separately. The counts are the same as before (#538).
+
 # 5.31.1 (2026-12-31): Fix https downloads and bad format sizes
 
 - `run cover-source --url` and plugins can download over https again. Every https download has crashed since 5.27.1. Certificates are checked against the site's name, as before (#563).

@@ -7,6 +7,11 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **One listing for `--health` (5.31.2, #538).** `show_health()` makes one
+  `LibraryListing` and hands it to `tree_audit()` and `check_library_disk()`. Its
+  entries are sorted, so `--audit` doesn't use it and keeps its row order. Read
+  folders in `tree_audit()` through `_entries()`, which handles the names a
+  listing refuses.
 - **Https fetches (5.31.1, #563).** `tests/test_https_fetch.py` runs
   `open_http()` against a TLS server on localhost, whose throwaway key is in
   `tests/localhost-test.pem`. Test a change to `httpfetch.py` there: a mocked

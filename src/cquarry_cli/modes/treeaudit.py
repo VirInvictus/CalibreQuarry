@@ -51,8 +51,10 @@ always report globally, since they belong to no restriction.
 
 import os
 import re
+from collections.abc import Sequence
 
 from cquarry.db import CalibreDB
+from cquarry.integrity import LibraryListing
 
 from cquarry_cli.style import C_WARN, color, progress_bar
 
@@ -181,8 +183,29 @@ def _norm_author_dir(path: str | None) -> str:
     return (path or "").replace(os.sep, "/").partition("/")[0]
 
 
-def tree_audit(db: CalibreDB, *, quiet: bool = False) -> list[dict[str, str]]:
-    """Walk the library tree read-only; return --audit rows for it."""
+def _entries(
+    libdir: str, listing: LibraryListing | None, *parts: str
+) -> Sequence[os.DirEntry[str]]:
+    """One folder's entries, from the shared listing when there is one.
+
+    The listing refuses some names a folder can really have, such as
+    ``C:x (1)``, and reads a backslash as a separator. Those are read here."""
+    rel = "/".join(parts)
+    if listing is not None and "\\" not in rel:
+        try:
+            return listing.entries(rel)
+        except ValueError:
+            pass
+    with os.scandir(os.path.join(libdir, *parts)) as scan:
+        return list(scan)
+
+
+def tree_audit(
+    db: CalibreDB, *, quiet: bool = False, listing: LibraryListing | None = None
+) -> list[dict[str, str]]:
+    """Walk the library tree read-only; return --audit rows for it. With a
+    ``listing``, folders it has already read are not read again (#538); the
+    rows are the same, but sorted by name within a folder."""
     libdir = os.path.dirname(os.path.abspath(db.db_path))
     origin = getattr(db, "origin", db)
     all_ids = origin.all_ids()
@@ -220,7 +243,6 @@ def tree_audit(db: CalibreDB, *, quiet: bool = False) -> list[dict[str, str]]:
             rel = (b["path"] or "").replace(os.sep, "/")
             if not rel:
                 continue
-            book_path = os.path.join(libdir, *rel.split("/"))
             if bulk_formats is not None:
                 claimed_files = bulk_formats.get(b["id"], [])
             else:
@@ -231,7 +253,7 @@ def tree_audit(db: CalibreDB, *, quiet: bool = False) -> list[dict[str, str]]:
                     if meta.get("name")
                 ]
             try:
-                entries = list(os.scandir(book_path))
+                entries = _entries(libdir, listing, *rel.split("/"))
             except FileNotFoundError:
                 rows.append(_row(b["id"], rel, "missing_book_dir"))
                 continue
@@ -275,7 +297,7 @@ def tree_audit(db: CalibreDB, *, quiet: bool = False) -> list[dict[str, str]]:
                     )
 
     try:
-        top = list(os.scandir(libdir))
+        top = _entries(libdir, listing)
     except OSError:
         # No readable library root: the disk-side classes would lie.
         return rows
@@ -287,7 +309,7 @@ def tree_audit(db: CalibreDB, *, quiet: bool = False) -> list[dict[str, str]]:
             rows.append(_row("", entry.name, "orphan_author_dir"))
             continue
         try:
-            book_dirs = list(os.scandir(entry.path))
+            book_dirs = _entries(libdir, listing, entry.name)
         except OSError as e:
             rows.append(_row("", entry.name, f"failed_folder: {e.strerror or e}"))
             continue
