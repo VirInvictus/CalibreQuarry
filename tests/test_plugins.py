@@ -1198,8 +1198,41 @@ class TestWriteGateApply(unittest.TestCase):
                     self.assertIn("selected books", label)
                 self.assertEqual(apply(writer), (0, "applied"))
                 writer.rename_entity.assert_called_once_with(
-                    "tags", "Before", "After", **kwargs
+                    "tags", "Before", "After", split_multi=False, **kwargs
                 )
+
+    def test_plan_rename_entity_is_literal_unless_asked_to_split(self) -> None:
+        """#579: plugins written before cquarry 3.19.0 expect one name."""
+        import sqlite3
+
+        from cquarry.write import WritableCalibreDB
+
+        from cquarry_cli.plugins.gates import PlanGate
+        from cquarry_cli.plugins.scratch import build_scratch
+
+        for options, names in (
+            ({}, {"Simon & Schuster"}),
+            ({"split_multi": True}, {"Simon", "Schuster"}),
+        ):
+            with (
+                self.subTest(options=options),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                scratch = build_scratch(Path(tmp) / "lib")
+                _label, rename = PlanGate().plan_rename_entity(
+                    "authors",
+                    "Scratch, Author",
+                    "Simon & Schuster",
+                    quiet=True,
+                    **options,
+                )
+                with WritableCalibreDB(str(scratch)) as writer:
+                    self.assertEqual(rename(writer), (0, "applied"))
+                con = sqlite3.connect(scratch)
+                self.addCleanup(con.close)
+                found = {r[0] for r in con.execute("SELECT name FROM authors")}
+                self.assertLessEqual(names, found)
+                self.assertEqual("Simon & Schuster" in found, not options)
 
     def test_action_gate_pairs(self) -> None:
         self.enterContext(

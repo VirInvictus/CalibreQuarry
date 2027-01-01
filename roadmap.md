@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.32.0.
+What's done, what's next. Updated as of v5.33.0.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -86,6 +86,7 @@ Standing rules, unchanged:
 | Https and sizes | https downloads for covers and plugins, text in a stored format size, and the cquarry 3.18.0 and vir-tui 2.19.0 floors (#563, #570, #572) | 2026-12-31 | v5.31.1 |
 | One disk walk | `--health` lists each folder once for both of its disk checks (the rest of #538) | 2026-12-31 | v5.31.2 |
 | Mouse and shared covers | The book picker works with the mouse, and `run cover-duplicates` lists books with the same cover image (#564, #571) | 2026-12-31 | v5.32.0 |
+| Renames with several parts | `--rename-entity` splits like Calibre, `--entity-literal` keeps one name, and plugins stay literal (#579) | 2027-01-01 | v5.33.0 |
 
 ## Open work
 

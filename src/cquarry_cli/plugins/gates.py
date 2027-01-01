@@ -376,15 +376,25 @@ class PlanGate:
         new: str,
         *,
         restrict_to_book_ids: list[int] | None = None,
+        split_multi: bool = False,
         quiet: bool = False,
     ) -> tuple[str, object]:
-        """Plan a whole-library or selected-book entity rename."""
+        """Plan a whole-library or selected-book entity rename.
+
+        ``new`` is stored as one literal name unless ``split_multi`` is set
+        (#579). ``--rename-entity`` splits by default; plugins written before
+        cquarry 3.19.0 rely on the literal name."""
         label = f"rename {kind} {old!r} -> {new!r}"
         if restrict_to_book_ids is not None:
             require_engine("scoped entity rename", ">=2.0.0")
             label += " on selected books"
         action = writeops.action_rename_entity(
-            kind, old, new, restrict_to_book_ids=restrict_to_book_ids, quiet=quiet
+            kind,
+            old,
+            new,
+            restrict_to_book_ids=restrict_to_book_ids,
+            split_multi=split_multi,
+            quiet=quiet,
         )
         return label, action
 

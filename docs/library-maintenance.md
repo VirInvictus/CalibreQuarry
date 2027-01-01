@@ -26,6 +26,8 @@ Other selectors include `--from-search`, `--from-untagged`, and `--from-manifest
 
 To rename a tag on some books only, use `--batch-rename-tag`. Books that don't have the old tag aren't changed. `--rename-entity tags OLD NEW` renames it in the whole library.
 
+As in Calibre, a comma in the new tag makes several tags: `--rename-entity tags Fiction "Modern Art, New"` gives `Modern Art` and `New`. For authors the separator is `&`. Add `--entity-literal` to keep one name, for example for the author `Simon & Schuster`.
+
 ```bash
 cquarry --db "$db" --from-search 'vl:"Sci-Fi Wing"' --batch-rename-tag Scifi "Science Fiction" --preview
 ```

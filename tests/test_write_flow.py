@@ -626,6 +626,90 @@ class TestRenameEntityAndSortSetters(_TempDBCase):
         self.assertEqual(rc, 1)  # cquarry's ValueError: validation, not usage
         self.assertIn("Nope", err.getvalue())
 
+    def _rename(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                rc = main(["--rename-entity", *args, "--db", self.db_path])
+            except SystemExit as e:
+                rc = e.code
+        return rc, out.getvalue(), err.getvalue()
+
+    def _book_tags(self, book):
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            return {
+                row[0]
+                for row in con.execute(
+                    "SELECT t.name FROM tags t JOIN books_tags_link l ON l.tag = t.id "
+                    "WHERE l.book = ?",
+                    (book,),
+                )
+            }
+
+    def test_a_new_name_with_a_comma_makes_two_tags(self):
+        self._seed_tags()
+        rc, _out, err = self._rename("tags", "Fic.SciFi", "Modern Art, New")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self._book_tags(1), {"Modern Art", "New"})
+
+    def test_entity_split_is_still_accepted(self):
+        self._seed_tags()
+        rc, _out, err = self._rename(
+            "tags", "Fic.SciFi", "Modern Art, New", "--entity-split"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self._book_tags(1), {"Modern Art", "New"})
+
+    def test_entity_literal_keeps_one_name(self):
+        self._seed_tags()
+        rc, _out, err = self._rename(
+            "tags", "Fic.SciFi", "Modern Art, New", "--entity-literal"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self._book_tags(1), {"Modern Art, New"})
+
+    def test_entity_literal_keeps_an_ampersand_in_an_author(self):
+        for flags, names in (
+            (["--entity-literal"], ["Simon & Schuster"]),
+            ([], ["Simon", "Schuster"]),
+        ):
+            with (
+                self.subTest(flags=flags),
+                contextlib.closing(sqlite3.connect(self.db_path)) as con,
+            ):
+                old = con.execute("SELECT name FROM authors").fetchone()[0]
+                rc, _out, err = self._rename("authors", old, "Simon & Schuster", *flags)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(
+                    [r[0] for r in con.execute("SELECT name FROM authors ORDER BY id")],
+                    names,
+                )
+
+    def test_a_blank_new_name_is_a_usage_error(self):
+        self._seed_tags()
+        for new in ("", "   ", " , ,"):
+            with self.subTest(new=new):
+                rc, out, err = self._rename("tags", "Fic.SciFi", new)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn("non-empty new name", err)
+        self.assertEqual(self._tags(), ["Fic.SciFi", "Fic.Science Fiction"])
+
+    def test_split_and_literal_refuse_each_other(self):
+        self._seed_tags()
+        rc, _out, err = self._rename(
+            "tags", "Fic.SciFi", "A, B", "--entity-literal", "--entity-split"
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("not allowed with", err)
+        self.assertEqual(self._tags(), ["Fic.SciFi", "Fic.Science Fiction"])
+
+    def test_entity_literal_needs_a_rename(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main(["--entity-literal", "--db", self.db_path])
+        self.assertEqual(rc, 2)
+        self.assertIn("--entity-literal modify", err.getvalue())
+
     def test_sort_setters_store_verbatim(self):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -757,11 +841,11 @@ class TestRenameEntityDisplayFormParity(_TempDBCase):
         self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
         con = sqlite3.connect(self.db_path)
         try:
-            # One row, renamed; its hand-tuned sort survives; both books
-            # still ride it.
+            # One row, renamed, with a sort key made from the new name
+            # (cquarry 3.19.1); both books still ride it.
             self.assertEqual(
                 con.execute("SELECT id, name, sort FROM authors").fetchall(),
-                [(1, "B, Author", "A, Author")],
+                [(1, "B, Author", "B, Author")],
             )
             self.assertEqual(
                 con.execute(

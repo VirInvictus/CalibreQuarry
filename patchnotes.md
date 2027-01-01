@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.33.0 (2027-01-01): Split multi-part renames like Calibre, or keep the name literal
+
+- `--rename-entity` makes several names when the new one has several parts, as Calibre does. Tags and multi-value text columns split on commas, authors and name columns on `&`. Renaming the tag `Fiction` to `Modern Art, New` gives two tags. With cquarry 3.19.0 or newer this already happened, with no way to turn it off (#579).
+- The new `--entity-literal` keeps the name whole, such as the author `Simon & Schuster`. `--entity-split` still works, but it asks for what is now the default (#579).
+- A blank new name is refused with exit 2. With cquarry 3.19.0 or newer it exited 0 and said the spelling was already current (#579).
+- Plugins rename to the literal name again, as they did before cquarry 3.19.0. `PlanGate.plan_rename_entity()` takes `split_multi=True` to split (#579).
+- The floor is now `cquarry >= 3.19.1`. Renaming an author also gives them a new sort name made from the new name, and replaces one you set by hand.
+
 # 5.32.0 (2026-12-31): Use the book picker with the mouse and find shared covers
 
 - The book picker works with the mouse, in `--pick`, `--from-pick` and the menu. Click a row to move to it, double-click to pick it, and use the wheel to move through the list. When you can pick several books, click a `[ ]` box to mark one; a double-click doesn't finish. The hints on the bottom row are buttons. The keyboard works as before, and `VIR_TUI_MOUSE=0` turns the mouse off (#571).

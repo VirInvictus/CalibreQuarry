@@ -1871,6 +1871,7 @@ def _main(argv: list[str] | None = None) -> int:
                     "entity-search",
                     getattr(root_args, "entity_search", None) is not None,
                 ),
+                ("entity-literal", getattr(root_args, "entity_literal", False)),
                 ("entity-split", getattr(root_args, "entity_split", False)),
                 (
                     "entity-series-preference",
