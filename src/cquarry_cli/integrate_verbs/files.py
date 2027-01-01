@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cquarry_cli import guards, integrate
 from cquarry_cli.integrate_verbs.report import _print_plan, _print_results
+from cquarry_cli.restrict import stored_size
 from cquarry_cli.targets import resolve_targets
 
 # convert: formats ebook-convert can produce; polish/cover: EPUB only.
@@ -61,7 +62,7 @@ def plan_convert(db, args) -> list[dict]:
                 source = want
         else:
             candidates = [
-                (meta.get("size_bytes") or 0, fmt)
+                (stored_size(meta) or 0, fmt)
                 for fmt, meta in formats.items()
                 if fmt.upper() != to_fmt
             ]

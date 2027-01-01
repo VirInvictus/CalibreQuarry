@@ -25,6 +25,7 @@ from cquarry.opf import parse_opf
 
 from cquarry_cli.modes.common import series_index_value
 from cquarry_cli.modes.common import emit_json
+from cquarry_cli.restrict import stored_size
 from cquarry_cli.style import C_DIM, C_HEADER, C_WARN, color
 
 _ANNOT_PREVIEW = 8
@@ -182,7 +183,7 @@ def _show_formats(d, verification: dict[str, dict] | None = None) -> None:
     print(color("Formats:", C_HEADER))
     for fmt in sorted(fmts):
         info = fmts[fmt]
-        size = _human_size(info.get("size_bytes"))
+        size = _human_size(stored_size(info))
         ver = verification.get(fmt) or {}
         if not os.path.exists(info.get("path") or ""):
             note = color("  [file missing on disk]", C_WARN)

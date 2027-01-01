@@ -65,6 +65,13 @@ def restrict_refusal(args: argparse.Namespace) -> str | None:
     return None
 
 
+def stored_size(row: dict) -> int | float | None:
+    """A format row's stored size, or None when it isn't a number: a damaged
+    database can hold text there, and ``get_formats()`` passes it on (#572)."""
+    size = row.get("size_bytes")
+    return size if isinstance(size, (int, float)) else None
+
+
 def evaluate_search(db: CalibreDB, expression: str) -> set[int]:
     """Validate before reading book rows and honor the active view.
 
@@ -460,5 +467,5 @@ class RestrictedView(CalibreDB):
             for fmt, meta in CalibreDB.get_formats(self, b["id"]).items():
                 slot = stats.setdefault(fmt.upper(), {"count": 0, "bytes": 0})
                 slot["count"] += 1
-                slot["bytes"] += meta.get("size_bytes") or 0
+                slot["bytes"] += stored_size(meta) or 0
         return dict(sorted(stats.items()))
