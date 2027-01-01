@@ -2257,6 +2257,12 @@ def _build_run_subparser(sub) -> None:
         help="per-URL fetch ceiling (default 60)",
     )
 
+    rsub.add_parser(
+        "cover-duplicates",
+        parents=[common_p, targets_p],
+        help="list books that share one cover image",
+    )
+
     exp = rsub.add_parser(
         "export",
         parents=[common_p, apply_p, targets_p],

@@ -142,6 +142,8 @@ selected IDs to another command, which reads them with `--ids -` or `--book -`.
 Tab marks a book, Enter confirms, and Esc cancels. Add
 `--restrict 'tags:Unread'` to scope the list, `--pick-field path` to emit one
 absolute format path per book, or `--template` to choose what each line says.
+The mouse works too: click a row or its `[ ]` box, and click the hints at the
+bottom.
 
 ```sh
 cquarry --pick | cquarry --book -

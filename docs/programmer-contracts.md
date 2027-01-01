@@ -7,6 +7,14 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Mouse in the picker (5.32.0, #571).** `pick_books()` builds its `HitMap` in
+  the draw loop, next to each row and hint. A click on a hint becomes that
+  hint's key, so the key handling stays in one place.
+- **`run cover-duplicates` (5.32.0, #564).** It compares every cover even when
+  `--ids` or `--search` is given, because a wrong cover can come from any book;
+  only the report is narrowed. Volumes of one series are `needs-eyes`. A cover
+  with a file size of its own is never read. A cover that can't be read exits 1,
+  so a partial check doesn't look clean.
 - **One listing for `--health` (5.31.2, #538).** `show_health()` makes one
   `LibraryListing` and hands it to `tree_audit()` and `check_library_disk()`. Its
   entries are sorted, so `--audit` doesn't use it and keeps its row order. Read
