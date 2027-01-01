@@ -1,5 +1,15 @@
 # CalibreQuarry Patch Notes
 
+# 5.34.0 (2027-01-01): Keep highlights and extra files when merging books
+
+- `run merge` copies the duplicate's highlights, bookmarks and extra files, such as `data/notes.txt`, to the keeper. They used to go to the trash with the duplicate, and the preview didn't say so. An extra file whose name is taken goes in a `merge conflict` folder (#580).
+- Highlights and bookmarks only fit the exact file they were made in. When the keeper has a different one, the merge is refused and the preview exits 1. `--drop-uncarried` merges anyway and loses them. Last-read positions are never copied (#580).
+- The preview lists everything that is copied, lost or in the way. In JSON these are `files`, `annotations`, `lost` and `problems` (#580).
+- A format that moves to the keeper is named like the keeper's other files.
+- If the duplicate's folder can't be moved to the trash after the merge is saved, the result is now `incomplete` and points to `run recover`. It used to crash and delete the formats it had just copied.
+- Plugins can merge books with `PlanGate.plan_merge_books()` and check first with `PlanGate.preview_merge_books()`. Neither touches metadata (#580).
+- The floor is now `cquarry >= 3.21.0`.
+
 # 5.33.0 (2027-01-01): Split multi-part renames like Calibre, or keep the name literal
 
 - `--rename-entity` makes several names when the new one has several parts, as Calibre does. Tags and multi-value text columns split on commas, authors and name columns on `&`. Renaming the tag `Fiction` to `Modern Art, New` gives two tags. With cquarry 3.19.0 or newer this already happened, with no way to turn it off (#579).

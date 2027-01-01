@@ -702,6 +702,44 @@ class PlanGate:
         tail = " (files -> trash)" if delete_files == "trash" else ""
         return f"remove book {book_id}{tail}", action
 
+    def plan_merge_books(
+        self,
+        book_id: int,
+        source_ids: list[int],
+        *,
+        uncarried: str = "refuse",
+        quiet: bool = False,
+    ) -> tuple[str, object]:
+        """Move the formats, extra files, highlights and bookmarks of other
+        books into ``book_id``, then those books to ``.caltrash`` (#580).
+
+        No metadata is merged; plan it with the other factories and put those
+        actions after this one. The pass fails, and nothing is written, when
+        something can't be carried, such as highlights made in a different
+        file. ``uncarried="drop"`` accepts that loss."""
+        source_ids = list(source_ids)
+        action = writeops.action_merge_books(
+            book_id, source_ids, uncarried=uncarried, quiet=quiet
+        )
+        merged = ", ".join(f"#{source}" for source in source_ids)
+        return f"merge {merged} into book {book_id} (files -> trash)", action
+
+    def preview_merge_books(
+        self,
+        db_path: str,
+        book_id: int,
+        source_ids: list[int],
+        *,
+        uncarried: str = "refuse",
+    ) -> dict:
+        """What :meth:`plan_merge_books` would do, for a dry run: cquarry's
+        ``merge_books()`` report. ``problems`` lists what would refuse it and
+        ``warnings`` what ``uncarried="drop"`` would lose. It reads a private
+        copy of the database, so Calibre may stay open."""
+        return writeops.preview_merge_books(
+            db_path, book_id, list(source_ids), uncarried=uncarried
+        )
+
     def plan_notes(
         self,
         *,

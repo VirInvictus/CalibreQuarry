@@ -1,13 +1,14 @@
-"""run merge: move unique formats, and with --merge-missing the metadata the
-keeper lacks, to the keeper; trash the duplicate."""
+"""run merge: move unique formats, extra files, highlights and bookmarks, and
+with --merge-missing the metadata the keeper lacks, to the keeper; trash the
+duplicate."""
 
 from __future__ import annotations
 
-import shutil
 import sqlite3
 import sys
 from pathlib import Path
 
+from cquarry.db import CalibreDB
 from cquarry.helpers import (
     SENTINEL_DATE_PREFIXES,
     is_safe_book_path,
@@ -16,7 +17,14 @@ from cquarry.helpers import (
 )
 
 from cquarry_cli import integrate, writeops
-from cquarry_cli.integrate_verbs.report import _print_plan, _print_results
+from cquarry_cli.integrate_verbs.report import (
+    _loss_line,
+    _print_plan,
+    _print_results,
+)
+
+#: The problems --drop-uncarried can accept. The rest always stop a merge.
+_DROPPABLE = ("annotations", "file")
 
 
 def plan_merge(db, args) -> list[dict]:
@@ -43,6 +51,36 @@ def plan_merge(db, args) -> list[dict]:
         "action": "merge",
         "duplicate": int(duplicate),
         "moves": moves,
+    }
+    report = writeops.preview_merge_books(
+        db.db_path,
+        int(keeper),
+        [int(duplicate)],
+        uncarried="drop" if getattr(args, "drop_uncarried", False) else "refuse",
+    )
+    # The engine skips a format without a file; here that stops the merge, so
+    # the duplicate isn't removed while its record still promises one (#85).
+    missing = [
+        {
+            "book": int(duplicate),
+            "kind": "format",
+            "name": move["fmt"],
+            "reason": "source file is empty"
+            if Path(move["src"]).is_file()
+            else "source file missing",
+        }
+        for move in moves
+        if move["fmt"].upper()
+        not in {row["format"] for row in report["formats"]["added"]}
+    ]
+    plan |= {
+        "files": [
+            {"path": row["relpath"], "written_as": row["written_as"]}
+            for row in report["files"]
+        ],
+        "annotations": report["annotations"],
+        "problems": missing + report["problems"],
+        "lost": report["warnings"],
     }
     if getattr(args, "merge_missing", False):
         plan["metadata"] = plan_metadata(db, int(keeper), int(duplicate))
@@ -180,16 +218,10 @@ def _metadata_actions(keeper: int, metadata: dict) -> list:
 _NOTHING: dict = {"fill": {}, "tags": [], "identifiers": {}, "cover": None}
 
 
-class _MergeAborted(Exception):
-    """Internal rollback sentinel: a failed move aborts the merge batch
-    so the duplicate survives and no partial registration commits."""
-
-
 def _keeper_directory(db, keeper_row: dict) -> Path:
     """The keeper's directory, refusing an unsafe catalogued path (#530):
     a books.path of "" or ".." once dropped format files into the library
-    root, because ``Path(root) / ""`` IS the root. Checked at plan time
-    and again at apply time (before any directory is made). The refusal
+    root, because ``Path(root) / ""`` IS the root. The refusal
     names the STORED spelling: cquarry's reader blanks an escaping path
     to "" at hydration, so the sanitized value alone would hide what the
     catalogue actually holds."""
@@ -211,141 +243,89 @@ def _keeper_directory(db, keeper_row: dict) -> Path:
     return Path(db.db_path).resolve().parent / path
 
 
+def _removed(db_path: str, book_id: int) -> bool:
+    with CalibreDB(db_path) as db:
+        return book_id not in db.all_ids()
+
+
+def _apply_merge(db, plan: dict, *, drop: bool) -> None:
+    """Merge in one batch and record the outcome on ``plan``."""
+    step = ""
+    try:
+        with integrate.WritableCalibreDB(db.db_path) as wdb, wdb.batch():
+            # The engine plans again inside the batch, so a change since the
+            # preview is checked too.
+            writeops.action_merge_books(
+                plan["book"],
+                [plan["duplicate"]],
+                uncarried="drop" if drop else "refuse",
+                quiet=True,
+            )(wdb)
+            step = "metadata: "
+            for action in _metadata_actions(
+                plan["book"], plan.get("metadata") or _NOTHING
+            ):
+                action(wdb)
+            step = ""
+    except (OSError, ValueError) as e:
+        if not _removed(db.db_path, plan["duplicate"]):
+            plan["results"] = [
+                {**move, "result": "rolled_back"} for move in plan["moves"]
+            ]
+            plan["result"] = "failed"
+            plan["detail"] = f"{step}{e}"
+            return
+        # The database has the merge, and only a file move after the commit
+        # failed. The engine's journal lets `run recover` finish it.
+        plan["result"] = "incomplete"
+        plan["detail"] = (
+            f"the merge is saved, but its file work stopped: {e}. "
+            "Run `cquarry run recover` to finish it."
+        )
+    else:
+        plan["result"] = "applied"
+    plan["results"] = [{**move, "result": "applied"} for move in plan["moves"]]
+
+
 def run_merge(db, args, *, apply: bool, before_apply=None) -> int:
     try:
         plans = plan_merge(db, args)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
+    except OSError as e:
+        print(f"ERROR: could not plan the merge: {e}", file=sys.stderr)
+        return 1
+    drop = bool(getattr(args, "drop_uncarried", False))
+    hint = (
+        "--drop-uncarried merges anyway and loses them."
+        if all(
+            problem["kind"] in _DROPPABLE for p in plans for problem in p["problems"]
+        )
+        else ""
+    )
     if not apply:
-        return _print_plan(plans, args, "merge plan")
-    if before_apply and (rc := before_apply()):
-        return rc
-    applied = failed = 0
+        return _print_plan(plans, args, "merge plan", refusal_hint=hint)
     for p in plans:
-        p["results"] = []
-        ok = True
-        copied: list[Path] = []
-        merged = False
-        try:
-            with integrate.WritableCalibreDB(db.db_path) as wdb:
-                with wdb.batch():
-                    try:
-                        keeper_dir = _keeper_directory(db, db.get_book(p["book"]))
-                    except ValueError as e:
-                        p["detail"] = str(e)
-                        raise _MergeAborted() from None
-                    keeper_dir.mkdir(parents=True, exist_ok=True)
-                    for move in p["moves"]:
-                        src = Path(move["src"])
-                        if not src.exists():
-                            p["results"].append(
-                                {
-                                    **move,
-                                    "result": "failed",
-                                    "detail": "source file missing",
-                                }
-                            )
-                            ok = False
-                            continue
-                        # A same-named keeper file is never overwritten:
-                        # the copy derives a non-colliding stem and the
-                        # registration names what actually landed.
-                        target = keeper_dir / src.name
-                        if target.exists():
-                            n = 2
-                            while (keeper_dir / f"{src.stem}-{n}{src.suffix}").exists():
-                                n += 1
-                            target = keeper_dir / f"{src.stem}-{n}{src.suffix}"
-                        # The copy is tracked BEFORE it starts: a mid-write
-                        # OSError (ENOSPC, EIO) must leave the partial in
-                        # the abort cleanup's hands, not orphaned.
-                        copied.append(target)
-                        try:
-                            shutil.copy2(src, target)
-                        except OSError as e:
-                            p["results"].append(
-                                {
-                                    **move,
-                                    "result": "failed",
-                                    "detail": f"copy failed: {e}",
-                                }
-                            )
-                            ok = False
-                            continue
-                        try:
-                            wdb.add_format(
-                                p["book"],
-                                move["fmt"],
-                                target.stem,
-                                target.stat().st_size,
-                            )
-                        except ValueError as e:
-                            # cquarry's add_format RAISES on an existing
-                            # format (the keeper gained it between plan
-                            # and apply): a failed row that aborts the
-                            # merge, never a traceback.
-                            p["results"].append(
-                                {
-                                    **move,
-                                    "result": "failed",
-                                    "detail": f"registration failed: {e}",
-                                }
-                            )
-                            ok = False
-                            continue
-                        p["results"].append({**move, "result": "applied"})
-                    if not ok:
-                        # A failed move means NO merge (#85): the
-                        # duplicate keeps its row and its files instead
-                        # of riding the trash behind a "failed" report,
-                        # and the partial add_format rows roll back.
-                        raise _MergeAborted()
-                    try:
-                        for action in _metadata_actions(
-                            p["book"], p.get("metadata") or _NOTHING
-                        ):
-                            action(wdb)
-                    except (OSError, ValueError) as e:
-                        p["detail"] = f"metadata: {e}"
-                        raise _MergeAborted() from None
-                    # The duplicate's removal lands in cquarry 1.20's trash
-                    # (.caltrash/b/<id>/, recoverable by hand until expired).
-                    # An occupied trash destination or a removal refusal is
-                    # a failed merge, not a traceback (#530): the batch
-                    # rolls back and the duplicate stays whole.
-                    try:
-                        wdb.remove_book(p["duplicate"], delete_files="trash")
-                    except (OSError, ValueError) as e:
-                        p["detail"] = f"trash: {e}"
-                        raise _MergeAborted() from None
-                # The flag moves AFTER the batch block: cquarry can roll
-                # back on a rejected commit at batch exit, and the copies
-                # must follow the registrations either way.
-                merged = True
-        except _MergeAborted:
-            # The batch rolled back and the finally below unlinks the
-            # copies, so any move row that said "applied" is now
-            # "rolled_back" (#530): the report must name the state the
-            # disk and database are actually in.
-            for row in p["results"]:
-                if row["result"] == "applied":
-                    row["result"] = "rolled_back"
-        finally:
-            # Anything short of a completed merge cleans its copies: a
-            # failed plan, or an unexpected error (whose batch the
-            # WritableCalibreDB already rolled back), leaves no orphan
-            # bytes in the keeper directory.
-            if not merged:
-                for target in copied:
-                    target.unlink(missing_ok=True)
-        p["result"] = "applied" if merged and ok else "failed"
-        if not ok:
-            p["detail"] = "; ".join(
-                f"{r['fmt']}: {r['detail']}"
-                for r in p["results"]
-                if r["result"] == "failed"
-            )
-        applied += 1 if merged and ok else 0
-        failed += 0 if merged and ok else 1
-    return _print_results(plans, args, applied, failed)
+        if not p["problems"]:
+            continue
+        reasons = {
+            problem["name"]: problem["reason"]
+            for problem in p["problems"]
+            if problem["kind"] == "format"
+        }
+        p["results"] = [
+            {**move, "result": "failed", "detail": reasons[move["fmt"]]}
+            for move in p["moves"]
+            if move["fmt"] in reasons
+        ]
+        p["result"] = "failed"
+        lines = [_loss_line(problem, p["annotations"]) for problem in p["problems"]]
+        p["detail"] = "; ".join(lines) + (f". {hint}" if hint else "")
+    todo = [p for p in plans if "result" not in p]
+    if todo and before_apply and (rc := before_apply()):
+        return rc
+    for p in todo:
+        _apply_merge(db, p, drop=drop)
+    applied = sum(p["result"] == "applied" for p in plans)
+    return _print_results(plans, args, applied, len(plans) - applied)

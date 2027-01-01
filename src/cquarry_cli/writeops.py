@@ -1125,6 +1125,34 @@ def action_remove_book(book_id, *, delete_files=None, quiet=False):
     return _do_remove
 
 
+def action_merge_books(dest_id, src_ids, *, uncarried="refuse", quiet=False):
+    """Move other books' formats, extra files, highlights and bookmarks into
+    ``dest_id``, then move those books to the trash (#580).
+
+    Always ``metadata=False``: the engine's metadata rules also fill custom
+    columns, the protected reading-state ones included."""
+    src_ids = list(src_ids)
+
+    def _do(wdb):
+        report = wdb.merge_books(dest_id, src_ids, metadata=False, uncarried=uncarried)
+        if not quiet:
+            merged = ", ".join(str(book_id) for book_id in report["removed"])
+            print(f"Merged book(s) {merged} into book {dest_id}.")
+        return 0, "applied"
+
+    return _do
+
+
+def preview_merge_books(db_path, dest_id, src_ids, *, uncarried="refuse") -> dict:
+    """The engine's report for :func:`action_merge_books`, written nowhere."""
+    from cquarry_cli.backups import planning_writer
+
+    with planning_writer(db_path) as wdb:
+        return wdb.merge_books(
+            dest_id, src_ids, metadata=False, uncarried=uncarried, dry_run=True
+        )
+
+
 # ---------------------------------------------------------------------------
 # op_* executors: open their own WritableCalibreDB and run one verb. The TUI
 # calls these directly; the CLI reaches the same mutations through

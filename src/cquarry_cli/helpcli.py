@@ -547,8 +547,13 @@ VERB_PROSE: dict[str, str] = {
     ),
     "merge": (
         "Fold --duplicate ID into --keeper ID: the keeper gains every format\n"
-        "it lacks from the duplicate, and the duplicate's files move to\n"
-        ".caltrash, never deleted. The duplicate's metadata is discarded\n"
+        "it lacks from the duplicate, its extra files, and its highlights and\n"
+        "bookmarks. The duplicate's folder moves to .caltrash, never deleted.\n"
+        "Highlights and bookmarks only fit the exact file they were made in.\n"
+        "When the keeper has a different one, the merge is refused and the\n"
+        "plan exits 1; --drop-uncarried merges anyway and loses them.\n"
+        "Last-read positions are never copied.\n"
+        "The duplicate's metadata is discarded\n"
         "unless you pass --merge-missing: that fills the keeper's empty\n"
         "publisher, date, series, languages, comments and cover, and adds the\n"
         "duplicate's tags and identifiers. The keeper's own values stay, and\n"

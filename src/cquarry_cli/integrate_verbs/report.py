@@ -49,12 +49,66 @@ def _metadata_lines(metadata: dict) -> list[str]:
     return lines or ["no metadata to copy"]
 
 
-def _print_plan(plans: list[dict], args, title: str) -> int:
+_ANNOTATION_REASONS = {
+    "no_format": "the keeper doesn't have that format",
+    "file_missing": "one of the two files is missing",
+    "file_differs": "the keeper's file is a different one",
+    "unreadable": "they can't be read",
+}
+
+
+def _loss_line(problem: dict, annotations: dict) -> str:
+    """One thing a merge can't carry over, in words."""
+    name, reason = problem["name"], problem["reason"]
+    if problem["kind"] != "annotations":
+        return f"{name}: {reason}"
+    counts = [
+        row
+        for row in annotations["uncarried"]
+        if (row["format"], row["reason"]) == (name, reason)
+    ]
+    found = {
+        what: sum(row.get(key, 0) for row in counts)
+        for what, key in (
+            ("highlight(s)", "highlights"),
+            ("bookmark(s)", "bookmarks"),
+            ("unreadable annotation(s)", "count"),
+        )
+    }
+    marks = " and ".join(f"{n} {what}" for what, n in found.items() if n)
+    return f"{name}: {marks}, and {_ANNOTATION_REASONS.get(reason, reason)}"
+
+
+def _carry_lines(plan: dict) -> list[str]:
+    """The files, highlights and bookmarks a merge copies, refuses or loses."""
+    lines = [
+        f"copy {row['path']}"
+        + (f" as {row['written_as']}" if row["written_as"] != row["path"] else "")
+        for row in plan["files"]
+    ]
+    annotations = plan["annotations"]
+    if annotations["written"]:
+        lines.append(f"copy {annotations['written']} highlight(s) and bookmark(s)")
+    for word, key in (("can't merge", "problems"), ("lost", "lost")):
+        # Two readers' marks in one format make the same line twice.
+        lines += dict.fromkeys(
+            f"{word}: {_loss_line(problem, annotations)}" for problem in plan[key]
+        )
+    return lines
+
+
+def _print_plan(plans: list[dict], args, title: str, *, refusal_hint: str = "") -> int:
+    """Print a plan. Exit 1 when it has ``problems`` that stop an apply."""
+    refused = any(p.get("problems") for p in plans)
     if getattr(args, "format", None) == "json":
         emit_verb_json({"plan": plans})
-        return 0
+        return int(refused)
     if getattr(args, "quiet", False):
-        return 0
+        for p in plans:
+            for problem in p.get("problems", ()):
+                line = _loss_line(problem, p["annotations"])
+                print(f"  #{p['book']}: {line}", file=sys.stderr)
+        return int(refused)
     print(f"{title} ({len(plans)}):")
     for p in plans:
         detail = p.get("detail") or p.get("source") or ""
@@ -64,9 +118,15 @@ def _print_plan(plans: list[dict], args, title: str) -> int:
         if detail:
             line += f" {detail}"
         print(line)
+        if "files" in p:
+            for extra in _carry_lines(p):
+                print(f"    {extra}")
         if "metadata" in p:
             for extra in _metadata_lines(p["metadata"]):
                 print(f"    {extra}")
+    if refused:
+        print(f"\nDry run: --apply would refuse this. {refusal_hint}".rstrip())
+        return 1
     print(
         "\nDry run: nothing executed. Pass --apply to run it "
         "(Calibre closed, --backup-dir outside the library)."
