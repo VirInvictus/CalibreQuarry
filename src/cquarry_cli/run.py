@@ -197,6 +197,10 @@ def dispatch_run(args) -> int:
         from cquarry_cli.db_maintain import run_refresh_sizes
 
         return run_refresh_sizes(args)
+    if args.phase == "cover-duplicates":
+        from cquarry_cli.coverdupes import run_cover_duplicates
+
+        return run_cover_duplicates(args)
     if args.phase == "recover":
         from cquarry_cli.db_maintain import run_recover
 

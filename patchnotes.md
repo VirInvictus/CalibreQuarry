@@ -1,5 +1,10 @@
 # CalibreQuarry Patch Notes
 
+# 5.32.0 (2026-12-31): Use the book picker with the mouse and find shared covers
+
+- The book picker works with the mouse, in `--pick`, `--from-pick` and the menu. Click a row to move to it, double-click to pick it, and use the wheel to move through the list. When you can pick several books, click a `[ ]` box to mark one; a double-click doesn't finish. The hints on the bottom row are buttons. The keyboard works as before, and `VIR_TUI_MOUSE=0` turns the mouse off (#571).
+- `cquarry run cover-duplicates` lists books that have exactly the same cover image, which is how a cover on the wrong book shows up. A group is `same-work` when its titles match and the books share an author, and `needs-eyes` when not. `--ids` or `--search` shows only groups with one of those books, compared with the whole library. It only reads, so Calibre can stay open, and `--format json` works (#564).
+
 # 5.31.2 (2026-12-31): Walk the library once for --health
 
 - `--health` reads each folder of the library once. Two of its checks used to walk the whole library separately. The counts are the same as before (#538).

@@ -90,6 +90,7 @@ RUN_EFFECTS = {
     "polish": (_R, _W),
     "cover": (_R, _W),
     "cover-source": (_R, _W, _N),
+    "cover-duplicates": (_R,),
     "export": (_R, _F),
     "merge": (_R, _W),
     "flush": (_R, _W),

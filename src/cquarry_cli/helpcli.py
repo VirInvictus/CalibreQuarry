@@ -241,6 +241,7 @@ RUN_STAGES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("polish", "ebook-polish EPUBs (smarten, subset, jacket, ...)"),
             ("cover", "set or remove covers"),
             ("cover-source", "source covers for coverless books (the ladder)"),
+            ("cover-duplicates", "list books that share one cover image"),
             ("export", "copy format files and sidecars to a directory"),
             ("merge", "fold a duplicate into a keeper book"),
             ("flush", "embed the OPF-dirty queue (calibredb embed_metadata)"),
@@ -602,6 +603,15 @@ VERB_PROSE: dict[str, str] = {
         "verb's own transaction boundary. --no-vacuum/--no-analyze/\n"
         "--no-fts narrow it; --integrity-check adds the PRAGMA check at\n"
         "--apply (the dry run always reports it)."
+    ),
+    "cover-duplicates": (
+        "List the books whose cover.jpg files are identical, which is how a\n"
+        "cover on the wrong book shows up. A group is same-work when every\n"
+        "pair has the same title and a shared author, and needs-eyes when not.\n"
+        "That is advice: look at the covers before you change one. --ids or\n"
+        "--search lists only groups with one of those books, compared with the\n"
+        "whole library. It only reads, so Calibre can stay open. Exits 1 when\n"
+        "a cover can't be read."
     ),
     "refresh-sizes": (
         "Re-sync every format row's stored size to the file's on-disk\n"

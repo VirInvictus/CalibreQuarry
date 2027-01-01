@@ -13,7 +13,9 @@ from vir_tui import (
     CP_ITEM,
     CP_SELECTED,
     CP_TITLE,
+    HitMap,
     interactive_session,
+    read_mouse,
     safe_addstr,
 )
 
@@ -45,17 +47,19 @@ def pick_books(screen, db: CalibreDB, *, multiple: bool = False) -> list[dict]:
     marked: set[int] = set()
     query = ""
     cursor = first = 0
-    hints = "Type to filter / Up Down / Enter / Esc"
+    # Each hint and the key a click on it stands for.
+    hints = [("Type to filter", None), ("Up Down", None)]
     if multiple:
-        hints = (
-            "Type to filter / Up Down / Tab mark / Ctrl+A mark visible / Enter / Esc"
-        )
+        hints += [("Tab mark", "\t"), ("Ctrl+A mark visible", "\x01")]
+    hints += [("Enter", "\n"), ("Esc", "\x1b")]
     while True:
         height, width = screen.getmaxyx()
         page = max(1, height - 3)
         first = min(first, cursor)
         first = max(first, cursor - page + 1)
         screen.erase()
+        # A hit is a key, or the row under the pointer and whether it is its box.
+        hits: HitMap[str | tuple[int, bool]] = HitMap(height, width)
         safe_addstr(
             screen,
             0,
@@ -73,17 +77,43 @@ def pick_books(screen, db: CalibreDB, *, multiple: bool = False) -> list[dict]:
             prefix = ("[x] " if index in marked else "[ ] ") if multiple else ""
             line = (prefix + labels[index])[: max(0, width - 1)]
             pair = CP_SELECTED if pos == cursor else CP_ITEM
-            safe_addstr(screen, 2 + pos - first, 0, line, curses.color_pair(pair))
+            y = 2 + pos - first
+            safe_addstr(screen, y, 0, line, curses.color_pair(pair))
+            hits.add(y, 0, 1, width, (pos, False))
+            if multiple:
+                hits.add(y, 0, 1, 3, (pos, True))
         safe_addstr(
             screen,
             height - 1,
             0,
-            hints[: max(0, width - 1)],
+            " / ".join(label for label, _key in hints)[: max(0, width - 1)],
             curses.color_pair(CP_HINT),
         )
+        x = 0
+        for label, hint_key in hints:
+            if hint_key is not None:
+                hits.add(height - 1, x, 1, len(label), hint_key)
+            x += len(label) + 3
         screen.refresh()
 
         key = screen.get_wch()
+        if key == curses.KEY_MOUSE:
+            if (event := read_mouse()) is None:
+                continue
+            hit = hits.at(event.y, event.x) if event.activates else None
+            if event.action in ("wheel_up", "wheel_down"):
+                key = curses.KEY_UP if event.action == "wheel_up" else curses.KEY_DOWN
+            elif isinstance(hit, str):
+                key = hit
+            elif hit is None:
+                continue
+            else:
+                cursor, box = hit
+                if box:
+                    marked.symmetric_difference_update([visible[cursor]])
+                elif event.action == "double" and not multiple:
+                    return [books[visible[cursor]]]
+                continue
         if key == "\x1b":
             return []
         if key in ("\n", "\r", curses.KEY_ENTER):

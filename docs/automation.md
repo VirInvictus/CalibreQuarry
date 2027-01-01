@@ -165,7 +165,7 @@ Keep the `ScopedLibrary` object and the library's location in your own process. 
 | Read modes (`--search`, `--health`, `--stats`, `--export` and the rest) | Never change the database or a book. They write the report files you name, and `--epub-quality` keeps its grades and draft plans in `.cq-quality-cache` and `.cq-quality-work` in the library folder. |
 | Single-book flags (`--set-title`, `--add-tag` and similar) | **Write immediately.** There's no preview. |
 | Bulk and schema changes (`--batch-*`, `--vl-add` and similar) and most `run` commands | Preview unless you add `--apply`. Library writes also need `--backup-dir` outside the library, and Calibre closed. |
-| `run status`, `run config`, `run completion`, `run verify-seal` | Only report. `run status` writes a file if you give it `--output`. |
+| `run status`, `run config`, `run completion`, `run verify-seal`, `run cover-duplicates` | Only report. `run status` writes a file if you give it `--output`. |
 | `run phase1`, `run approve`, `run sign` | **Write the batch manifest immediately.** They don't change the library. |
 | `run versions` | `--init`, `--acquire`, `--set-role` and `--restore` **write immediately**, to folders outside the library. |
 | `run add` | Import book files without a review. Preview unless you add `--apply`. |
