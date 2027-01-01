@@ -7,6 +7,14 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Https fetches (5.31.1, #563).** `tests/test_https_fetch.py` runs
+  `open_http()` against a TLS server on localhost, whose throwaway key is in
+  `tests/localhost-test.pem`. Test a change to `httpfetch.py` there: a mocked
+  `open_http()` can't show that the connection works.
+- **Stored sizes (5.31.1, #572).** `get_formats()` returns `size_bytes` as stored,
+  which can be text. Read it through `restrict.stored_size()` before doing
+  arithmetic, ordering or formatting. `get_book()` needs cquarry 3.18.0 to
+  survive the same value.
 - **Tool checks (5.30.0, #526).** `toolcheck.TOOLS` names every program the code
   starts, and a test compares it with the calls. A probe is `ok` only with the
   expected exit code and a version. The DjVuLibre tools have no version option,

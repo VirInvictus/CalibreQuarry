@@ -1,5 +1,11 @@
 # CalibreQuarry Patch Notes
 
+# 5.31.1 (2026-12-31): Fix https downloads and bad format sizes
+
+- `run cover-source --url` and plugins can download over https again. Every https download has crashed since 5.27.1. Certificates are checked against the site's name, as before (#563).
+- `--book`, `--format-stats` with `--restrict`, and `run convert` no longer crash when a damaged database holds text instead of a format's size. `--book` shows the size as `?`, and the other two count it as 0. Part of the fix is in cquarry, so the floor is now `cquarry >= 3.18.0` (#572).
+- In the menu, typing `y` and pressing Enter at a question now means yes. With vir-tui older than 2.19.0 it counted as no, so the action you asked for didn't happen. Long warnings are no longer cut off, and control characters in file names and errors no longer reach the terminal. The floor is now `vir-tui >= 2.19.0` (#570).
+
 # 5.31.0 (2026-12-31): Show book-card covers automatically
 
 - `cquarry --show-card ID` now shows the cover beside the card in Ghostty and Kitty, with nothing to install or turn on. Other terminals, tmux, screen, Zellij and SSH still get the text-only card and one line that says why (#554).
