@@ -7,6 +7,13 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **`run merge` (5.34.0, #580).** cquarry's `merge_books(metadata=False)` moves
+  the formats, extra files, highlights and bookmarks. Never pass
+  `metadata=True`: it also fills custom columns, the protected ones included.
+  `--merge-missing` runs after it, in the same batch. The preview uses
+  `planning_writer()`, so Calibre may stay open. A format whose file is missing
+  always stops the merge, even with `--drop-uncarried`. `incomplete` means the
+  commit landed and a later file move failed, so nothing was rolled back.
 - **Entity renames (5.33.0, #579).** `action_rename_entity()` always passes
   `split_multi`, because cquarry 3.19.0 changed its default. The CLI and the
   menu split, as Calibre does. `PlanGate.plan_rename_entity()` stays literal
@@ -90,7 +97,7 @@ to 4.31 contracts, which still apply unless a newer note replaces them.
   verdicts, and the display path is joined from the raw spellings so NULL
   columns surface as rows, never as a crash. `run merge` refuses a keeper
   whose catalogued path is unsafe (`_keeper_directory`, at the plan through
-  the `ValueError` door and again at the apply through `_MergeAborted`); the
+  the `ValueError` door); the
   refusal names the STORED spelling, because cquarry's reader blanks an
   escaping path to `""` at hydration. `remove_book` failures are a failed
   merge with exit 1, and an abort rewrites its earlier move rows to

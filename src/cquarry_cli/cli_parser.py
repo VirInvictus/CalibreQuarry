@@ -2356,6 +2356,13 @@ def _build_run_subparser(sub) -> None:
         help="also copy the publisher, date, series, languages, comments and "
         "cover the keeper lacks, and add the duplicate's tags and identifiers",
     )
+    mrg.add_argument(
+        "--drop-uncarried",
+        dest="drop_uncarried",
+        action="store_true",
+        help="merge even when highlights, bookmarks or linked files can't be "
+        "copied to the keeper, and lose them",
+    )
 
     fls = rsub.add_parser(
         "flush",

@@ -461,7 +461,17 @@ class TestMergeMissing(_IntegrateCase):
         code, out, _err = self.merge("--format", "json")
         self.assertEqual(code, 0)
         self.assertEqual(
-            sorted(json.loads(out)["plan"][0]), ["action", "book", "duplicate", "moves"]
+            sorted(json.loads(out)["plan"][0]),
+            [
+                "action",
+                "annotations",
+                "book",
+                "duplicate",
+                "files",
+                "lost",
+                "moves",
+                "problems",
+            ],
         )
         self.assertEqual(self.apply()[0], 0)
         with CalibreDB(str(self.db_path)) as db:
@@ -655,58 +665,155 @@ class TestMergeVerb(_IntegrateCase):
             self.assertIn(2, db.all_ids())
             self.assertEqual(sorted(db.get_formats(1)), ["EPUB"])
 
-    def test_copy_failure_cleans_the_partial_bytes(self):
-        # The reviewer's hole: a copy that dies mid-write must leave its
-        # partial in the abort cleanup's hands, so the target is tracked
-        # BEFORE copy2 runs.
-        def dying_copy(src, dst, **kwargs):
-            Path(dst).write_bytes(b"partial bytes")  # the mid-write junk
-            raise OSError("No space left on device")
-
-        with mock.patch("cquarry_cli.integrate.shutil.copy2", side_effect=dying_copy):
-            code, out, _ = self.run_cli(
-                "run",
-                "merge",
-                "--keeper",
-                "1",
-                "--duplicate",
-                "2",
-                "--apply",
-                "--backup-dir",
-                str(self.backups),
-                "--db",
-                str(self.db_path),
-            )
-        self.assertEqual(code, 1)
+    @unittest.skipIf(os.geteuid() == 0, "root ignores folder permissions")
+    def test_a_copy_that_fails_leaves_both_books_alone(self):
         keeper_dir = self.tmpdir / "Auth A" / "Keeper Book (1)"
+        keeper_dir.chmod(0o500)
+        self.addCleanup(keeper_dir.chmod, 0o700)
+        code, out, err = self.merge_apply()
+        keeper_dir.chmod(0o700)
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("Traceback", err)
         self.assertEqual([p.name for p in keeper_dir.iterdir()], ["Book1.epub"])
         with CalibreDB(str(self.db_path)) as db:
             self.assertIn(2, db.all_ids())
             self.assertEqual(sorted(db.get_formats(1)), ["EPUB"])
 
-    def test_merge_never_overwrites_a_keeper_file_of_the_same_name(self):
-        # A stale keeper-dir file with the duplicate's filename is not
-        # silently overwritten: the copy derives a non-colliding stem.
+    def merge_cli(self, *extra):
+        return self.run_cli(
+            "run", "merge", "--keeper", "1", "--duplicate", "2",
+            "--db", str(self.db_path), *extra,
+        )  # fmt: skip
+
+    def merge_apply(self, *extra):
+        return self.merge_cli(*extra, "--apply", "--backup-dir", str(self.backups))
+
+    def test_merge_leaves_other_files_in_the_keeper_folder_alone(self):
         keeper_dir = self.tmpdir / "Auth A" / "Keeper Book (1)"
         (keeper_dir / "Book2.pdf").write_bytes(b"stale keeper bytes")
-        code, out, _ = self.run_cli(
-            "run",
-            "merge",
-            "--keeper",
-            "1",
-            "--duplicate",
-            "2",
-            "--apply",
-            "--backup-dir",
-            str(self.backups),
-            "--db",
-            str(self.db_path),
-        )
+        code, out, _ = self.merge_apply()
         self.assertEqual(code, 0, out)
         self.assertEqual((keeper_dir / "Book2.pdf").read_bytes(), b"stale keeper bytes")
-        self.assertTrue((keeper_dir / "Book2-2.pdf").exists())
         with CalibreDB(str(self.db_path)) as db:
-            self.assertEqual(db.get_formats(1)["PDF"]["name"], "Book2-2")
+            added = Path(db.get_formats(1)["PDF"]["path"])
+        # Named like the keeper's other formats, with the duplicate's bytes.
+        self.assertEqual(added.name, "Book1.pdf")
+        self.assertEqual(added.read_bytes(), b"book bytes " * 10)
+
+    def _mark(self, book, uuid, *, kind="highlight", user="viewer"):
+        mark = {"type": kind, "timestamp": "2026-01-01T00:00:00.000Z"} | (
+            {"uuid": uuid, "highlighted_text": "hi"}
+            if kind == "highlight"
+            else {"title": uuid, "pos_type": "epubcfi", "pos": "/2"}
+        )
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con, con:
+            con.execute(
+                "INSERT INTO annotations (book,format,user_type,user,timestamp,"
+                "annot_id,annot_type,annot_data,searchable_text) "
+                "VALUES (?,'EPUB','local',?,1767225600.0,?,?,?,'hi')",
+                (book, user, uuid, kind, json.dumps(mark)),
+            )
+
+    def _marks(self):
+        with contextlib.closing(sqlite3.connect(self.db_path)) as con:
+            return con.execute(
+                "SELECT book, annot_id FROM annotations ORDER BY annot_id"
+            ).fetchall()
+
+    def test_highlights_and_extra_files_come_along(self):
+        self._mark(2, "one")
+        self._mark(2, "Chapter 3", kind="bookmark")
+        notes = self.tmpdir / "Auth A/Duplicate Book (2)/data/notes.txt"
+        notes.parent.mkdir()
+        notes.write_text("mine")
+        before = self.db_path.read_bytes()
+        code, out, err = self.merge_cli()
+        self.assertEqual(code, 0, err)
+        self.assertIn("copy data/notes.txt", out)
+        self.assertIn("copy 2 highlight(s) and bookmark(s)", out)
+        self.assertEqual(self.db_path.read_bytes(), before)
+        self.assertEqual(self.merge_apply()[0], 0)
+        self.assertEqual(self._marks(), [(1, "Chapter 3"), (1, "one")])
+        kept = self.tmpdir / "Auth A/Keeper Book (1)/data/notes.txt"
+        self.assertEqual(kept.read_text(), "mine")
+
+    def test_an_extra_file_with_a_taken_name_is_kept_beside_the_other(self):
+        for folder in ("Keeper Book (1)", "Duplicate Book (2)"):
+            (self.tmpdir / "Auth A" / folder / "data").mkdir()
+            (self.tmpdir / "Auth A" / folder / "data/notes.txt").write_text(folder)
+        code, out, _err = self.merge_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("copy data/notes.txt as data/merge conflict/notes.txt", out)
+        self.assertEqual(self.merge_apply()[0], 0)
+        data = self.tmpdir / "Auth A/Keeper Book (1)/data"
+        self.assertEqual((data / "notes.txt").read_text(), "Keeper Book (1)")
+        self.assertEqual(
+            (data / "merge conflict/notes.txt").read_text(), "Duplicate Book (2)"
+        )
+
+    def _another_edition(self):
+        (self.tmpdir / "Auth A/Duplicate Book (2)/Book2.epub").write_bytes(b"other")
+        self._mark(2, "one")
+        self._mark(2, "two", user="someone else")
+
+    def test_highlights_from_another_file_stop_the_merge(self):
+        self._another_edition()
+        line = "EPUB: 2 highlight(s), and the keeper's file is a different one"
+        code, out, _err = self.merge_cli()
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count(f"can't merge: {line}"), 1)
+        self.assertIn("--drop-uncarried", out)
+        self.assertNotIn("Pass --apply", out)
+        code, out, err = self.merge_cli("--quiet")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn(line, err)
+        code, out, _err = self.merge_cli("--format", "json")
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            {row["reason"] for row in json.loads(out)["plan"][0]["problems"]},
+            {"file_differs"},
+        )
+        code, out, _err = self.merge_apply()
+        self.assertEqual(code, 1)
+        self.assertIn(line, out)
+        self.assertEqual(self._marks(), [(2, "one"), (2, "two")])
+        # Refused before the backup, like every other bad plan.
+        self.assertEqual(list(self.backups.iterdir()), [])
+
+    def test_drop_uncarried_accepts_the_loss(self):
+        self._another_edition()
+        code, out, _err = self.merge_cli("--drop-uncarried")
+        self.assertEqual(code, 0)
+        self.assertIn("lost: EPUB: 2 highlight(s)", out)
+        self.assertEqual(self.merge_apply("--drop-uncarried")[0], 0)
+        self.assertEqual(self._marks(), [])
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertNotIn(2, db.all_ids())
+
+    def test_drop_uncarried_never_gives_up_a_format(self):
+        (self.tmpdir / "Auth A/Duplicate Book (2)/Book2.pdf").unlink()
+        code, out, _err = self.merge_apply("--drop-uncarried")
+        self.assertEqual(code, 1)
+        self.assertIn("PDF: source file missing", out)
+        self.assertNotIn("--drop-uncarried", out)
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertIn(2, db.all_ids())
+
+    def test_a_trash_move_that_fails_after_the_commit_is_not_called_rolled_back(self):
+        with mock.patch(
+            "cquarry.write.WritableCalibreDB._remove_book_dir",
+            side_effect=OSError("disk trouble"),
+        ):
+            code, out, err = self.merge_apply("--format", "json")
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", err)
+        (row,) = json.loads(out)["results"]
+        self.assertEqual(row["result"], "incomplete")
+        self.assertIn("run recover", row["detail"])
+        self.assertEqual([m["result"] for m in row["results"]], ["applied"])
+        with CalibreDB(str(self.db_path)) as db:
+            self.assertEqual(db.all_ids(), {1, 3})
+            self.assertTrue(Path(db.get_formats(1)["PDF"]["path"]).is_file())
 
     def test_an_unsafe_keeper_path_is_refused_at_plan_time(self):
         # #530: books.path "" joins to the library ROOT itself, so the old
@@ -756,7 +863,7 @@ class TestMergeVerb(_IntegrateCase):
         self.assertNotIn("Traceback", err)
         plan = json.loads(out)["results"][0]
         self.assertEqual(plan["result"], "failed")
-        self.assertTrue(plan["detail"].startswith("trash:"))
+        self.assertEqual(plan["detail"], "destination occupied")
         self.assertEqual([r["result"] for r in plan["results"]], ["rolled_back"])
         # The rollback is real: the duplicate keeps its row and its
         # files, and no copy is left behind in the keeper directory.

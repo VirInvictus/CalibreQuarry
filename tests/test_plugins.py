@@ -1234,6 +1234,38 @@ class TestWriteGateApply(unittest.TestCase):
                 self.assertLessEqual(names, found)
                 self.assertEqual("Simon & Schuster" in found, not options)
 
+    def test_plan_merge_books_keeps_formats_and_reading_state_apart(self) -> None:
+        """#580: the factory and its preview never merge metadata."""
+        from cquarry_cli.plugins.gates import PlanGate
+
+        gate = PlanGate()
+        writer = mock.Mock()
+        writer.merge_books.return_value = {"removed": [2, 3]}
+        label, merge = gate.plan_merge_books(1, iter([2, 3]), quiet=True)
+        self.assertEqual(label, "merge #2, #3 into book 1 (files -> trash)")
+        self.assertEqual(merge(writer), (0, "applied"))
+        writer.merge_books.assert_called_once_with(
+            1, [2, 3], metadata=False, uncarried="refuse"
+        )
+
+    def test_preview_merge_books_writes_nothing(self) -> None:
+        from cquarry.db import CalibreDB
+
+        from cquarry_cli.plugins.gates import PlanGate
+        from cquarry_cli.plugins.scratch import build_scratch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(build_scratch(Path(tmp) / "lib"))
+            with CalibreDB(str(scratch)) as db:
+                one, two = sorted(db.all_ids())[:2]
+            before = scratch.read_bytes()
+            report = PlanGate().preview_merge_books(
+                str(scratch), one, [two], uncarried="drop"
+            )
+            self.assertEqual(report["removed"], [two])
+            self.assertEqual(report["fields"], {})
+            self.assertEqual(scratch.read_bytes(), before)
+
     def test_action_gate_pairs(self) -> None:
         self.enterContext(
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
