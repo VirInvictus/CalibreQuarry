@@ -31,6 +31,7 @@ import csv
 import json
 import os
 import posixpath
+import re
 import shlex
 import shutil
 import subprocess
@@ -143,7 +144,28 @@ def _bindery_quality(
         grade = envelope.get("grade")
         if not isinstance(grade, dict):
             return None, "unavailable (malformed quality report)"
-        return grade, None
+        return grade | {"bindery_version": envelope.get("version")}, None
+
+
+def _version_output(bindery: str) -> str | None:
+    """What ``bindery --version`` prints, or None when it can't run."""
+    try:
+        probe = subprocess.run(
+            [bindery, "--version"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    return (probe.stdout or probe.stderr or "").strip()
+
+
+def _installed_version(bindery: str) -> str | None:
+    found = re.search(r"\d+\.\d+\.\d+\S*", _version_output(bindery) or "")
+    return found[0] if found else None
 
 
 def _monolith_keys(report: dict[str, Any]) -> list[str]:
@@ -398,21 +420,10 @@ _PLAN_FLOOR = (1, 47, 7)
 
 def _plan_floor_refusal(bindery: str) -> str | None:
     """Why ``bindery plan draft`` must not run, or None (#545)."""
-    import re as _re
-
-    try:
-        probe = subprocess.run(
-            [bindery, "--version"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=60,
-            check=False,
-        )
-    except OSError, subprocess.TimeoutExpired:
+    text = _version_output(bindery)
+    if text is None:
         return "unavailable (bindery --version failed)"
-    text = (probe.stdout or probe.stderr or "").strip()
-    found = _re.search(r"(\d+)\.(\d+)\.(\d+)", text)
+    found = re.search(r"(\d+)\.(\d+)\.(\d+)", text)
     if found is None:
         return "unavailable (bindery --version was unreadable)"
     version = tuple(int(part) for part in found.groups())
@@ -489,6 +500,12 @@ def show_epub_quality(
     else:
         scoped = books
 
+    # Bindery can grade the same file differently after an update, without a
+    # new rubric version, so a saved grade is compared by Bindery's own (#575).
+    # Asked for at the first saved grade; a fresh one already names it.
+    installed: str | None = None
+    asked = bindery_missing
+    outdated = 0
     rows: list[dict[str, Any]] = []
     counts = {"graded": 0, "non_epub": 0, "cached": 0, "unavailable": 0, "unknown": 0}
     cache_dir: Path | None = None
@@ -547,6 +564,12 @@ def show_epub_quality(
         if cached:
             report = cached
             counts["cached"] += 1
+            if not asked:
+                installed, asked = _installed_version(bindery), True
+            # Without Bindery there is nothing to compare with.
+            if installed and report.get("bindery_version") != installed:
+                row["outdated"] = True
+                outdated += 1
         elif bindery_missing:
             row["status"] = "unavailable"
             row["reason"] = "unavailable (bindery not on PATH)"
@@ -571,6 +594,7 @@ def show_epub_quality(
         row["confidence"] = report.get("confidence")
         row["profile"] = report.get("profile")
         row["rubric_version"] = report.get("rubric_version")
+        row["bindery_version"] = report.get("bindery_version")
         dims = report.get("dimensions") or {}
         row["dimensions"] = {
             name: {
@@ -637,6 +661,8 @@ def show_epub_quality(
                         "epub_sha256",
                         "suspected_monolith",
                         "reason",
+                        "bindery_version",
+                        "outdated",
                     ]
                 )
                 for row in rows:
@@ -653,6 +679,8 @@ def show_epub_quality(
                             row.get("epub_sha256") or "",
                             "yes" if row.get("suspected_monolith") else "",
                             row.get("reason") or "",
+                            row.get("bindery_version") or "",
+                            "yes" if row.get("outdated") else "",
                         ]
                     )
         except OSError as exc:
@@ -666,6 +694,7 @@ def show_epub_quality(
         "counts": counts,
         "grade_distribution": distribution,
         "bindery_available": not bindery_missing,
+        "outdated_grades": outdated,
         "books": window,
         "pagination": {
             "offset": offset,
@@ -705,6 +734,11 @@ def show_epub_quality(
         if distribution:
             histogram = ", ".join(f"{g}: {n}" for g, n in sorted(distribution.items()))
             print(f"  grades: {histogram}")
+        if outdated:
+            print(
+                f"  {outdated} saved grade(s) come from another Bindery than the "
+                f"installed {installed}; --epub-quality-refresh grades again"
+            )
         if bindery_missing:
             print(
                 "  bindery is not on PATH: grades are unavailable (install "
@@ -719,6 +753,8 @@ def show_epub_quality(
             )
             if row.get("suspected_monolith"):
                 line += " [monolith candidate]"
+            if row.get("outdated"):
+                line += f" [Bindery {row['bindery_version'] or 'version not saved'}]"
             print(line)
             if details:
                 for name, d in (row.get("dimensions") or {}).items():

@@ -1,5 +1,13 @@
 # CalibreQuarry Patch Notes
 
+# 5.35.0 (2027-01-01): Show outdated EPUB grades and printed ISBNs that weren't stamped
+
+- `--epub-quality` marks saved grades that came from another version of Bindery than the one you have, and says how many there are. Nothing is graded again until you add `--epub-quality-refresh`. Grades saved before this release have no version, so they are marked too (#575).
+- The JSON and CSV reports gain `bindery_version` and `outdated` for each book, and the JSON gains `outdated_grades`. The new CSV columns come last (#575).
+- `run phase1` notes the ISBNs that each EPUB and PDF prints, and `run status` counts the books that print one you haven't stamped. They used to be counted as having no ISBN. The number is never filled in for you, because it can belong to another edition (#578).
+- `run status` no longer treats an empty identifiers field as reviewed because you kept every field. Add a note to the decision to accept a book without an ISBN. Batches you already finished this way show as undecided until then, and the batch itself isn't affected (#578).
+- Manifests made before this release still work. Their books say it isn't known whether the file prints an ISBN (#578).
+
 # 5.34.1 (2027-01-01): Fix downloads through a proxy and to sites with a dead address
 
 These affect `run cover-source --url` and plugins that download.

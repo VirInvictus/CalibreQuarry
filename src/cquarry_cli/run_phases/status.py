@@ -245,29 +245,89 @@ def _phase1(man, library=None) -> str:
 # --- the import and the stages after it ----------------------------------------------
 
 
-def _evidence(report, man, decided) -> None:
-    """Which approved books have an ISBN, and what was decided about the rest."""
+def _identifiers(library, receipt) -> dict[str, dict]:
+    """Each imported book's identifiers in the library, by its file."""
+    from cquarry.db import CalibreDB
+
+    if receipt is None or not library:
+        return {}
+    try:
+        with CalibreDB(library) as db:
+            return {
+                path: db.get_book(row["book_id"])["identifiers"]
+                for path, row in receipt["books"].items()
+            }
+    except (*acquisition.EVIDENCE_ERRORS, KeyError, TypeError):
+        return {}  # the import stage says what is wrong
+
+
+def _evidence(report, man, decided, identifiers) -> None:
+    """Which approved books have an ISBN, and what was decided about the rest.
+
+    A file that prints an ISBN without having one stamped is counted apart
+    from one that prints none (#578)."""
     books = {}
+    groups = Counter()
+    unstamped = []
     for path in man["approved_for_import"]:
         row = manifest.file_by_path(man, path)
         choice = decided.get(str(row["import"]["imported_id"]), {}).get("identifiers")
-        note = f": {choice['note']}" if choice and choice.get("note") else ""
+        action = (choice or {}).get("action")
+        note = ((choice or {}).get("note") or "").strip()
+        held = identifiers.get(path) or {}
         if (row["stamps"] or {}).get("isbn"):
             books[path] = ("complete", "ISBN stamped")
-        elif choice is None:
-            books[path] = ("deferred", "no ISBN; decide on it in phase 3")
-        elif choice["action"] == "defer":
-            books[path] = ("deferred", f"no ISBN; put off{note}")
-        elif choice["action"] == "set":
+        elif action == "set":
             books[path] = ("complete", "identifiers set in phase 3")
+        elif held.get("isbn"):
+            books[path] = ("complete", "the library has an ISBN")
+        if path in books:
+            groups["with an ISBN"] += 1
+            continue
+
+        printed = row["checks"].get("printed_isbns")
+        numbers = []
+        if isinstance(printed, list):
+            found = (str(isbn.get("raw")) for isbn in printed if isinstance(isbn, dict))
+            numbers = list(dict.fromkeys(found))
+        if not isinstance(printed, list):
+            what = "no ISBN stamped; not known whether the file prints one"
+            group = "without an ISBN, undecided (printed ISBN unknown)"
+        elif numbers:
+            what = f"prints an ISBN, not stamped ({', '.join(numbers)})"
+            group = "printing an ISBN, not stamped"
         else:
-            books[path] = ("accepted", f"no ISBN; reviewed as it is{note}")
-    words = {
-        "complete": "with an ISBN",
-        "deferred": "without an ISBN, undecided",
-        "accepted": "accepted without an ISBN",
-    }
-    report.add_books("evidence", books, words)
+            what, group = "no ISBN", "without an ISBN, undecided"
+        # Keeping an empty field is only a decision when somebody says why.
+        if action == "clear" or (action == "keep" and (note or held)):
+            state, group = "accepted", "accepted without an ISBN"
+            what += "; reviewed as it is"
+        else:
+            state = "deferred"
+            what += {
+                None: "; decide on it in phase 3",
+                "defer": "; put off",
+                "keep": "; kept empty without a note",
+            }[action]
+        books[path] = (state, what + (f": {note}" if note else ""))
+        groups[group] += 1
+        if numbers:
+            unstamped.append({"file": path, "isbns": numbers, "state": state})
+    order = (
+        "printing an ISBN, not stamped",
+        "without an ISBN, undecided",
+        "without an ISBN, undecided (printed ISBN unknown)",
+        "accepted without an ISBN",
+        "with an ISBN",
+    )
+    report.add(
+        "evidence",
+        worst(state for state, _text in books.values()),
+        ", ".join(f"{groups[name]} {name}" for name in order if groups[name])
+        or "no books",
+        books=books,
+        printed_not_stamped=unstamped,
+    )
 
 
 def _repairs(report, man, receipt) -> None:
@@ -635,7 +695,12 @@ def batch_status(manifest_path, db_path, *, staged=None, plan=None, verify=True)
         if batch is not None:
             evidence["intake_receipt"] = _files(batch.receipt)
     _vetting(report, man, manifest_path, other_manifests(manifest_path, man))
-    _evidence(report, man, acquisition.recorded_decisions(receipt) if receipt else {})
+    _evidence(
+        report,
+        man,
+        acquisition.recorded_decisions(receipt) if receipt else {},
+        _identifiers(library, receipt),
+    )
     _repairs(report, man, receipt)
     approved = _approval(report, man, manifest_path, imported=imported, verify=verify)
 

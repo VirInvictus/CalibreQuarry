@@ -35,6 +35,7 @@ from cquarry_cli.intake import (
     stamp_pdf,
 )
 from cquarry_cli.intake.common import file_operand
+from cquarry_cli.intake.extract_stamp_evidence import printed_isbns
 from cquarry_cli.output import OutputRefusedError, open_output, validate_output_file
 
 _EBOOK_EXTS = (".epub", ".pdf", ".mobi", ".azw3", ".djvu")
@@ -1171,6 +1172,11 @@ def run_phase1(
                     if value:
                         entry["stamps"][key] = value
         entry["provenance"] = _provenance_from_filename(path)
+        # Evidence for the review only: stamps.isbn is never filled in here,
+        # because a printed ISBN can be another edition's (#578).
+        printed = printed_isbns(path)
+        if printed is not None:
+            entry["checks"]["printed_isbns"] = printed
         if path in stamped_files:
             entry["repairs"].append("stamped via stamp_pdf (--stamp)")
         drm_status = drm.get(path, "unscanned")

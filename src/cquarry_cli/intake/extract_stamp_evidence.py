@@ -647,7 +647,18 @@ def _copyright_snips(text: str) -> list[str]:
     return sorted(found)[:_SNIP_CAP]
 
 
-def _row(path: Path, *, copyright_doc: bool = False) -> dict:
+def printed_isbns(path: str | Path) -> list[dict[str, str]] | None:
+    """The labeled ISBNs a file prints, by the same scan as ``stamp evidence
+    --copyright-doc`` (#578). None when it couldn't be read well enough to
+    say: another format, no ``pdftotext``, or a damaged file."""
+    path = Path(path)
+    if path.suffix.lower() not in FRONT_FORMATS:
+        return None
+    row = _row(path, copyright_doc=True, seed=False)
+    return row["labeled_isbns"] or (None if row["error"] else [])
+
+
+def _row(path: Path, *, copyright_doc: bool = False, seed: bool = True) -> dict:
     fmt = path.suffix[1:].lower()
     row: dict = {
         "file": path.name,
@@ -662,9 +673,8 @@ def _row(path: Path, *, copyright_doc: bool = False) -> dict:
         "provenance": _provenance_from_filename(str(path)),
         "error": None,
     }
-    seed, error = _seed(path)
-    row["seed"] = seed
-    row["error"] = error
+    if seed:
+        row["seed"], row["error"] = _seed(path)
     full_front = ""
     copyright_members: list[str] = []
     split_members: list[str] = []

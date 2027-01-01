@@ -478,6 +478,54 @@ class TestRunPhase1(RunCase):
         entry = manifest.file_by_path(man, good)
         self.assertEqual(entry["stamps"]["authors"], ["Ann Leckie"])
 
+    def test_printed_isbns_are_evidence_and_never_a_stamp(self):
+        """#578: the manifest notes what a file prints for the review."""
+        import zipfile
+
+        def epub(name, text):
+            path = self._make_file(name)
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr(
+                    "META-INF/container.xml",
+                    '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    '<rootfiles><rootfile full-path="c.opf"/></rootfiles></container>',
+                )
+                z.writestr(
+                    "c.opf",
+                    '<package xmlns="http://www.idpf.org/2007/opf"><manifest>'
+                    '<item id="a" href="copyright.xhtml"/></manifest>'
+                    '<spine><itemref idref="a"/></spine></package>',
+                )
+                z.writestr("copyright.xhtml", f"<html><body>{text}</body></html>")
+            return path
+
+        prints = epub("Prints - One.epub", "eISBN: 978-0-306-40615-7")
+        silent = epub("Silent - Two.epub", "No number here")
+        broken = self._make_file("Broken - Three.epub")
+        other = self._make_file("Other - Four.mobi")
+        with (
+            mock.patch("cquarry_cli.run._screen_duplicates", return_value=set()),
+            mock.patch("cquarry_cli.run._drm_verdicts", return_value={}),
+            mock.patch("cquarry_cli.run._pdf_battery", return_value={}),
+            mock.patch("cquarry_cli.run._bindery_phase1", return_value={}),
+        ):
+            self.assertEqual(run_phase1(self.downloads, self.db_path), 0)
+        manifests = os.path.join(self.library, ".agents", "manifests")
+        (name,) = os.listdir(manifests)
+        man = manifest.load(os.path.join(manifests, name))
+        checks = {
+            path: manifest.file_by_path(man, path)["checks"]
+            for path in (prints, silent, broken, other)
+        }
+        self.assertEqual(
+            checks[prints]["printed_isbns"],
+            [{"label": "eISBN", "raw": "978-0-306-40615-7"}],
+        )
+        self.assertEqual(checks[silent]["printed_isbns"], [])
+        self.assertNotIn("printed_isbns", checks[broken])
+        self.assertNotIn("printed_isbns", checks[other])
+        self.assertFalse(manifest.file_by_path(man, prints)["stamps"].get("isbn"))
+
     def test_battery_findings_survive_into_the_manifest(self):
         # Issue #73: the battery entry collapsed check_pdf's findings to
         # a count, so the review pass saw "3" and never the kinds and
