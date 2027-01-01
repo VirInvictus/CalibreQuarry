@@ -86,9 +86,9 @@ class _WebRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _resolve_connect_host(host, port, *, allow_internal: bool):
-    """Resolve once, guard the answers, and hand back the literal address
-    to connect to (#552).
+def _resolve_addresses(host, port, *, allow_internal: bool) -> list[str]:
+    """Resolve once, guard the answers, and hand back the literal addresses
+    to connect to, in order (#552).
 
     ``internal_host_reason`` checks BEFORE urllib connects, but urllib
     resolves AGAIN at connect time -- a rebinding answer (public to the
@@ -99,7 +99,7 @@ def _resolve_connect_host(host, port, *, allow_internal: bool):
     #535 guard uses), unless the chain started at an explicitly internal
     origin."""
     infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-    chosen = None
+    addresses: dict[str, None] = {}
     for _family, _type, _proto, _canon, sockaddr in infos:
         addr = ipaddress.ip_address(sockaddr[0])
         internal = (
@@ -113,45 +113,55 @@ def _resolve_connect_host(host, port, *, allow_internal: bool):
                 f"{host} resolved to an internal address at connection "
                 f"time ({sockaddr[0]})"
             )
-        if chosen is None:
-            chosen = sockaddr[0]
-    if chosen is None:
+        addresses[sockaddr[0]] = None
+    if not addresses:
         raise urllib.error.URLError(f"{host} resolved to no connectable address")
-    return chosen
+    return list(addresses)
+
+
+def _dial(allow_internal: bool, address, timeout, source_address=None):
+    """``socket.create_connection`` over the addresses the guard checked:
+    each one in turn, and the last error when none answers (#577)."""
+    host, port = address
+    failure = None
+    for pinned in _resolve_addresses(host, port, allow_internal=allow_internal):
+        try:
+            return socket.create_connection((pinned, port), timeout, source_address)
+        except OSError as e:
+            failure = e
+    raise failure
 
 
 class _GuardedHTTPConnection(http.client.HTTPConnection):
-    """Connects to the address it resolved itself (issue #552)."""
+    """Connects to the addresses it resolved itself (issue #552).
+
+    Only the dial is replaced. ``http.client`` still opens the proxy tunnel
+    and, in the TLS twin, checks the certificate against the HOSTNAME."""
 
     def __init__(self, *args, allow_internal: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
-        self._allow_internal = allow_internal
-
-    def connect(self):
-        pinned = _resolve_connect_host(
-            self.host, self.port, allow_internal=self._allow_internal
-        )
-        self.sock = socket.create_connection(
-            (pinned, self.port), self.timeout, self.source_address
-        )
+        self._create_connection = functools.partial(_dial, allow_internal)
 
 
 class _GuardedHTTPSConnection(http.client.HTTPSConnection):
-    """The TLS twin: SNI and certificate verification stay on the
-    HOSTNAME; only the TCP dial goes to the pinned address."""
-
     def __init__(self, *args, allow_internal: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
-        self._allow_internal = allow_internal
+        self._create_connection = functools.partial(_dial, allow_internal)
 
-    def connect(self):
-        pinned = _resolve_connect_host(
-            self.host, self.port, allow_internal=self._allow_internal
-        )
-        self.sock = socket.create_connection(
-            (pinned, self.port), self.timeout, self.source_address
-        )
-        self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
+
+def _may_dial_internal(req: urllib.request.Request, internal_origin: bool) -> bool:
+    """Whether this request's own connection may go to an internal address.
+
+    Through a proxy the connection goes to the proxy, which the user chose and
+    which is often on localhost. The proxy does the real lookup, so the site is
+    checked here instead (#577)."""
+    if not (req.has_proxy() or req._tunnel_host):
+        return internal_origin
+    if not internal_origin:
+        reason = internal_host_reason(urlsplit(req.full_url).hostname)
+        if reason:
+            raise urllib.error.URLError(f"fetch refused: {reason}")
+    return True
 
 
 class _GuardedHTTPHandler(urllib.request.HTTPHandler):
@@ -162,7 +172,8 @@ class _GuardedHTTPHandler(urllib.request.HTTPHandler):
     def http_open(self, req):
         return self.do_open(
             functools.partial(
-                _GuardedHTTPConnection, allow_internal=self._internal_origin
+                _GuardedHTTPConnection,
+                allow_internal=_may_dial_internal(req, self._internal_origin),
             ),
             req,
         )
@@ -176,7 +187,8 @@ class _GuardedHTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
         return self.do_open(
             functools.partial(
-                _GuardedHTTPSConnection, allow_internal=self._internal_origin
+                _GuardedHTTPSConnection,
+                allow_internal=_may_dial_internal(req, self._internal_origin),
             ),
             req,
             context=self._context,

@@ -1343,6 +1343,9 @@ class _FakeSocket:
     def sendall(self, _data):
         pass
 
+    def setsockopt(self, *_args):
+        pass
+
     def close(self):
         pass
 
