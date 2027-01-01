@@ -8,6 +8,7 @@ from fnmatch import fnmatchcase
 from cquarry.db import CalibreDB
 from cquarry.helpers import detect_series_gap_runs, is_safe_book_path
 from cquarry.integrity import (
+    LibraryListing,
     check_library_disk,
     find_authorless,
     find_bad_language_codes,
@@ -93,6 +94,7 @@ def collect_issues(
     quiet: bool = False,
     duplicate_keys: Sequence[str] | None = None,
     checks: Sequence[str] | None = None,
+    listing: LibraryListing | None = None,
 ) -> tuple[list[dict[str, str]], dict]:
     """Derive every audit row once for both renderers (the CSV audit
     and the --health digest). Returns (issues, extras); extras carries
@@ -101,7 +103,8 @@ def collect_issues(
     only check families to run: unrequested collectors never execute
     (the expensive disk walk, the OPF streaming, the cover reads stay
     cold), and their JSON keys read as their skip sentinels instead of
-    zero-findings."""
+    zero-findings. ``listing`` is passed to the tree audit, for a caller
+    that walks the library too."""
     requested = set(checks or ())
     run_all = not requested
 
@@ -312,7 +315,7 @@ def collect_issues(
     # classes (orphans, malformed dirs, root strays) are global. The
     # disk walk is the lane's most expensive collector (#331).
     if wanted("filesystem_checks"):
-        issues.extend(tree_audit(db, quiet=quiet))
+        issues.extend(tree_audit(db, quiet=quiet, listing=listing))
 
     # FTS coverage audit (Phase 19 B.6): one row per (book, format) in a
     # staleness class. With no sidecar the per-pair rows would be the
@@ -750,8 +753,15 @@ def show_health(
     (#331) names the only check families to run; the JSON payload carries
     ``checks_run`` so a skipped check never reads as zero-findings."""
     requested = _validate_checks(checks)
-    issues, extras = collect_issues(db, quiet=quiet or fmt == "json", checks=requested)
     origin = getattr(db, "origin", db)
+    # The disk walk is the filesystem_checks family's collector (#331):
+    # a skipped walk reads as checked-nothing, never as clean.
+    fs_wanted = not requested or "filesystem_checks" in requested
+    # Two checks read the same folders, so they share one listing (#538).
+    listing = LibraryListing(origin) if fs_wanted else None
+    issues, extras = collect_issues(
+        db, quiet=quiet or fmt == "json", checks=requested, listing=listing
+    )
 
     def ignored(path: str) -> bool:
         return any(
@@ -768,11 +778,10 @@ def show_health(
         ]
     # Classify against the whole catalogue first, then narrow only findings
     # attached to live books. Global directory findings remain visible.
-    # The disk walk is the filesystem_checks family's collector (#331):
-    # a skipped walk reads as checked-nothing, never as clean.
-    fs_wanted = not requested or "filesystem_checks" in requested
     disk = (
-        check_library_disk(origin, name_ignores=ignore_names, parity=True)
+        check_library_disk(
+            origin, name_ignores=ignore_names, parity=True, listing=listing
+        )
         if fs_wanted
         else {}
     )

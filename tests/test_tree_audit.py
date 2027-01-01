@@ -10,14 +10,21 @@ from the --audit CSV rows (issue_type ``tree``).
 
 import csv
 import io
+import json
 import os
 import shutil
 import sqlite3
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+from cquarry.db import CalibreDB
+from cquarry.integrity import LibraryListing
 
 from cquarry_cli.cli import main
+from cquarry_cli.modes.treeaudit import tree_audit
 
 from _fixtures import SCHEMA as _SCHEMA
 
@@ -166,6 +173,56 @@ class TestTreeAudit(_TreeAuditCase):
         # Library-shape classes still report globally.
         self.assertIn(("Author A/Orphan Book (999)", "orphan_book_dir"), found)
         self.assertIn(("Ghost Author", "orphan_author_dir"), found)
+
+
+class TestSharedListing(_TreeAuditCase):
+    """--health reads each folder once for both of its disk checks (#538)."""
+
+    def setUp(self):
+        super().setUp()
+        # Names a listing refuses, or reads as two folders.
+        for name in ("C:x (1)", "back\\slash (1)"):
+            os.makedirs(os.path.join(self.tmpdir, "Author A", name))
+            os.makedirs(os.path.join(self.tmpdir, name))
+
+    def test_health_reads_no_folder_twice(self):
+        read = Counter()
+
+        def counted(real):
+            def reader(path="."):
+                read[os.path.realpath(path)] += 1
+                return real(path)
+
+            return reader
+
+        out = io.StringIO()
+        with (
+            mock.patch("os.scandir", counted(os.scandir)),
+            mock.patch("os.listdir", counted(os.listdir)),
+            redirect_stdout(out),
+        ):
+            code = main(
+                ["--health", "--db", self.db_path, "--format", "json"]
+                + ["--check", "filesystem_checks"]
+            )
+        self.assertEqual(code, 0)
+        self.assertGreater(json.loads(out.getvalue())["filesystem_tree_findings"], 0)
+        self.assertIn(os.path.join(os.path.realpath(self.tmpdir), "Author A"), read)
+        odd = {path for path in read if "C:x" in path or "\\" in path}
+        twice = {path for path, count in read.items() if count > 1}
+        self.assertEqual(twice - odd, set())
+
+    def test_a_listing_changes_no_row(self):
+        with CalibreDB(self.db_path) as db:
+            plain = tree_audit(db, quiet=True)
+            shared = tree_audit(db, quiet=True, listing=LibraryListing(db))
+        self.assertEqual(
+            sorted(map(str, shared)),
+            sorted(map(str, plain)),
+        )
+        titles = {row["title"] for row in plain}
+        self.assertIn("C:x (1)", titles)
+        self.assertIn("back\\slash (1)", titles)
 
 
 class TestRootWhitelist(unittest.TestCase):
