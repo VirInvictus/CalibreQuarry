@@ -41,6 +41,16 @@ def _set_preference(db_path, key, value):
         )
 
 
+def _seed_pages(db_path, size):
+    with closing(sqlite3.connect(db_path)) as con, con:
+        con.execute(
+            "INSERT OR REPLACE INTO books_pages_link "
+            "(book, pages, algorithm, format, format_size, needs_scan) "
+            "VALUES (1, 175, 1, 'EPUB', ?, 0)",
+            (size,),
+        )
+
+
 def _result(code=0, stdout="", stderr=""):
     return subprocess.CompletedProcess([], code, stdout, stderr)
 
@@ -143,6 +153,45 @@ class TestTrashExpiryEvidence(RecoveryCase):
             [{"preference": "last_expired_trash_at", "before": 1000.0, "after": now}],
         )
         self.assertIn("1", entry["files"])
+
+    def _invalidate_pages(self, *, pages=175):
+        size = self._epub().stat().st_size
+        with closing(sqlite3.connect(self.db_path)) as con, con:
+            con.execute("UPDATE data SET uncompressed_size=? WHERE book=1", (size,))
+            con.execute(
+                "UPDATE books_pages_link SET pages=?, format_size=?, needs_scan=1 WHERE book=1",
+                (pages, size),
+            )
+
+    def test_reconcile_and_recovery_accept_the_verified_page_cache_update(self):
+        _seed_pages(self.db_path, self._epub().stat().st_size)
+        with (
+            self._reconcile(self._invalidate_pages),
+            mock.patch(
+                "cquarry_cli.run_phases.phase3._pages_invalidated",
+                return_value=False,
+            ),
+        ):
+            code, _out, err = self._phase3()
+        self.assertEqual(code, 1, err)
+        self.assertIn("unexpected catalogue changes", err)
+        with self._reconcile(lambda: None):
+            code, _out, err = self._recover(self.backup)
+        self.assertEqual(code, 0, err)
+        entry = self._receipt()["history"][-1]
+        self.assertTrue(entry["recovered"])
+        self.assertIn("1", entry["files"])
+
+    def test_reconcile_and_recovery_refuse_a_changed_page_count(self):
+        _seed_pages(self.db_path, self._epub().stat().st_size)
+        with self._reconcile(lambda: self._invalidate_pages(pages=176)):
+            code, _out, err = self._phase3()
+            self.assertEqual(code, 1, err)
+            self.assertIn("unexpected catalogue changes", err)
+            code, _out, err = self._recover(self.backup)
+        self.assertEqual(code, 2, err)
+        self.assertIn("unexpected catalogue changes", err)
+        self.assertEqual(self._phases()[-1], "bindery")
 
     def test_every_other_preference_change_is_refused(self):
         changes = {
@@ -360,6 +409,8 @@ class TestInstalledCalibre(RecoveryCase):
             timeout=120,
         )
         _set_preference(self.db_path, "last_expired_trash_at", 1000.0)
+        epub = next(self.library.rglob("*.epub"))
+        _seed_pages(self.db_path, epub.stat().st_size)
         self._seed()
         # Bindery and the taxonomy validator are other seams; only
         # reconcile runs for real here.
@@ -390,6 +441,11 @@ class TestInstalledCalibre(RecoveryCase):
         with CalibreDB(str(self.db_path)) as db:
             self.assertEqual(acquisition.trash_expiry(db), 1000.0)
         self.assertIn("1", entry["files"])
+        with closing(sqlite3.connect(self.db_path)) as con:
+            pages = con.execute(
+                "SELECT pages, algorithm, format_size, needs_scan FROM books_pages_link WHERE book=1"
+            ).fetchone()
+        self.assertEqual(pages, (175, 1, epub.stat().st_size, 1))
 
 
 if __name__ == "__main__":

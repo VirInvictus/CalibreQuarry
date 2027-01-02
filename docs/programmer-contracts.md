@@ -7,6 +7,16 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Acquisition checks (5.35.3, #587, #597, #609, #619, #622).** Phase 1
+  records suffix-labeled ISBNs only if their check digit is valid. Status
+  reports the imported catalogue's ISBN separately from decisions about
+  other identifiers. The checkpoint predicate accepts only Bindery's
+  explicitly advisory exit 2. Phase 2 validates the backup destination
+  upfront and copies the database only before a write. Reconcile captures
+  detail for its target books without narrowing the catalogue snapshot.
+  It permits page-cache changes only when the old and new format sizes
+  match the verified file versions and the page cache keeps its contents
+  with `needs_scan` set. Recovery verifies the same transition.
 - **Plugin source and conversion formats (5.35.2, #596, #603).** Plugin
   entry points and Python modules imported under their package compile
   source even when cache files exist. Keep the package finder available

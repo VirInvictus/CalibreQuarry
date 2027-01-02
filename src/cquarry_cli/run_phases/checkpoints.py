@@ -94,7 +94,10 @@ def current_books(receipt: dict, stage: str, state: dict[str, str]) -> set[str]:
 
 def succeeded(entry: dict) -> bool:
     # None is a reconcile that --recover-reconcile proved by reading back.
-    return entry.get("exit_code") in (0, None)
+    code = entry.get("exit_code")
+    return code in (0, None) or (
+        entry.get("phase") == "bindery" and code == 2 and entry.get("advisory") is True
+    )
 
 
 def unfinished(receipt: dict, stage: str, state: dict[str, str], versions) -> list[int]:

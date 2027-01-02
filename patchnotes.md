@@ -1,9 +1,16 @@
+# CalibreQuarry Patch Notes
+
+# 5.35.3 (2027-01-02): Fix acquisition evidence, resume and reconcile recovery
+
+- Phase 1 records printed ISBNs followed by edition labels such as `(HBK)` and `(EBK)`. Batch status checks the catalogue for an imported book's ISBN. It keeps printed numbers visible when phase 3 sets only other identifiers (#587, #619).
+- Batch status and phase 3 resume count a recorded advisory Bindery result as complete. Genuine Bindery failures still need attention (#597).
+- Phase 2 makes no database copy for an empty batch or an already completed import. If a resumed download needs to apply metadata, it makes the backup before that write. Receipt failures stop the download cleanly and remove its temporary OPF (#609).
+- Phase 3 reconcile and recovery accept page-cache invalidation for a verified format rewrite when the stored size matches the installed file and the page count and algorithm are preserved (#622).
+
 # 5.35.2 (2027-01-02): Load approved plugin source and reject invalid conversion formats
 
 - Plugins load Python source for their entry point and relative imports. Cached bytecode is ignored, so it cannot change what an approved plugin runs. Existing approvals still match unchanged source (#596).
 - `run convert --to` accepts format names made of ASCII letters and digits. It refuses other values before drafting paths, making a backup, or starting the converter (#603).
-
-# CalibreQuarry Patch Notes
 
 # 5.35.1 (2027-01-01): Refuse to merge a book whose folder another book uses
 

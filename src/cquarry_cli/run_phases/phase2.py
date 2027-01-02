@@ -374,15 +374,15 @@ def _run_phase2(
         except acquisition.EVIDENCE_ERRORS as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
-    rc, backup = guards.preflight_write_rails(
-        db_path,
-        backup_dir=backup_dir,
-        require_backup=True,
-        check_calibre=True,
-        context_label="phase 2",
-    )
-    if rc:
-        return rc
+        rc, backup = guards.preflight_write_rails(
+            db_path,
+            backup_dir=backup_dir,
+            require_backup=True,
+            check_calibre=True,
+            context_label="phase 2",
+        )
+        if rc:
+            return rc
     from cquarry.write import WritableCalibreDB
 
     imported: list[tuple[str, int]] = []
@@ -579,15 +579,33 @@ def _run_phase2(
             opf_dir = manifest.manifests_dir(os.path.dirname(db_path))
             os.makedirs(opf_dir, exist_ok=True)
             opf_path = os.path.join(opf_dir, f"_download_{book_id}.opf")
-            outcome = run._fetch_metadata(isbn, opf_path)
-            if outcome == "ok":
-                with CalibreDB(db_path) as db:
-                    acquisition.check_receipt(man, db, receipt)
-                if guards.calibre_running() is not False or not run._apply_opf(
-                    book_id, opf_path, db_path
-                ):
-                    outcome = "failed"
-            Path(opf_path).unlink(missing_ok=True)
+            try:
+                outcome = run._fetch_metadata(isbn, opf_path)
+                if outcome == "ok":
+                    with CalibreDB(db_path) as db:
+                        acquisition.check_receipt(man, db, receipt)
+                    if guards.calibre_running() is not False:
+                        outcome = "failed"
+                    else:
+                        if backup is None:
+                            rc, backup = guards.preflight_write_rails(
+                                db_path,
+                                backup_dir=backup_dir,
+                                require_backup=True,
+                                context_label="phase 2 metadata download",
+                            )
+                            if rc:
+                                return rc
+                        if not run._apply_opf(book_id, opf_path, db_path):
+                            outcome = "failed"
+            except acquisition.EVIDENCE_ERRORS as exc:
+                print(
+                    f"ERROR: phase 2 metadata download for book #{book_id}: {exc}",
+                    file=sys.stderr,
+                )
+                return 1
+            finally:
+                Path(opf_path).unlink(missing_ok=True)
         entry["import"]["download_outcome"] = outcome
         if deferral is not None:
             deferral["book_id"] = book_id
@@ -626,13 +644,14 @@ def _run_phase2(
         # #299: read the backup back from disk and print the on-disk
         # name (with its size as the proof of the read), so a caller
         # copying the printed path finds the file.
-        try:
-            backup_note = (
-                f"backup {os.path.basename(backup)} ({os.path.getsize(backup)} bytes)"
-            )
-        except OSError:
-            backup_note = f"backup {os.path.basename(backup)} (not re-readable)"
-        print(f"Phase 2: imported {len(imported)} book(s); {backup_note}.")
+        summary = f"Phase 2: imported {len(imported)} book(s)"
+        if backup is not None:
+            name = os.path.basename(backup)
+            try:
+                summary += f"; backup {name} ({os.path.getsize(backup)} bytes)"
+            except OSError:
+                summary += f"; backup {name} (not re-readable)"
+        print(f"{summary}.")
         for path, book_id in imported:
             print(f"  {os.path.basename(path)} -> book {book_id}")
         line = preserve.preservation_line(preservation_count, preservation_store)

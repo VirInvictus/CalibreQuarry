@@ -499,7 +499,11 @@ class TestRunPhase1(RunCase):
                 z.writestr("copyright.xhtml", f"<html><body>{text}</body></html>")
             return path
 
-        prints = epub("Prints - One.epub", "eISBN: 978-0-306-40615-7")
+        prints = epub(
+            "Prints - One.epub",
+            "eISBN: 978-0-306-40615-7. 9780140445688 (HBK). "
+            "9780000000002 (EBK). 9780000000003 (PBK). 9780061806698 (preorder).",
+        )
         silent = epub("Silent - Two.epub", "No number here")
         broken = self._make_file("Broken - Three.epub")
         other = self._make_file("Other - Four.mobi")
@@ -519,7 +523,11 @@ class TestRunPhase1(RunCase):
         }
         self.assertEqual(
             checks[prints]["printed_isbns"],
-            [{"label": "eISBN", "raw": "978-0-306-40615-7"}],
+            [
+                {"label": "eISBN", "raw": "978-0-306-40615-7"},
+                {"label": "HBK", "raw": "9780140445688"},
+                {"label": "EBK", "raw": "9780000000002"},
+            ],
         )
         self.assertEqual(checks[silent]["printed_isbns"], [])
         self.assertNotIn("printed_isbns", checks[broken])
@@ -4332,6 +4340,57 @@ class TestRunPhase2(RunCase):
             con.close()
         self.assertEqual(none_rows, 0)
         self.assertEqual(brandon, 1)
+
+    def test_empty_and_completed_imports_do_not_take_another_backup(self):
+        empty = self._manifest()
+        self.assertEqual(self._import(empty)[0], 0)
+        backups = Path(self.temp_dir) / "backups"
+        self.assertEqual(list(backups.glob("*.db")), [])
+
+        path = self._manifest(self._make_file("Fifth Head of Data.epub"))
+        self.assertEqual(self._import(path)[0], 0)
+        before = list(backups.glob("*.db"))
+        self.assertEqual(len(before), 1)
+        self.assertEqual(self._import(path)[0], 0)
+        self.assertEqual(list(backups.glob("*.db")), before)
+
+    def test_download_receipt_refusal_keeps_import_and_removes_download(self):
+        from cquarry_cli import acquisition
+
+        path = self._manifest(self._make_file("Fifth Head of Data.epub"))
+        backup = os.path.join(self.temp_dir, "backups")
+        downloads = []
+
+        def fetch(_isbn, output):
+            downloads.append(Path(output))
+            downloads[-1].write_text("<package />")
+            return "ok"
+
+        original = acquisition.check_receipt
+
+        def check(*args, **kwargs):
+            if downloads:
+                raise ValueError("fixture receipt changed")
+            return original(*args, **kwargs)
+
+        err = io.StringIO()
+        with (
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False),
+            mock.patch("cquarry_cli.run._fetch_metadata", side_effect=fetch),
+            mock.patch.object(acquisition, "check_receipt", side_effect=check),
+            mock.patch("cquarry_cli.run._apply_opf") as apply,
+            redirect_stderr(err),
+        ):
+            code = run_phase2(path, self.db_path, backup_dir=backup)
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "ERROR: phase 2 metadata download for book #1: fixture receipt changed",
+            err.getvalue(),
+        )
+        apply.assert_not_called()
+        (download,) = downloads
+        self.assertFalse(download.exists())
+        self.assertEqual(manifest.load(path)["files"][0]["import"]["imported_id"], 1)
 
     def test_downloaded_opf_applies_without_calibredb(self):
         # The repo constraint is no calibredb: the ok path now applies the
