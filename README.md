@@ -4,9 +4,9 @@
 
 # CalibreQuarry
 
-CalibreQuarry is a command-line tool and interactive terminal app for managing your [Calibre](https://calibre-ebook.com/) ebook library. Reuse your virtual libraries and saved searches, look up passages in Calibre's full-text index, and audit your collection for duplicates, missing covers, and missing files. Export catalogs and highlights, or use JSON and CSV output in your own scripts. When you want to make changes, preview bulk edits to tags and other metadata, merge duplicate books, and screen EPUB and PDF downloads before deciding what to import.
+CalibreQuarry is a command-line tool and interactive terminal app for managing your [Calibre](https://calibre-ebook.com/) ebook library. Reuse your virtual libraries and saved searches, find passages in Calibre's full-text index, and run read-only audits for duplicates, missing covers, and missing files. Export catalogs and highlights, or use JSON and CSV output in your own scripts. Preview bulk metadata edits, merge duplicate books, and screen EPUB and PDF downloads before import. Rebuild the catalog from per-book metadata backups or keep earlier versions of book files. Optional plugins add tools such as ISBN checks and metadata cleanup to both the CLI and the menu, and you can write your own.
 
-The search, audit, and reporting commands open your library database read-only. Editing and importing are separate commands.
+Basic searches and reports read the library database directly and work without Calibre running.
 
 [Install](#install) · [Get started](#get-started) · [Scripting](#use-it-from-a-script) · [Search](#search-and-export) · [Make changes](#make-changes) · [More help](#more-help) · [Project overview](https://virinvictus.github.io/codex/calibrequarry/) · [Tool chooser](https://virinvictus.github.io/calibre-tools/)
 
