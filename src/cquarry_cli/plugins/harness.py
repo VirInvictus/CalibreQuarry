@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -36,17 +37,42 @@ from cquarry_cli.plugins.scratch import build_verification_library
 from cquarry_cli.streams import feed
 
 
-def payload_hash(plugin_dir: Path) -> str:
-    """SHA-256 over the plugin directory's tracked content, order-stable.
+class _PluginSourceLoader(importlib.machinery.SourceFileLoader):
+    def get_code(self, fullname):
+        path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(path), path)
 
-    Every file's relative path and bytes feed the digest, sorted, so any
-    payload change re-gates and an unchanged payload keeps its approval.
-    Git internals (``.git/``) and the bytecode files in ``__pycache__/`` are
-    not payload: a fetch that grows the object database without touching a
-    tracked file must never re-gate the plugin, and a rolled-back tree must
-    re-match its install-time hash. Anything else in ``__pycache__/`` counts,
-    because Python can import it (#499). The payload must use regular files
-    and directories.
+
+class _PluginSourceFinder:
+    """Load relative plugin imports from source, including inside a verb."""
+
+    def find_spec(self, fullname, path=None, target=None):
+        root_name, dot, _ = fullname.partition(".")
+        if not dot or not root_name.startswith("cquarry_plugin_"):
+            return None
+        root = sys.modules.get(root_name)
+        if not getattr(root, "__cquarry_plugin__", False):
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
+        if spec is not None:
+            if isinstance(spec.loader, importlib.machinery.SourcelessFileLoader):
+                raise ImportError(f"plugin module {fullname} requires Python source")
+            if isinstance(spec.loader, importlib.machinery.SourceFileLoader):
+                spec.loader = _PluginSourceLoader(fullname, spec.loader.path)
+        return spec
+
+
+_PLUGIN_SOURCE_FINDER = _PluginSourceFinder()
+
+
+def payload_hash(plugin_dir: Path) -> str:
+    """Hash plugin files in path order so unchanged payloads keep approval.
+
+    Git internals and Python bytecode in ``__pycache__/`` are excluded.
+    Fetches can change the Git object database without changing the plugin,
+    and the loader ignores bytecode. Other files in ``__pycache__/`` count
+    because Python can import them (#499). The payload must use regular
+    files and directories.
     """
     plugin_dir = Path(plugin_dir)
     if plugin_dir.is_symlink():
@@ -103,6 +129,8 @@ def load_plugin(manifest: Manifest, context: PluginContext):
                 sys.modules.pop(name, None)
 
     clear_package()
+    if _PLUGIN_SOURCE_FINDER not in sys.meta_path:
+        sys.meta_path.insert(0, _PLUGIN_SOURCE_FINDER)
     try:
         qualified_name = package_name
         parent = None
@@ -111,6 +139,7 @@ def load_plugin(manifest: Manifest, context: PluginContext):
             # the entry pinned to the manifest's declared Python file.
             package = ModuleType(package_name)
             package.__path__ = [str(manifest.dir)]
+            package.__cquarry_plugin__ = True
             package.__package__ = package_name
             sys.modules[package_name] = package
             qualified_name = f"{package_name}.{module_name}"
@@ -123,11 +152,14 @@ def load_plugin(manifest: Manifest, context: PluginContext):
             spec = importlib.util.spec_from_file_location(
                 qualified_name,
                 module_file,
+                loader=_PluginSourceLoader(qualified_name, str(module_file)),
                 submodule_search_locations=None if dotted else [str(manifest.dir)],
             )
             if spec is None or spec.loader is None:
                 raise ImportError(f"could not build a loader for {module_file}")
             module = importlib.util.module_from_spec(spec)
+            if not dotted:
+                module.__cquarry_plugin__ = True
             sys.modules[qualified_name] = module
             spec.loader.exec_module(module)
             if parent is not None:

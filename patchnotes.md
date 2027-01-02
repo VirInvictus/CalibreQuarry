@@ -1,3 +1,8 @@
+# 5.35.2 (2027-01-02): Load approved plugin source and reject invalid conversion formats
+
+- Plugins load Python source for their entry point and relative imports. Cached bytecode is ignored, so it cannot change what an approved plugin runs. Existing approvals still match unchanged source (#596).
+- `run convert --to` accepts format names made of ASCII letters and digits. It refuses other values before drafting paths, making a backup, or starting the converter (#603).
+
 # CalibreQuarry Patch Notes
 
 # 5.35.1 (2027-01-01): Refuse to merge a book whose folder another book uses

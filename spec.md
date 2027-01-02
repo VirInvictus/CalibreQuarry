@@ -1,6 +1,6 @@
 # CalibreQuarry Application Specification
 
-**Version:** 5.35.1
+**Version:** 5.35.2
 **Language:** Python 3.14+  
 **Dependencies:** `cquarry` (>= 3.21.1), `vir-tui` (>= 2.19.0), `Pillow` (>= 12.0), `tqdm` (stdlib sqlite3, json, csv, argparse, re, unicodedata, datetime)
 **License:** MIT
@@ -663,7 +663,9 @@ Data-file add and rename conflicts return exit 1 and include
 
 Headless verbs report tool timeouts as runtime failures. Convert,
 polish, backfill, and FTS enable check required executables before
-backing up the database. Polish skips unsupported books. Empty OPF
+backing up the database. Convert accepts only nonempty ASCII letters and digits
+in `--to`, and refuses invalid values before planning with exit 2.
+Polish skips unsupported books. Empty OPF
 queues still produce JSON when requested. News requires a positive
 timeout and installs an edition only after its fetch completes. FTS reindex
 passes at most 100 queued book and format pairs to Calibre per call and
@@ -848,6 +850,10 @@ configuration.
   registry loading: `remove NAME --source SLUG`, `update --all NAME`, and
   `--db DB plugin run --library LIBRARY NAME` are refused. Use one selector,
   even when both library arguments name the same path (#533).
+- The host compiles the Python entry point and relative imports from source.
+  It ignores Python bytecode caches, even if shipped by a plugin source,
+  and refuses Python modules that ship only bytecode. Cache files do not
+  change the approved payload digest.
 - Plugin payloads must use regular files and directories. Replace
   symbolic links in a plugin payload with regular files before
   verifying, installing, or running it.
