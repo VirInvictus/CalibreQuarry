@@ -4,7 +4,7 @@
 
 # CalibreQuarry
 
-CalibreQuarry is a terminal toolkit for your [Calibre](https://calibre-ebook.com/) library. Find missing covers and series gaps, search with Calibre expressions, and export the results without opening the Calibre app. Run `cquarry` for an interactive menu, or use flags when you know what you want.
+CalibreQuarry is a command-line tool and interactive terminal app for managing your [Calibre](https://calibre-ebook.com/) ebook library. Reuse your virtual libraries and saved searches, look up passages in Calibre's full-text index, and audit your collection for duplicates, missing covers, and missing files. Export catalogs and highlights, or use JSON and CSV output in your own scripts. When you want to make changes, preview bulk edits to tags and other metadata, merge duplicate books, and screen EPUB and PDF downloads before deciding what to import.
 
 The search, audit, and reporting commands open your library database read-only. Editing and importing are separate commands.
 
