@@ -1,6 +1,6 @@
 # CalibreQuarry Roadmap
 
-What's done, what's next. Updated as of v5.35.2.
+What's done, what's next. Updated as of v5.35.3.
 
 **Minimized 2026-09-29 (the cquarry precedent), re-applied 2026-11-24.** Phases
 1-19, the maintenance sweeps, and every audit wave are shipped; their full
@@ -92,6 +92,7 @@ Standing rules, unchanged:
 | Outdated grades and printed ISBNs | `--epub-quality` marks grades from another Bindery, and `run status` counts printed ISBNs that weren't stamped (#575, #578) | 2027-01-01 | v5.35.0 |
 | Shared folders in merges | `run merge` refuses when another book uses the duplicate's folder, from cquarry 3.21.1 (#585) | 2027-01-01 | v5.35.1 |
 | Plugin source and conversion format validation | The host loads approved Python source, and conversion refuses invalid format names (#596, #603) | 2027-01-02 | v5.35.2 |
+| Acquisition evidence and recovery | Keep printed ISBN evidence, resume reviewed Bindery results, skip empty backups, and verify page-cache invalidation (#587, #597, #609, #619, #622) | 2027-01-02 | v5.35.3 |
 
 ## Open work
 

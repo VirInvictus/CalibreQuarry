@@ -200,6 +200,14 @@ _LABELED_ISBN_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Edition qualifiers printed after an ISBN, often without an ISBN prefix.
+_SUFFIX_ISBN_RE = re.compile(
+    rf"(?<![0-9-])(?P<raw>{_ISBN_BARE_RE.pattern}|{_ISBN_BARE_10_RE.pattern})"
+    r"[ \t]*\((?P<label>hbk\.?|hc|hardback|hardcover|pbk\.?|paperback|"
+    r"print|ebk\.?|ebook|e-book|electronic|digital|epub|pdf|kindle)\)",
+    re.IGNORECASE,
+)
+
 #: The copyright page's edition line ("First Edition: June 2024") with
 #: the month/year tail when one rides the line.
 _EDITION_SNIP_RE = re.compile(
@@ -628,13 +636,24 @@ def _isbn_snips(text: str) -> list[str]:
 def _labeled_isbns(text: str) -> list[dict[str, str]]:
     """Capture printed ISBN labels without selecting an edition."""
     source = unescape(text)
-    pairs: dict[tuple[str, str], None] = {}
-    for match in _LABELED_ISBN_RE.finditer(source.translate(_ISBN_SEPARATORS)):
+    normalized = source.translate(_ISBN_SEPARATORS)
+    evidence = {}
+    for match in _LABELED_ISBN_RE.finditer(normalized):
         label_start, label_end = match.span("edition" if match["edition"] else "label")
         raw_start, raw_end = match.span("raw")
         raw = source[raw_start:raw_end]
-        if not is_placeholder_isbn10(raw.translate(_ISBN_SEPARATORS)):
-            pairs[source[label_start:label_end], raw] = None
+        if not is_placeholder_isbn10(normalized[raw_start:raw_end]):
+            evidence[raw_start] = (source[label_start:label_end], raw)
+    for match in _SUFFIX_ISBN_RE.finditer(normalized):
+        raw_start, raw_end = match.span("raw")
+        label_start, label_end = match.span("label")
+        digits = _snip_digits(match["raw"])
+        if not is_placeholder_isbn10(digits) and isbn_check_digit_is_valid(digits):
+            evidence[raw_start] = (
+                source[label_start:label_end],
+                source[raw_start:raw_end],
+            )
+    pairs = dict.fromkeys(evidence[key] for key in sorted(evidence))
     return [{"label": label, "raw": raw} for label, raw in pairs]
 
 

@@ -109,6 +109,44 @@ def _backup_artifacts(db, book_ids, receipt, backup_dir):
     return destination
 
 
+def _detailed_fields(snapshot):
+    return {
+        book.book_id: {
+            item.field: json.loads(item.detail_json)
+            for item in book.fields
+            if item.field in ("formats", "pages") and item.detail_json is not None
+        }
+        for book in snapshot.books
+        if any(item.detail_json is not None for item in book.fields)
+    }
+
+
+def _pages_invalidated(before, after, previous, current):
+    """Permit the page-cache change caused by replacing one file's bytes."""
+    old_pages, new_pages = before.get("pages"), after.get("pages")
+    if not isinstance(old_pages, dict) or not isinstance(new_pages, dict):
+        return False
+    name = old_pages.get("format")
+    if not isinstance(name, str):
+        return False
+    fmt = name.upper()
+    old_file, new_file = previous.get(fmt), current.get(fmt)
+    if not old_file or not new_file or old_file == new_file:
+        return False
+    old_size, new_size = old_file["size"], new_file["size"]
+    if old_pages.get("format_size") != old_size or old_pages.get("needs_scan") != 0:
+        return False
+    if new_pages != old_pages | {"format_size": new_size, "needs_scan": 1}:
+        return False
+    old_format = [row for row in before.get("formats", ()) if row["format"] == fmt]
+    new_format = [row for row in after.get("formats", ()) if row["format"] == fmt]
+    return (
+        len(old_format) == 1
+        and old_format[0]["uncompressed_size"] == old_size
+        and new_format == [old_format[0] | {"uncompressed_size": new_size}]
+    )
+
+
 def _verify_and_record_stage(
     man,
     receipt,
@@ -130,27 +168,36 @@ def _verify_and_record_stage(
 
     with CalibreDB(db_path) as db:
         ids = acquisition.check_receipt(man, db, receipt, match_files=False)
-        after = capture_catalogue(db)
-        changes = acquisition.catalogue_change(
-            before,
-            after,
-            updates=[(book_id, frozenset({"formats"})) for book_id in ids],
-            expiry_change=acquisition.trash_expiry_change(expiry, db),
-        )
-        changes["files"] = {}
+        old_details = _detailed_fields(before) if name == "reconcile" else {}
+        after = capture_catalogue(db, detail_book_ids=old_details)
+        new_details = _detailed_fields(after) if old_details else {}
+        updates = {book_id: frozenset({"formats"}) for book_id in ids}
+        files = {}
         for row in receipt["books"].values():
             book_id = row["book_id"]
+            previous = row["artifacts"]
             current = acquisition.artifact_contents(db, book_id)
-            if set(current) != set(row["artifacts"]):
+            if set(current) != set(previous):
                 raise ValueError(
                     f"{name} changed the format or cover set of book #{book_id}"
                 )
-            if current != row["artifacts"]:
-                changes["files"][str(book_id)] = {
-                    "before": row["artifacts"],
-                    "after": current,
-                }
-            row["artifacts"] = current
+            if current != previous:
+                files[str(book_id)] = {"before": previous, "after": current}
+            if book_id in old_details and _pages_invalidated(
+                old_details[book_id], new_details.get(book_id, {}), previous, current
+            ):
+                updates[book_id] |= {"pages"}
+        changes = acquisition.catalogue_change(
+            before,
+            after,
+            updates=updates.items(),
+            expiry_change=acquisition.trash_expiry_change(expiry, db),
+        )
+        changes["files"] = files
+        for row in receipt["books"].values():
+            change = files.get(str(row["book_id"]))
+            if change:
+                row["artifacts"] = change["after"]
         started = receipt.pop("running", None) or {}
         receipt["history"].append(
             {
@@ -171,7 +218,7 @@ def _verify_and_record_stage(
             )
 
 
-def _before_mechanical(man, receipt, db_path, label, *, start=None):
+def _before_mechanical(man, receipt, db_path, label, *, start=None, detail_ids=()):
     """``start`` is saved as ``running``: an interrupted stage has to be
     visible, because it may have changed files the receipt doesn't know."""
     from cquarry.catalogue import capture_catalogue
@@ -179,7 +226,7 @@ def _before_mechanical(man, receipt, db_path, label, *, start=None):
 
     with CalibreDB(db_path) as db:
         acquisition.check_receipt(man, db, receipt)
-        baseline = capture_catalogue(db)
+        baseline = capture_catalogue(db, detail_book_ids=detail_ids)
         expiry = acquisition.trash_expiry(db)
     rc, _ = guards.preflight_write_rails(
         db_path, check_calibre=True, context_label=label
@@ -454,7 +501,7 @@ def _recover_reconcile(manifest_path, db_path, database_backup, *, quiet):
     if backup.samefile(db_path):
         raise ValueError("the database backup is the live library")
     with CalibreDB(str(backup)) as saved:
-        before = capture_catalogue(saved)
+        before = capture_catalogue(saved, detail_book_ids=ids)
         expiry = acquisition.trash_expiry(saved)
     if recorded_catalogue is None:
         raise ValueError("the receipt records no catalogue to compare the backup with")
@@ -1073,6 +1120,7 @@ def _run_phase3(
                     receipt,
                     db_path,
                     "phase-3 reconciliation",
+                    detail_ids=targets,
                     start=(
                         committed_receipt,
                         {"phase": "reconcile", "backup_dir": str(backup_dir)},

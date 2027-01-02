@@ -274,13 +274,16 @@ def _evidence(report, man, decided, identifiers) -> None:
         choice = decided.get(str(row["import"]["imported_id"]), {}).get("identifiers")
         action = (choice or {}).get("action")
         note = ((choice or {}).get("note") or "").strip()
-        held = identifiers.get(path) or {}
-        if (row["stamps"] or {}).get("isbn"):
-            books[path] = ("complete", "ISBN stamped")
+        held = identifiers.get(path)
+        choice_values = (choice or {}).get("value") or {}
+        if held is not None:
+            if held.get("isbn"):
+                books[path] = ("complete", "the library has an ISBN")
         elif action == "set":
-            books[path] = ("complete", "identifiers set in phase 3")
-        elif held.get("isbn"):
-            books[path] = ("complete", "the library has an ISBN")
+            if choice_values.get("isbn"):
+                books[path] = ("complete", "ISBN set in phase 3")
+        elif action != "clear" and (row["stamps"] or {}).get("isbn"):
+            books[path] = ("complete", "ISBN stamped")
         if path in books:
             groups["with an ISBN"] += 1
             continue
@@ -299,7 +302,7 @@ def _evidence(report, man, decided, identifiers) -> None:
         else:
             what, group = "no ISBN", "without an ISBN, undecided"
         # Keeping an empty field is only a decision when somebody says why.
-        if action == "clear" or (action == "keep" and (note or held)):
+        if action in ("clear", "set") or (action == "keep" and (note or held)):
             state, group = "accepted", "accepted without an ISBN"
             what += "; reviewed as it is"
         else:
@@ -496,6 +499,8 @@ def _mechanical(report, receipt, stage, state, commands) -> None:
         return
     entry = found[1]
     facts = {key: entry.get(key) for key in ("when", "tools", "exit_code", "detail")}
+    if stage == "bindery" and entry.get("advisory") is True:
+        facts["advisory"] = True
     if not checkpoints.succeeded(entry) and stage != "validation":
         # Bindery's exit 1 means it could not run at all.
         absent = stage == "bindery" and entry["exit_code"] == 1
@@ -555,7 +560,9 @@ def _mechanical(report, receipt, stage, state, commands) -> None:
             )
             return
     verdict, summary = "complete", f"done {entry.get('when') or ''}".strip()
-    if limited := entry.get("format_limited"):
+    if facts.get("advisory"):
+        summary = "done; only previously reviewed Bindery findings remain"
+    elif limited := entry.get("format_limited"):
         verdict = "accepted"
         summary = f"done; {limited} AZW3/MOBI file(s) can't hold every field"
     elif others := entry.get("other_errors"):

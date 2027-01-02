@@ -113,8 +113,11 @@ class StatusCase(unittest.TestCase):
 
     def imported(self, **options):
         man = self.entries(**options)
-        for number, entry in enumerate(man["files"], 1):
-            entry["import"]["imported_id"] = number
+        with WritableCalibreDB(self.db_path) as db, db.batch():
+            for number, entry in enumerate(man["files"], 1):
+                entry["import"]["imported_id"] = number
+                if isbn := entry["stamps"].get("isbn"):
+                    db.set_identifier(number, "isbn", isbn)
         seed_acquisition_receipt(self.db_path, self.manifest, man)
         return man
 
@@ -414,6 +417,32 @@ class TestAfterTheImport(StatusCase):
             ["accepted", "deferred"],
         )
 
+    def test_setting_other_identifiers_keeps_the_printed_isbn_visible(self):
+        printed = [{"label": "EBK", "raw": "9780306406157"}]
+        batch = self.imported(printed=(printed, []))
+        self.curate(
+            {
+                1: {"identifiers": {"action": "set", "value": {"lcc": "QA76"}}},
+                2: {
+                    "identifiers": {"action": "set", "value": {"isbn": "9780140445688"}}
+                },
+            }
+        )
+        evidence = self.stage(self.status(), "evidence")
+        self.assertEqual(
+            evidence["summary"], "1 accepted without an ISBN, 1 with an ISBN"
+        )
+        self.assertEqual(
+            evidence["printed_not_stamped"],
+            [
+                {
+                    "file": batch["files"][0]["path"],
+                    "isbns": ["9780306406157"],
+                    "state": "accepted",
+                }
+            ],
+        )
+
     def test_deferred_fields_stay_visible(self):
         self.imported()
         self.curate({2: {"publisher": {"action": "defer"}}})
@@ -553,6 +582,26 @@ class TestResume(StatusCase):
         self.phase3("--resume")
         self.assertEqual(self.ran(), ["reconcile", "validation"])
         self.assertEqual(self.states(self.status())["reconcile"], "complete")
+
+    def test_advisory_bindery_result_counts_as_done_on_status_and_resume(self):
+        self.imported()
+        self.curate()
+        receipt = self.receipt()
+        _, entry = checkpoints.last_entry(receipt, "bindery")
+        entry.update(exit_code=2, advisory=True)
+        acquisition.save_receipt(acquisition.receipt_path(self.manifest), receipt)
+
+        shown = self.stage(self.status(), "bindery")
+        self.assertEqual(shown["state"], "complete")
+        self.assertTrue(shown["advisory"])
+        self.phase3("--resume")
+        self.assertNotIn("bindery", self.ran())
+
+        entry["advisory"] = False
+        acquisition.save_receipt(acquisition.receipt_path(self.manifest), receipt)
+        self.assertEqual(self.states(self.status(expect=1))["bindery"], "failed")
+        self.phase3("--resume")
+        self.assertIn("bindery", self.ran())
 
     def test_new_and_unknown_tool_versions_run_again(self):
         self.imported()
