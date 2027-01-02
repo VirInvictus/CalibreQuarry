@@ -7,6 +7,12 @@ Start with [AGENTS.md](../AGENTS.md) for the rules required in every session. Th
 These cover the 5.x releases. [The archive](contract-notes.md) holds the 3.24
 to 4.31 contracts, which still apply unless a newer note replaces them.
 
+- **Plugin source and conversion formats (5.35.2, #596, #603).** Plugin
+  entry points and Python modules imported under their package compile
+  source even when cache files exist. Keep the package finder available
+  for imports inside verb handlers. Cache files are still outside the
+  approval digest. Validate the conversion target before resolving IDs
+  or building the destination path.
 - **Printed ISBNs (5.35.0, #578).** Phase 1 records what `printed_isbns()` finds
   in `checks.printed_isbns`, which the seal covers. `[]` means the file prints
   none; no key means it couldn't be told. It never fills `stamps.isbn` or blocks

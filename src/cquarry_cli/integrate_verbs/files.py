@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -40,9 +41,13 @@ def plan_convert(db, args) -> list[dict]:
     that already has the target skips at plan time (the merge verb's
     shape): running ebook-convert anyway used to overwrite the existing
     target file and then die on the registration."""
-    to_fmt = (args.to or "").upper()
-    if not to_fmt:
+    if not args.to:
         raise ValueError("run convert needs --to FORMAT")
+    if re.fullmatch(r"[A-Za-z0-9]+", args.to) is None:
+        raise ValueError(
+            f"invalid --to format {args.to!r}: use ASCII letters and digits"
+        )
+    to_fmt = args.to.upper()
     plans = []
     for bid in resolve_targets(db, args):
         formats = db.get_formats(bid) or {}

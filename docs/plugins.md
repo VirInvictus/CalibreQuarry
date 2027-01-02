@@ -70,7 +70,8 @@ A plugin is a folder with a `cquarry-plugin.toml` manifest and a Python module.
 The smallest working one is
 [`tests/example_echo`](../tests/example_echo/README.md): copy it and change the
 names. A repository can hold one plugin at its root or several, each in its own
-folder.
+folder. Ship the Python source for the entry point and any relative
+imports. The host compiles that source and ignores Python bytecode caches.
 
 | Key | Meaning |
 | --- | --- |

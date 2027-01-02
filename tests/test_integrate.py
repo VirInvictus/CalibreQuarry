@@ -203,6 +203,30 @@ class TestConvertVerb(_IntegrateCase):
         self.assertEqual(code, 2)
         self.assertIn("--to FORMAT", err)
 
+    def test_invalid_destination_format_is_refused_before_conversion(self):
+        for fmt in ("two words", "pdf/", r"pdf\\", "..", "epub\x00"):
+            for apply in ((), ("--apply", "--backup-dir", str(self.backups))):
+                with (
+                    self.subTest(fmt=fmt, apply=bool(apply)),
+                    mock.patch("subprocess.run") as spawn,
+                ):
+                    code, out, err = self.run_cli(
+                        "run",
+                        "convert",
+                        "--to",
+                        fmt,
+                        "--ids",
+                        "1",
+                        "--db",
+                        str(self.db_path),
+                        *apply,
+                    )
+                    self.assertEqual(code, 2, err)
+                    self.assertEqual(out, "")
+                    self.assertIn("invalid --to format", err)
+                    self.assertFalse(any(self.backups.iterdir()))
+                    spawn.assert_not_called()
+
     def test_unknown_id_refused_before_anything_opens(self):
         code, _, err = self.run_cli(
             "run",

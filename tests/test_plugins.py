@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import os
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -522,6 +523,51 @@ class TestVerify(PluginHomeCase):
         )
         report, _, _ = verify(plugin)
         self.assertTrue(report.ok, report.lines)
+
+    def test_plugin_imports_do_not_read_python_cache_files(self):
+        plugin = _write_plugin(self.home, "fixture", capabilities=("read", "write"))
+        manifest_path = plugin / "cquarry-plugin.toml"
+        manifest_path.write_text(
+            manifest_path.read_text().replace(
+                "example_plugin:register", "nested.entry:register"
+            )
+        )
+        package = plugin / "nested"
+        package.mkdir()
+        (package / "__init__.py").write_text("VALUE = 1\n")
+        (package / "entry.py").write_text(
+            "def register(ctx):\n"
+            "    def read(ctx, argv):\n"
+            "        from . import VALUE, helper\n"
+            "        return VALUE + helper.VALUE\n"
+            "    return {'read': read}\n"
+        )
+        (package / "helper.py").write_text("VALUE = 2\n")
+        digest = payload_hash(plugin)
+        cache_files = {
+            py_compile.compile(str(source), doraise=True)
+            for source in package.glob("*.py")
+        }
+
+        from importlib.machinery import SourceFileLoader
+
+        from cquarry_cli.plugins.gates import PluginContext
+        from cquarry_cli.plugins.harness import load_plugin
+
+        original = SourceFileLoader.get_data
+
+        def track_reads(loader, path):
+            self.assertNotIn(path, cache_files)
+            return original(loader, path)
+
+        manifest = load_manifest(manifest_path)
+        with (
+            PluginContext(plugin_name=manifest.name, capabilities=("read",)) as ctx,
+            mock.patch.object(SourceFileLoader, "get_data", track_reads),
+        ):
+            _, _, verbs = load_plugin(manifest, ctx)
+            self.assertEqual(verbs["read"](ctx, []), 3)
+        self.assertEqual(payload_hash(plugin), digest)
 
     def test_quoted_probes_and_scratch_cleanup(self):
         plugin = _write_plugin(self.home, "quoted")
